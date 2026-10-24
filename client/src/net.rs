@@ -113,6 +113,12 @@ impl NetBridge {
         });
     }
 
+    /// The player has a chat with `npc` open: it stands and waits, and the world clock stops.
+    /// Sent when the box opens and again now and then while it stays open.
+    pub fn chat_start(&self, player: &str, npc: &str) {
+        self.send(NetRequestKind::ChatStart { player: player.to_string(), npc: npc.to_string() });
+    }
+
     /// The player closed their chat with `npc`: it no longer has to stand and wait.
     pub fn chat_end(&self, player: &str, npc: &str) {
         self.send(NetRequestKind::ChatEnd { player: player.to_string(), npc: npc.to_string() });
@@ -274,6 +280,10 @@ enum NetRequestKind {
         use_llm: bool,
     },
     SimulationStatus,
+    ChatStart {
+        player: String,
+        npc: String,
+    },
     ChatEnd {
         player: String,
         npc: String,
@@ -414,6 +424,11 @@ fn handle_request(request: NetRequest) -> NetResponse {
             NetResponse::Simulation(
                 result.map(|v| v.get("running").and_then(Value::as_bool).unwrap_or(false)),
             )
+        }
+        NetRequestKind::ChatStart { player, npc } => {
+            let body = json!({ "player": player, "npc": npc });
+            let _ = http_json(server, "POST", "/api/player/chat_start", Some(body.to_string()));
+            NetResponse::Done
         }
         NetRequestKind::ChatEnd { player, npc } => {
             let body = json!({ "player": player, "npc": npc });

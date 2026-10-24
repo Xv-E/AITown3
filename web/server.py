@@ -626,6 +626,13 @@ def api_actions():
     return {"actions": out}
 
 
+@app.post("/api/player/chat_start")
+def player_chat_start(req: ChatEndRequest):
+    """玩家打开了（或还开着）和 NPC 的对话框：NPC 站着等，世界停表（客户端开着框时隔一会儿再报一次）。"""
+    get_world_simulator().chat(req.npc, req.player)
+    return {"ok": True}
+
+
 @app.post("/api/player/chat_end")
 def player_chat_end(req: ChatEndRequest):
     """玩家关掉了和 NPC 的对话框：NPC 不用再等了。"""
