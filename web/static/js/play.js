@@ -137,7 +137,7 @@
     const who = (whoSel && whoSel.value) || "";
     const scope = who ? `${who} only` : "All";
     meta.textContent = simRunning
-      ? `Simulation running (${scope}) · sim ${t}s · tick ${tick}`
+      ? `Simulation running (${scope}) · sim ${t}s · tick ${tick}${sim.held ? ` · time stopped: ${sim.held}` : ""}`
       : `Simulation stopped · sim ${t}s · tick ${tick}`;
     const list = sim.npc_activity || [];
     if (!list.length) {

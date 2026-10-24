@@ -29,7 +29,7 @@ AUTOSAVE = "autosave"
 _SLOT_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _LABEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # 这些字段是派生 / 运行时对象，读档后会自己重新算出来
-_SKIP_STATE_FIELDS = {"agent", "last_action_result", "observation"}
+_SKIP_STATE_FIELDS = {"agent", "last_action_result", "observation", "chat_wall"}
 
 
 def slot_path(slot: str) -> Path:

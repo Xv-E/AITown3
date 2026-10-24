@@ -53,6 +53,8 @@ ENGAGE_MARGIN = 3.0
 ENGAGE_WAIT = 20.0
 # 和玩家聊天：NPC 站着等玩家回话（每说一句重新计时；玩家关掉对话框就放开）
 PLAYER_REPLY_WAIT = 45.0
+# NPC 和玩家聊着天时整个世界停表；玩家多少真实秒没再说话（走开了没关对话框）就不再停（0 = 不停表）
+CHAT_PAUSE_SECONDS = float(os.environ.get("AITOWN3_CHAT_PAUSE_SECONDS", "60"))
 # 对话台词在出发搭话时就丢到后台生成；走到了还没写好就站着等，最多等这么久（真实秒）再作罢
 TALK_PREFETCH_TIMEOUT = float(os.environ.get("AITOWN3_TALK_PREFETCH_TIMEOUT", "60"))
 TALK_PREFETCH_WORKERS = int(os.environ.get("AITOWN3_TALK_WORKERS", "4"))
@@ -179,6 +181,8 @@ class AgentState:
     # 被人叫住：有人正朝这边走来说话，在此之前原地等着（不开始新步骤 / 不做新决策）
     engaged_by: Optional[str] = None
     engaged_until: float = 0.0
+    # 被玩家叫住（在聊天）时的墙钟（time.monotonic）：聊着天时世界停表；不存档
+    chat_wall: float = 0.0
     # 想找谁说话但对方正忙：在等谁（给 UI 看）
     waiting_for: Optional[str] = None
     # 卡住了几次、卡在什么上；背景 NPC 临时改用大模型想事情到什么时候
@@ -557,10 +561,11 @@ class GameLoop:
         include_player: bool,
         max_decisions_per_tick: Optional[int],
     ) -> Dict[str, Any]:
-        # 钩子可以把时间停住（比如一局里的对决：等玩家做选择）
-        if any(getattr(h, "holds_time", None) and h.holds_time(self) for h in list(self.hooks)):
+        # 时间停住：玩家正在和人聊天，或钩子要停（比如一局里的对决：等玩家做选择）
+        held = self.time_held()
+        if held:
             return {"turn": self.tick_count, "tick": self.tick_count, "sim_time": self.sim_time,
-                    "world": {}, "agents": [], "held": True}
+                    "world": {}, "agents": [], "held": held}
         self.sim_time += max(0.0, float(dt))
         self.tick_count += 1
         self.turn_count = self.tick_count
@@ -2326,13 +2331,48 @@ class GameLoop:
             return False
         state.engaged_by = by
         state.engaged_until = max(state.engaged_until, self.sim_time + max(0.0, seconds))
+        other = self.get_agent_state(by)
+        if self._is_player(other) if other is not None else self._name_is_player(by):
+            state.chat_wall = time.monotonic()
         return True
 
     def release(self, name: str, by: str) -> None:
         """by 不聊了：name 可以走了。"""
         state = self.get_agent_state(name)
         if state is not None and state.engaged_by == by:
-            state.engaged_by, state.engaged_until = None, 0.0
+            state.engaged_by, state.engaged_until, state.chat_wall = None, 0.0, 0.0
+
+    def _name_is_player(self, name: str) -> bool:
+        try:
+            rows = self.world.run_query(
+                "MATCH (p:Person {name: $n}) RETURN coalesce(p.is_player, false) OR p.role = 'player' AS pl", n=name
+            ) or []
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(rows and rows[0].get("pl"))
+
+    def chatting_with_player(self) -> Optional[str]:
+        """正在和玩家聊天的 NPC（玩家最近 CHAT_PAUSE_SECONDS 真实秒内还在说话）；没有返回 None。"""
+        if CHAT_PAUSE_SECONDS <= 0:
+            return None
+        now = time.monotonic()
+        for state in self.agents:
+            if not state.chat_wall or not state.engaged_by:
+                continue
+            if now - state.chat_wall > CHAT_PAUSE_SECONDS:
+                state.chat_wall = 0.0  # 玩家走开了：不再停表（NPC 照常等到 engaged_until）
+                continue
+            return state.agent.name
+        return None
+
+    def time_held(self) -> str:
+        """世界停表的原因（"" = 照常走）。"""
+        who = self.chatting_with_player()
+        if who:
+            return f"talking with {who}"
+        if any(getattr(h, "holds_time", None) and h.holds_time(self) for h in list(self.hooks)):
+            return "waiting for your choice"
+        return ""
 
     def _engaged(self, state: AgentState, *, besides: Optional[str] = None) -> bool:
         """有人叫住了 state（besides 本人叫的不算）且还没超时。"""

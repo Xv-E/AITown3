@@ -371,6 +371,7 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 | `AITOWN3_PLAN_WORKERS` | `4` | NPCs that decide/plan in parallel per tick (`1` = serial) |
 | `AITOWN3_UP_TIMEOUT` | `20` | Seconds before a unified-planning solve falls back |
 | `AITOWN3_STORYTELLER` | `1` | `0` turns the Storyteller off |
+| `AITOWN3_CHAT_PAUSE_SECONDS` | `60` | While an NPC is talking with the player the world clock stops; it starts again when the chat is closed or the player has said nothing for this many real seconds (`0` = never stop) |
 | `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for the Director, Storyteller and object-action generation |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
 | `AITOWN3_STORY_HOURS` | `4` | Game hours between story beats |

@@ -1713,7 +1713,14 @@ pub fn update_clock(
         return;
     }
     let total_minutes = (clock.hour.rem_euclid(24.0) * 60.0).floor() as u32;
-    let state = if ui.sim_running { "" } else { "  (paused)" };
+    let held = &world.simulation.held;
+    let state = if !ui.sim_running {
+        "  (paused)".to_string()
+    } else if !held.is_empty() {
+        format!("  (time stopped: {held})")
+    } else {
+        String::new()
+    };
     // Story and quests live in the Director tab; the HUD only shows the time.
     set_text(
         &mut text,

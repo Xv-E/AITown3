@@ -603,6 +603,37 @@ def test_conversation_hook_reaches_the_arc(monkeypatch):
     assert seen == [("BigMa", ME)]
 
 
+def test_talking_with_the_player_stops_the_clock_until_they_go_quiet(monkeypatch):
+    import game_loop
+    from game_loop import AgentState, GameLoop
+
+    class Prof:
+        def __init__(self, name):
+            self.name = name
+
+    loop = GameLoop.__new__(GameLoop)
+    loop.hooks, loop.sim_time, loop.tick_count = [], 10.0, 3
+    npc, me = AgentState(agent=Prof("BigMa")), AgentState(agent=Prof(ME))
+    loop.agents = [npc, me]
+    loop._is_player = lambda s: s.agent.name == ME
+    clock = [100.0]
+    monkeypatch.setattr(game_loop.time, "monotonic", lambda: clock[0])
+    assert loop.engage("BigMa", ME, game_loop.PLAYER_REPLY_WAIT)
+    assert loop.time_held() == "talking with BigMa"
+    res = loop._tick(5.0, auto_plan=False, characters=None, instant=True, include_player=False,
+                     max_decisions_per_tick=None)
+    assert res["held"] and loop.sim_time == 10.0
+    # 玩家走开、一直没关对话框：过了 CHAT_PAUSE_SECONDS 真实秒就不再停表
+    clock[0] += game_loop.CHAT_PAUSE_SECONDS + 1
+    assert loop.time_held() == ""
+    # 关掉对话框：马上放开
+    clock[0] += 1
+    loop.engage("BigMa", ME, game_loop.PLAYER_REPLY_WAIT)
+    assert loop.time_held()
+    loop.release("BigMa", ME)
+    assert loop.time_held() == ""
+
+
 def test_holds_time_hook_stops_the_clock():
     from game_loop import GameLoop
 
@@ -614,7 +645,7 @@ def test_holds_time_hook_stops_the_clock():
             return True
 
     loop = GameLoop.__new__(GameLoop)
-    loop.hooks, loop.sim_time, loop.tick_count = [Hold()], 42.0, 7
+    loop.hooks, loop.sim_time, loop.tick_count, loop.agents = [Hold()], 42.0, 7, []
     res = loop._tick(5.0, auto_plan=False, characters=None, instant=True, include_player=False,
                      max_decisions_per_tick=None)
     assert res["held"] and loop.sim_time == 42.0
