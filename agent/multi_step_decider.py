@@ -256,7 +256,16 @@ Respond with a single JSON object:
     }}
 }}
 """
-        response = self._invoke_llm_synthesis_json(prompt, include_priority=True, agent=agent)
+        # 工具模式（npc_tools）：先查自己的日志 / 记忆 / 包，再给出同样格式的决定；没开或没给出就走原路径
+        tool_run = self._decide_with_tools(agent, prompt)
+        response = {}
+        if tool_run is not None and tool_run.final:
+            parsed = self._extract_json(tool_run.final)
+            if isinstance(parsed, dict) and parsed.get("final_goal"):
+                response = parsed
+        answered_by_tools = bool(response)
+        if not response:
+            response = self._invoke_llm_synthesis_json(prompt, include_priority=True, agent=agent)
         synthesis = self._parse_synthesis_result(response)
         final_goal = synthesis.final_goal
         if not goal_term_exists(final_goal):
@@ -282,9 +291,20 @@ Respond with a single JSON object:
             if ia and ia.lower() not in ("null", "none", "-"):
                 goal_data["interact_action"] = ia
                 goal_data["metadata"]["interact_action"] = ia
+        tools_used = None
+        if tool_run is not None:
+            tools_used = {
+                "mode": tool_run.mode,
+                "calls": [c.get("tool") for c in tool_run.calls],
+                "used_answer": answered_by_tools,
+                "error": tool_run.error,
+                "trace_id": tool_run.trace_id,
+            }
+            goal_data["metadata"]["tools"] = tools_used
         decision_process = {
             "planner": "single_shot",
             "note": "Single LLM decision, one goal only",
+            **({"tools": tools_used} if tools_used else {}),
             "settings": agent.get_settings_summary(),
             "synthesis_result": {
                 "final_goal": final_goal,
@@ -300,6 +320,25 @@ Respond with a single JSON object:
             "candidate_goals": [goal_data],
             "decision_process": decision_process,
         }
+
+    def _decide_with_tools(self, agent: AgentProfile, prompt: str):
+        """开了工具的人（npc_tools.tools_wanted）跑一轮只查不做的工具循环；返回 ToolRun 或 None。"""
+        try:
+            from npc_tools import NpcToolbox, run_tool_loop, tools_wanted
+
+            if self.world is None or not tools_wanted(self.world, agent.name, "decide"):
+                return None
+            box = NpcToolbox(
+                self.world,
+                agent.name,
+                phase="decide",
+                memory=self.prompt_builder.memory or getattr(agent, "_memory", None),
+                loop=getattr(agent, "_tool_loop", None),
+            )
+            return run_tool_loop(prompt, box, meta={"step": "decide"})
+        except Exception as e:
+            print(f"⚠️ 工具决策失败: {e}")
+            return None
 
     def _decide_multi_layer(
         self,

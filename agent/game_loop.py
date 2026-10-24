@@ -2448,6 +2448,8 @@ class GameLoop:
         future = self._talk_pool.submit(
             generate_talk_dialogue, self.world, args[0], args[1], args[2],
             memory=self.memory, listener_speaks=not to_player, apply_trust=False,
+            # 预生成的台词可能用不上：工具只查不做（不递东西）
+            loop=self, tool_actions=False,
         )
         self._talk_prefetch[name] = {"key": tuple(args), "future": future, "t0": time.monotonic()}
 
@@ -2612,6 +2614,8 @@ class GameLoop:
         state.last_decision_at = self.sim_time
         agent._trigger_context = describe_triggers(triggers)  # noqa: SLF001
         agent._recent_talk = self.recent_talk(agent.name)  # noqa: SLF001
+        # 开了工具的人（npc_tools）决策时可以翻自己的行为日志
+        agent._tool_loop = self  # noqa: SLF001
         in_plan = bool(state.current_plan and state.plan_index < len(state.current_plan))
         if self.verbose and triggers:
             print(f"   triggered by: {', '.join(t.kind for t in triggers)}")
@@ -3099,6 +3103,7 @@ class GameLoop:
                         force_mock=self._rule_based_name(agent) and not self._story_talk(args[0], args[1]),
                         # 跟玩家说话：只说自己这句，不替玩家回答
                         listener_speaks=not to_player,
+                        loop=self,
                     )
                 metadata["dialogue"] = dialogue
                 if to_player and dialogue.get("awaiting_reply"):

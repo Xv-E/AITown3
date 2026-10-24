@@ -49,6 +49,18 @@ def goal_phrase(goal: Optional[Dict[str, Any]], world: Any = None) -> str:
     return phrases.get(term, f"{term.lower()} {target}".strip())
 
 
+# 工具调用（agent/npc_tools.py 的「查」类工具）在历史里怎么说
+TOOL_LINES = {
+    "recent_history": "Thought back over what they did lately",
+    "search_memory": "Tried to remember something",
+    "check_bag": "Checked their bag",
+    "look_around": "Looked around",
+    "relationships": "Thought about how they stand with people",
+    "faction_standing": "Weighed up faction ties",
+    "open_favors": "Went over open favors and requests",
+}
+
+
 def entry_line(entry: Dict[str, Any], viewer: str, world: Any = None) -> str:
     kind = entry.get("kind")
     if kind == "decision":
@@ -60,6 +72,8 @@ def entry_line(entry: Dict[str, Any], viewer: str, world: Any = None) -> str:
         return f"The plan fell through{f' ({why})' if why else ''}; thinking again."
     if kind == "news":
         return f"News: {entry.get('text')}"
+    if kind == "tool":
+        return TOOL_LINES.get(str(entry.get("tool") or ""), "Looked something up") + "."
     if kind == "story":
         return f"Had a thought / heard a rumour: {entry.get('text')}"
     if kind == "conflict":

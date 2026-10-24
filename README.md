@@ -364,6 +364,8 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 
 **Plan conflicts** (`agent/conflicts.py`): when an NPC takes or uses up an item that someone else's plan relies on — after that person decided on the plan — the other plan is interrupted and replanned, both get a trigger, and the loser's `TENSION` toward the taker grows. Grudges appear in each NPC's LLM prompt and feed the Storyteller. Recent conflicts are in `simulation.conflicts`.
 
+**NPC tool calls** (`agent/npc_tools.py`, off by default): with `AITOWN3_NPC_TOOLS=on` (or `talk` / `decide`, or a per-NPC `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "on"}`) an LLM NPC can call tools before it decides or replies: `recent_history`, `search_memory`, `check_bag`, `look_around`, `relationships`, `faction_standing`, `open_favors`, and, only while replying in a conversation, `give_item` / `give_cash`. Hand-overs go through the action registry (`give`'s rules) and the usual after-effects (factions, street economy, relations / job board, favors), so a refused give changes nothing. At most `AITOWN3_NPC_TOOL_CALLS` (4) calls per turn and 2 hand-overs; native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected.
+
 ## Performance knobs
 
 | Env var | Default | Meaning |
@@ -375,6 +377,8 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 | `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for the Director, Storyteller and object-action generation |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
 | `AITOWN3_STORY_HOURS` | `4` | Game hours between story beats |
+| `AITOWN3_NPC_TOOLS` | `off` | `on` / `talk` / `decide`: LLM NPCs call tools (look things up, hand items over) — see *NPC tool calls* |
+| `AITOWN3_NPC_TOOL_CALLS` | `4` | Max tool calls per decision / reply |
 
 Within a tick, identical read queries hit Neo4j once (`Neo4jWorld.read_cache`); any write query invalidates the cache.
 
