@@ -763,6 +763,7 @@ def ensure_story_consistency(bp: "EventBlueprint") -> "EventBlueprint":
         source=bp.source,
         terrain=getattr(bp, "terrain", None),
         factions=list(bp.factions),
+        arc=getattr(bp, "arc", None),
     )
 
 
@@ -801,6 +802,8 @@ class EventBlueprint:
     # 手画地形（可选）：{"rows": [...], "legend": {"V": "Village", ...}}，见 terrain_gen.from_ascii
     terrain: Optional[Dict[str, Any]] = None
     factions: List[FactionSpec] = field(default_factory=list)
+    # 可选：一局的玩法（生存、场景、对决、结局；见 agent/street_arc.py），原样写进图
+    arc: Optional[Dict[str, Any]] = None
 
     def normalized(self) -> "EventBlueprint":
         locs = [x.normalized() for x in self.locations]
@@ -961,6 +964,7 @@ class EventBlueprint:
             source=self.source,
             terrain=self.terrain,
             factions=factions,
+            arc=self.arc,
         )
         # 故事一致性：悬空 involves / 文案中的剧情物件等
         return ensure_story_consistency(bp)
@@ -988,6 +992,7 @@ class EventBlueprint:
             "rumors": [asdict(x) for x in bp.rumors],
             "social": [{"a": a, "rel": r, "b": b} for a, r, b in bp.social],
             **({"terrain": bp.terrain} if bp.terrain else {}),
+            **({"arc": bp.arc} if bp.arc else {}),
             "factions": [asdict(x) for x in bp.factions],
             "counts": {
                 "locations": len(bp.locations),
@@ -1152,6 +1157,7 @@ class EventBlueprint:
             social=social,
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
+            arc=data.get("arc") if isinstance(data.get("arc"), dict) else None,
             factions=[
                 FactionSpec(
                     name=str(x.get("name", "")),

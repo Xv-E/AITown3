@@ -99,6 +99,7 @@
               <span class="empty">Select a target to act</span>
             </div>
             <div class="action-btns" id="action-btns"></div>
+            <div class="arc-box" id="arc-box" hidden></div>
             <div class="inv-row">Inventory: <strong id="inv-text">—</strong></div>
             <div class="quest-row streets-row" id="streets-row" hidden>Streets: <strong id="streets-text">—</strong></div>
             <div class="quest-row">Quest: <strong id="quest-text">—</strong></div>
@@ -197,6 +198,12 @@
     </div>
   </div>
 
-  <script src="/static/js/play.js?v=4"></script>
+  <!-- 一局（三夜）：有人带来的选择、第三晚的对决、结局 -->
+  <div class="modal-backdrop arc-backdrop" id="arc-modal">
+    <div class="modal modal-wide arc-card" id="arc-card"></div>
+  </div>
+  <div class="arc-ending" id="arc-ending" hidden></div>
+
+  <script src="/static/js/play.js?v=5"></script>
 </body>
 </html>

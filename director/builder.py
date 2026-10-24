@@ -291,6 +291,13 @@ def build_from_blueprint(
 
     _doors_for_locked_edges(world, bp)
 
+    # 一局的玩法（agent/street_arc.py 读它）：规则原样存进图，进度从空开始
+    if bp.arc:
+        world.run_query(
+            "MERGE (a:Arc {name: 'Run'}) SET a.config = $c, a.state = '{}'",
+            c=json.dumps(bp.arc, ensure_ascii=False),
+        )
+
     # Quests
     for quest in bp.quests:
         world.add_entity(

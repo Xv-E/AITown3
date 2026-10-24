@@ -531,6 +531,491 @@ RUMORS = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# 一局：三夜（agent/street_arc.py 执行）。阿乐带着四块钱下渡轮：每天要吃、晚上要有地方睡；
+# 几条活路各讨好一些人、得罪另一些人；两条故事线从第一天就在走（大妈的欠债、阿杰和阿辉）；
+# 第三晚两帮在茶楼街对峙，玩家选边或者找出路；结局看三天里做过的事。
+# 时间：{"day": 2, "hour": 22} = 第 2 天晚上十点（一天 = 300 模拟秒，第 1 天从早上 6 点开始）。
+# ---------------------------------------------------------------------------
+
+def at(day, hour):
+    return {"day": day, "hour": hour}
+
+
+def opt(oid, label, effects=(), *, log="", requires=None, hint="", **extra):
+    o = {"id": oid, "label": label, "effects": list(effects), "log": log}
+    if requires:
+        o["requires"] = requires
+    if hint:
+        o["hint"] = hint
+    o.update(extra)
+    return o
+
+
+def trust(npc, delta):
+    return {"trust": npc, "delta": delta}
+
+
+def stand(faction, delta):
+    return {"standing": faction, "delta": delta}
+
+
+def flag(name):
+    return {"flag": name}
+
+
+def tell(npc, text):
+    return {"tell": npc, "text": text}
+
+
+def feel(a, b, delta, why=""):
+    return {"feel": [a, b], "delta": delta, "why": why}
+
+
+MERCHANTS = ["MrsLau", "BigMa", "AuntieFong", "MissChoi", "MrChow", "DockerHo"]
+
+ARC = {
+    "id": "three_nights",
+    "world": "triad_streets",
+    "title": "Three Nights in Sam Shui",
+    "player": "AhLok",
+    "days": 3,
+    "opening": "You stepped off the night ferry with $4 and a cousin's address that turned out to be a pawnshop. "
+               "You need to eat every day and find somewhere to sleep every night. In three nights the gangs settle "
+               "TeaHouseRow.",
+    "food_hint": "A bowl at Mrs Lau's stall or a stick at Big Ma's cart is $1 (use cash on the stall, then eat it). "
+                 "Or work a stall: they feed you.",
+    "hunger": {"warn_hour": 13, "hp": 15, "mood": "starving",
+               "text": "You went a whole day without eating. Your hands shake and the street looks further away."},
+    "sleep": {
+        "check_hour": 2, "rest_hp": 5,
+        "hint": "Rent a bed-space at the Tenements ($1), or earn a bed: Ho's porters, the Dragons' roof, the "
+                "Tigers' den, Uncle Wing's benches.",
+        "beds": [
+            {"location": "Tenements", "label": "a bed-space in Leung's tenement", "requires": {"paid": True},
+             "unpaid": "rent it for $1 at the Tenements"},
+            {"location": "DockOffice", "label": "a camp bed in Ho's office", "requires": {"member": "DockCrew"}},
+            {"location": "Rooftops", "label": "a mat by the Dragons' shrine", "requires": {"member": "SilverDragons"}},
+            {"location": "TigerDen", "label": "a mattress in the Tigers' workshop", "requires": {"member": "BlackTigers"}},
+            {"location": "TeaHouse", "label": "the benches of Uncle Wing's tea house",
+             "requires": {"any": [{"standing": {"StreetMerchants": 3}}, {"trust": {"UncleWing": 6}}],
+                          "why": "Uncle Wing doesn't know you well enough"}},
+            {"location": "HerbalShop", "label": "Mr Chow's spare cot", "requires": {"trust": {"MrChow": 6}}},
+        ],
+        "rough": {"locations": ["TinHauTemple"], "hp": 5,
+                  "text": "you slept on the temple steps. The incense kept the mosquitoes off; the stone did not."},
+        "moved_on": {"hp": 10,
+                     "text": "you slept rough. Sergeant Tam moved you on twice; you dozed against a godown wall."},
+    },
+    "paths": [
+        {"id": "wharf", "title": "Porter at the Wharf", "faction": "DockCrew",
+         "how": "At the Wharf, 6am–6pm: haul Ho's crates for $1 a load, two loads a day. Do it twice and ask Ho to "
+                "take you on: a camp bed and a dollar every sunset. Honest, slow, and the street owes you nothing.",
+         "pleases": ["DockerHo", "AhYan"], "angers": []},
+        {"id": "dragons", "title": "Join the Silver Dragons", "faction": "SilverDragons",
+         "how": "Get Ah Kit to put in a word (standing +2), then hand Dragon Leung a red packet: a dollar, given in "
+                "person. A mat on the roof, a dollar a day — and a round of your neighbours to collect from.",
+         "pleases": ["DragonLeung", "Bones", "AhKit"], "angers": ["TigerSze", "MadDogWai", "StreetMerchants"]},
+        {"id": "tigers", "title": "Join the Black Tigers", "faction": "BlackTigers",
+         "how": "Get on Mad Dog Wai's good side (standing +2), then buy a beer at the Lucky Bar and hand it to Tiger "
+                "Sze yourself. A mattress in the den, a dollar a day, and the Dragons as enemies.",
+         "pleases": ["TigerSze", "MadDogWai"], "angers": ["DragonLeung", "Bones", "StreetMerchants"]},
+        {"id": "merchants", "title": "Help the street merchants", "faction": "StreetMerchants",
+         "how": "Wash bowls for Mrs Lau, push Big Ma's cart, clear Uncle Wing's tables: they feed you. Help with Big "
+                "Ma's debt and Uncle Wing may ask you to rally the whole street against paying.",
+         "pleases": ["MrsLau", "BigMa", "UncleWing"], "angers": ["SilverDragons", "BlackTigers"]},
+        {"id": "both", "title": "Play both sides", "watch": ["SilverDragons", "BlackTigers"],
+         "how": "Join neither, keep both sweet (+1 standing with each) and learn something neither boss knows. On "
+                "night three you may be the one man both sides will listen to.",
+         "pleases": ["both bosses, for now"], "angers": ["whoever finds out"]},
+    ],
+    "actions": [
+        {"id": "haul", "label": "Haul a load of Ho's crates ($1)", "at": ["Wharf"], "hours": [6, 18], "per_day": 2,
+         "requires": {"present": "DockerHo", "why": "Ho isn't on the wharf to pay you"},
+         "done_text": "Ho only pays for two loads a day",
+         "effects": [{"earn": 1, "from": "DockerHo"}, stand("DockCrew", 1), trust("DockerHo", 1)],
+         "log": "You hauled a load of Ho's crates off the boat: a dollar and a sore back."},
+        {"id": "sign_on", "label": "Ask Ho to take you on as a porter", "at": ["Wharf"],
+         "requires": {"all": [{"not_member": "DockCrew"}, {"present": "DockerHo"},
+                              {"standing": {"DockCrew": 2}, "why": "haul a couple of loads first"}]},
+         "effects": [{"admit": "DockCrew", "via": "DockerHo"}, trust("AhYan", 1)],
+         "log": "Ho looked at your hands, then at his ledger, and wrote your name under Ah Yan's."},
+        {"id": "rent_bed", "label": "Rent a bed-space for tonight ($1 to Leung)", "at": ["Tenements"], "per_day": 1,
+         "requires": {"cash": 1}, "done_text": "you already have a bed here tonight",
+         "effects": [{"pay": "DragonLeung", "amount": 1}, {"bed": "Tenements"}],
+         "log": "You slid a dollar into Leung's rent book: a bed-space for tonight."},
+        {"id": "wash_bowls", "label": "Wash bowls for Mrs Lau (she feeds you)", "at": ["NoodleAlley"],
+         "hours": [7, 21], "per_day": 1, "requires": {"present": "MrsLau", "why": "Mrs Lau isn't at her stall"},
+         "effects": [{"food": "noodles", "stall": "LauNoodleStall"}, trust("MrsLau", 1), stand("StreetMerchants", 0.5),
+                     stand("SilverDragons", -0.25)],
+         "log": "You washed bowls at Mrs Lau's stall. She slid you a bowl of noodles and asked where you're from.",
+         "thread": "KitAndFai"},
+        {"id": "push_cart", "label": "Push Big Ma's cart and haul ice (she feeds you)", "at": ["FishMarket"],
+         "hours": [6, 19], "per_day": 1, "requires": {"present": "BigMa", "why": "Big Ma isn't at her cart"},
+         "effects": [{"food": "fishballs", "stall": "MaFishballCart"}, trust("BigMa", 1), stand("StreetMerchants", 0.5),
+                     stand("SilverDragons", -0.25)],
+         "log": "You pushed Big Ma's cart through the wet market. She paid you in curry fish balls and gossip.",
+         "thread": "BigMasDebt"},
+        {"id": "clear_tables", "label": "Clear tables for Uncle Wing (he feeds you)", "at": ["TeaHouse"],
+         "hours": [6, 20], "per_day": 1, "requires": {"present": "UncleWing", "why": "Uncle Wing isn't in"},
+         "effects": [{"food": "tea_set", "stall": "GoldenTeaHouse"}, trust("UncleWing", 1),
+                     stand("StreetMerchants", 0.5), stand("BlackTigers", -0.25)],
+         "log": "You cleared marble tables at the Golden Tea House. Uncle Wing gave you milk tea and a bun."},
+        {"id": "pay_ma_debt", "label": "Pay $1 toward Big Ma's debt",
+         "at": ["FishMarket", "Rooftops", "NoodleAlley", "Tenements", "TempleStreet"],
+         "requires": {"all": [{"cash": 1}, {"debt_open": "BigMasDebt"},
+                              {"present_any": ["BigMa", "Bones", "DragonLeung", "AhKit"]}]},
+         "effects": [{"debt": "BigMasDebt", "pay": 1}, trust("BigMa", 2), stand("SilverDragons", 0.5)],
+         "log": "You put a dollar toward Big Ma's debt. It went straight up to Leung.", "thread": "BigMasDebt"},
+    ],
+    "gifts": [
+        {"to": "BigMa", "item_kind": "cash", "debt": "BigMasDebt", "thread": "BigMasDebt",
+         "log": "You pressed a dollar into Big Ma's hand; she sent it straight up to Leung."},
+        {"to": "AhFai", "item_kind": "cash", "counter": "fai_fare", "thread": "KitAndFai",
+         "log": "You slipped Ah Fai a dollar toward the boat fare."},
+    ],
+    "collect_angers": {"effects": [stand("StreetMerchants", -1)]},
+    "joined_text": {
+        "DockCrew": "Ho took you on: a camp bed in his office and a dollar every sunset.",
+        "SilverDragons": "You bowed to Dragon Leung with a red packet in both hands. You're a Silver Dragon now: a mat "
+                         "on the roof, a dollar a day, and a round to collect.",
+        "BlackTigers": "You drank Tiger Sze's beer with him in front of the boys. You're a Black Tiger now: a mattress "
+                       "in the den, a dollar a day, and the Dragons for enemies.",
+    },
+    "debts": [{
+        "id": "BigMasDebt", "label": "Big Ma owes the Silver Dragons", "debtor": "BigMa", "creditor": "SilverDragons",
+        "collector": "Bones", "boss": "DragonLeung", "amount": 5, "due": at(2, 22), "business": "MaFishballCart",
+        "thread": "BigMasDebt",
+        "paid_text": "Bones came for Big Ma's money at ten and counted it twice. Paid in full: the cart lives.",
+        "paid_early_text": "Big Ma's $5 is paid. When Bones comes at ten, the money will be waiting and the cart lives.",
+        "smash_text": "Bones came for Big Ma's money at ten. It wasn't there. He tipped her cart into the gutter and "
+                      "the curry ran down the drain.",
+        "on_paid": [flag("ma_saved"), trust("BigMa", 1), stand("StreetMerchants", 1)],
+        "on_default": [flag("ma_smashed"), feel("BigMa", "Bones", -4, "smashed my cart"),
+                       tell("BigMa", "Bones smashed your cart over five dollars. The Dragons are no better than the Tigers."),
+                       tell("UncleWing", "Bones smashed Big Ma's cart. If the street had stood together, it wouldn't have happened."),
+                       trust("BigMa", -1)],
+    }],
+    "threads": [
+        {"id": "BigMasDebt", "title": "Big Ma's debt",
+         "stakes": "Bones smashes Big Ma's fish ball cart on Day 2 at 22:00 unless her $5 is paid",
+         "people": ["BigMa", "Bones", "DragonLeung", "UncleWing", "AhLok"],
+         "note": "Big Ma is $5 behind with the Silver Dragons since the winter the Tigers smashed her cart. "
+                 "Bones has given her until the night after tomorrow at ten."},
+        {"id": "KitAndFai", "title": "Ah Kit and Ah Fai",
+         "stakes": "Two boys from the same school stand on opposite sides when the gangs meet on night three",
+         "people": ["AhKit", "AhFai", "MrsLau", "TigerSze", "MadDogWai", "AhLok"],
+         "note": "Tiger Sze means to take NoodleAlley on the third night, and Mad Dog Wai has told Ah Fai to walk "
+                 "his best friend Ah Kit into BackAlley first."},
+    ],
+    "seed_whispers": [
+        {"to": "BigMa", "text": "Bones says you're $5 behind with the Dragons and he's coming for it the night after "
+                                "tomorrow at ten. You don't have it, and the newcomer off the ferry looks honest."},
+        {"to": "AhFai", "text": "Wai says the Tigers take NoodleAlley on the third night, and you're to walk Ah Kit "
+                                "into BackAlley first. You can't do it and you can't say no."},
+        {"to": "AhKit", "text": "Ah Fai has been avoiding you for days and won't share a cigarette on the pier."},
+        {"to": "UncleWing", "text": "Big Ma can't pay Bones. If the street lets one of its own go under, who's next?"},
+    ],
+    "scenes": [
+        # ----- 第 1 天：活路找上门，两条线开始 -----
+        {"id": "YanWharf", "at": at(1, 7), "who": "AhYan", "op": "talk",
+         "topic": "Ho needs hands at the wharf: a dollar a load, two loads a day. The newcomer looks like he can carry.",
+         "title": "Ah Yan: work at the wharf",
+         "prompt": "Ah Yan wipes her hands on her trousers. \"Ho pays a dollar a load. It's not much, but it's "
+                   "honest, and nobody comes round asking for a cut. I can tell him you're all right.\"",
+         "options": [
+             opt("show", "\"Show me the crates.\"", [flag("yan_vouched"), trust("AhYan", 1), stand("DockCrew", 1)],
+                 log="Ah Yan said she'd tell Ho you're all right."),
+             opt("later", "\"I'm after something better than a dollar.\"", [trust("AhYan", -1)],
+                 log="You told Ah Yan the wharf wasn't for you."),
+         ]},
+        {"id": "MaAsks", "at": at(1, 9), "who": "BigMa", "op": "ask", "item": "cash", "thread": "BigMasDebt",
+         "why": "Bones says I'm $5 behind from the winter the Tigers smashed my cart. He comes for it the night after "
+                "tomorrow at ten, and if it isn't there the cart goes in the gutter",
+         "reward": "fish balls whenever you're hungry, and I'll tell the whole market you're good people",
+         "title": "Big Ma's debt",
+         "prompt": "Big Ma grabs your sleeve with a hand that smells of curry. \"Five dollars. Bones wants five "
+                   "dollars by ten o'clock the night after tomorrow, or he tips my cart. I've got stock and dues and "
+                   "nothing left over. You've got honest eyes. Anything helps.\"",
+         "late_prompt": "Word reaches you at the fish market: Big Ma owes Bones $5 by Day 2 at ten at night, or "
+                        "the Dragons tip her cart. She was looking for you.",
+         "options": [
+             opt("give", "Give her a dollar now", [{"debt": "BigMasDebt", "pay": 1}, trust("BigMa", 2),
+                                                   stand("StreetMerchants", 0.5), flag("promised_bigma")],
+                 requires={"cash": 1}, log="You gave Big Ma a dollar toward Bones' money and said you'd find more."),
+             opt("promise", "\"I'll find the money.\"", [flag("promised_bigma"), trust("BigMa", 1)],
+                 log="You promised Big Ma you'd find the money before Bones comes."),
+             opt("refuse", "\"I've got four dollars and no bed.\"", [trust("BigMa", -1)],
+                 log="You told Big Ma you couldn't help."),
+         ]},
+        {"id": "KitRecruits", "at": at(1, 13), "who": "AhKit", "op": "talk",
+         "topic": "Dragon Leung is looking for new blood. Kit can put in a word: a red packet and a bow.",
+         "title": "Ah Kit: the Dragons are hiring",
+         "prompt": "Ah Kit leans on the noodle stall like he owns it. \"Leung's looking for new blood. I can put in "
+                   "a word. Then it's a red packet in his hand and a bow — and you eat on the roof with us.\"",
+         "options": [
+             opt("word", "\"Put in a word for me.\"", [stand("SilverDragons", 2), trust("AhKit", 1),
+                                                       {"trial": "SilverDragons"}],
+                 log="Ah Kit said he'd tell Leung about you. Now: a dollar, handed to Leung yourself."),
+             opt("fai", "\"What about your friend in the Tigers?\"", [trust("AhKit", 1), flag("kit_talked_fai")],
+                 log="Ah Kit told you Ah Fai is still his brother, whatever colour he wears.", ),
+             opt("no", "\"Not yet.\"", [], log="You told Ah Kit you'd think about it."),
+         ], "thread": "KitAndFai"},
+        {"id": "WaiRecruits", "at": at(1, 16), "who": "MadDogWai", "op": "talk",
+         "topic": "The Tigers pay better than the Dragons and don't make you bow. Buy Tiger Sze a cold beer and drink it with him.",
+         "title": "Mad Dog Wai: the Tigers don't bow",
+         "prompt": "Mad Dog Wai grins with too many teeth. \"The Dragons make you bow. We just make you rich. Buy "
+                   "Sze a cold beer at the Lucky Bar, hand it to him, drink with the boys. That's it.\"",
+         "options": [
+             opt("in", "\"I'm in.\"", [stand("BlackTigers", 2), trust("MadDogWai", 1), {"trial": "BlackTigers"}],
+                 log="Mad Dog Wai told Sze about you. Now: a beer from the Lucky Bar, handed to Sze yourself."),
+             opt("bones", "\"Did you really cut Bones' brother?\"", [trust("MadDogWai", -1), flag("asked_wai")],
+                 log="You asked Mad Dog Wai about Bones' brother. He laughed too long."),
+             opt("no", "Walk away", [trust("MadDogWai", -1)], log="You walked away from Mad Dog Wai."),
+         ]},
+        {"id": "FaiConfides", "at": at(1, 19.5), "who": "AhFai", "op": "talk", "thread": "KitAndFai",
+         "topic": "Sze has picked the third night to take NoodleAlley, and Wai wants Fai to walk Ah Kit into BackAlley first. He can't do it and can't say no.",
+         "title": "Ah Fai's secret",
+         "prompt": "Ah Fai smokes on the pier with his back to the town. \"Sze takes NoodleAlley on the third night. "
+                   "Wai wants me to bring Kit to the back alley first. Kit. We shared a desk for six years. "
+                   "Don't tell anyone. Please.\"",
+         "late_prompt": "Ah Yan tells you quietly: Ah Fai has been told to walk Ah Kit into BackAlley on the third "
+                        "night, the night the Tigers take NoodleAlley. He's sick about it.",
+         "options": [
+             opt("keep", "Keep his secret", [trust("AhFai", 2), flag("fai_confided")],
+                 log="You promised Ah Fai you'd keep his secret."),
+             opt("warn", "Warn Ah Kit anyway", [flag("kit_warned"), trust("AhFai", -2), stand("SilverDragons", 1),
+                                                tell("AhKit", "The newcomer says Fai has been told to walk you into BackAlley on the third night."),
+                                                feel("AhKit", "AhFai", -2, "setting me up")],
+                 log="You told Ah Kit that Fai was meant to walk him into a trap."),
+             opt("sell", "Tell Tiger Sze his runner has gone soft", [flag("fai_betrayed"), stand("BlackTigers", 2),
+                                                                    trust("AhFai", -4),
+                                                                    tell("TigerSze", "The newcomer says Ah Fai can't be trusted on the third night."),
+                                                                    feel("TigerSze", "AhFai", -3, "soft")],
+                 log="You told Tiger Sze that Ah Fai has gone soft."),
+         ]},
+        # ----- 第 2 天：后果追上来 -----
+        {"id": "KitWorries", "at": at(2, 10), "who": "AhKit", "op": "talk", "thread": "KitAndFai",
+         "topic": "Fai has been strange and won't look at him. The newcomer has been around Fai. Is Fai setting him up?",
+         "title": "Ah Kit asks about Fai",
+         "prompt": "Ah Kit catches you by the noodle stall. \"Fai won't look at me. Won't share a smoke. You've been "
+                   "around him. Is he setting me up?\"",
+         "options": [
+             opt("friend", "\"He's still your friend. Trust him.\"",
+                 [flag("kit_trusts_fai"), trust("AhKit", 1), feel("AhKit", "AhFai", 2, "still my brother")],
+                 log="You told Ah Kit that Fai is still his friend."),
+             opt("watch", "\"Watch your back on the third night.\"",
+                 [flag("kit_warned"), trust("AhKit", 2), stand("SilverDragons", 1)],
+                 log="You told Ah Kit to watch his back on the third night."),
+             opt("quit", "\"Get out of the Dragons before it gets you.\"",
+                 [flag("kit_wavering"), trust("AhKit", -1), trust("MrsLau", 2)],
+                 requires={"trust": {"MrsLau": 4}, "why": "you'd need Mrs Lau on your side to say that to him"},
+                 log="You told Ah Kit to get out while he can. He said nothing, which is new."),
+         ]},
+        {"id": "BonesRound", "at": at(2, 11), "who": "Bones", "op": "talk",
+         "requires": {"member": "SilverDragons"},
+         "topic": "the newcomer is a Dragon now; today he collects from Mrs Lau and Big Ma himself",
+         "title": "Bones hands you the book",
+         "prompt": "Bones puts the collection book in your hand. \"Mrs Lau. Big Ma. Today, you collect. A brother "
+                   "who won't collect isn't a brother.\"",
+         "options": [
+             opt("do", "Do the round", [flag("collected_for_dragons"), stand("SilverDragons", 1), trust("MrsLau", -2),
+                                        trust("BigMa", -2), stand("StreetMerchants", -1)],
+                 log="You made the Dragons' round. Mrs Lau paid without looking at you."),
+             opt("refuse", "\"Not from them.\"", [stand("SilverDragons", -2), trust("MrsLau", 1), trust("BigMa", 1)],
+                 log="You refused to collect from Mrs Lau and Big Ma. Bones wrote something down."),
+         ]},
+        {"id": "WaiLeans", "at": at(2, 14), "who": "MadDogWai", "op": "talk",
+         "requires": {"member": "BlackTigers"},
+         "topic": "the newcomer is a Tiger now; Uncle Wing has been talking to the Dragons and needs leaning on",
+         "title": "Mad Dog Wai: lean on Uncle Wing",
+         "prompt": "Mad Dog Wai cracks his knuckles. \"Old Wing's been talking to the Dragons. Go and break a few "
+                   "cups at the tea house. Let him see a Tiger face.\"",
+         "options": [
+             opt("do", "Break the cups", [flag("leaned_on_wing"), stand("BlackTigers", 1), trust("UncleWing", -3),
+                                          stand("StreetMerchants", -1)],
+                 log="You broke cups at the Golden Tea House while Uncle Wing watched."),
+             opt("refuse", "\"Do your own dirty work.\"", [stand("BlackTigers", -2), trust("UncleWing", 1)],
+                 log="You refused to lean on Uncle Wing. Wai won't forget it."),
+         ]},
+        {"id": "WingRally", "at": at(2, 12.5), "who": "UncleWing", "op": "talk", "thread": "BigMasDebt",
+         "topic": "the merchants could cover Big Ma's debt together, if someone shows them they're not alone; will the newcomer walk the stalls with him",
+         "title": "Uncle Wing: walk the stalls",
+         "prompt": "Uncle Wing folds his newspaper. \"Every shop on this street pays twice and complains alone. If "
+                   "the merchants put in together, Big Ma keeps her cart — and we remember we are many. Walk the "
+                   "stalls with me?\"",
+         "options": [
+             opt("walk", "Walk the stalls with him",
+                 [flag("merchants_rallying"), trust("UncleWing", 2), stand("StreetMerchants", 1),
+                  {"debt": "BigMasDebt", "pay": 3, "from": "UncleWing"}, stand("SilverDragons", -1),
+                  tell("DragonLeung", "Uncle Wing is going round the stalls with the newcomer, talking about standing together.")],
+                 requires={"any": [{"standing": {"StreetMerchants": 1}}, {"trust": {"BigMa": 5}}],
+                           "why": "the merchants don't know you yet: help at their stalls first"},
+                 log="You walked the stalls with Uncle Wing. The merchants put $3 toward Big Ma's debt."),
+             opt("pay", "\"Pay like everyone else, old man.\"", [trust("UncleWing", -2), stand("SilverDragons", 0.5)],
+                 log="You told Uncle Wing to pay like everyone else."),
+         ]},
+        {"id": "ChowTruth", "at": at(2, 15), "who": "MrChow", "op": "talk",
+         "topic": "he stitched up the man who really cut Bones' brother, and it was not Mad Dog Wai; the newcomer is the only one with no side",
+         "title": "Mr Chow's patient",
+         "prompt": "Mr Chow speaks without looking up from his pestle. \"Two winters ago I stitched the man who cut "
+                   "Bones' brother. It was not Mad Dog Wai. Wai only took the credit. You are the only one on this "
+                   "street with no side, so I am telling you.\"",
+         "options": [
+             opt("keep", "Keep it for the right moment", [flag("knows_truth"), trust("MrChow", 1)],
+                 log="Mr Chow told you Mad Dog Wai never cut Bones' brother. You kept it to yourself."),
+             opt("bones", "Tell Bones now", [flag("knows_truth"), stand("SilverDragons", 1), stand("BlackTigers", 1),
+                                             tell("Bones", "The newcomer says Mad Dog Wai never cut your brother; he only took the credit."),
+                                             feel("Bones", "MadDogWai", 2, "maybe not the one")],
+                 log="You told Bones that Mad Dog Wai never cut his brother. He went very quiet."),
+         ]},
+        {"id": "FaiFare", "at": at(2, 19.5), "who": "AhFai", "op": "ask", "item": "cash", "thread": "KitAndFai",
+         "requires": {"not_flag": "fai_betrayed"},
+         "why": "Ho could put me and my sister on a boat upriver before the third night. The fare is three dollars "
+                "and I have none",
+         "reward": "I'll write to you from upriver, and I'll never forget it",
+         "title": "Ah Fai wants out",
+         "prompt": "Ah Fai turns his cigarette over and over. \"Ho's got a boat going upriver. Me and my sister, "
+                   "before the third night. Three dollars fare. I've got nothing. I'm asking, which I hate.\"",
+         "options": [
+             opt("give", "Give him what you can (up to $3)", [{"pay": "AhFai", "amount": 3, "counter": "fai_fare"},
+                                                             trust("AhFai", 3)],
+                 requires={"cash": 1}, log="You gave Ah Fai what you could toward the boat fare."),
+             opt("ho", "\"I'll talk to Ho for you.\"", [flag("ho_boat"), trust("AhFai", 2), trust("DockerHo", -1)],
+                 requires={"any": [{"member": "DockCrew"}, {"trust": {"DockerHo": 4}}],
+                           "why": "Ho doesn't know you well enough to do you that favour"},
+                 log="You asked Ho to keep two places on the upriver boat. He grumbled and said yes."),
+             opt("stay", "\"Stay. Stand up to them.\"", [trust("AhFai", -1), stand("BlackTigers", 0.5)],
+                 log="You told Ah Fai to stay and stand up to the Tigers."),
+         ]},
+        # ----- 第 3 天：对决之前 -----
+        {"id": "LauPleads", "at": at(3, 11), "who": "MrsLau", "op": "talk", "thread": "KitAndFai",
+         "topic": "Kit is going to do something stupid tonight; she begs the newcomer to bring her son home",
+         "title": "Mrs Lau's son",
+         "prompt": "Mrs Lau ladles noodles without counting. \"Kit has his good shirt on. He only wears it for "
+                   "funerals and fights. Bring my son home to me tonight.\"",
+         "options": [
+             opt("promise", "\"I'll bring him home.\"", [flag("promised_lau"), trust("MrsLau", 2)],
+                 log="You promised Mrs Lau you'd bring Ah Kit home."),
+             opt("grown", "\"He's a grown man.\"", [trust("MrsLau", -1)], log="You told Mrs Lau her son is a grown man."),
+         ]},
+        {"id": "WingStand", "at": at(3, 14), "who": "UncleWing", "op": "talk",
+         "requires": {"flag": "merchants_rallying"},
+         "topic": "tonight the gangs meet in front of his door; if the merchants stand in the street with lanterns, nobody can fight there",
+         "title": "Uncle Wing: lanterns tonight",
+         "prompt": "Uncle Wing has a box of red lanterns under the counter. \"Tonight they meet in front of my "
+                   "door. If every merchant on this street stands outside with a lantern, nobody fights here. But "
+                   "they will only come out if they trust the one who asks them.\"",
+         "options": [
+             opt("stand", "\"Light the lanterns. I'll ask them.\"", [flag("merchants_united"), trust("UncleWing", 2)],
+                 requires={"trusting": {"people": MERCHANTS, "min": 5, "count": 3},
+                           "why": "not enough merchants trust you yet (3 of them need trust 5+)"},
+                 log="You went stall to stall with Uncle Wing's lanterns. Enough of them said yes."),
+             opt("no", "\"I've got my own business tonight.\"", [trust("UncleWing", -1)],
+                 log="You told Uncle Wing you had your own business tonight."),
+         ]},
+    ],
+    "showdown": {
+        "id": "Showdown", "title": "Night Three: TeaHouseRow", "at": at(3, 21), "location": "TeaHouseRow",
+        "prize": ["TeaHouse", "NoodleAlley"],
+        "gather": ["DragonLeung", "Bones", "AhKit", "TigerSze", "MadDogWai", "AhFai"],
+        "announce": "Nine o'clock: the Silver Dragons and the Black Tigers face each other on TeaHouseRow.",
+        "log": "Night three. The gangs met on TeaHouseRow, and everyone looked at you.",
+        "prompt": "Nine o'clock on TeaHouseRow. Leung's Dragons on the tea house steps, Sze's Tigers by the garage "
+                  "shutters. Ah Kit and Ah Fai stand at the front of their sides, three paces apart, and neither will "
+                  "look at the other. Time stops for you: what do you do?",
+        "player_weight": 2,
+        "sides": {
+            "SilverDragons": {"base": 4, "bonus": [
+                {"if": {"flag": "kit_warned"}, "add": 2, "why": "Ah Kit knew the alley was a trap"},
+                {"if": {"flag": "ma_saved"}, "add": 1, "why": "the market paid up and the Dragons look strong"},
+                {"if": {"flag": "collected_for_dragons"}, "add": 1, "why": "you made their rounds"},
+                {"if": {"flag": "merchants_rallying"}, "add": -1, "why": "the merchants are turning"},
+            ]},
+            "BlackTigers": {"base": 4, "bonus": [
+                {"if": {"flag": "fai_betrayed"}, "add": 2, "why": "Sze knew who was soft and swapped him out"},
+                {"if": {"flag": "ma_smashed"}, "add": 2, "why": "the market saw Bones tip Big Ma's cart"},
+                {"if": {"flag": "leaned_on_wing"}, "add": 1, "why": "the tea house is scared of them"},
+                {"if": {"flag": "kit_warned"}, "add": -1, "why": "their trap is blown"},
+            ]},
+        },
+        "options": [
+            opt("dragons", "Stand with the Silver Dragons", fight="SilverDragons", against="BlackTigers",
+                win="dragon", lose="beaten",
+                requires={"any": [{"member": "SilverDragons"}, {"standing": {"SilverDragons": 2}}],
+                          "why": "the Dragons don't count you as one of theirs (member or standing +2)"},
+                log="You walked over to the Dragons' side of the street."),
+            opt("tigers", "Stand with the Black Tigers", fight="BlackTigers", against="SilverDragons",
+                win="tiger", lose="beaten",
+                requires={"any": [{"member": "BlackTigers"}, {"standing": {"BlackTigers": 2}}],
+                          "why": "the Tigers don't count you as one of theirs (member or standing +2)"},
+                log="You walked over to the Tigers' side of the street."),
+            opt("friends", "Step between Ah Kit and Ah Fai and walk them to Ho's boat", ending="ferry",
+                effects=[feel("AhKit", "AhFai", 3, "he came with me")],
+                requires={"all": [
+                    {"any": [{"flag": "fai_confided"}, {"flag": "kit_trusts_fai"}],
+                     "why": "neither of them trusts you with the other"},
+                    {"not_flag": "fai_betrayed", "why": "Fai knows you sold him out"},
+                    {"any": [{"counter": {"fai_fare": 3}}, {"flag": "ho_boat"}],
+                     "why": "there's no boat: Fai needs $3 fare or Ho's help"},
+                ]},
+                log="You took Fai by one arm and Kit by the other and walked them down to the wharf while the bosses shouted."),
+            opt("lanterns", "Light the lanterns: bring the merchants into the street", ending="merchants",
+                requires={"flag": "merchants_united",
+                          "why": "the merchants aren't with you (Uncle Wing asks on day 3, if you rallied the stalls)"},
+                effects=[{"turf": "StreetMerchants", "at": "TeaHouseRow", "strength": 6}],
+                log="Red lanterns came out of every doorway on TeaHouseRow until there was no dark left to fight in."),
+            opt("truce", "Tell both bosses what really happened", ending="double",
+                requires={"all": [{"standing": {"SilverDragons": 1}}, {"standing": {"BlackTigers": 1}},
+                                  {"not_member": "SilverDragons"}, {"not_member": "BlackTigers"},
+                                  {"flag": "knows_truth", "why": "you need something neither boss knows"}]},
+                effects=[feel("Bones", "MadDogWai", 3, "not the one"), feel("DragonLeung", "TigerSze", 2, "old friends")],
+                log="You told Bones who really cut his brother, and Sze that everyone knows about his wiring. Nobody threw the first punch."),
+            opt("walk", "Keep your head down and walk away", ending="broke",
+                ending_if=[{"if": {"cash": 3}, "ending": "walkaway"}],
+                log="You turned your back on TeaHouseRow and walked toward the ferry lights."),
+        ],
+    },
+    "fail_ending": "broke",
+    "endings": [
+        {"id": "dragon", "title": "A Silver Dragon",
+         "text": "The Tigers broke first. Leung burned incense for you on the rooftop and called you brother. You "
+                 "will never be hungry on these streets again — and you will never again eat at a stall you don't collect from."},
+        {"id": "tiger", "title": "A Black Tiger",
+         "text": "The Dragons gave ground for the first time in thirty years. Sze bought the whole bar a round with "
+                 "your name on it. TeaHouseRow pays the Tigers now, and some of it pays you."},
+        {"id": "beaten", "title": "Backed the Losing Side",
+         "text": "Your side broke. You woke up in Mr Chow's back room with stitches you can't pay for, and the "
+                 "winners know your face. The ferry leaves at six."},
+        {"id": "ferry", "title": "Out on Ho's Boat",
+         "text": "While the bosses shouted, three people walked down to the wharf: Ah Fai, his little sister, and "
+                 "you. Ah Kit stood on the pier until the boat was gone. Whatever happens on TeaHouseRow now, it "
+                 "happens without them.",
+         "epilogue": [{"if": {"flag": "promised_lau"}, "text": "Ah Kit walked home to his mother's flat that night, as you promised her."}]},
+        {"id": "merchants", "title": "The Street Stands Together",
+         "text": "Lantern by lantern, the merchants filled TeaHouseRow until neither gang could find room to fight. "
+                 "In the morning Uncle Wing's ledger went to the newspapers, and nobody on the street paid twice again."},
+        {"id": "double", "title": "Everybody's Friend",
+         "text": "You told each boss the truth the other was hiding. Bones lowered his cleaver; Sze laughed and "
+                 "didn't hit anyone. Both gangs owe you now, which is the most dangerous kind of rich."},
+        {"id": "walkaway", "title": "Still Nobody",
+         "text": "You kept your head down and your money in your shoe. The street settled its business without you. "
+                 "You have a few dollars and no friends here — enough for a ticket somewhere else."},
+        {"id": "broke", "title": "Back on the Ferry, Broke",
+         "text": "Three nights in Sam Shui and nothing to show for it. You spent your last dollar on the ferry home, "
+                 "and the street forgot your face before the boat cleared the harbour."},
+    ],
+    "epilogue": [
+        {"if": {"flag": "ma_saved"}, "text": "Big Ma's cart still steams at the corner of the fish market."},
+        {"if": {"flag": "ma_smashed"}, "text": "Big Ma sells fish balls from a tray now. She hasn't forgiven the Dragons."},
+        {"if": {"all": [{"flag": "promised_lau"}, {"ending": ["dragon", "tiger", "beaten"]}]},
+         "text": "You didn't bring Ah Kit home to Mrs Lau the way you promised."},
+        {"if": {"flag": "fai_betrayed"}, "text": "Ah Fai never forgave you for going to Sze."},
+        {"if": {"flag": "kit_warned"}, "text": "Ah Kit never walked into BackAlley. He says you saved his life; he may be right."},
+    ],
+}
+
+
 def build(repo: Path) -> None:
     items = []
     for name, arch, loc, owner, fee, desc in SHOPS:
@@ -581,9 +1066,11 @@ def build(repo: Path) -> None:
             "name": "AStreetToCallHome",
             "description": "Four dollars won't last. The Dragons, the Tigers, the merchants and the wharf all want something from a newcomer.",
             "stage": "arrived", "state": "active",
-            "objective": "Find a way to eat every day on these streets: work the wharf, join a side, or play them against each other.",
+            "objective": "Eat every day and find a bed every night for three nights: work the wharf, help the merchants, "
+                         "join a side, or play them against each other. On night three the gangs meet on TeaHouseRow.",
             "involves": ["AhLok", "DragonLeung", "TigerSze", "UncleWing", "DockerHo"],
         }],
+        "arc": ARC,
         "facts": FACTS,
         "rumors": RUMORS,
         "social": [{"a": a, "rel": r, "b": b} for a, r, b in SOCIAL],

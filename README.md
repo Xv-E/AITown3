@@ -90,7 +90,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 | `sick_girlfriend` | Lila's Blue Herb — clinic → forest herb |
 | `town_daily_life` | Campfire Camp — wood, berries, keep the fire |
 | `two_npc_talk` | Two-NPC Dialogue Template |
-| `triad_streets` | Neon Streets of Sam Shui — two triads fight street by street over protection money (16 places, 15 NPCs, street economy) |
+| `triad_streets` | Neon Streets of Sam Shui — two triads fight street by street over protection money (street economy); played as a three-night run with choices and endings |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id).
 
@@ -210,6 +210,34 @@ How it ties into factions and the story:
 - NPC dialogue and decisions see their cash, what they owe or are owed, and their shop's stock. Routines buy and eat (`"goal": "Use item on", "item_kind": "cash"`, then `"Use item", "item_kind": "food"`) and collect (`"action": "collect_dues"`).
 - The play UI shows your cash, the money supply, and every shop's owner, protector, dues and stock. Cash is grouped in the inventory (`Cash ×4`).
 - `ECONOMY_SIM=0` turns the daily economy off.
+
+## A run: Three Nights in Sam Shui (`agent/street_arc.py`)
+
+Neon Streets is played as one tight run of three game days (1 day = 300 sim seconds). The rules are data: the
+world JSON's `arc` section, written by `scripts/make_triad_streets.py`. `agent/street_arc.py` only executes them,
+and keeps its progress on an `(:Arc {name: 'Run'})` node, so saves carry it.
+
+- **Survive**: eat once a day (else −15 HP and "starving" at midnight) and be somewhere you may sleep at 2 a.m.
+  (a bed-space rented at the Tenements for $1, Ho's office for porters, the Dragons' roof, the Tigers' den, Uncle
+  Wing's benches...), else you sleep rough and Sergeant Tam moves you on.
+- **Ways to get by** (`arc.actions`, shown as buttons where you stand): haul crates at the Wharf ($1 a load, then
+  sign on with Ho), work a stall for food, rent a bed, pay toward Big Ma's debt. Joining a gang uses the normal
+  trials (`agent/factions.py`). Each way lists who it pleases and who it angers.
+- **Scenes** (`arc.scenes`): at set times an NPC is sent to the player through the Storyteller (`talk` / `ask`
+  beats). When they have talked — or a few hours later as "word reaches you" — a choice card opens. Options have
+  requirements (cash, trust, standing, flags...) shown when unmet, and effects (trust, standing, money, flags,
+  trials, whispers to other NPCs). Two pinned story threads run from day 1: **Big Ma's debt** ($5 to the Dragons,
+  Bones comes on day 2 at 22:00 and smashes the cart if it isn't paid) and **Ah Kit and Ah Fai**.
+- **Night three** (day 3, 21:00): both gangs are gathered on TeaHouseRow and **time stops** (a hook's
+  `holds_time`) until the player picks a side or a way out. Fights are decided by what happened over the three
+  days (`showdown.sides` bonuses); the winner takes the street on the turf map.
+- **Endings** (`arc.endings`): a Silver Dragon, a Black Tiger, backed the losing side, out on Ho's boat with Ah Fai,
+  the street stands together, everybody's friend, still nobody, back on the ferry broke — with an epilogue.
+- **Because of you**: every choice, payment, join, meal and night is logged with who it affected.
+
+API: `GET /api/arc`, `POST /api/arc/choose {scene, option}`, `POST /api/arc/act {action}`; the play state carries
+`arc`. The Bevy client shows a Today panel (J opens the journal), choice cards and the ending screen; the web page
+shows the same in the Actions tab.
 
 ## Project layout
 

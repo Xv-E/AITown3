@@ -196,6 +196,10 @@ class WorldSimulator:
             from quest import QuestTracker
 
             self._game_loop.hooks.append(QuestTracker())
+            from street_arc import StreetArc
+
+            # 世界里有「一局」（arc 段）时推进它；没有就什么都不做
+            self._game_loop.hooks.append(StreetArc())
             if os.environ.get("AITOWN3_MUTTER", "1") != "0":
                 from mutter import Mutterer
 

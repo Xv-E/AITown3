@@ -56,6 +56,14 @@ pub struct UiState {
     pub trading_with: Option<String>,
     /// The Craft panel is open (refreshed after each craft).
     pub crafting_open: bool,
+    /// The run: the journal (ways to get by, full "because of you") is open (J).
+    pub arc_journal: bool,
+    /// The run: the choice card the player put off ("Decide later").
+    pub arc_later: Option<String>,
+    /// The run: a choice card is on screen (the player stands still while deciding).
+    pub arc_card_open: bool,
+    /// The run: the ending screen was closed to keep watching the street.
+    pub arc_ending_hidden: bool,
 }
 
 impl Default for UiState {
@@ -80,6 +88,10 @@ impl Default for UiState {
             menu_anchor: None,
             trading_with: None,
             crafting_open: false,
+            arc_journal: false,
+            arc_later: None,
+            arc_card_open: false,
+            arc_ending_hidden: false,
         }
     }
 }
@@ -171,6 +183,7 @@ impl UiState {
             || self.history.is_some()
             || self.director.is_some()
             || self.world_map.is_some()
+            || self.arc_card_open
     }
 
     pub fn travelling(&self) -> bool {
@@ -1045,6 +1058,9 @@ fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridg
     if keys.just_pressed(KeyCode::KeyT) {
         net.advance_time(if shift { 6.0 } else { 1.0 });
     }
+    if keys.just_pressed(KeyCode::KeyJ) {
+        ui.arc_journal = !ui.arc_journal;
+    }
 }
 
 fn npc_names(world: &WorldSnapshot) -> Vec<String> {
@@ -1895,9 +1911,9 @@ pub fn update_debug_hud(
 // Mouse UI: buttons, toolbar, click-to-expand history
 // ---------------------------------------------------------------------------
 
-const TEXT: Color = Color::srgb(0.94, 0.95, 0.92);
-const MUTED: Color = Color::srgb(0.66, 0.72, 0.74);
-const TITLE: Color = Color::srgb(0.98, 0.88, 0.60);
+pub(crate) const TEXT: Color = Color::srgb(0.94, 0.95, 0.92);
+pub(crate) const MUTED: Color = Color::srgb(0.66, 0.72, 0.74);
+pub(crate) const TITLE: Color = Color::srgb(0.98, 0.88, 0.60);
 const SAID: Color = Color::srgb(0.98, 0.86, 0.55);
 
 #[derive(Clone, PartialEq, Debug)]
@@ -1935,6 +1951,14 @@ pub enum UiAction {
     ApplyQuestline,
     DiscardDraft,
     CloseDialogue,
+    /// The run: answer a choice card (scene, option).
+    ArcChoose(String, String),
+    /// The run: do something you can do here (haul crates, rent a bed...).
+    ArcAct(String),
+    ArcLater,
+    ArcReopen,
+    ArcRestart,
+    ArcHideEnding,
 }
 
 #[derive(Component, Clone)]
@@ -1949,7 +1973,7 @@ pub struct ButtonColors {
 #[derive(Component)]
 pub struct Toolbar;
 
-fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
+pub(crate) fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
     let base = if highlighted { Color::srgb(0.20, 0.28, 0.38) } else { Color::srgb(0.11, 0.14, 0.18) };
     p.spawn((
         Button,
@@ -1994,6 +2018,23 @@ pub fn ui_buttons(
 fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInteract, ui: &mut UiState, net: &mut NetBridge) {
     match action {
         UiAction::MenuOption(i) => choose_menu_option(i, world, ui, net),
+        UiAction::ArcChoose(scene, option) => {
+            ui.arc_later = None;
+            net.arc_choose(&scene, &option);
+        }
+        UiAction::ArcAct(id) => net.arc_act(&id),
+        UiAction::ArcLater => ui.arc_later = world.arc.choice.as_ref().map(|c| c.scene.clone()),
+        UiAction::ArcReopen => ui.arc_later = None,
+        UiAction::ArcHideEnding => ui.arc_ending_hidden = true,
+        UiAction::ArcRestart => {
+            ui.cancel_travel();
+            if world.arc.world.is_empty() {
+                net.fetch_worlds();
+            } else {
+                net.load_world(&world.arc.world);
+                ui.toast("Starting a new run...");
+            }
+        }
         UiAction::Bag => {
             if ui.menu.as_ref().is_some_and(|m| m.title == "Inventory") {
                 ui.menu = None;
@@ -2765,7 +2806,7 @@ pub fn director_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiStat
     }
 }
 
-fn section(p: &mut ChildSpawnerCommands, title: &str) {
+pub(crate) fn section(p: &mut ChildSpawnerCommands, title: &str) {
     p.spawn((
         Text::new(title.to_string()),
         TextFont { font_size: 16.0, ..default() },
@@ -2774,7 +2815,7 @@ fn section(p: &mut ChildSpawnerCommands, title: &str) {
     ));
 }
 
-fn line(p: &mut ChildSpawnerCommands, text: String, color: Color, size: f32) {
+pub(crate) fn line(p: &mut ChildSpawnerCommands, text: String, color: Color, size: f32) {
     p.spawn((Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color)));
 }
 

@@ -864,6 +864,14 @@ def get_play_state(world) -> Dict[str, Any]:
         economy = street_summary(world, name)
     except Exception:
         economy = {}
+    try:
+        import street_arc
+        from world_simulator import get_world_simulator
+
+        arc = street_arc.view(world, get_world_simulator().sim_time)
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARN] arc view: {e}")
+        arc = None
 
     return {
         "found": True,
@@ -888,6 +896,7 @@ def get_play_state(world) -> Dict[str, Any]:
         "factions": faction_rows,
         "faction_chronicle": faction_chronicle,
         "economy": economy,
+        "arc": arc,
         "map": list_locations_graph(world),
         "world": world_view(world, name),
         "simulation": _play_simulation_snapshot(world),

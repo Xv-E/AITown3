@@ -1,4 +1,5 @@
 mod adapter;
+mod arc_ui;
 mod icons;
 mod mutter;
 mod net;
@@ -46,7 +47,7 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui))
+        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui, arc_ui::setup_arc_ui))
         .add_systems(
             Update,
             (
@@ -106,6 +107,9 @@ fn main() {
                 ui::poll_mind,
                 scene::player_look,
                 ui::mind_search_typing,
+                arc_ui::update_arc_panel,
+                arc_ui::update_choice_panel,
+                arc_ui::update_ending_panel,
             )
                 .after(ui::interaction_input),
         )

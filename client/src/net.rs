@@ -198,6 +198,16 @@ impl NetBridge {
         self.send(NetRequestKind::FactionOp { name: name.to_string(), join });
     }
 
+    /// The run: answer the open choice card (`scene`, `option`).
+    pub fn arc_choose(&self, scene: &str, option: &str) {
+        self.send(NetRequestKind::ArcChoose { scene: scene.to_string(), option: option.to_string() });
+    }
+
+    /// The run: do one of the things you can do here (haul crates, rent a bed...).
+    pub fn arc_act(&self, action: &str) {
+        self.send(NetRequestKind::ArcAct { action: action.to_string() });
+    }
+
     /// Template worlds the server can build (worlds/*.json).
     pub fn fetch_worlds(&self) {
         self.send(NetRequestKind::FetchWorlds);
@@ -286,6 +296,13 @@ enum NetRequestKind {
         name: String,
         join: bool,
     },
+    ArcChoose {
+        scene: String,
+        option: String,
+    },
+    ArcAct {
+        action: String,
+    },
     FetchCrafting,
     FetchRequests,
     Social {
@@ -353,6 +370,8 @@ enum NetResponse {
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
     FactionDone(Result<String, String>),
+    /// A choice made / an action done in the run: what happened (and to whom).
+    ArcDone(Result<String, String>),
     Draft(Result<DraftSummary, String>),
     Applied(Result<String, String>),
 }
@@ -506,6 +525,13 @@ fn handle_request(request: NetRequest) -> NetResponse {
                 }
             }))
         }
+        NetRequestKind::ArcChoose { scene, option } => NetResponse::ArcDone(
+            http_json(server, "POST", "/api/arc/choose", Some(json!({ "scene": scene, "option": option }).to_string()))
+                .map(|v| arc_outcome(&v)),
+        ),
+        NetRequestKind::ArcAct { action } => NetResponse::ArcDone(
+            http_json(server, "POST", "/api/arc/act", Some(json!({ "action": action }).to_string())).map(|v| arc_outcome(&v)),
+        ),
         NetRequestKind::FetchWorlds => NetResponse::Worlds(
             http_json(server, "GET", "/api/worlds", None).and_then(|v| {
                 serde_json::from_value::<Vec<WorldInfo>>(v.get("worlds").cloned().unwrap_or(Value::Array(Vec::new())))
@@ -815,6 +841,13 @@ pub fn receive_network_messages(
             NetResponse::Worlds(Ok(list)) => ui.open_worlds_menu(list),
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
+            NetResponse::ArcDone(result) => {
+                net.refresh_now();
+                match result {
+                    Ok(msg) => ui.toast(msg),
+                    Err(err) => ui.toast(format!("Can't: {err}")),
+                }
+            }
             NetResponse::FactionDone(result) => {
                 net.refresh_now();
                 match result {
@@ -977,6 +1010,8 @@ pub struct WorldSnapshot {
     pub simulation: Simulation,
     /// The seamless world: regions, everything on the ground and everyone, in world cells.
     pub world: WorldView,
+    /// The run (three nights): today's needs, choices, "because of you", the ending.
+    pub arc: ArcView,
     pub online: bool,
     pub revision: u64,
 }
@@ -1019,6 +1054,7 @@ impl WorldSnapshot {
             characters: Vec::new(),
             simulation: Simulation::default(),
             world: WorldView::default(),
+            arc: ArcView::default(),
             online: false,
             revision: 0,
         }
@@ -1127,6 +1163,7 @@ impl From<PlayState> for WorldSnapshot {
             characters: state.characters.unwrap_or_default(),
             simulation: state.simulation.unwrap_or_default(),
             world: state.world.unwrap_or_default(),
+            arc: state.arc.unwrap_or_default(),
             online: true,
             revision: 0,
         }
@@ -1157,6 +1194,161 @@ struct PlayState {
     simulation: Option<Simulation>,
     #[serde(default)]
     world: Option<WorldView>,
+    #[serde(default)]
+    arc: Option<ArcView>,
+}
+
+// ---------------------------------------------------------------------------
+// The run (agent/street_arc.py): survive three nights, choose, reach an ending
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcView {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub day: i32,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub days: i32,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub cash: i32,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub hp: i32,
+    /// Today: eat, a bed tonight (done / not yet, and how).
+    #[serde(default)]
+    pub needs: Vec<ArcNeed>,
+    /// Ways to get by: who each pleases and angers, and where you stand.
+    #[serde(default)]
+    pub paths: Vec<ArcPath>,
+    /// What you can do right here (available or not, and why).
+    #[serde(default)]
+    pub actions: Vec<ArcOption>,
+    #[serde(default)]
+    pub debts: Vec<ArcDebt>,
+    /// A choice card waiting for the player (the night-three showdown is one too).
+    #[serde(default)]
+    pub choice: Option<ArcChoice>,
+    /// Time is stopped until the player chooses.
+    #[serde(default)]
+    pub held: bool,
+    /// "Because of you", newest first.
+    #[serde(default)]
+    pub log: Vec<ArcLogEntry>,
+    #[serde(default)]
+    pub ending: Option<ArcEnding>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub showdown_at: String,
+    /// Template world to rebuild for "Play again".
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub world: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcNeed {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub hint: String,
+    #[serde(default)]
+    pub urgent: bool,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcPath {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub how: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub pleases: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub angers: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status: String,
+}
+
+/// An option on a choice card, or a thing you can do here.
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcOption {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub reason: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcDebt {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub owed: i32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub due: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcChoice {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub scene: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub who: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub prompt: String,
+    #[serde(default)]
+    pub options: Vec<ArcOption>,
+    #[serde(default)]
+    pub showdown: bool,
+    /// Showdown only: how strong each side is, and why.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub odds: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcLogEntry {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub clock: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    /// Who it affected: "Big Ma +2 trust (now 6)", "Silver Dragons -0.25 standing"...
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub effects: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcEnding {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub reason: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub epilogue: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub clock: String,
+}
+
+/// Toast text for a choice / action result: what happened, then who it touched.
+fn arc_outcome(v: &Value) -> String {
+    let text = v.get("text").and_then(Value::as_str).unwrap_or("Done.").to_string();
+    let effects: Vec<String> = v
+        .get("effects")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    if effects.is_empty() { text } else { format!("{text}\n{}", effects.join(" · ")) }
 }
 
 #[derive(Deserialize, Clone, Default)]

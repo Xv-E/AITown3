@@ -557,6 +557,10 @@ class GameLoop:
         include_player: bool,
         max_decisions_per_tick: Optional[int],
     ) -> Dict[str, Any]:
+        # 钩子可以把时间停住（比如一局里的对决：等玩家做选择）
+        if any(getattr(h, "holds_time", None) and h.holds_time(self) for h in list(self.hooks)):
+            return {"turn": self.tick_count, "tick": self.tick_count, "sim_time": self.sim_time,
+                    "world": {}, "agents": [], "held": True}
         self.sim_time += max(0.0, float(dt))
         self.tick_count += 1
         self.turn_count = self.tick_count
@@ -2174,6 +2178,13 @@ class GameLoop:
             except Exception as e:  # noqa: BLE001
                 if self.verbose:
                     print(f"[WARN] storyteller conversation: {e}")
+        for hook in list(self.hooks):
+            if hasattr(hook, "on_conversation"):
+                try:
+                    hook.on_conversation(self, a, b)
+                except Exception as e:  # noqa: BLE001
+                    if self.verbose:
+                        print(f"[WARN] conversation hook {type(hook).__name__}: {e}")
 
     def _feelings_after(self, agent: AgentProfile, action_name: str, args: List[str]) -> None:
         """送东西、做成买卖之类的事会改变别人对他的好感（见 relations.py）。"""

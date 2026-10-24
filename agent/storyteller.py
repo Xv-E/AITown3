@@ -236,10 +236,12 @@ class Storyteller:
                     continue
                 opened = self.open_threads()
                 if len(opened) >= MAX_OPEN_THREADS:
-                    oldest = min(opened, key=lambda x: x.get("updated", 0.0))
+                    # 一局的主线（pinned）不会被挤掉
+                    fadable = [x for x in opened if not x.get("pinned")] or opened
+                    oldest = min(fadable, key=lambda x: x.get("updated", 0.0))
                     oldest["status"] = "faded"
                 th = {"id": tid, "title": u.get("title") or tid, "stakes": "", "people": [], "status": "open",
-                      "opened": clock, "updated": t, "notes": [], "questline": ""}
+                      "opened": clock, "updated": t, "notes": [], "questline": "", "pinned": bool(u.get("pinned"))}
                 self.threads.append(th)
             if u.get("title"):
                 th["title"] = u["title"]
