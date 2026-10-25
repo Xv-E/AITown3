@@ -4,7 +4,7 @@
   "item_kind": "dirty_water",
   "portable": true,
   "value": 0,
-  "description": "Murky water from the river. Boil it on a fire first, or risk dysentery.",
+  "description": "Murky water. Boil it on a fire or a stall's stove first, or risk dysentery.",
   "props": {
     "hydration": 30,
     "risk": 0.35,
@@ -53,6 +53,30 @@
     },
     {
       "target": "kind:oven",
+      "consume": true,
+      "preconditions": [],
+      "ops": [
+        {
+          "op": "spawn_item",
+          "archetype": "water",
+          "held_by": "@actor"
+        }
+      ]
+    },
+    {
+      "target": "kind:noodle_stall",
+      "consume": true,
+      "preconditions": [],
+      "ops": [
+        {
+          "op": "spawn_item",
+          "archetype": "water",
+          "held_by": "@actor"
+        }
+      ]
+    },
+    {
+      "target": "kind:tea_house",
       "consume": true,
       "preconditions": [],
       "ops": [

@@ -17,13 +17,100 @@ logger = logging.getLogger(__name__)
 
 
 def _entity_label_for_name(world: "Neo4jWorld", name: str) -> Optional[str]:
-    for label in ("Person", "Location", "Item", "Quest", "Fact", "Rumor"):
+    for label in ("Person", "Location", "Item", "Quest", "Fact", "Rumor", "Faction"):
         try:
             if world.get_entity_by_name(name, label=label):
                 return label
         except Exception:
             continue
     return None
+
+
+def _doors_for_locked_edges(world: "Neo4jWorld", bp: EventBlueprint) -> None:
+    """锁着的相邻（locked + key）在地图上就是一扇锁着的门：没有现成的门就补一扇，钥匙能打开它。
+
+    连通关系以地图为准，「锁」得落在门这个物品上，地图同步时才认得出来。
+    """
+    from .validate import _default_key_door_effect
+
+    doors = {
+        frozenset((i.located_at or "", i.connects_to or ""))
+        for i in bp.items
+        if (i.item_kind or "").lower() == "door"
+    }
+    for edge in bp.adjacencies:
+        if not (edge.locked and edge.key) or frozenset((edge.a, edge.b)) in doors:
+            continue
+        door = f"{edge.a}{edge.b}Door"[:48]
+        world.add_entity(
+            door, entity_type="Item", item_kind="door", portable=False, locked=True, value=0,
+            connects_to=edge.b, accepts_from=json.dumps([edge.key]),
+            description=f"A locked door between {edge.a} and {edge.b}.",
+        )
+        world.link_entities(door, "Item", edge.a, "Location", "LOCATED_AT")
+        rows = world.run_query("MATCH (k:Item {name: $k}) RETURN k.effects_on AS e", k=edge.key) or []
+        try:
+            effects = json.loads(rows[0]["e"]) if rows and rows[0].get("e") else []
+        except ValueError:
+            effects = []
+        effects.append(_default_key_door_effect(key_name=edge.key, door_name=door,
+                                                from_loc=edge.a, to_loc=edge.b, consume=False))
+        world.run_query("MATCH (k:Item {name: $k}) SET k.effects_on = $e", k=edge.key,
+                        e=json.dumps(effects, ensure_ascii=False))
+
+
+def _join_props(f) -> Dict[str, Any]:
+    props: Dict[str, Any] = {"status": "active"}
+    if getattr(f, "traits", None):
+        props["traits"] = json.dumps(list(f.traits), ensure_ascii=False)
+    if getattr(f, "wage", 0):
+        props["wage"] = int(f.wage)
+    if getattr(f, "join_policy", ""):
+        props["join_policy"] = f.join_policy
+    if getattr(f, "join_standing", None) is not None:
+        props["join_standing"] = float(f.join_standing)
+    if getattr(f, "trial", None):
+        props["trial"] = json.dumps(dict(f.trial), ensure_ascii=False)
+    return props
+
+
+def _build_factions(world: "Neo4jWorld", factions) -> None:
+    """Faction 节点 + MEMBER_OF{role,loyalty} + PART_OF + FACTION_REL{stance,reason} + STANDING{value}。"""
+    for f in factions or []:
+        world.add_entity(
+            f.name,
+            entity_type="Faction",
+            kind=f.kind,
+            scale=f.scale,
+            description=f.description,
+            goal=f.goal,
+            values=f.values,
+            **_join_props(f),
+        )
+    for f in factions or []:
+        if f.parent:
+            world.link_entities(f.name, "Faction", f.parent, "Faction", "PART_OF")
+        for m in f.members:
+            world.link_entities(
+                m["name"], "Person", f.name, "Faction", "MEMBER_OF",
+                role=m["role"], loyalty=float(m["loyalty"]),
+            )
+        for r in f.relations:
+            world.link_entities(
+                f.name, "Faction", r["with"], "Faction", "FACTION_REL",
+                stance=r["stance"], reason=r["reason"],
+            )
+        for person, value in f.standing.items():
+            world.link_entities(person, "Person", f.name, "Faction", "STANDING", value=float(value))
+        for loc, strength in (getattr(f, "territory", None) or {}).items():
+            world.link_entities(f.name, "Faction", loc, "Location", "CONTROLS", strength=float(strength))
+    # 每处地点的当前控制者（最强的一方），供界面与 prompt 快速读取
+    try:
+        from faction_sim import refresh_control
+
+        refresh_control(world)
+    except Exception:
+        logger.debug("refresh_control skipped", exc_info=True)
 
 
 def build_from_blueprint(
@@ -66,6 +153,12 @@ def build_from_blueprint(
             props["map_x"], props["map_y"] = loc.map
         if loc.grid:
             props["grid_w"], props["grid_h"] = loc.grid
+        if loc.indoor:
+            props["indoor"] = True
+        if loc.parent:
+            props["parent"] = loc.parent
+        if loc.area:
+            props["area_x"], props["area_y"] = loc.area[0], loc.area[1]
         world.add_entity(loc.name, entity_type="Location", **props)
 
     for edge in bp.adjacencies:
@@ -97,11 +190,28 @@ def build_from_blueprint(
             "speech_style": person.speech_style or "",
             "secret_policy": person.secret_policy or "share_gossip",
             "trust_toward_player": int(person.trust_toward_player or 0),
+            "brain": getattr(person, "brain", "llm") or "llm",
+            "coins": int(getattr(person, "coins", 0) or 0),
+            "trader": bool(getattr(person, "trader", False)),
+            "sells": list(getattr(person, "sells", []) or []),
+            "shop_stock": int(getattr(person, "shop_stock", 1) or 1),
+            "max_hp": int(person.hp or 100),
         }
+        if getattr(person, "faction", ""):
+            props["faction"] = person.faction
+        if getattr(person, "guard", False):
+            props["guard"] = True
+        if getattr(person, "secret", ""):
+            props["secret"] = person.secret
         if person.accepts_from:
             props["accepts_from"] = json.dumps(list(person.accepts_from), ensure_ascii=False)
         if getattr(person, "routine", None):
             props["routine"] = json.dumps(list(person.routine), ensure_ascii=False)
+        for key in ("desire", "fear", "secret"):
+            if getattr(person, key, ""):
+                props[key] = getattr(person, key)
+        if getattr(person, "bonds", None):
+            props["bonds"] = json.dumps(dict(person.bonds), ensure_ascii=False)
         world.add_entity(person.name, entity_type="Person", **props)
         world.link_entities(person.name, "Person", person.located_at, "Location", "LOCATED_AT")
         world.link_entities(person.name, "Person", person.located_at, "Location", "VISITED")
@@ -178,6 +288,18 @@ def build_from_blueprint(
             world.link_entities(item.name, "Item", item.located_at, "Location", "LOCATED_AT")
         if item.owned_by:
             world.link_entities(item.owned_by, "Person", item.name, "Item", "OWNS")
+        elif item.held_by and item.item_kind != "door" and item.portable is not False:
+            # 一开始就拿在手上的东西是他自己的
+            world.link_entities(item.held_by, "Person", item.name, "Item", "OWNS")
+
+    _doors_for_locked_edges(world, bp)
+
+    # 一局的玩法（agent/street_arc.py 读它）：规则原样存进图，进度从空开始
+    if bp.arc:
+        world.run_query(
+            "MERGE (a:Arc {name: 'Run'}) SET a.config = $c, a.state = '{}'",
+            c=json.dumps(bp.arc, ensure_ascii=False),
+        )
 
     # Quests
     for quest in bp.quests:
@@ -196,14 +318,15 @@ def build_from_blueprint(
             if label:
                 world.link_entities(quest.name, "Quest", target, label, "INVOLVES")
 
+    # Factions（先于 Fact：内情可挂在势力上）
+    _build_factions(world, bp.factions)
+
     # Facts
     for fact in bp.facts:
-        world.add_entity(
-            fact.name,
-            entity_type="Fact",
-            text=fact.text,
-            secret_level=fact.secret_level,
-        )
+        fact_props: Dict[str, Any] = {"text": fact.text, "secret_level": fact.secret_level}
+        if getattr(fact, "faction", None):
+            fact_props["faction"] = fact.faction
+        world.add_entity(fact.name, entity_type="Fact", **fact_props)
         for person in fact.known_by:
             if world.get_entity_by_name(person, label="Person"):
                 world.link_entities(person, "Person", fact.name, "Fact", "KNOWS_FACT")
@@ -225,8 +348,8 @@ def build_from_blueprint(
             world.link_entities(a, "Person", b, "Item", rel)
         else:
             world.link_entities(a, "Person", b, "Person", rel)
-            if rel == "FRIENDS_WITH":
-                world.link_entities(b, "Person", a, "Person", "FRIENDS_WITH")
+            if rel in ("FRIENDS_WITH", "FAMILY_OF", "RIVALS_WITH"):
+                world.link_entities(b, "Person", a, "Person", rel)
 
     try:
         import sys
@@ -235,9 +358,14 @@ def build_from_blueprint(
         actions_path = str(Path(__file__).resolve().parent.parent / "actions")
         if actions_path not in sys.path:
             sys.path.insert(0, actions_path)
-        from spatial import place_unplaced
+        from spatial import layout_regions, place_people, place_unplaced, save_authored_terrain
 
+        # 先把地点落到同一张地形上（手画的地图直接用，否则按连接关系生成），再摆物品、给人落脚点
+        if bp.terrain:
+            save_authored_terrain(world, bp.terrain)
+        layout_regions(world)
         place_unplaced(world)
+        place_people(world)
     except Exception as e:
         logger.warning("格子布局失败: %s", e)
 
@@ -269,6 +397,7 @@ def build_from_blueprint(
             "rumors": len(bp.rumors),
             "adjacencies": len(bp.adjacencies),
             "social": len(bp.social),
+            "factions": len(bp.factions),
         },
         "blueprint": bp.to_dict(),
     }
@@ -318,8 +447,9 @@ def plan_and_build(
     template_id: Optional[str] = None,
     world_id: Optional[str] = None,
     draft: Optional[Dict[str, Any]] = None,
+    map_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """规划 + 构建一站式入口。也可直接指定 world_id 加载模板世界。"""
+    """规划 + 构建一站式入口。也可直接指定 world_id 加载模板世界。地图取自 map_id / 当前地图。"""
     from .planner import plan_event
     from .world_loader import load_world
 
@@ -333,5 +463,7 @@ def plan_and_build(
             template_id=template_id,
             world_id=world_id,
             draft=draft,
+            map_id=map_id,
+            world=world,
         )
     return build_from_blueprint(world, blueprint, clear=clear)

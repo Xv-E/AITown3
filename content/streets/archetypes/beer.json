@@ -1,0 +1,12 @@
+{
+  "archetype": "beer",
+  "name": "Beer",
+  "item_kind": "drink",
+  "portable": true,
+  "value": 4,
+  "description": "A cold bottle of beer.",
+  "props": {
+    "satiety": 3,
+    "hydration": 25
+  }
+}

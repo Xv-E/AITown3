@@ -7,27 +7,59 @@
     {
       "name": "CampfireClearing",
       "description": "The heart of the camp. The campfire burns day and night; meals, chatter, and night watch all happen here.",
-      "tags": "hub,fire,social,meal"
+      "tags": "hub,fire,social,meal,build",
+      "area": [
+        20,
+        13,
+        20,
+        14
+      ]
     },
     {
       "name": "Forest",
       "description": "Dense woods west of camp. Fallen logs and dry branches make good firewood.",
-      "tags": "work,wood"
+      "tags": "work,wood",
+      "area": [
+        0,
+        10,
+        20,
+        20
+      ]
     },
     {
       "name": "BerryGrove",
       "description": "Sunlit thickets. Ripe berries can be picked and roasted at the fire.",
-      "tags": "work,food"
+      "tags": "work,food",
+      "area": [
+        40,
+        10,
+        20,
+        20
+      ]
     },
     {
       "name": "RiverBank",
       "description": "A shallow riverbank. A place to fetch water, rest, and whisper secrets.",
-      "tags": "social,water"
+      "tags": "social,water,build",
+      "area": [
+        20,
+        27,
+        20,
+        13
+      ]
     },
     {
       "name": "Shelter",
       "description": "A rough wooden lean-to. Everyone sleeps packed together here at night.",
-      "tags": "home,rest"
+      "tags": "home,rest",
+      "indoor": true,
+      "parent": "CampfireClearing",
+      "area": [
+        20,
+        0,
+        20,
+        13
+      ]
     }
   ],
   "adjacencies": [
@@ -53,6 +85,7 @@
       "name": "Observer",
       "located_at": "CampfireClearing",
       "role": "player",
+      "coins": 15,
       "personality": "curious, quiet, helpful",
       "background": "A newcomer watching how the camp survives: wood, berries, and the shared fire.",
       "goal": "Learn how the camp keeps the fire and feeds itself",
@@ -105,8 +138,17 @@
     },
     {
       "name": "Rowan",
+      "desire": "To find the grove his father planted, so the camp never has to fell the last old trees.",
+      "fear": "Being the one who let the forest die and forced the camp to move on.",
+      "secret": "He hurt his back last winter and can no longer carry what he pretends to.",
+      "bonds": {
+        "Ash": "fiercely protective; he carried Ash out of the fire that took the old camp",
+        "Reed": "old friends who bicker; Reed's loose talk once cost Rowan a promise he still regrets"
+      },
       "located_at": "Forest",
       "role": "npc",
+      "brain": "routine",
+      "coins": 8,
       "personality": "blunt, tireless, loyal",
       "background": "Camp lumberjack. Chops wood all morning and afternoon, hauls logs to the fire, worries the forest is thinning.",
       "goal": "Cut enough wood to keep the campfire alive",
@@ -182,8 +224,17 @@
     },
     {
       "name": "Sage",
+      "desire": "To see the whole camp eat together every night without anyone counting portions.",
+      "fear": "Hunger turning friends against each other, as it did in the hard winter.",
+      "secret": "She hid a sack of dried berries for a lean season and has told no one, not even Ash.",
+      "bonds": {
+        "Ash": "dear friend; they promised each other the fire would never go out on their watch",
+        "Rowan": "worries about him; he works himself to the bone and won't let anyone help"
+      },
       "located_at": "BerryGrove",
       "role": "npc",
+      "brain": "llm",
+      "coins": 8,
       "personality": "gentle, observant, practical",
       "background": "Gatherer. Picks berries, knows which bushes are ripe, and believes food shared at the fire keeps the camp kind.",
       "goal": "Gather berries and roast them for the camp",
@@ -260,8 +311,18 @@
     },
     {
       "name": "Ash",
+      "desire": "To get through one night without waking in a panic, and to be trusted rather than pitied.",
+      "fear": "The dark. The fire went out the night the old camp burned, and Ash's sister was lost in it.",
+      "secret": "Ash sometimes burns tomorrow's wood just to keep the light high, because the dark is unbearable.",
+      "bonds": {
+        "Rowan": "owes him their life, and hates having to beg him for wood every single day",
+        "Sage": "closest friend; the only one Ash lets see them cry",
+        "Reed": "suspects Reed knows about the fear, and dreads it spreading around camp"
+      },
       "located_at": "CampfireClearing",
       "role": "npc",
+      "brain": "llm",
+      "coins": 8,
       "personality": "watchful, anxious, caring",
       "background": "Firekeeper and cook. Stays near the Campfire, begs others for wood, and panics when fuel runs low. Night watch is theirs.",
       "goal": "Never let the campfire die",
@@ -339,8 +400,24 @@
     },
     {
       "name": "Reed",
+      "desire": "To be needed by someone, not merely useful to everyone.",
+      "fear": "Being left behind when the camp moves on, as his own family once left him.",
+      "secret": "He knows how badly Ash fears the dark and has kept it to himself, though it would make a juicy story.",
+      "bonds": {
+        "Ash": "keeps their secret; feels a quiet tenderness he has never said aloud",
+        "Rowan": "old friends who bicker; Rowan still holds a grudge over a broken promise"
+      },
       "located_at": "RiverBank",
       "role": "npc",
+      "brain": "routine",
+      "coins": 40,
+      "trader": true,
+      "sells": [
+        "axe",
+        "rod",
+        "food"
+      ],
+      "shop_stock": 1,
       "personality": "restless, friendly, discreet",
       "background": "Hauler and messenger between grove, forest, and fire. Carries gossip with the loads; knows Ash fears the dark more than they admit.",
       "goal": "Keep people and supplies moving between work sites",
@@ -414,6 +491,18 @@
   ],
   "items": [
     {
+      "name": "RockFace",
+      "archetype": "rock_outcrop",
+      "located_at": "Forest",
+      "description": "A mossy rock face at the forest edge. Loose stones lie around it."
+    },
+    {
+      "name": "DeepPool",
+      "archetype": "fishing_spot",
+      "located_at": "RiverBank",
+      "description": "A slow, deep pool under the willows. Fish rest here."
+    },
+    {
       "name": "Campfire",
       "archetype": "campfire",
       "located_at": "CampfireClearing",
@@ -456,21 +545,23 @@
       "name": "ForestGrowth",
       "value": 0,
       "located_at": "Forest",
-      "item_kind": "source",
+      "item_kind": "deadwood",
       "portable": false,
-      "description": "Unseen growth of the woods — keeps dry wood available when scarce.",
+      "description": "Fallen branches under the trees. Dry sticks for the fire.",
       "script": {
-        "lore": "The forest slowly yields more dry logs when pickings are scarce. Rowan worries it is thinning farther out each week.",
+        "lore": "Fallen branches. Gather dry sticks here; more fall with time.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
         "on_tick": [
           {
-            "op": "ensure_kind",
-            "item_kind": "wood",
-            "min": 3,
-            "at": "Forest",
-            "prefix": "Wood",
-            "spawn": {
-              "archetype": "firewood"
-            }
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.012,
+            "max": 4
           }
         ]
       }
@@ -479,21 +570,23 @@
       "name": "BerryGrowth",
       "value": 0,
       "located_at": "BerryGrove",
-      "item_kind": "source",
+      "item_kind": "bush",
       "portable": false,
-      "description": "The grove keeps sprouting berries when emptied.",
+      "description": "Thick berry bushes. Ripe berries can be picked; more ripen with time.",
       "script": {
-        "lore": "Berry bushes refill when the grove is picked clean. Sage knows a second patch past the river after rain, but may keep it quiet.",
+        "lore": "Berry bushes. Pick berries here; they ripen again over a few hours.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
         "on_tick": [
           {
-            "op": "ensure_kind",
-            "item_kind": "berry",
-            "min": 3,
-            "at": "BerryGrove",
-            "prefix": "Berry",
-            "spawn": {
-              "archetype": "berry"
-            }
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.012,
+            "max": 4
           }
         ]
       }
@@ -504,11 +597,61 @@
       "located_at": "Forest",
       "item_kind": "tree",
       "portable": false,
-      "description": "A sturdy oak. Interactions are invented at runtime as temporary actions.",
+      "description": "A sturdy oak. Good branches grow back over a few hours.",
       "script": {
         "interactive": true,
         "lore": "Rowan's working oak. Solid chops free logs without killing the whole tree.",
-        "behavior": "Harvestable oak tree. Primary useful interaction is chopping to obtain wood for the campfire. Examining the bark is fine but should not yield wood. Do not fell the tree permanently."
+        "state_props": [
+          "logs"
+        ],
+        "initial_state": {
+          "logs": 3
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "logs",
+            "delta_per_sec": 0.02,
+            "max": 3
+          }
+        ],
+        "actions": [
+          {
+            "id": "chop",
+            "label": "Chop for wood",
+            "requires": [
+              {
+                "op": "prop_gte",
+                "entity": "@target",
+                "prop": "logs",
+                "value": 1,
+                "message": "@target has no good branches left; give it a few hours"
+              }
+            ],
+            "effects": [
+              {
+                "op": "spawn_item",
+                "archetype": "firewood",
+                "held_by": "@actor"
+              },
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "logs",
+                "delta": -1,
+                "min": 0
+              }
+            ],
+            "narrative": "@actor chops a dry log from @target."
+          },
+          {
+            "id": "examine",
+            "label": "Examine the bark",
+            "requires": [],
+            "effects": [],
+            "narrative": "@actor runs a hand over the bark of @target. Good wood, if you give it time."
+          }
+        ]
       }
     },
     {
@@ -537,90 +680,359 @@
             "solved",
             true
           ]
-        }
+        },
+        "actions": [
+          {
+            "id": "turn_cw_from_north",
+            "label": "Turn clockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "north"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "solved",
+                "value": true,
+                "when": [
+                  {
+                    "op": "prop_gte",
+                    "entity": "@target",
+                    "prop": "steps",
+                    "value": 2
+                  }
+                ]
+              },
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "east"
+              }
+            ],
+            "narrative": "@actor turns @target clockwise; it grinds round to face east."
+          },
+          {
+            "id": "turn_cw_from_east",
+            "label": "Turn clockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "east"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "south"
+              }
+            ],
+            "narrative": "@actor turns @target clockwise; it grinds round to face south."
+          },
+          {
+            "id": "turn_cw_from_south",
+            "label": "Turn clockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "south"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "west"
+              }
+            ],
+            "narrative": "@actor turns @target clockwise; it grinds round to face west."
+          },
+          {
+            "id": "turn_cw_from_west",
+            "label": "Turn clockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "west"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "north"
+              }
+            ],
+            "narrative": "@actor turns @target clockwise; it grinds round to face north."
+          },
+          {
+            "id": "turn_ccw_from_east",
+            "label": "Turn counterclockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "east"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "north"
+              }
+            ],
+            "narrative": "@actor turns @target counterclockwise; it grinds round to face north."
+          },
+          {
+            "id": "turn_ccw_from_south",
+            "label": "Turn counterclockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "south"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "solved",
+                "value": true,
+                "when": [
+                  {
+                    "op": "prop_gte",
+                    "entity": "@target",
+                    "prop": "steps",
+                    "value": 2
+                  }
+                ]
+              },
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "east"
+              }
+            ],
+            "narrative": "@actor turns @target counterclockwise; it grinds round to face east."
+          },
+          {
+            "id": "turn_ccw_from_west",
+            "label": "Turn counterclockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "west"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "south"
+              }
+            ],
+            "narrative": "@actor turns @target counterclockwise; it grinds round to face south."
+          },
+          {
+            "id": "turn_ccw_from_north",
+            "label": "Turn counterclockwise",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "north"
+              },
+              {
+                "op": "prop_eq",
+                "entity": "@target",
+                "prop": "solved",
+                "value": false,
+                "message": "@target is locked in place, facing east"
+              }
+            ],
+            "effects": [
+              {
+                "op": "add_prop",
+                "entity": "@target",
+                "prop": "steps",
+                "delta": 1
+              },
+              {
+                "op": "set_prop",
+                "entity": "@target",
+                "prop": "facing",
+                "value": "west"
+              }
+            ],
+            "narrative": "@actor turns @target counterclockwise; it grinds round to face west."
+          },
+          {
+            "id": "examine",
+            "label": "Study the carvings",
+            "requires": [],
+            "effects": [],
+            "narrative": "@actor studies @target. The wind marks all point east, as if the dial wants to come to rest there after a few turns."
+          }
+        ]
       }
     },
     {
       "name": "Wood1",
       "archetype": "firewood",
-      "located_at": "Forest",
-      "respawn_at": "Forest"
+      "located_at": "Forest"
     },
     {
       "name": "Wood2",
       "archetype": "firewood",
-      "located_at": "Forest",
-      "respawn_at": "Forest"
+      "located_at": "Forest"
     },
     {
       "name": "Wood3",
       "archetype": "firewood",
-      "located_at": "Forest",
-      "respawn_at": "Forest"
+      "located_at": "Forest"
     },
     {
       "name": "Berry1",
       "archetype": "berry",
-      "located_at": "BerryGrove",
-      "respawn_at": "BerryGrove"
+      "located_at": "BerryGrove"
     },
     {
       "name": "Berry2",
       "archetype": "berry",
-      "located_at": "BerryGrove",
-      "respawn_at": "BerryGrove"
+      "located_at": "BerryGrove"
     },
     {
       "name": "Berry3",
       "archetype": "berry",
-      "located_at": "BerryGrove",
-      "respawn_at": "BerryGrove"
+      "located_at": "BerryGrove"
     },
     {
       "name": "RiverFlow",
-      "value": 0,
+      "archetype": "murky_water",
       "located_at": "RiverBank",
-      "item_kind": "source",
-      "portable": false,
-      "description": "The cold river. Its water is murky — boil it on the campfire before drinking.",
-      "script": {
-        "lore": "River water carries sickness; people who drink it raw often get dysentery. Boiling it on the fire makes it safe.",
-        "on_tick": [
-          {
-            "op": "ensure_kind",
-            "item_kind": "dirty_water",
-            "min": 2,
-            "at": "RiverBank",
-            "prefix": "DirtyWater",
-            "spawn": {
-              "archetype": "dirty_water"
-            }
-          }
-        ]
-      }
+      "description": "The cold river. Its water is murky — boil it on the campfire before drinking."
     },
     {
       "name": "HerbPatch",
-      "value": 0,
+      "archetype": "herb_patch",
       "located_at": "BerryGrove",
-      "item_kind": "source",
-      "portable": false,
-      "description": "Bitter herbs grow between the berry bushes.",
-      "script": {
-        "lore": "Sage knows which herbs ease a fever or a sick stomach.",
-        "on_tick": [
-          {
-            "op": "ensure_kind",
-            "item_kind": "medicine",
-            "min": 1,
-            "at": "BerryGrove",
-            "prefix": "Herbs",
-            "spawn": {
-              "archetype": "herbs"
-            }
-          }
-        ]
-      }
+      "description": "Bitter herbs grow between the berry bushes."
     },
     {
       "name": "CannedFood1",
@@ -673,6 +1085,16 @@
     }
   ],
   "facts": [
+    {
+      "name": "AxemenWoodpile",
+      "text": "The Axemen keep a hidden woodpile deep in the forest for their own cold nights.",
+      "secret_level": 2,
+      "known_by": [
+        "Rowan",
+        "Reed"
+      ],
+      "faction": "Axemen"
+    },
     {
       "name": "FireMustNeverDie",
       "text": "If the campfire dies at night, the cold and dark will scatter the camp. Ash is responsible for watching it.",
@@ -767,6 +1189,162 @@
       "a": "Rowan",
       "rel": "FRIENDS_WITH",
       "b": "Ash"
+    }
+  ],
+  "factions": [
+    {
+      "name": "EmberCamp",
+      "territory": {
+        "CampfireClearing": 6,
+        "Shelter": 5,
+        "RiverBank": 3
+      },
+      "traits": [
+        {
+          "id": "zealous",
+          "why": "the fire must never die — a vow made the night the old camp burned"
+        }
+      ],
+      "join_policy": "open",
+      "join_standing": 1,
+      "kind": "town",
+      "scale": "large",
+      "description": "Everyone who lives by the eternal fire.",
+      "goal": "Keep the eternal fire burning and everyone fed",
+      "members": [
+        {
+          "name": "Rowan",
+          "role": "lumberjack",
+          "loyalty": 7
+        },
+        {
+          "name": "Sage",
+          "role": "gatherer",
+          "loyalty": 8
+        },
+        {
+          "name": "Ash",
+          "role": "firekeeper",
+          "loyalty": 9
+        },
+        {
+          "name": "Reed",
+          "role": "hauler",
+          "loyalty": 6
+        }
+      ]
+    },
+    {
+      "name": "Axemen",
+      "territory": {
+        "Forest": 6,
+        "CampfireClearing": 2
+      },
+      "traits": [
+        {
+          "id": "militant",
+          "why": "they settle arguments with fists, the way Rowan's father did"
+        },
+        {
+          "id": "expansionist",
+          "why": "always pushing deeper into the forest for wood"
+        }
+      ],
+      "join_policy": "trial",
+      "join_standing": 3,
+      "trial": {
+        "item": "firewood",
+        "text": "Nobody runs with the Axemen until they have hauled wood to the boss with their own hands."
+      },
+      "kind": "gang",
+      "scale": "small",
+      "parent": "EmberCamp",
+      "description": "The woodcutters. Rough, loyal to each other, quick to take offence.",
+      "goal": "Wood comes first — whoever hauls the logs eats first",
+      "members": [
+        {
+          "name": "Rowan",
+          "role": "boss",
+          "loyalty": 9
+        },
+        {
+          "name": "Reed",
+          "role": "runner",
+          "loyalty": 6
+        }
+      ],
+      "relations": [
+        {
+          "with": "BerryCircle",
+          "stance": "rival",
+          "reason": "they fight every night over who eats first at the fire"
+        }
+      ]
+    },
+    {
+      "name": "BerryCircle",
+      "territory": {
+        "BerryGrove": 6,
+        "CampfireClearing": 2
+      },
+      "traits": [
+        {
+          "id": "pacifist",
+          "why": "Sage believes food shared at the fire keeps the camp kind"
+        },
+        {
+          "id": "welcoming",
+          "why": "anyone who comes hungry to the fire gets a share"
+        }
+      ],
+      "join_policy": "sponsor",
+      "join_standing": 3,
+      "kind": "crew",
+      "scale": "small",
+      "parent": "EmberCamp",
+      "description": "Gatherers and the fire's keeper, who share every meal equally.",
+      "goal": "Food is shared equally at the fire, no matter who worked hardest",
+      "members": [
+        {
+          "name": "Sage",
+          "role": "elder",
+          "loyalty": 8
+        },
+        {
+          "name": "Ash",
+          "role": "keeper",
+          "loyalty": 7
+        }
+      ]
+    },
+    {
+      "name": "OldCampKin",
+      "territory": {
+        "Shelter": 3
+      },
+      "traits": [
+        {
+          "id": "insular",
+          "why": "the two who survived the fire share their grief with no one else"
+        }
+      ],
+      "join_policy": "closed",
+      "kind": "family",
+      "scale": "small",
+      "description": "The last two who walked out of the old camp's fire together.",
+      "goal": "Never lose anyone to fire again",
+      "members": [
+        {
+          "name": "Rowan",
+          "role": "guardian",
+          "loyalty": 8
+        },
+        {
+          "name": "Ash",
+          "role": "ward",
+          "loyalty": 9
+        }
+      ]
     }
   ]
 }

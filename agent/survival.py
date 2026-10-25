@@ -114,6 +114,7 @@ def tick_survival(
                coalesce(p.hp_frac, 0.0) AS hp_frac,
                coalesce(p.state, '') AS state,
                coalesce(l.tags, '') AS tags,
+               coalesce(l.indoor, false) AS indoor,
                count(f) AS fires
         """
     ) or []
@@ -148,7 +149,7 @@ def tick_survival(
                 if exp.get("night_only", True) and not night:
                     continue
                 tags = {t.strip().lower() for t in str(r.get("tags") or "").split(",") if t.strip()}
-                if tags & {str(t).lower() for t in exp.get("safe_tags") or []}:
+                if r.get("indoor") or tags & {str(t).lower() for t in exp.get("safe_tags") or []}:
                     continue
                 if exp.get("safe_if_lit", True) and int(r.get("fires") or 0) > 0:
                     continue
@@ -332,7 +333,12 @@ def signal_text(signal: str) -> Tuple[str, float]:
 
 
 def _consumable_kinds(world: "Neo4jWorld", prop: str, person: str) -> List[Dict[str, Any]]:
-    """能补 prop 的物品类别：现有物品 + 能合成出来的原型。按（风险，是否在手，是否在场）排序。"""
+    """能补 prop 的物品类别：现有物品 + 能合成出来的原型。
+
+    gain 是该类别的「典型」补给量：按该类全部原型取平均（不含 prop 的原型算 0），
+    没有原型时按现有物品平均。规划器拿 kind:<类别> 时可能挑到其中任何一种，
+    所以不能用最大值——否则口渴时会去买只补 10 点水的面条。
+    """
     rows = world.run_query(
         f"""
         MATCH (i:Item)
@@ -340,7 +346,7 @@ def _consumable_kinds(world: "Neo4jWorld", prop: str, person: str) -> List[Dict[
         OPTIONAL MATCH (h:Person {{name: $n}})-[:HAS_ITEM]->(i)
         OPTIONAL MATCH (me:Person {{name: $n}})-[:LOCATED_AT]->(l:Location)<-[:LOCATED_AT]-(i)
         RETURN i.item_kind AS kind,
-               max(coalesce(i.`{prop}`, 0)) AS gain,
+               avg(coalesce(i.`{prop}`, 0)) AS gain,
                min(coalesce(i.risk, 0)) AS risk,
                count(h) > 0 AS held,
                count(l) > 0 AS here
@@ -359,17 +365,23 @@ def _consumable_kinds(world: "Neo4jWorld", prop: str, person: str) -> List[Dict[
     try:
         from content import get_content
 
+        by_kind: Dict[str, List[Dict[str, Any]]] = {}
         for proto in get_content().archetypes.values():
-            props = proto.get("props") if isinstance(proto.get("props"), dict) else {}
             kind = str(proto.get("item_kind") or "")
-            if kind and float(props.get(prop) or 0) > 0 and kind not in kinds:
-                kinds[kind] = {
-                    "kind": kind,
-                    "gain": float(props.get(prop) or 0),
-                    "risk": float(props.get("risk") or 0),
-                    "held": False,
-                    "here": False,
-                }
+            if kind:
+                props = proto.get("props") if isinstance(proto.get("props"), dict) else {}
+                by_kind.setdefault(kind, []).append(props)
+        for kind, protos in by_kind.items():
+            gains = [float(p.get(prop) or 0) for p in protos]
+            if not any(gains):
+                continue
+            entry = kinds.setdefault(kind, {
+                "kind": kind,
+                "risk": min(float(p.get("risk") or 0) for p in protos if float(p.get(prop) or 0) > 0),
+                "held": False,
+                "here": False,
+            })
+            entry["gain"] = sum(gains) / len(gains)
     except Exception:
         pass
     return list(kinds.values())
@@ -398,7 +410,8 @@ def survival_goal_candidates(world: "Neo4jWorld", name: str) -> List[Dict[str, A
             kinds.sort(key=lambda k: (k["gain"] < min_gain, not k["held"], not k["here"], k["risk"], -k["gain"]))
         else:
             kinds = [k for k in kinds if k["gain"] >= min_gain]
-            kinds.sort(key=lambda k: (k["risk"] > 0.2, not k["held"], not k["here"], -k["gain"]))
+            # 补得多的优先（按 10 点分档），同档里手上 / 身边的优先
+            kinds.sort(key=lambda k: (k["risk"] > 0.2, -(k["gain"] // 10), not k["held"], not k["here"], -k["gain"]))
         for k in kinds:
             out.append({
                 "goal": "Use item",

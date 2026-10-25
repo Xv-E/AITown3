@@ -91,6 +91,13 @@
     },
     {
       "name": "Oren",
+      "desire": "To build the village his late wife always talked about — a place worth staying in.",
+      "fear": "That the settlers who followed him into the wild will come to regret it.",
+      "secret": "He spent the last of the group's money on the land deed; the winter stores are thinner than he admits.",
+      "bonds": {
+        "Kai": "a father figure; sees his younger self in Kai and pushes him too hard",
+        "Lia": "relies on her; she was his late wife's closest friend"
+      },
       "located_at": "Village",
       "role": "npc",
       "personality": "patient, methodical, proud of good joinery",
@@ -138,6 +145,13 @@
     },
     {
       "name": "Kai",
+      "desire": "To earn Oren's respect and one day lead a building crew of his own.",
+      "fear": "Being sent back to the city as the useless boy his family always called him.",
+      "secret": "He is sweet on Lia but is sure she still sees him as a kid.",
+      "bonds": {
+        "Oren": "wants his approval more than anything, and chafes at every correction",
+        "Lia": "best friend; quietly in love with her"
+      },
       "located_at": "Village",
       "role": "npc",
       "personality": "energetic, strong, a little impatient",
@@ -185,6 +199,13 @@
     },
     {
       "name": "Lia",
+      "desire": "To bake the first loaf from the village's own wheat and share it at a proper table.",
+      "fear": "A failed harvest and hungry children, like the famine she lived through as a girl.",
+      "secret": "She suspects the winter stores are short and has been skipping meals so there is more for others.",
+      "bonds": {
+        "Oren": "loyal; she promised his dying wife she would look after him",
+        "Kai": "fond of him; has noticed how he looks at her and isn't sure what she feels"
+      },
       "located_at": "Village",
       "role": "npc",
       "personality": "warm, practical, worries about food",
@@ -271,7 +292,7 @@
       "name": "Woodlot",
       "value": 0,
       "located_at": "Forest",
-      "item_kind": "source",
+      "item_kind": "woodlot",
       "portable": false,
       "footprint": [
         3,
@@ -281,19 +302,21 @@
         6,
         4
       ],
-      "description": "Trees ready for felling.",
+      "description": "Storm-felled trees. Logs can be hauled out.",
       "script": {
-        "lore": "There are always a few logs lying ready in the forest.",
+        "lore": "Fallen trees. Haul logs out; storms bring more down.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
         "on_tick": [
           {
-            "op": "ensure_kind",
-            "item_kind": "log",
-            "min": 3,
-            "at": "Forest",
-            "prefix": "Log",
-            "spawn": {
-              "archetype": "log"
-            }
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 4
           }
         ]
       }
@@ -302,7 +325,7 @@
       "name": "StoneFace",
       "value": 0,
       "located_at": "Quarry",
-      "item_kind": "source",
+      "item_kind": "rock",
       "portable": false,
       "footprint": [
         4,
@@ -312,19 +335,21 @@
         6,
         2
       ],
-      "description": "A cliff of good building stone.",
+      "description": "A cliff of good building stone. Loose blocks can be gathered.",
       "script": {
-        "lore": "Stone can always be split from the quarry face.",
+        "lore": "Gather building stone here; it cracks off slowly.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 6
+        },
         "on_tick": [
           {
-            "op": "ensure_kind",
-            "item_kind": "stone",
-            "min": 3,
-            "at": "Quarry",
-            "prefix": "Stone",
-            "spawn": {
-              "archetype": "stone"
-            }
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.015,
+            "max": 6
           }
         ]
       }
@@ -333,7 +358,7 @@
       "name": "WheatRows",
       "value": 0,
       "located_at": "Field",
-      "item_kind": "source",
+      "item_kind": "wheat_field",
       "portable": false,
       "footprint": [
         6,
@@ -343,107 +368,61 @@
         6,
         3
       ],
-      "description": "Rows of ripening wheat.",
+      "description": "Rows of ripening wheat ready to harvest.",
       "script": {
-        "lore": "Lia's wheat keeps ripening; sheaves can be cut whenever needed.",
+        "lore": "Harvest wheat here; it grows back over a day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
         "on_tick": [
           {
-            "op": "ensure_kind",
-            "item_kind": "grain",
-            "min": 3,
-            "at": "Field",
-            "prefix": "Wheat",
-            "spawn": {
-              "archetype": "wheat"
-            }
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 4
           }
         ]
       }
     },
     {
       "name": "Well",
-      "value": 0,
+      "archetype": "water_tap",
       "located_at": "Village",
-      "item_kind": "source",
-      "portable": false,
-      "description": "A stone well in the middle of the village. Clean water.",
-      "footprint": [
-        2,
-        2
-      ],
-      "pos": [
-        2,
-        2
-      ],
-      "script": {
-        "lore": "The well never runs dry; anyone thirsty can draw a flask of clean water.",
-        "on_tick": [
-          {
-            "op": "ensure_kind",
-            "item_kind": "water",
-            "min": 2,
-            "at": "Village",
-            "prefix": "Water",
-            "spawn": {
-              "archetype": "water"
-            }
-          }
-        ]
-      }
+      "description": "A stone well in the middle of the village. Clean water."
     },
     {
       "name": "Bramble",
       "value": 0,
       "located_at": "Forest",
-      "item_kind": "source",
+      "item_kind": "bush",
       "portable": false,
       "description": "Wild berry brambles at the forest edge.",
-      "footprint": [
-        2,
-        1
-      ],
-      "pos": [
-        2,
-        7
-      ],
       "script": {
-        "lore": "Until there is a bakery, the settlers live on wild berries from the forest edge.",
+        "lore": "Wild berries; pick them here, they ripen again over a few hours.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
         "on_tick": [
           {
-            "op": "ensure_kind",
-            "item_kind": "berry",
-            "min": 3,
-            "at": "Forest",
-            "prefix": "Berry",
-            "spawn": {
-              "archetype": "berry"
-            }
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.012,
+            "max": 4
           }
         ]
       }
     },
     {
       "name": "HerbGarden",
-      "value": 0,
+      "archetype": "herb_patch",
       "located_at": "Field",
-      "item_kind": "source",
-      "portable": false,
-      "description": "A few rows of medicinal herbs beside the wheat.",
-      "script": {
-        "lore": "Lia grows herbs for when someone falls ill.",
-        "on_tick": [
-          {
-            "op": "ensure_kind",
-            "item_kind": "medicine",
-            "min": 1,
-            "at": "Field",
-            "prefix": "Herbs",
-            "spawn": {
-              "archetype": "herbs"
-            }
-          }
-        ]
-      }
+      "description": "A few rows of medicinal herbs beside the wheat."
     },
     {
       "name": "CannedFood1",
@@ -512,6 +491,107 @@
       "a": "Kai",
       "rel": "FRIENDS_WITH",
       "b": "Lia"
+    }
+  ],
+  "factions": [
+    {
+      "name": "Settlers",
+      "territory": {
+        "Village": 6
+      },
+      "traits": [
+        {
+          "id": "expansionist",
+          "why": "they came to build something new at the edge of the wild"
+        }
+      ],
+      "join_policy": "open",
+      "join_standing": 0,
+      "kind": "town",
+      "scale": "large",
+      "description": "The three who staked out the village, and whoever joins them.",
+      "goal": "Turn the camp into a real village before winter",
+      "members": [
+        {
+          "name": "Oren",
+          "role": "leader",
+          "loyalty": 9
+        },
+        {
+          "name": "Kai",
+          "role": "woodcutter",
+          "loyalty": 7
+        },
+        {
+          "name": "Lia",
+          "role": "farmer",
+          "loyalty": 8
+        }
+      ]
+    },
+    {
+      "name": "OrenHousehold",
+      "territory": {
+        "Village": 3,
+        "Forest": 2
+      },
+      "traits": [
+        {
+          "id": "zealous",
+          "why": "Oren's promise to build the village his late wife wanted"
+        }
+      ],
+      "join_policy": "closed",
+      "kind": "family",
+      "scale": "small",
+      "parent": "Settlers",
+      "description": "Oren and the young man he has taken in like a son.",
+      "goal": "Build a home that will still stand in fifty years",
+      "members": [
+        {
+          "name": "Oren",
+          "role": "head",
+          "loyalty": 9
+        },
+        {
+          "name": "Kai",
+          "role": "ward",
+          "loyalty": 7
+        }
+      ],
+      "relations": [
+        {
+          "with": "Fieldfolk",
+          "stance": "rival",
+          "reason": "Oren wants every hand on the walls; Lia wants them in the field"
+        }
+      ]
+    },
+    {
+      "name": "Fieldfolk",
+      "territory": {
+        "Field": 6
+      },
+      "traits": [
+        {
+          "id": "pacifist",
+          "why": "Lia lived through a famine war and hates fighting"
+        }
+      ],
+      "join_policy": "sponsor",
+      "join_standing": 2,
+      "kind": "crew",
+      "scale": "small",
+      "parent": "Settlers",
+      "description": "Those who believe the field comes before any wall.",
+      "goal": "Plant before building — no village survives an empty granary",
+      "members": [
+        {
+          "name": "Lia",
+          "role": "farmer",
+          "loyalty": 9
+        }
+      ]
     }
   ]
 }

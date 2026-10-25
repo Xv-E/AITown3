@@ -308,6 +308,18 @@ def _plan_interact_with(
                         error=f"{target} has no ephemeral action '{option}' (available: {sorted(ids)})",
                         used_rule_based=True,
                     )
+            # 声明式动作自己的条件现在就不满足（走过去也没用）：别把做不了的目标交给执行
+            from ephemeral_action_dsl import check_requires, find_action
+
+            chosen = find_action(actions, option)
+            if chosen is not None:
+                ok, why = check_requires(world, chosen, actor=character, target=target)
+                if not ok:
+                    return PlanResult(
+                        success=False,
+                        error=f"Cannot {option} {target}: {why}",
+                        used_rule_based=True,
+                    )
         except Exception as e:
             return PlanResult(
                 success=False,
@@ -628,10 +640,28 @@ def _maybe_append_give(
         working_tools = {it.tool for it in list_interactions()}
     except Exception:
         working_tools = set()
-    # 有用途的物品（世界交互里的工具）不当随手礼物
+    try:
+        from rpg_content import gather_tool_kinds
+
+        tool_kinds = gather_tool_kinds()
+    except Exception:
+        tool_kinds = set()
+    rows = world.run_query(
+        """
+        MATCH (:Person {name: $c})-[:HAS_ITEM]->(i:Item)
+        RETURN i.name AS n, toLower(coalesce(i.item_kind, '')) AS kind,
+               coalesce(i.damage, 0) AS damage, coalesce(i.armor, 0) AS armor
+        """,
+        c=character,
+    ) or []
+    keep = {
+        r["n"] for r in rows
+        if r.get("kind") in tool_kinds or (r.get("damage") or 0) > 0 or (r.get("armor") or 0) > 0
+    }
+    # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活
     gifts = [
         i for i in held
-        if not (i.lower().startswith("potion") or i == "Potion") and i not in working_tools
+        if not (i.lower().startswith("potion") or i == "Potion") and i not in working_tools and i not in keep
     ]
     if not gifts:
         return plan
@@ -886,6 +916,25 @@ def _plan_for_goal_impl(
             return PlanResult(success=False, error="Defeat enemy requires target_entity")
         return _finalize(_plan_defeat_enemy(world, character, target))
 
+    if goal_term == "Fulfil request":
+        from job_board import open_requests
+
+        reqs = [r for r in open_requests(world, exclude=character) if not target or r["poster"] == target]
+        if not reqs:
+            return PlanResult(success=False, error=f"{target or 'Nobody'} has no open request")
+        req = reqs[0]
+        # 弄一件他要的那类东西，交到他手上（采集 / 制造 / 购买都行，交给规划器）
+        want = [{"op": "has_item", "person": req["poster"], "item": f"kind:{req['kind']}"}]
+        return _finalize(_plan_compiled(world, character, want, buf))
+
+    if goal_term == "Form alliance":
+        if not target:
+            return PlanResult(success=False, error="Form alliance requires a person as target_entity")
+        # 走过去、提出结盟（propose_alliance）；对方答不答应要到当面才知道
+        want = [{"op": "has_rel", "a": "@self", "b": str(target), "rel": "ALLY",
+                 "a_label": "Person", "b_label": "Person", "directed": True}]
+        return _finalize(_plan_compiled(world, character, want, buf))
+
     if goal_term == "Achieve":
         conditions = goal_data.get("conditions") or []
         if not conditions:
@@ -905,7 +954,7 @@ def _plan_for_goal_impl(
         ))
 
     if goal_term == "Use item":
-        from item_chain import kind_ref, load_world_view, plan_use_self
+        from item_chain import kind_ref, load_world_view, parse_kind_ref, plan_use_self
 
         ref = target or (kind_ref(goal_data["item_kind"]) if goal_data.get("item_kind") else "")
         if not ref:
@@ -913,6 +962,17 @@ def _plan_for_goal_impl(
         steps, err = plan_use_self(
             load_world_view(world, viewer=character), character, str(ref), craft=bool(goal_data.get("craft"))
         )
+        kind = parse_kind_ref(str(ref))
+        if steps is None and goal_data.get("craft") and kind:
+            # 规则链只认现成的物品和交互配方；采集（打水、摘浆果……）要靠编译 PDDL 先弄到手再用
+            from rpg_content import gather_yield_kinds
+
+            if kind in gather_yield_kinds():
+                got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": str(ref)}], buf)
+                if got.success:
+                    got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
+                    return _finalize(got)
+                err = f"{err}; {got.error}"
         if steps is None:
             return PlanResult(success=False, error=_as_far_as_known(err), used_rule_based=True)
         return _finalize(PlanResult(

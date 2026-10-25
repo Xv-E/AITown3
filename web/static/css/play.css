@@ -1220,3 +1220,33 @@ a.btn {
   .game-viewport { min-height: 240px; }
   .banner-hint { display: none; }
 }
+
+/* —— 一局（三夜） —— */
+.arc-box { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--accent); background: var(--bg-inset); font-size: 0.86rem; line-height: 1.4; }
+.arc-head { color: var(--player); margin-bottom: 4px; }
+.arc-held { color: var(--danger); font-weight: 600; margin: 4px 0; }
+.arc-section { color: var(--orange); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.74rem; margin: 8px 0 3px; }
+.arc-need.done { color: var(--green); }
+.arc-need.todo { color: var(--orange); }
+.arc-need.urgent { color: var(--danger); }
+.arc-debt { color: var(--orange); }
+.arc-debt.paid { color: var(--green); }
+.arc-debt.defaulted { color: var(--muted); }
+.arc-muted { color: var(--muted); font-size: 0.8rem; }
+.arc-status { color: var(--orange); font-size: 0.8rem; }
+.arc-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.arc-act, .arc-reopen { font-size: 0.8rem; padding: 4px 8px; }
+.arc-paths summary { cursor: pointer; color: var(--orange); margin-top: 6px; }
+.arc-path { margin: 4px 0 6px; }
+.arc-log { margin: 2px 0; }
+.arc-clock { color: var(--muted); font-size: 0.76rem; }
+.arc-effects { color: var(--orange); font-size: 0.78rem; padding-left: 12px; }
+.arc-backdrop { background: rgba(0, 0, 0, 0.55); z-index: 60; }
+.arc-prompt { font-size: 1.02rem; line-height: 1.5; margin: 8px 0 10px; }
+.arc-options { display: flex; flex-direction: column; gap: 6px; }
+.arc-option { text-align: left; }
+.arc-option-off { color: var(--muted); font-size: 0.86rem; padding: 4px 2px; }
+.arc-ending { position: fixed; inset: 0; background: rgba(8, 6, 4, 0.94); z-index: 80; overflow: auto; }
+.arc-ending-inner { max-width: 760px; margin: 6vh auto; padding: 0 24px; line-height: 1.55; }
+.arc-ending h1 { font-size: 2.2rem; color: var(--player); font-weight: 400; margin: 6px 0 12px; }
+.arc-ending p { margin: 8px 0; }

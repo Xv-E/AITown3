@@ -30,6 +30,10 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
                coalesce(p.goal, '') AS goal,
                p.values AS values,
                p.mood AS mood,
+               coalesce(p.coins, 0) AS coins,
+               coalesce(p.trader, false) AS trader,
+               coalesce(p.follows, '') AS follows,
+               [(p)-[:ALLY]->(o:Person) | o.name] AS allies,
                p.satiety AS satiety, p.hydration AS hydration,
                coalesce(p.disease, '') AS disease,
                coalesce(p.disease_severity, 0) AS severity,
@@ -63,6 +67,10 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
         "goal": r.get("goal") or "",
         "values": r.get("values") or "",
         "mood": r.get("mood") or "",
+        "coins": int(float(r.get("coins") or 0)),
+        "trader": bool(r.get("trader")),
+        "follows": r.get("follows") or "",
+        "allies": sorted(x for x in (r.get("allies") or []) if x),
         "state": r.get("state") or "",
         "survival": _survival_of(world, r),
     }
@@ -243,6 +251,8 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
                i.x AS x, i.y AS y,
                coalesce(i.footprint_w, 1) AS w, coalesce(i.footprint_h, 1) AS h,
                coalesce(i.archetype, '') AS archetype,
+               [k IN keys(i) WHERE k STARTS WITH 'need_' AND i[k] > 0 | substring(k, 5) + ' ' + toString(i[k])] AS needs,
+               i.stock AS stock,
                i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
                i.disease AS disease, i.cure_power AS cure_power
         ORDER BY name
@@ -267,6 +277,8 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
         item = {
             "name": r["name"],
             "value": int(r.get("value") or 0),
+            "needs": list(r.get("needs") or []),
+            "stock": int(float(r["stock"])) if r.get("stock") is not None else None,
             "description": r.get("description") or "",
             "quest_flag": r.get("quest_flag") or "",
             "item_kind": r.get("item_kind") or "",
@@ -635,7 +647,9 @@ def get_location_info(world, loc: str) -> Optional[Dict[str, Any]]:
         MATCH (l:Location {name: $loc})
         RETURN l.name AS name,
                coalesce(l.description, '') AS description,
-               coalesce(l.tags, '') AS tags
+               coalesce(l.tags, '') AS tags,
+               coalesce(l.indoor, false) AS indoor,
+               coalesce(l.parent, '') AS parent
         """,
         loc=loc,
     )
@@ -651,6 +665,8 @@ def get_location_info(world, loc: str) -> Optional[Dict[str, Any]]:
         "tags": r.get("tags") or "",
         "grid_w": grid_w,
         "grid_h": grid_h,
+        "indoor": bool(r.get("indoor")),
+        "parent": r.get("parent") or "",
     }
 
 
@@ -670,7 +686,7 @@ def list_locations_graph(world) -> Dict[str, Any]:
         RETURN l.name AS name,
                coalesce(l.description, '') AS description,
                coalesce(l.tags, '') AS tags,
-               l.map_x AS map_x, l.map_y AS map_y,
+               l.map_x AS map_x, l.map_y AS map_y, l.controlled_by AS controlled_by,
                collect(DISTINCT p.name) AS persons,
                collect(DISTINCT adj.name) AS adjacent
         ORDER BY name
@@ -698,6 +714,7 @@ def list_locations_graph(world) -> Dict[str, Any]:
             "tags": r.get("tags") or "",
             "map_x": r.get("map_x"),
             "map_y": r.get("map_y"),
+            "controlled_by": r.get("controlled_by") or "",
             "persons": persons,
             "items": [x["name"] for x in pickable],
             "interactables": [
@@ -716,6 +733,18 @@ def list_locations_graph(world) -> Dict[str, Any]:
     return {"locations": locations, "edges": edges}
 
 
+def _with_item_actions(world, person: str, item: Dict[str, Any]) -> Dict[str, Any]:
+    """可交互物品附上它的动作（作者写的 / 已有的），以及此刻对 person 能不能做。"""
+    try:
+        from ephemeral_action_dsl import load_actions_from_item
+        from item_interact import action_options
+
+        options = action_options(world, person, item["name"], load_actions_from_item(world, item["name"]))
+    except Exception:
+        options = []
+    return {**item, "actions": [{k: o[k] for k in ("id", "label", "available", "reason")} for o in options]}
+
+
 def get_character_actions(world, person: str) -> Dict[str, Any]:
     state = _person_state(world, person)
     if state is None:
@@ -725,6 +754,7 @@ def get_character_actions(world, person: str) -> Dict[str, Any]:
     people_here = _people_at_location(world, loc, exclude=person) if loc else []
     all_ground = _items_at_location(world, loc) if loc else []
     pickable, interactables = _split_ground_items(all_ground)
+    interactables = [_with_item_actions(world, person, it) for it in interactables]
     adjacent = _adjacent_locations(world, loc) if loc else []
     locked = _locked_exits(world, loc) if loc else []
 
@@ -747,6 +777,87 @@ def get_character_actions(world, person: str) -> Dict[str, Any]:
         "actions": actions,
         "available_action_count": available_count,
     }
+
+
+def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
+    """无缝世界的全貌（世界格子坐标）：地形、各地点的地、地上的东西、所有人站在哪。"""
+    from spatial import person_cell, region_areas, region_shapes, shape_rows, terrain_of
+    from rpg_content import gather_options, gather_node_kinds
+
+    terrain = terrain_of(world)
+    areas = region_areas(world)
+    node_kinds = gather_node_kinds()
+    try:
+        from spatial import place_doors
+
+        place_doors(world, areas)  # 门要在门洞里（老存档 / 手摆的世界也对得上）
+    except Exception:  # noqa: BLE001
+        pass
+    shapes = region_shapes(world, areas)
+    # 谁控制这块地（势力；地图按它上色）
+    controlled = {
+        r["n"]: r["c"]
+        for r in world.run_query("MATCH (l:Location) WHERE l.controlled_by IS NOT NULL RETURN l.name AS n, l.controlled_by AS c") or []
+    }
+    regions = []
+    items: List[Dict[str, Any]] = []
+    owners = {
+        r["i"]: r["p"]
+        for r in world.run_query("MATCH (p:Person)-[:OWNS]->(i:Item) RETURN i.name AS i, p.name AS p") or []
+    }
+    for name, (ax, ay, aw, ah) in sorted(areas.items()):
+        info = get_location_info(world, name) or {}
+        mid = terrain.anchor(name) if terrain else None
+        regions.append({
+            "name": name, "x": ax, "y": ay, "w": aw, "h": ah,
+            # 这个地点自己的地：每行一串 '#'（地）/ '.'（不是：墙、别的地点、嵌在里面的房子）
+            "rows": shape_rows(shapes.get(name, set()), (ax, ay, aw, ah)),
+            "description": info.get("description") or "",
+            "tags": info.get("tags") or "",
+            "indoor": bool(terrain and name in terrain.indoor),
+            "parent": (terrain.parents.get(name, "") if terrain else ""),
+            "controlled_by": controlled.get(name) or "",
+            # 标签 / 走过去的落脚处：地点中间的一格
+            "cx": mid[0] if mid else None,
+            "cy": mid[1] if mid else None,
+        })
+        for it in _items_at_location(world, name):
+            if it.get("x") is None or it.get("y") is None:
+                continue
+            entry = {k: it.get(k) for k in ("name", "item_kind", "portable", "locked", "description", "w", "h")}
+            # 工地还缺什么（"3 log, 2 stone"）、采集点还剩多少
+            entry["needs"] = ", ".join(it.get("needs") or [])
+            if it.get("stock") is not None:
+                entry["stock"] = int(float(it.get("stock") or 0))
+            entry.update(region=name, x=ax + int(it["x"]), y=ay + int(it["y"]))
+            entry["owner"] = owners.get(it["name"], "")  # 谁的东西（"" = 没主，谁捡归谁）
+            if _is_interactable_item(it) and viewer:
+                entry["actions"] = _with_item_actions(world, viewer, it)["actions"]
+            if viewer and str(it.get("item_kind") or "").lower() in node_kinds:
+                # 采集点：采集动作（砍、采、钓……）和作者写的动作并列
+                entry["actions"] = list(entry.get("actions") or []) + gather_options(world, viewer, it["name"])
+            items.append(entry)
+    persons = []
+    from combat import hostility
+
+    for c in list_characters(world):
+        cell = person_cell(world, c["name"])
+        # 这个人为什么把看的人当敌人（"" = 不是敌人）
+        hostile = hostility(world, c["name"], viewer) if viewer and viewer != c["name"] else ""
+        persons.append({**c, "x": cell[0] if cell else None, "y": cell[1] if cell else None, "hostile": hostile})
+    if terrain is not None:
+        width, height = terrain.width, terrain.height
+        # 整张地形的格子种类：'.' 室外地 ',' 室内地板 '+' 门洞 '#' 墙 '%' 篱笆 '~' 水 ' ' 荒野
+        tiles = terrain.kind_rows()
+        decor = list(terrain.decor)
+    else:
+        width = max((x + w for x, _, w, _ in areas.values()), default=0)
+        height = max((y + h for _, y, _, h in areas.values()), default=0)
+        tiles = []
+        decor = []
+    # decor：装饰层（土路、石板、麦田……只管好看），和 tiles 一样每行一串
+    return {"width": width, "height": height, "regions": regions, "items": items, "persons": persons,
+            "tiles": tiles, "decor": decor}
 
 
 def get_play_state(world) -> Dict[str, Any]:
@@ -792,6 +903,32 @@ def get_play_state(world) -> Dict[str, Any]:
         quests = []
 
     known_clues = _player_known_clues(world, name)
+    try:
+        from factions import player_faction_summary
+
+        faction_rows = player_faction_summary(world, name)
+    except Exception:
+        faction_rows = []
+    try:
+        from faction_sim import chronicle
+
+        faction_chronicle = chronicle(world, 8)
+    except Exception:
+        faction_chronicle = []
+    try:
+        from street_economy import street_summary
+
+        economy = street_summary(world, name)
+    except Exception:
+        economy = {}
+    try:
+        import street_arc
+        from world_simulator import get_world_simulator
+
+        arc = street_arc.view(world, get_world_simulator().sim_time)
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARN] arc view: {e}")
+        arc = None
 
     return {
         "found": True,
@@ -814,7 +951,12 @@ def get_play_state(world) -> Dict[str, Any]:
         ],
         "all_actions": actions_data.get("actions") or [],
         "quests": quests,
+        "factions": faction_rows,
+        "faction_chronicle": faction_chronicle,
+        "economy": economy,
+        "arc": arc,
         "map": list_locations_graph(world),
+        "world": world_view(world, name),
         "simulation": _play_simulation_snapshot(world),
         "characters": list_characters(world),
     }
@@ -879,12 +1021,19 @@ def _play_simulation_snapshot(world) -> Dict[str, Any]:
         from world_simulator import get_world_simulator
 
         sim = get_world_simulator()
+        loop = sim._game_loop  # noqa: SLF001
         return {
             "sim_time": sim.sim_time,
+            # 世界停表的原因（和玩家聊着天、等玩家做选择）；"" = 照常走
+            "held": loop.time_held() if loop is not None else "",
             "tick": sim.tick_count,
             "clock": _clock_safe(sim.sim_time),
             "npc_activity": sim.npc_activity_summary(world),
             "chronicle": sim.chronicle(limit=12),
+            "story": sim.story(),
+            "conflicts": sim.conflicts(limit=8),
+            "conversations": sim.conversations(limit=8),
+            "mutters": sim.mutters(limit=8),
         }
     except Exception:
         return {"sim_time": 0, "tick": 0, "clock": _clock_safe(0.0), "npc_activity": []}

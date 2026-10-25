@@ -13,9 +13,20 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Callable, Any, Dict, List, Optional
 
 from agent_profile import AgentProfile
+from factions import faction_block, pair_view, ripple
+from inner_life import (
+    DIALOGUE_CRAFT,
+    apply_mood,
+    favor_item_options,
+    favor_prompt_block,
+    graph_relations,
+    inner_life_block,
+    load_inner_life,
+    register_favor,
+)
 from npc_knowledge import (
     adjust_trust,
     knowledge_prompt_block,
@@ -179,15 +190,31 @@ def _parse_dialogue_payload(
     except (TypeError, ValueError):
         trust_delta = 0
     trust_delta = max(-1, min(2, trust_delta))
-    return {"lines": lines, "trust_delta": trust_delta}
+    out: Dict[str, Any] = {"lines": lines, "trust_delta": trust_delta}
+    out.update(_parse_heart_extras(data))
+    return out
+
+
+def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
+    """对话 JSON 里可选的情绪变化与求助。"""
+    from inner_life import parse_favor
+
+    extras: Dict[str, Any] = {}
+    mood = str(data.get("mood") or "").strip()
+    if mood:
+        extras["mood"] = mood[:24]
+    favor = parse_favor(data.get("favor"))
+    if favor:
+        extras["favor"] = favor
+    return extras
 
 
 def _invoke_dialogue_primary(prompt: str) -> tuple[str, Dict[str, Any]]:
     """Qwen 主路径（无 GBNF）。返回 (raw_text, provider_info)。"""
     from llm_router import invoke_primary
 
-    # 对话只需 1–2 句短 JSON，token 宜少，避免拖到超时后 raw=null
-    max_tokens = int(os.getenv("DIALOGUE_MAX_TOKENS", "220"))
+    # 1–2 句台词 + 可选 mood/favor，token 仍宜少，避免拖到超时后 raw=null
+    max_tokens = int(os.getenv("DIALOGUE_MAX_TOKENS", "400"))
     timeout = float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30"))
     info: Dict[str, Any] = {
         "used": False,
@@ -332,6 +359,111 @@ def _parse_utterance_payload(text: str) -> Optional[str]:
     return None
 
 
+def _parse_utterance_extras(text: str) -> Dict[str, Any]:
+    cleaned = _strip_reasoning(text or "")
+    for cand in reversed(_extract_json_objects(cleaned)):
+        try:
+            obj = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and (obj.get("text") or obj.get("utterance")):
+            return _parse_heart_extras(obj)
+    return {}
+
+
+def _is_player(world, name: str) -> bool:
+    if world is None or not name:
+        return False
+    try:
+        rows = world.run_query(
+            """
+            MATCH (p:Person {name: $n})
+            RETURN coalesce(p.is_player, false) AS ip, coalesce(p.role, '') AS role
+            LIMIT 1
+            """,
+            n=name,
+        ) or []
+    except Exception:
+        return False
+    return bool(rows) and (bool(rows[0].get("ip")) or rows[0].get("role") == "player")
+
+
+def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]:
+    """(内心 + 关系 + 势力块, 求助格式块)。玩家自己不生成求助任务。"""
+    if world is None:
+        return "", ""
+    view = None
+    try:
+        view = pair_view(world, me, other)
+    except Exception as e:
+        logger.debug("faction view failed: %s", e)
+    try:
+        inner = load_inner_life(world, me)
+        rels = graph_relations(world, me, other)
+        # 亲近度 = 个人信任（仅对玩家）+ 势力倾向
+        trust = view.score if view is not None and view.reasons else None
+        if knowledge is not None and _is_player(world, other):
+            trust = int(getattr(knowledge, "trust_toward_player", 0) or 0) + (trust or 0)
+        heart = inner_life_block(inner, listener=other, rels=rels, trust=trust)
+    except Exception as e:
+        logger.debug("inner life block failed: %s", e)
+        heart = ""
+    try:
+        fblock = faction_block(world, me, other, view=view) if view is not None else ""
+    except Exception as e:
+        logger.debug("faction block failed: %s", e)
+        fblock = ""
+    if fblock:
+        heart = f"{heart}\n{fblock}" if heart else fblock
+    try:
+        from street_economy import economy_text
+
+        money = economy_text(world, me)
+    except Exception:
+        money = ""
+    if money:
+        heart = f"{heart}\n{money}" if heart else money
+    # 剧情：心事，以及 Storyteller 派来找对方说的事 / 要的东西
+    ask_item = None
+    try:
+        from storyteller import story_context
+
+        story, ask_item = story_context(world, me, other)
+    except Exception:
+        story = ""
+    if story:
+        heart = f"{heart}\n{story}" if heart else story
+    favor = ""
+    try:
+        if not _is_player(world, me):
+            options = favor_item_options(world)
+            if ask_item and ask_item not in options:
+                options = [ask_item] + options
+            if options:
+                favor = favor_prompt_block(options)
+    except Exception:
+        favor = ""
+    return heart, favor
+
+
+def _shared_history(memory, me: str, other: str, top_k: int = 2) -> List[str]:
+    """我和对方之间的过往（记忆检索，只保留提到对方的）。"""
+    if memory is None or not other:
+        return []
+    try:
+        hits = memory.search(me, f"{other} talked together", top_k=top_k + 3) or []
+    except Exception:
+        return []
+    out: List[str] = []
+    for h in hits:
+        t = str(h.get("text") or "").strip()
+        if t and other in t and t not in out:
+            out.append(t[:160])
+        if len(out) >= top_k:
+            break
+    return out
+
+
 def _build_speaker_utterance_prompt(
     *,
     speaker_a: str,
@@ -343,19 +475,27 @@ def _build_speaker_utterance_prompt(
     mem_hints: List[str],
     max_chars: int,
     retry_note: str = "",
+    situation: str = "",
+    heart_block: str = "",
+    favor_block: str = "",
 ) -> str:
     retry = f"{retry_note}\n" if retry_note else ""
     hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
     goal = (getattr(agent_a, "goal", "") or "").strip() or "(none set)"
+    heart = f"{heart_block}\n" if heart_block else ""
+    favor = f"{favor_block}\n" if favor_block else ""
+    fmt = '{"text":"...","mood":"one word"' + (',"favor":{...}' if favor_block else "") + "}"
     return f"""{retry}You are {speaker_a} at {location}. You will speak ONE line to {speaker_b}.
 Profile: {agent_a.personality}; {agent_a.background}; mood={agent_a.mood}
 Current goal: {goal}
-About {speaker_b}: {partner_brief}
+Your situation: {situation or '(nothing pressing)'}
+{heart}About {speaker_b}: {partner_brief}
 What you know (do not invent beyond this):
 {facts_block}
 Memory hints: {hints}
-Write one short in-character utterance (ask, greet, share, or press for info). Prefer advancing your goal. Speak in English only. Max {max_chars} chars.
-Return ONLY JSON: {{"text":"..."}}
+{DIALOGUE_CRAFT}
+Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in English only. Max {max_chars} chars.
+{favor}Return ONLY JSON: {fmt}
 JSON:"""
 
 
@@ -414,7 +554,10 @@ def _llm_speaker_utterance(
     )
     facts_block = _speaker_facts_block(knowledge_a)
     mem_hints = [m[:160] for m in (knowledge_a.memory_snippets or [])[:3] if m]
+    mem_hints = _shared_history(memory, speaker_a, speaker_b) + mem_hints
+    heart_block, favor_block = _heart_blocks(world, speaker_a, speaker_b, knowledge_a)
 
+    situation_a = situation_brief(world, speaker_a)
     prompt = _build_speaker_utterance_prompt(
         speaker_a=speaker_a,
         speaker_b=speaker_b,
@@ -424,6 +567,9 @@ def _llm_speaker_utterance(
         facts_block=facts_block,
         mem_hints=mem_hints,
         max_chars=max_chars,
+        situation=situation_a,
+        heart_block=heart_block,
+        favor_block=favor_block,
     )
 
     t0 = _time.perf_counter()
@@ -457,11 +603,14 @@ def _llm_speaker_utterance(
             partner_brief=partner_brief,
             facts_block=facts_block,
             mem_hints=mem_hints,
+            situation=situation_a,
             max_chars=max_chars,
             retry_note=(
                 "IMPORTANT: Previous answer was invalid. "
                 f"Output real speech from {speaker_a} to {speaker_b} as JSON."
             ),
+            heart_block=heart_block,
+            favor_block=favor_block,
         )
         try:
             raw2, _ = _invoke_dialogue_primary(retry_prompt)
@@ -476,13 +625,17 @@ def _llm_speaker_utterance(
     if text:
         if len(text) > max_chars:
             text = text[:max_chars]
+        extras = _parse_utterance_extras(raw)
+        if not favor_block:
+            extras.pop("favor", None)
+        meta.update(extras)
         tid = _record_dialogue_trace(
             prompt=prompt,
             raw=raw,
             ok=True,
             error="",
             meta=meta,
-            parsed={"text": text},
+            parsed={"text": text, **extras},
             elapsed_ms=(_time.perf_counter() - t0) * 1000,
         )
         meta["trace_id"] = tid
@@ -499,6 +652,100 @@ def _llm_speaker_utterance(
     return "", meta
 
 
+HISTORY_TURNS = 8
+
+
+def _is_player_name(world, name: str) -> bool:
+    if world is None or not name:
+        return False
+    try:
+        rows = world.run_query(
+            "MATCH (p:Person {name: $n}) RETURN coalesce(p.is_player, false) AS pl, coalesce(p.role, '') AS role",
+            n=name,
+        ) or []
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(rows) and (bool(rows[0].get("pl")) or rows[0].get("role") == "player")
+
+
+def history_block(history: Optional[List[Dict[str, str]]]) -> str:
+    """这段对话里之前说过的话（玩家在对话框里连着聊时，NPC 要接得上）。"""
+    turns = [
+        (str(h.get("speaker") or "").strip(), str(h.get("text") or "").strip().replace('"', "'"))
+        for h in (history or [])[-HISTORY_TURNS:]
+        if isinstance(h, dict)
+    ]
+    turns = [(who, text[:200]) for who, text in turns if who and text]
+    if not turns:
+        return ""
+    return "Conversation so far:\n" + "\n".join(f'{who}: "{text}"' for who, text in turns) + "\n"
+
+
+# 之前聊天里这个人对对方说过的话：(说话的人, 听的人) -> 最近几句原话。模拟器启动时接上（见 GameLoop.said_to）。
+EARLIER_LINES: Optional[Callable[[str, str], List[str]]] = None
+
+
+def earlier_block(speaker: str, listener: str) -> str:
+    """之前已经跟对方说过的话：别再说一遍，接着往下聊。"""
+    if EARLIER_LINES is None or not speaker or not listener:
+        return ""
+    try:
+        lines = [str(t).strip().replace('"', "'") for t in EARLIER_LINES(speaker, listener) if str(t).strip()]
+    except Exception:  # noqa: BLE001
+        return ""
+    if not lines:
+        return ""
+    said = "\n".join(f'- "{t[:160]}"' for t in lines[-4:])
+    return (
+        f"\nEarlier you already told {listener}:\n{said}\n"
+        "Don't repeat that (not even reworded). Move on: answer what they say now, mention what changed, "
+        "or talk about something else.\n"
+    )
+
+
+def situation_brief(world, name: str) -> str:
+    """说话的人此刻的处境：在忙什么、缺什么、挂着什么委托、店里卖什么缺什么。"""
+    if world is None or not name:
+        return ""
+    lines: List[str] = []
+    try:
+        rows = world.run_query(
+            """
+            MATCH (p:Person {name: $n})
+            RETURN coalesce(p.doing, '') AS doing, coalesce(p.coins, 0) AS coins, coalesce(p.trader, false) AS trader
+            """,
+            n=name,
+        ) or []
+    except Exception:
+        rows = []
+    if rows:
+        if rows[0].get("doing"):
+            lines.append(f"Right now you are trying to {rows[0]['doing']}.")
+        lines.append(f"You have {int(float(rows[0].get('coins') or 0))} coins.")
+    try:
+        from job_board import open_requests
+
+        for r in open_requests(world):
+            if r["poster"] == name:
+                pay = f"you'll pay {r['reward']} coins to whoever brings it" if r.get("reward") else "you can't pay much"
+                lines.append(f"You NEED {r['kind']} and posted a request for it ({pay}). Reason: {r.get('reason') or '-'}")
+    except Exception:
+        pass
+    if rows and rows[0].get("trader"):
+        try:
+            from economy import shop_of, shop_shortages
+
+            shop = shop_of(world, name)
+            if shop.get("sells"):
+                lines.append(f"You run a shop selling: {', '.join(shop['sells'])}.")
+            missing = shop_shortages(world, name)
+            if missing:
+                lines.append(f"Your shop is out of: {', '.join(missing)} - you'd welcome anyone bringing some.")
+        except Exception:
+            pass
+    return "\n".join(lines)
+
+
 def _build_dialogue_prompt(
     *,
     speaker_a: str,
@@ -512,22 +759,35 @@ def _build_dialogue_prompt(
     limits_block: str,
     limits: Dict[str, Any],
     retry_note: str = "",
+    history: Optional[List[Dict[str, str]]] = None,
+    speaker_is_player: bool = True,
+    situation: str = "",
+    heart_block: str = "",
+    favor_block: str = "",
 ) -> str:
     """尽量短的对话 prompt，降低 DashScope 超时概率。"""
     retry = f"{retry_note}\n" if retry_note else ""
-    hints = "; ".join(mem_hints[:2]) if mem_hints else "none"
+    so_far = history_block(history)
+    hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
     # 压缩 knowledge，避免长上下文拖慢
     clue = (clue_block or "").strip()
     if len(clue) > 600:
         clue = clue[:600] + "…"
-    return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in English only.
-Player ({speaker_a}): "{safe_msg or '(greets you)'}"
+    heart = f"{heart_block}\n" if heart_block else ""
+    favor = f"{favor_block}\n" if favor_block else ""
+    return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in (English if unsure).
+{so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
 Profile: {agent_b.personality}; {agent_b.background}; mood={agent_b.mood}; style={style}
-Knowledge (do not invent beyond this):
+Your situation:
+{situation or '(nothing pressing)'}
+If they offer help or ask what you need, answer concretely from your situation: what you need, where it can be
+found or how it is made, and what you'll give for it. Don't make up needs you don't have.
+{heart}Knowledge (do not invent beyond this):
 {clue}
 Memory hints: {hints}
+{DIALOGUE_CRAFT}
 {limits_block}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0}}
+{favor}Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word"}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo. trust_delta in -1..2.
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
 JSON:"""
@@ -551,11 +811,13 @@ def _soft_npc_fallback(
         mood = str(getattr(knowledge, "mood", "") or "")
     low = (style + " " + role + " " + mood).lower()
     if "antagonist" in low or "liar" in low or "thief" in low or "nervous" in low:
-        npc_text = "The key? I… I haven't seen it. Don't look at me like that."
+        npc_text = "Hm? Not now. I've got enough on my mind without your questions."
     elif "guard" in low or "captain" in low:
-        npc_text = "I'm looking into the castle key myself. Share any leads you have."
+        npc_text = "Keep it short, I'm on duty. What do you want?"
+    elif any(w in low for w in ("sad", "tired", "worried", "anxious")):
+        npc_text = "Sorry… my head's somewhere else today. Ask me again in a little while?"
     else:
-        npc_text = "The key's missing? It's quite the stir — I've only heard rumors."
+        npc_text = "Oh — hello. Give me a moment, I lost my train of thought."
     if len(npc_text) > 160:
         npc_text = npc_text[:160]
     lines: List[Dict[str, str]] = []
@@ -580,6 +842,7 @@ def _llm_dialogue(
     memory=None,
     player_message: str = "",
     knowledge=None,
+    history: Optional[List[Dict[str, str]]] = None,
 ) -> Optional[Dict[str, Any]]:
     import time as _time
 
@@ -619,7 +882,8 @@ def _llm_dialogue(
     safe_msg = msg.replace('"', "'")
     clue_block = knowledge_prompt_block(knowledge) if knowledge else "No knowledge loaded."
     mem = (knowledge.memory_snippets if knowledge else []) or []
-    mem_hints = [m[:160] for m in mem[:3] if m]
+    mem_hints = _shared_history(memory, speaker_b, speaker_a) + [m[:160] for m in mem[:3] if m]
+    heart_block, favor_block = _heart_blocks(world, speaker_b, speaker_a, knowledge)
     style = ""
     if knowledge:
         style = knowledge.speech_style or knowledge.personality
@@ -646,6 +910,11 @@ def _llm_dialogue(
         mem_hints=mem_hints,
         limits_block=limits_block,
         limits=limits,
+        history=history,
+        speaker_is_player=_is_player_name(world, speaker_a),
+        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a),
+        heart_block=heart_block,
+        favor_block=favor_block,
     )
 
     t0 = _time.perf_counter()
@@ -786,6 +1055,8 @@ def _llm_dialogue(
             parsed={
                 "lines": parsed["lines"],
                 "trust_delta": parsed.get("trust_delta"),
+                "mood": parsed.get("mood"),
+                "favor": parsed.get("favor"),
             },
             gbnf=ginfo,
             elapsed_ms=elapsed,
@@ -809,11 +1080,16 @@ def _llm_dialogue(
         mem_hints=mem_hints,
         limits_block=limits_block,
         limits=limits,
+        history=history,
+        speaker_is_player=_is_player_name(world, speaker_a),
+        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a),
         retry_note=(
             f"IMPORTANT: Previous answer was invalid (placeholder or bad JSON). "
             f"Write a real in-character reply for {speaker_b} about the player's question. "
             f"Do not output angle brackets or template words."
         ),
+        heart_block=heart_block,
+        favor_block=favor_block,
     )
     text2 = ""
     gbnf_info2: Dict[str, Any] = {
@@ -915,6 +1191,9 @@ def generate_talk_dialogue(
     memory=None,
     force_mock: bool = False,
     player_message: str = "",
+    history: Optional[List[Dict[str, str]]] = None,
+    listener_speaks: bool = True,
+    apply_trust: bool = True,
 ) -> Dict[str, Any]:
     """
     返回:
@@ -922,6 +1201,7 @@ def generate_talk_dialogue(
       player_message, utterance_source (provided|llm|empty)
     NPC 台词仅来自 LLM；force_mock / 模型不可用时 source=error 且无 NPC 行。
     无 player_message 时先 LLM 生成发起方发言，再 LLM 生成对方回复。
+    apply_trust=False：只生成不写图（后台预生成用），好感留到 apply_talk_dialogue 再记。
     """
     msg = (player_message or "").strip()
     utterance_source = "provided" if msg else "empty"
@@ -982,6 +1262,25 @@ def generate_talk_dialogue(
             msg = ""
             utterance_source = "empty"
 
+    if not listener_speaks:
+        # 对方是玩家：只说发起方这一句，回话由玩家自己在对话框里打
+        early = {
+            "summary": f"{speaker_a} spoke to {speaker_b}",
+            "lines": [{"speaker": speaker_a, "text": msg}] if msg else [],
+            "trust_delta": 0,
+            "trust": 0,
+            "source": "llm" if msg else "error",
+            "player_message": "",
+            "utterance_source": utterance_source,
+            "awaiting_reply": bool(msg),
+        }
+        # 这句里开口求助 / 换了心情：照样落成人情、写回情绪
+        if msg:
+            for key in ("favor", "mood"):
+                if utterance_meta.get(key):
+                    early[f"speaker_{key}"] = utterance_meta[key]
+        return early
+
     knowledge = load_npc_knowledge(
         world, speaker_b, memory=memory, player_message=msg
     )
@@ -995,6 +1294,7 @@ def generate_talk_dialogue(
         memory=memory,
         player_message=msg,
         knowledge=knowledge,
+        history=history,
     )
     if result is None:
         result = _llm_unavailable_result(
@@ -1020,19 +1320,57 @@ def generate_talk_dialogue(
         except Exception:
             pass
 
-    delta = int(result.get("trust_delta") or 0)
-    if world is not None and delta and result.get("source") == "llm":
-        new_trust = adjust_trust(world, speaker_b, delta)
-    else:
-        new_trust = knowledge.trust_toward_player + (
-            delta if result.get("source") == "llm" else 0
-        )
-    result["trust"] = new_trust
-    result["trust_delta"] = delta if result.get("source") == "llm" else 0
     result["player_message"] = msg
     result["utterance_source"] = utterance_source
     if utterance_meta.get("trace_id"):
         result["utterance_trace_id"] = utterance_meta["trace_id"]
+    if result.get("source") != "llm":
+        result.pop("favor", None)
+        result.pop("mood", None)
+    for key in ("favor", "mood"):
+        if utterance_meta.get(key):
+            result[f"speaker_{key}"] = utterance_meta[key]
+    if not apply_trust:
+        result["trust_base"] = knowledge.trust_toward_player
+        return result
+    return _settle_trust(world, speaker_a, speaker_b, result, knowledge.trust_toward_player)
+
+
+def _settle_trust(world, speaker_a: str, speaker_b: str, result: Dict[str, Any], base: int) -> Dict[str, Any]:
+    """按这段话记好感：NPC 之间改 FEELS，对玩家改 trust_toward_player。"""
+    delta = int(result.get("trust_delta") or 0)
+    raw_delta = delta
+    if not _is_player_name(world, speaker_a):
+        # NPC 之间：回话的人对发起的人的好感随这段话变（trust_toward_player 只记对玩家的）
+        if world is not None and delta and result.get("source") == "llm":
+            try:
+                from relations import adjust as _adjust_feeling
+
+                _adjust_feeling(world, speaker_b, speaker_a, delta, reason="how our talk went")
+            except Exception:  # noqa: BLE001
+                pass
+        delta = 0
+    if world is not None and delta and result.get("source") == "llm":
+        new_trust = adjust_trust(world, speaker_b, delta)
+    else:
+        new_trust = base + (delta if result.get("source") == "llm" else 0)
+    result["trust"] = new_trust
+    result["trust_delta"] = delta if result.get("source") == "llm" else 0
+    if world is not None and raw_delta and result.get("source") == "llm":
+        # 谈话结果同时传到 speaker_b 所在势力对 speaker_a 的声望
+        try:
+            notes = ripple(world, speaker_a, speaker_b, raw_delta * 0.5, why=f"talk with {speaker_b}")
+            if notes:
+                result["faction_changes"] = notes
+        except Exception as e:
+            logger.debug("talk ripple failed: %s", e)
+    return result
+
+
+def unavailable_dialogue(speaker_a: str, speaker_b: str, location: str, error: str) -> Dict[str, Any]:
+    """没有台词的对话结果（例如预生成超时）。"""
+    result = _llm_unavailable_result(speaker_a, speaker_b, location, "", error=error)
+    result.update(trust=0, player_message="", utterance_source="empty")
     return result
 
 
@@ -1086,6 +1424,64 @@ def write_dialogue_memories(
             )
 
 
+def _apply_heart_outcomes(
+    world,
+    memory,
+    dialogue: Dict[str, Any],
+    speaker_a: str,
+    speaker_b: str,
+    location: str,
+) -> None:
+    """对话后的情绪变化写回人物；真心求助落成 favor 任务并记入双方记忆。"""
+    if world is None:
+        return
+    for who, key in ((speaker_b, "mood"), (speaker_a, "speaker_mood")):
+        if dialogue.get(key):
+            apply_mood(world, who, dialogue[key])
+    for giver, helper, key in (
+        (speaker_b, speaker_a, "favor"),
+        (speaker_a, speaker_b, "speaker_favor"),
+    ):
+        favor = dialogue.get(key)
+        if not favor:
+            continue
+        try:
+            quest = register_favor(world, giver, helper, favor, location=location)
+        except Exception as e:
+            logger.debug("register favor failed: %s", e)
+            quest = None
+        if not quest:
+            continue
+        try:
+            from storyteller import on_favor_registered
+
+            on_favor_registered(world, giver, helper, favor, quest)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("story favor link failed: %s", e)
+        dialogue.setdefault("quests_created", []).append(quest)
+        if memory is None:
+            continue
+        why = favor.get("why") or ""
+        reward = favor.get("reward") or ""
+        memory.add(
+            giver,
+            f"You asked {helper} at {location} for {favor['item']}: {why}",
+            type="favor",
+            location=location,
+            actor=giver,
+            target=helper,
+        )
+        memory.add(
+            helper,
+            f"{giver} asked you at {location} for {favor['item']}: {why}"
+            + (f" They offered: {reward}" if reward else ""),
+            type="favor",
+            location=location,
+            actor=giver,
+            target=helper,
+        )
+
+
 def handle_talk_dialogue(
     world,
     speaker_a: str,
@@ -1095,10 +1491,10 @@ def handle_talk_dialogue(
     memory=None,
     force_mock: bool = False,
     player_message: str = "",
+    history: Optional[List[Dict[str, str]]] = None,
+    listener_speaks: bool = True,
 ) -> Dict[str, Any]:
     """生成对话、更新信任、写入记忆，并转移可分享事实。"""
-    from npc_knowledge import transfer_shareable_facts
-
     dialogue = generate_talk_dialogue(
         world,
         speaker_a,
@@ -1107,7 +1503,28 @@ def handle_talk_dialogue(
         memory=memory,
         force_mock=force_mock,
         player_message=player_message,
+        history=history,
+        listener_speaks=listener_speaks,
+        apply_trust=False,
     )
+    return apply_talk_dialogue(
+        world, dialogue, speaker_a, speaker_b, location, memory=memory, player_message=player_message
+    )
+
+
+def apply_talk_dialogue(
+    world,
+    dialogue: Dict[str, Any],
+    speaker_a: str,
+    speaker_b: str,
+    location: str,
+    *,
+    memory=None,
+    player_message: str = "",
+) -> Dict[str, Any]:
+    """对话真的发生了：记好感、写记忆、转移事实（generate_talk_dialogue 只生成不写）。"""
+    if "trust_base" in dialogue:
+        _settle_trust(world, speaker_a, speaker_b, dialogue, int(dialogue.pop("trust_base") or 0))
     lines = dialogue.get("lines") or []
     resolved_msg = (dialogue.get("player_message") or player_message or "").strip()
     if not resolved_msg:
@@ -1131,6 +1548,19 @@ def handle_talk_dialogue(
         gained = transfer_facts_from_dialogue(
             world, speaker_b, speaker_a, lines
         )
+        # 反过来也一样：发起的人说出口的事实，对方也就知道了
+        told = transfer_facts_from_dialogue(world, speaker_a, speaker_b, lines)
+        if told:
+            dialogue["facts_told"] = told
+            if memory is not None:
+                memory.add(
+                    speaker_b,
+                    f"Learned from what {speaker_a} said: {', '.join(told)}",
+                    type="fact",
+                    location=location,
+                    actor=speaker_a,
+                    facts=told,
+                )
         if gained:
             dialogue["facts_gained"] = gained
             if memory is not None:
@@ -1144,6 +1574,7 @@ def handle_talk_dialogue(
                 )
     except Exception:
         pass
+    _apply_heart_outcomes(world, memory, dialogue, speaker_a, speaker_b, location)
     try:
         from knowledge import share_from_dialogue
 

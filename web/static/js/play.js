@@ -102,6 +102,10 @@
     renderTownMap(data.map, data.current_location?.name, data.adjacent || []);
     renderActions(data);
     renderQuests(data.quests || []);
+    renderFactions(data.factions || []);
+    renderChronicle(data.faction_chronicle || []);
+    renderStreets(data.economy || {});
+    renderArc(data.arc);
     renderClues(data.known_clues || []);
     renderSimulation(data.simulation || {});
     renderNpcRoster(data.characters || []);
@@ -133,7 +137,7 @@
     const who = (whoSel && whoSel.value) || "";
     const scope = who ? `${who} only` : "All";
     meta.textContent = simRunning
-      ? `Simulation running (${scope}) · sim ${t}s · tick ${tick}`
+      ? `Simulation running (${scope}) · sim ${t}s · tick ${tick}${sim.held ? ` · time stopped: ${sim.held}` : ""}`
       : `Simulation stopped · sim ${t}s · tick ${tick}`;
     const list = sim.npc_activity || [];
     if (!list.length) {
@@ -639,7 +643,7 @@
       ? exitBits.join("")
       : `<span class="empty">No adjacent exits</span>`;
 
-    $("inv-text").textContent = (data.inventory || []).join(", ") || "(empty)";
+    $("inv-text").textContent = groupInventory(data.inventory || []) || "(empty)";
 
     // bind clicks
     $("people-grid").querySelectorAll(".entity-tile").forEach((el) => {
@@ -663,8 +667,292 @@
       return;
     }
     el.textContent = quests
-      .map((q) => `${q.name}: ${q.objective || q.description || q.stage}`)
+      .map((q) => {
+        const done = (q.state || "").toLowerCase() === "completed" ? "✓ " : "";
+        const goal = q.objective || q.description || q.stage;
+        // 人情任务：附上「为什么」，而不只是「要什么」
+        const why = q.objective && q.description ? ` — "${q.description}"` : "";
+        return `${done}${q.name}: ${goal}${why}`;
+      })
       .join(" · ");
+  }
+
+  function factionTitle(f) {
+    const bits = [];
+    if (f.description) bits.push(f.description);
+    if (f.goal) bits.push(`Goal: ${f.goal}`);
+    const traits = (f.traits || []).map((t) => (t.why ? `${t.id} (${t.why})` : t.id));
+    if (traits.length) bits.push(`Traits: ${traits.join("; ")}`);
+    const terr = Object.entries(f.territory || {}).map(([loc, s]) => `${loc} ${Math.round(s)}/10`);
+    if (terr.length) bits.push(`Holds: ${terr.join(", ")}`);
+    if (f.founded_day) bits.push(`Founded on day ${f.founded_day}`);
+    return bits.join("\n");
+  }
+
+  function renderFactions(factions) {
+    const el = $("faction-text");
+    if (!el) return;
+    if (!factions.length) {
+      el.textContent = "(none)";
+      return;
+    }
+    // 自己的势力在前，其余按声望从高到低
+    const sorted = factions.slice().sort(
+      (a, b) => (b.member - a.member) || (b.standing - a.standing)
+    );
+    const policyText = { open: "open", sponsor: "needs a sponsor", trial: "needs a trial", closed: "closed" };
+    el.innerHTML = sorted
+      .map((f) => {
+        const where = `${f.kind}${f.parent ? " of " + f.parent : ""}`;
+        const name = escapeHtml(f.name);
+        if (f.member) {
+          const leave = f.direct
+            ? ` <button class="faction-btn" data-faction="${name}" data-op="leave">Leave</button>`
+            : "";
+          return `<span class="faction" title="${escapeHtml(factionTitle(f))}">${name} (${escapeHtml(where)}) — you: ${escapeHtml(f.role || "member")}${leave}</span>`;
+        }
+        const sign = f.standing > 0 ? "+" : "";
+        let join = "";
+        const j = f.join;
+        if (j && j.policy !== "closed") {
+          const label = j.policy === "trial" ? "Ask for a trial" : "Ask to join";
+          const why = j.can_join
+            ? `${policyText[j.policy]}; ask ${j.sponsors_here.join(", ")}`
+            : j.blockers.join("; ");
+          join = ` <button class="faction-btn" data-faction="${name}" data-op="join"${
+            j.can_join ? "" : " disabled"
+          } title="${escapeHtml(why)}">${label}</button>`;
+        }
+        return `<span class="faction" title="${escapeHtml(factionTitle(f))}">${name} (${escapeHtml(where)}) — ${escapeHtml(f.label)} ${sign}${f.standing}${join}</span>`;
+      })
+      .join(" · ");
+    el.querySelectorAll(".faction-btn").forEach((btn) => {
+      btn.addEventListener("click", () => factionOp(btn.dataset.faction, btn.dataset.op));
+    });
+  }
+
+  // Cash12、Cash13… 合并成 “Cash ×2”
+  function groupInventory(items) {
+    const counts = new Map();
+    for (const it of items) {
+      const key = String(it).replace(/\d+$/, "") || String(it);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return [...counts.entries()].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(", ");
+  }
+
+  // 街头经济：口袋里的钱、每家生意交给谁、欠多少
+  function renderStreets(econ) {
+    const row = $("streets-row");
+    if (!row) return;
+    if (!econ || econ.cash === undefined) {
+      row.hidden = true;
+      return;
+    }
+    row.hidden = false;
+    const shops = (econ.businesses || []).map((b) => {
+      const who = b.protected_by.length ? `pays ${b.protected_by.join(", ")}, owes $${b.dues}` : "nobody's protection";
+      return `${b.name} @${b.location} (${b.owner}; stock ${b.stock}; ${who})`;
+    });
+    $("streets-text").textContent =
+      `You: $${econ.cash} · Money on the streets: $${econ.money_supply} · ` + (shops.join(" · ") || "no businesses");
+  }
+
+  // —— 一局（三夜）：今天要什么、这里能做什么、待选的选择、因为你、结局 ——
+  let arcLater = "";
+  let arcEndingHidden = false;
+
+  function arcLog(log, limit) {
+    if (!log || !log.length) return `<div class="arc-muted">Nothing yet. Everything you do here is remembered.</div>`;
+    return log
+      .slice(0, limit)
+      .map(
+        (e) =>
+          `<div class="arc-log"><span class="arc-clock">${escapeHtml(e.clock)}</span> ${escapeHtml(e.text)}` +
+          (e.effects && e.effects.length ? `<div class="arc-effects">→ ${escapeHtml(e.effects.join(" · "))}</div>` : "") +
+          `</div>`
+      )
+      .join("");
+  }
+
+  function renderArc(arc) {
+    const box = $("arc-box");
+    if (!box) return;
+    if (!arc || !arc.active) {
+      box.hidden = true;
+      $("arc-modal").classList.remove("visible");
+      $("arc-ending").hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const needs = (arc.needs || [])
+      .map((n) => {
+        const cls = n.done ? "done" : n.urgent ? "urgent" : "todo";
+        const mark = n.done ? "✓" : n.urgent ? "!" : "○";
+        return `<div class="arc-need ${cls}">${mark} ${escapeHtml(n.label)}${
+          n.done ? "" : `<div class="arc-muted">${escapeHtml(n.hint)}</div>`
+        }</div>`;
+      })
+      .join("");
+    const debts = (arc.debts || [])
+      .map((d) => {
+        const what = d.status === "open" ? `$${Math.round(d.owed)} by ${d.due}` : d.status === "paid" ? "paid off" : "not paid — smashed";
+        return `<div class="arc-debt ${escapeHtml(d.status)}">${escapeHtml(d.label)}: ${escapeHtml(what)}</div>`;
+      })
+      .join("");
+    const actions = (arc.actions || [])
+      .map((a) =>
+        a.available
+          ? `<button class="btn arc-act" data-arc-act="${escapeHtml(a.id)}" type="button">${escapeHtml(a.label)}</button>`
+          : `<div class="arc-muted">· ${escapeHtml(a.label)} — ${escapeHtml(a.reason)}</div>`
+      )
+      .join("");
+    const paths = (arc.paths || [])
+      .map(
+        (p) =>
+          `<div class="arc-path"><strong>${escapeHtml(p.title)}</strong>${
+            p.status ? ` <span class="arc-status">${escapeHtml(p.status)}</span>` : ""
+          }<div class="arc-muted">${escapeHtml(p.how)}</div><div class="arc-muted">Pleases ${escapeHtml(
+            (p.pleases || []).join(", ") || "nobody in particular"
+          )} · angers ${escapeHtml((p.angers || []).join(", ") || "nobody")}</div></div>`
+      )
+      .join("");
+    const waiting =
+      arc.choice && !arc.choice.showdown && arcLater === arc.choice.scene
+        ? `<button class="btn arc-reopen" type="button">Decision waiting: ${escapeHtml(arc.choice.title)}</button>`
+        : "";
+    box.innerHTML = `
+      <div class="arc-head"><strong>${escapeHtml(arc.title)}</strong> · Day ${arc.day} of ${arc.days}
+        · $${arc.cash} · HP ${arc.hp} · showdown ${escapeHtml(arc.showdown_at)}</div>
+      ${arc.held && !arc.ending ? `<div class="arc-held">Time has stopped: make your choice.</div>` : ""}
+      <div class="arc-section">Today</div>${needs}${debts}${waiting}
+      ${actions ? `<div class="arc-section">Here you can</div><div class="arc-actions">${actions}</div>` : ""}
+      <details class="arc-paths"><summary>Ways to get by</summary>${paths}</details>
+      <div class="arc-section">Because of you</div>${arcLog(arc.log, 6)}`;
+    box.querySelectorAll("[data-arc-act]").forEach((btn) =>
+      btn.addEventListener("click", () => arcPost("/api/arc/act", { action: btn.dataset.arcAct }))
+    );
+    const reopen = box.querySelector(".arc-reopen");
+    if (reopen) reopen.addEventListener("click", () => { arcLater = ""; renderArc(arc); });
+    renderArcChoice(arc);
+    renderArcEnding(arc);
+  }
+
+  function renderArcChoice(arc) {
+    const modal = $("arc-modal");
+    const c = arc.choice;
+    if (!c || arc.ending || (!c.showdown && arcLater === c.scene)) {
+      modal.classList.remove("visible");
+      return;
+    }
+    const opts = (c.options || [])
+      .map((o) =>
+        o.available
+          ? `<button class="btn arc-option" data-option="${escapeHtml(o.id)}" type="button">${escapeHtml(o.label)}</button>`
+          : `<div class="arc-option-off">${escapeHtml(o.label)} — <em>${escapeHtml(o.reason)}</em></div>`
+      )
+      .join("");
+    const odds = (c.odds || []).length
+      ? `<div class="arc-section">How the sides stand</div>` + c.odds.map((o) => `<div class="arc-status">${escapeHtml(o)}</div>`).join("")
+      : "";
+    $("arc-card").innerHTML = `
+      <h2>${escapeHtml(c.title)}</h2>
+      ${c.who && !c.showdown ? `<p class="hint">${escapeHtml(c.who)} came to you</p>` : ""}
+      <p class="arc-prompt">${escapeHtml(c.prompt)}</p>${odds}
+      <div class="arc-options">${opts}</div>
+      ${c.showdown ? "" : `<div class="modal-actions"><button class="btn secondary arc-later" type="button">Decide later</button></div>`}`;
+    $("arc-card").querySelectorAll("[data-option]").forEach((btn) =>
+      btn.addEventListener("click", () => arcPost("/api/arc/choose", { scene: c.scene, option: btn.dataset.option }))
+    );
+    const later = $("arc-card").querySelector(".arc-later");
+    if (later) later.addEventListener("click", () => { arcLater = c.scene; renderArc(arc); });
+    modal.classList.add("visible");
+  }
+
+  function renderArcEnding(arc) {
+    const el = $("arc-ending");
+    const e = arc.ending;
+    if (!e) {
+      arcEndingHidden = false;
+      el.hidden = true;
+      return;
+    }
+    if (arcEndingHidden) {
+      el.hidden = true;
+      return;
+    }
+    el.innerHTML = `<div class="arc-ending-inner">
+      <div class="arc-muted">${escapeHtml(arc.title)} · ${escapeHtml(e.clock)}</div>
+      <h1>${escapeHtml(e.title)}</h1>
+      <p>${escapeHtml(e.text)}</p>
+      ${e.reason ? `<p class="arc-muted">${escapeHtml(e.reason)}</p>` : ""}
+      ${(e.epilogue || []).map((x) => `<p>${escapeHtml(x)}</p>`).join("")}
+      <div class="arc-section">Because of you</div>${arcLog(arc.log, 14)}
+      <div class="modal-actions">
+        <button class="btn" id="arc-again" type="button">Play again</button>
+        <button class="btn secondary" id="arc-watch" type="button">Keep watching the street</button>
+      </div></div>`;
+    el.hidden = false;
+    $("arc-watch").addEventListener("click", () => { arcEndingHidden = true; el.hidden = true; });
+    $("arc-again").addEventListener("click", async () => {
+      try {
+        await api(`/api/worlds/${encodeURIComponent(arc.world || "triad_streets")}/load`, { method: "POST" });
+        logEvent("A new run begins.");
+        await loadPlayState();
+      } catch (err) {
+        logEvent(`Couldn't restart: ${err.message}`, "err");
+      }
+    });
+  }
+
+  async function arcPost(path, body) {
+    try {
+      const res = await api(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const fx = res.effects && res.effects.length ? ` (${res.effects.join(" · ")})` : "";
+      logEvent(`${res.text || "Done."}${fx}`);
+      arcLater = "";
+      await loadPlayState();
+    } catch (err) {
+      logEvent(`Can't: ${err.message}`, "err");
+    }
+  }
+
+  function renderChronicle(events) {
+    const el = $("chronicle-text");
+    if (!el) return;
+    el.textContent = events.length
+      ? events.map((e) => `Day ${e.day}: ${e.text}`).join(" · ")
+      : "(nothing has happened yet)";
+  }
+
+  // 每个势力一个稳定的颜色（地图上标出地盘）
+  function factionColor(name) {
+    let h = 0;
+    for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    return `hsl(${h}, 60%, 55%)`;
+  }
+
+  async function factionOp(faction, op) {
+    try {
+      const res = await api(`/api/factions/${encodeURIComponent(faction)}/${op}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const notes = (res.notes || []).join("; ");
+      const kind = res.ok ? "ok" : "fail";
+      const head = op === "leave" ? `Left ${faction}` :
+        res.outcome === "joined" ? `Joined ${faction}` :
+        res.outcome === "trial_started" ? `${faction} set you a trial` : `${faction} refused you`;
+      logEvent(`${head}: ${notes}`, kind);
+      await loadPlayState();
+    } catch (e) {
+      logEvent(String(e.message || e), "fail");
+    }
   }
 
   function renderClues(clues) {
@@ -957,11 +1245,29 @@
     $("talk-input").value = "";
     $("talk-modal").classList.add("visible");
     setTimeout(() => $("talk-input").focus(), 50);
+    // 对话框开着：NPC 站着等、世界停表；隔一会儿再报一次（服务器听不到就让时间接着走）
+    chatSignal("start", npcName);
+    clearInterval(talkHeartbeat);
+    talkHeartbeat = setInterval(() => chatSignal("start", npcName), 15000);
   }
 
   function closeTalkModal() {
     $("talk-modal").classList.remove("visible");
+    clearInterval(talkHeartbeat);
+    if (talkTarget) chatSignal("end", talkTarget);
     talkTarget = null;
+  }
+
+  let talkHeartbeat = null;
+
+  function chatSignal(kind, npc) {
+    const player = playState?.player?.name;
+    if (!player || !npc) return;
+    api(`/api/player/chat_${kind}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ player, npc }),
+    }).catch(() => {});
   }
 
   async function sendTalk() {
@@ -1282,6 +1588,13 @@
     ctx.textBaseline = "middle";
     ctx.fillStyle = isCur ? "#f0a070" : chalk;
     ctx.fillText(shortName(loc.name, 10), left + w / 2, top + titleH / 2 + 1);
+    if (loc.controlled_by) {
+      // 地盘：标题栏左侧一面小旗，颜色对应控制它的势力
+      ctx.fillStyle = factionColor(loc.controlled_by);
+      ctx.beginPath();
+      ctx.arc(left + 12, top + titleH / 2 + 1, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Two rows: people / things (with icons)
     const bodyTop = top + titleH + padY;
@@ -1364,11 +1677,14 @@
       ? `<div class="tt-row"><span class="tt-label">Connected</span> ${escapeHtml((loc.adjacent || []).join(", "))}</div>`
       : "";
 
+    const held = loc.controlled_by
+      ? `<div class="tt-row"><span class="tt-label">Held by</span> <span style="color:${factionColor(loc.controlled_by)}">●</span> ${escapeHtml(loc.controlled_by)}</div>`
+      : `<div class="tt-row"><span class="tt-label">Held by</span> nobody</div>`;
     tip.innerHTML = `
       <div class="tt-name">${escapeHtml(loc.name)}</div>
       ${badge}
       <div class="tt-desc">${escapeHtml(desc)}</div>
-      ${tags}${people}${things}${exits}
+      ${tags}${held}${people}${things}${exits}
     `;
     tip.classList.remove("hidden");
 
@@ -1629,6 +1945,26 @@
   // —— Director ——
   function openDirector() {
     $("director-modal").classList.add("visible");
+    loadDirectorMaps();
+  }
+
+  // 地图手动配置：导演只在选中的地图上排布事件
+  async function loadDirectorMaps() {
+    const sel = $("director-map");
+    if (!sel) return;
+    try {
+      const res = await api("/api/maps");
+      const keep = sel.value;
+      sel.innerHTML = (res.maps || [])
+        .map((m) => {
+          const tail = m.source === "graph" ? "" : ` · ${m.source}${m.locations ? `, ${m.locations} places` : ""}`;
+          return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.title)}${escapeHtml(tail)}</option>`;
+        })
+        .join("");
+      if (keep) sel.value = keep;
+    } catch (e) {
+      sel.innerHTML = `<option value="">(maps unavailable)</option>`;
+    }
   }
   function closeDirector() {
     $("director-modal").classList.remove("visible");
@@ -1709,10 +2045,12 @@
       return;
     }
     const body = { prompt, force_mock: false };
+    const mapId = $("director-map") ? $("director-map").value : "";
+    if (mapId) body.map_id = mapId;
     const draft = parseOptionalDraftJson();
     if (draft) body.draft = draft;
     setDirectorBusy(true);
-    $("director-preview").textContent = "AI step-by-step expansion (skeleton→world→cast→mechanics, up to ~110s)…";
+    $("director-preview").textContent = "AI step-by-step expansion on the chosen map (skeleton→placement→cast→mechanics, up to ~110s)…";
     setDirectorStatus("AI expanding blueprint (skeleton / world / cast / mechanics)…");
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 120000);

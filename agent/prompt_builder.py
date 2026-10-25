@@ -38,6 +38,43 @@ class PromptBuilder:
                 "If your current goal is still best, choose it again.",
                 "",
             ]
+        talk = getattr(agent, "_recent_talk", "") or ""
+        if talk:
+            parts += [
+                "=== What Was Just Said ===",
+                talk,
+                "If you were asked for something or promised something, decide now whether to do it; "
+                "if you learned something useful, act on it. Your feelings about the speaker matter. "
+                "Don't go back to talk about the same thing again unless something new happened.",
+                "",
+            ]
+        feeling = self._get_player_feeling_text(agent)
+        if feeling:
+            parts += ["=== How You Feel About the Player ===", feeling, ""]
+        secret = self._get_secret_text(agent)
+        if secret:
+            parts += ["=== Your Secret ===", secret,
+                      "Nobody else knows this. It shapes what you do; don't give it away lightly.", ""]
+        people = self._get_relations_text(agent)
+        if people:
+            parts += ["=== People You Know ===", people, ""]
+        trade = self._get_trade_text(agent)
+        if trade:
+            parts += ["=== Money and Trade ===", trade, ""]
+        asks = self._get_requests_text(agent)
+        if asks:
+            parts += ["=== Requests From Others ===", asks, ""]
+        tensions = self._get_tensions_text(agent)
+        if tensions:
+            parts += [
+                "=== Grudges / Friction ===",
+                tensions,
+                "You may confront, avoid, make up with, or compete with these people.",
+                "",
+            ]
+        heart = self._get_heart_text(agent)
+        if heart:
+            parts += ["=== Your Heart, Factions & Promises ===", heart, ""]
         parts += [
             "=== Nearby Graph (current place) ===",
             self._get_local_graph_text(agent),
@@ -105,6 +142,7 @@ Stories emerge from shared work, shortages, favours, and secrets.
 3. If someone is here, talking ("Gain information") can start small personal stories
 4. The goal must be one of the predefined goal terms (see below)
 5. When Temporary Actions are listed, prefer Interact with + that interact_action id over a bare Interact with
+6. Weigh your factions: serve their goals as far as your loyalty goes, help allies, and think twice around rivals — what you do to one member, their whole faction remembers
 
 === Available Goal Terms ===
 {self._format_goal_terms()}
@@ -119,6 +157,165 @@ Respond with a JSON object:
 }}
 """
         return prompt
+
+    def _get_trade_text(self, agent: "AgentProfile") -> str:
+        """你有多少钱；谁在卖什么（可以用 Collect item 去买，规划器会走 buy）。"""
+        if self.world is None:
+            return ""
+        try:
+            me = self.world.run_query(
+                "MATCH (p:Person {name: $n}) RETURN coalesce(p.coins, 0) AS c, coalesce(p.trader, false) AS t",
+                n=agent.name,
+            ) or []
+            shops = self.world.run_query(
+                """
+                MATCH (t:Person)-[:HAS_ITEM]->(i:Item)
+                WHERE coalesce(t.trader, false) AND coalesce(i.for_sale, false) AND t.name <> $n
+                RETURN t.name AS trader, collect(i.name + ' (' + toString(coalesce(i.price, i.value, 0)) + ' coins)') AS goods
+                """,
+                n=agent.name,
+            ) or []
+        except Exception:
+            return ""
+        if not me:
+            return ""
+        lines = [f"You have {int(float(me[0].get('c') or 0))} coins."]
+        if me[0].get("t"):
+            lines.append("You are a trader: people buy your goods and sell you theirs for half their worth.")
+            try:
+                from economy import shop_shortages
+
+                missing = shop_shortages(self.world, agent.name)
+            except Exception:
+                missing = []
+            if missing:
+                lines.append(f"Your shop is out of: {', '.join(missing)}. Gather, make or buy them "
+                             "(Collect item kind:<kind>) - what you hold goes on sale by itself.")
+        shops = [s for s in shops if s.get("trader") and s.get("goods")]
+        for shop in shops:
+            lines.append(f"{shop['trader']} sells: {', '.join(shop['goods'][:8])}")
+        if shops:
+            lines.append("To buy something, choose Collect item with that item; traders also buy what you make.")
+        return "\n".join(lines)
+
+    def _get_secret_text(self, agent: "AgentProfile") -> str:
+        if self.world is None:
+            return ""
+        try:
+            rows = self.world.run_query(
+                "MATCH (p:Person {name: $n}) RETURN coalesce(p.secret, '') AS s", n=agent.name
+            ) or []
+        except Exception:
+            return ""
+        return str(rows[0].get("s") or "").strip() if rows else ""
+
+    def _get_requests_text(self, agent: "AgentProfile") -> str:
+        if self.world is None:
+            return ""
+        try:
+            from job_board import prompt_text
+
+            return prompt_text(self.world, agent.name)
+        except Exception:
+            return ""
+
+    def _get_relations_text(self, agent: "AgentProfile") -> str:
+        if self.world is None:
+            return ""
+        try:
+            from relations import describe
+
+            return describe(self.world, agent.name)
+        except Exception:
+            return ""
+
+    def _get_player_feeling_text(self, agent: "AgentProfile") -> str:
+        """NPC 对玩家的信任（对话里攒下来的），让它也影响「要不要帮玩家」。"""
+        if self.world is None:
+            return ""
+        try:
+            rows = self.world.run_query(
+                """
+                MATCH (p:Person) WHERE coalesce(p.is_player, false) OR p.role = 'player'
+                MATCH (me:Person {name: $me})
+                RETURN p.name AS player, coalesce(me.trust_toward_player, 0) AS trust,
+                       coalesce(me.is_player, false) OR me.role = 'player' AS me_player
+                LIMIT 1
+                """,
+                me=agent.name,
+            ) or []
+        except Exception:
+            return ""
+        if not rows or rows[0].get("me_player"):
+            return ""
+        player, trust = rows[0]["player"], int(rows[0].get("trust") or 0)
+        if trust >= 5:
+            feel = f"You trust {player} a lot and are glad to help them."
+        elif trust >= 2:
+            feel = f"You like {player}; helping them is reasonable if it doesn't cost you much."
+        elif trust <= -2:
+            feel = f"You distrust {player}; you are reluctant to do what they ask."
+        else:
+            feel = f"You don't know {player} well yet."
+        return f"{feel} (trust {trust})"
+
+    def _get_tensions_text(self, agent: "AgentProfile") -> str:
+        if self.world is None:
+            return ""
+        try:
+            from conflicts import describe_tensions
+
+            return describe_tensions(self.world, agent.name)
+        except Exception:
+            return ""
+
+    def _get_heart_text(self, agent: "AgentProfile") -> str:
+        """深层渴望 / 恐惧 + 势力与在场者立场 + 未了的人情：让选择有个人动机。"""
+        try:
+            from inner_life import favors_text, load_inner_life
+        except Exception:
+            return ""
+        lines: List[str] = []
+        try:
+            inner = load_inner_life(self.world, agent.name)
+            if inner.desire:
+                lines.append(f"You long for: {inner.desire}")
+            if inner.fear:
+                lines.append(f"You fear: {inner.fear}")
+            try:
+                from storyteller import story_context
+
+                story, _ = story_context(self.world, agent.name)
+                if story:
+                    lines.append(story)
+            except Exception:
+                pass
+            try:
+                from factions import faction_situation_text
+                from routine import people_at_location
+
+                loc = self._person_location(agent.name)
+                here = people_at_location(self.world, loc, exclude=agent.name) if loc else []
+                ftext = faction_situation_text(self.world, agent.name, here)
+                if ftext:
+                    lines.append(ftext)
+            except Exception:
+                pass
+            try:
+                from street_economy import economy_text
+
+                money = economy_text(self.world, agent.name)
+                if money:
+                    lines.append(money)
+            except Exception:
+                pass
+            favors = favors_text(self.world, agent.name)
+            if favors:
+                lines.append("Open favors (keeping or breaking a promise changes how people feel about you):")
+                lines.append(favors)
+        except Exception:
+            return ""
+        return "\n".join(lines)
 
     def _get_world_premise(self) -> str:
         try:
@@ -157,11 +354,15 @@ Respond with a JSON object:
             desc_rows = self.world.run_query(
                 """
                 MATCH (l:Location {name: $loc})
-                RETURN coalesce(l.description, '') AS d
+                RETURN coalesce(l.description, '') AS d,
+                       coalesce(l.indoor, false) AS indoor, coalesce(l.parent, '') AS parent
                 LIMIT 1
                 """,
                 loc=loc,
             )
+            if desc_rows and desc_rows[0].get("indoor"):
+                parent = desc_rows[0].get("parent")
+                lines.append(f"Indoors (a building in {parent})" if parent else "Indoors")
             if desc_rows and desc_rows[0].get("d"):
                 lines.append(f"Place: {desc_rows[0]['d']}")
         except Exception:
@@ -195,11 +396,17 @@ Respond with a JSON object:
                 me=name,
             ) or []
             if people:
-                bits = [
-                    f"{r['n']}(hp={r.get('hp')}, mood={r.get('mood') or '-'}, role={r.get('role')})"
-                    for r in people
-                    if r.get("n")
-                ]
+                from combat import hostility
+
+                bits = []
+                for r in people:
+                    if not r.get("n"):
+                        continue
+                    why = hostility(self.world, name, r["n"])
+                    against = hostility(self.world, r["n"], name)
+                    tag = f", YOUR ENEMY ({why})" if why else ""
+                    tag += f", hostile to you ({against})" if against and against != why else ""
+                    bits.append(f"{r['n']}(hp={r.get('hp')}, mood={r.get('mood') or '-'}, role={r.get('role')}{tag})")
                 lines.append("People here: " + "; ".join(bits))
             else:
                 lines.append("People here: (none)")
@@ -211,9 +418,11 @@ Respond with a JSON object:
                 """
                 MATCH (i:Item)-[:LOCATED_AT]->(l:Location {name: $loc})
                 WHERE NOT (:Person)-[:HAS_ITEM]->(i)
+                OPTIONAL MATCH (o:Person)-[:OWNS]->(i)
                 RETURN i.name AS n,
                        coalesce(i.item_kind, '') AS kind,
-                       coalesce(i.locked, false) AS locked
+                       coalesce(i.locked, false) AS locked,
+                       o.name AS owner
                 ORDER BY n
                 """,
                 loc=loc,
@@ -227,6 +436,10 @@ Respond with a JSON object:
                     extra = ""
                     if kind == "door":
                         extra = " locked" if r.get("locked") else " open"
+                    if r.get("owner") and r["owner"] != name:
+                        extra += f", {r['owner']}'s: taking it is stealing"
+                    elif r.get("owner") == name:
+                        extra += ", yours"
                     bits.append(f"{r['n']}[{kind}{extra}]")
                 lines.append("Ground items / interactables: " + ", ".join(bits))
             else:
@@ -403,13 +616,27 @@ Respond with a JSON object:
                 lines.append(f"- {text}")
                 seen.add(text)
 
-        # 优先对话 / 事实记忆（比 talk->ok 动作日志更有决策价值）
+        # 先放最近的几段对话（按时间，不靠语义碰运气），再按眼下的情况去检索
         if mem is not None:
             try:
+                talks = [m for m in mem.list(agent.name) if (m.get("metadata") or {}).get("type") == "dialogue"]
+                talks.sort(key=lambda m: str((m.get("metadata") or {}).get("timestamp") or ""), reverse=True)
+                for m in talks[:6]:
+                    _add(m.get("text") or "")
+            except Exception:
+                pass
+            focus = " ".join(
+                str(x) for x in (
+                    (getattr(agent, "_trigger_context", "") or "")[:300],
+                    getattr(agent, "goal", "") or "",
+                    getattr(agent, "location", "") or "",
+                ) if x
+            ) or f"what matters to {agent.name} right now"
+            try:
                 for q, where in (
-                    ("what people told me about cure herbs items", {"type": "dialogue"}),
-                    ("learned facts clues", {"type": "fact"}),
-                    ("recent actions", {"type": "action"}),
+                    (f"what people told me about: {focus}", {"type": "dialogue"}),
+                    (f"facts and clues about: {focus}", {"type": "fact"}),
+                    (f"what I did recently: {focus}", {"type": "action"}),
                 ):
                     hits = mem.search(agent.name, q, top_k=limit, where=where) or []
                     for hit in hits:

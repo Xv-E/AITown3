@@ -14,13 +14,15 @@ import argparse
 import asyncio
 import os
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -48,6 +50,7 @@ from llm_service import get_llm_status, get_character_memories, clear_character_
 from content import get_content  # noqa: E402
 from registry import get_registry  # noqa: E402
 from world_simulator import get_world_simulator  # noqa: E402
+from state_stream import StateHub  # noqa: E402
 
 _STATIC = _WEB_DIR / "static"
 
@@ -57,18 +60,47 @@ app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 _world: Optional[Neo4jWorld] = None
 
 
+_world_init_lock = threading.Lock()
+
+
 def get_world() -> Neo4jWorld:
     global _world
     if _world is None:
-        Neo4jWorld._instance = None  # type: ignore[attr-defined]
-        _world = Neo4jWorld.get_instance()
+        with _world_init_lock:
+            if _world is None:
+                Neo4jWorld._instance = None  # type: ignore[attr-defined]
+                world = Neo4jWorld.get_instance()
+                _ensure_default_world(world)
+                _world = world
     return _world
+
+
+def _ensure_default_world(world: Neo4jWorld) -> None:
+    """数据库是空的（第一次启动 / 被清空过）就建主世界，打开就能玩；已有世界不动。"""
+    if world.run_query("MATCH (l:Location) RETURN l.name AS n LIMIT 1"):
+        return
+    from director import build_from_blueprint, default_world_id, load_world
+
+    wid = default_world_id()
+    print(f"Empty world database: loading the main world '{wid}'...")
+    build_from_blueprint(world, load_world(wid), clear=True)
+    try:
+        clear_all_memories()  # 旧世界留下的 NPC 记忆不属于这个世界
+    except Exception:
+        pass
 
 
 class ExecuteActionRequest(BaseModel):
     action: str
     params: Dict[str, str] = Field(default_factory=dict)
     message: str = ""  # Player dialogue line for talk actions
+    # Earlier lines of the same chat (player typing in the dialogue box), oldest first
+    history: List[Dict[str, str]] = Field(default_factory=list)
+
+
+class ChatEndRequest(BaseModel):
+    player: str
+    npc: str
 
 
 class SetPlanRequest(BaseModel):
@@ -119,6 +151,8 @@ class DirectorPlanRequest(BaseModel):
     template_id: Optional[str] = None
     # Optional partial blueprint from the user; AI completes it
     draft: Optional[Dict[str, Any]] = None
+    # 手动配置的地图（maps/ 或 worlds/ 的 id，或 "current"）；不填 = 当前地图
+    map_id: Optional[str] = None
 
 
 class DirectorBuildRequest(BaseModel):
@@ -131,6 +165,7 @@ class DirectorBuildRequest(BaseModel):
     template_id: Optional[str] = None
     blueprint: Optional[Dict[str, Any]] = None
     draft: Optional[Dict[str, Any]] = None
+    map_id: Optional[str] = None
 
 
 _sim_task: Optional[asyncio.Task] = None
@@ -146,6 +181,112 @@ _sim_started_at: Optional[str] = None
 _sim_last_result: Optional[Dict[str, Any]] = None
 # Simulation ticks may overlap with dialogue/planning; too few workers can block move completion
 _executor = ThreadPoolExecutor(max_workers=4)
+# 一拍模拟和存档 / 读档互斥：存档不会拍到半拍的状态，读档时不会有一拍在跑
+_tick_lock = threading.Lock()
+# 模拟运行时每隔这么多真实秒自动存一次（0 = 不自动存）
+AUTOSAVE_SECONDS = float(os.environ.get("AITOWN3_AUTOSAVE_SECONDS", "120"))
+
+
+def _build_stream_state() -> Dict[str, Any]:
+    world = get_world()
+    with world.read_cache():
+        state = get_play_state(world)
+    sim = state.setdefault("simulation", {})
+    sim.update({
+        "running": _sim_running,
+        "interval_seconds": _sim_interval,
+        "sim_dt": _sim_dt,
+        "use_llm": _sim_use_llm,
+    })
+    return state
+
+
+_state_hub = StateHub(_build_stream_state, _executor)
+
+
+class _PushOnWrite:
+    """任何非 GET 请求结束后都推一次最新 play state（动作、加载世界、跳时间……）。"""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _state_hub.mark_dirty()
+
+
+app.add_middleware(_PushOnWrite)
+
+from quest_api import make_router as _questline_router  # noqa: E402
+
+app.include_router(
+    _questline_router(get_world, story_arc=lambda: get_world_simulator().story().get("arc", ""))
+)
+
+from rpg_api import make_router as _rpg_router  # noqa: E402
+
+
+def _note_player_action(me: str, action: str, target: str) -> None:
+    """玩家足迹（quest.trail）：任务线的 start.pattern 靠它认出「玩家做了什么」。"""
+    try:
+        from quest.trail import note
+
+        note(me, "do", action, at=get_world_simulator().sim_time, target=target)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _player_consequences(world, action: str, params: Dict[str, str], capability: Optional[str], message: str) -> str:
+    """玩家做完任何动作：偷窃被看见、打人的后果、东西归属（见 agent/ownership.py、agent/combat.py）。"""
+    try:
+        from relations import consequences
+
+        actor = next(iter(params.values()), "")
+        out = consequences(world, actor, action, params, at=get_world_simulator().sim_time) or {}
+        if capability == "attack" and params.get("target"):
+            from combat import stats
+
+            st = stats(world, params["target"])
+            message = f"{message} — {params['target']} " + ("is dead" if not st.get("alive") else f"has {st.get('hp')} HP left")
+        if out.get("theft"):
+            seen = out.get("witnesses") or []
+            message = f"{message} — you stole from {out['victim']}" + (
+                f"; seen by {', '.join(seen)}" if seen else "; nobody saw"
+            )
+        elif out.get("crime"):
+            message = f"{message} — an unprovoked attack: witnesses will remember"
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARN] consequences of {action}: {e}")
+    return message
+
+
+def _after_player_action(world, me: str, action: str, params: Dict[str, str]) -> None:
+    """玩家做完采集 / 制造 / 交易：关系系统在这里记一笔（见 relations.py），任务线足迹也记一笔。"""
+    _note_player_action(me, action, params.get("i") or params.get("node") or "")
+    try:
+        from relations import after_action
+
+        after_action(world, me, action, params, at=get_world_simulator().sim_time)
+    except ImportError:
+        pass
+
+
+app.include_router(_rpg_router(get_world, after_action=_after_player_action))
+
+
+@app.get("/api/stream")
+async def api_stream():
+    """Server-Sent Events：每次世界变化推送完整 play state（event: state）。"""
+    return StreamingResponse(
+        _state_hub.events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/")
@@ -245,6 +386,158 @@ def api_player():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+class PlayerPositionRequest(BaseModel):
+    x: int
+    y: int
+
+
+@app.post("/api/player/position")
+def api_player_position(req: PlayerPositionRequest):
+    """无缝世界：客户端汇报玩家站在哪个世界格子；跨进别的区域时更新所在区域。"""
+    from spatial import move_person_freely
+
+    world = get_world()
+    player = get_player(world)
+    if player is None:
+        raise HTTPException(status_code=404, detail="No player character in the current world")
+    result = move_person_freely(world, player["name"], (req.x, req.y))
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error") or "bad position")
+    return result
+
+
+class FactionJoinRequest(BaseModel):
+    via: Optional[str] = None  # 向哪位在场成员开口；不填则自动找
+
+
+def _faction_call(fn_name: str, faction: str, **kwargs):
+    import sys as _sys
+    agent_path = str(_AITOWN3 / "agent")
+    if agent_path not in _sys.path:
+        _sys.path.insert(0, agent_path)
+    import factions as _factions
+    from llm_service import get_web_memory
+
+    world = get_world()
+    player = get_player(world)
+    if player is None:
+        raise HTTPException(status_code=404, detail="No player character in the current world")
+    fn = getattr(_factions, fn_name)
+    return fn(world, player["name"], faction, memory=get_web_memory(), **kwargs)
+
+
+@app.get("/api/factions")
+def api_factions():
+    """势力总览（客户端 Factions 面板）：每个势力的成员、地盘、关系、近况，以及玩家的身份 / 声望 / 能不能加入。"""
+    try:
+        import sys as _sys
+        agent_path = str(_AITOWN3 / "agent")
+        if agent_path not in _sys.path:
+            _sys.path.insert(0, agent_path)
+        import faction_sim
+        from factions import direct_members, player_faction_summary
+
+        world = get_world()
+        player = get_player(world)
+        name = player["name"] if player else ""
+        rows = player_faction_summary(world, name) if name else []
+        controls: Dict[str, List[str]] = {}
+        for r in world.run_query(
+            "MATCH (l:Location) WHERE l.controlled_by IS NOT NULL RETURN l.name AS l, l.controlled_by AS c"
+        ) or []:
+            controls.setdefault(r["c"], []).append(r["l"])
+        relations = faction_sim.relation_rows(world)
+        for f in rows:
+            fname = f["name"]
+            f["members"] = sorted(direct_members(world, fname), key=lambda m: -float(m.get("loyalty") or 0))
+            f["controls"] = sorted(controls.get(fname, []))
+            f["relations"] = [
+                {"with": r["b"] if r["a"] == fname else r["a"], "stance": r.get("stance"), "reason": r.get("reason") or ""}
+                for r in relations if fname in (r.get("a"), r.get("b"))
+            ]
+            f["events"] = faction_sim.recent_events(world, fname, 3)
+        return {"player": name, "factions": rows, "chronicle": faction_sim.chronicle(world, 8)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@app.post("/api/factions/{name}/join")
+def api_faction_join(name: str, req: FactionJoinRequest):
+    """玩家向在场成员申请加入势力：joined | trial_started | refused。"""
+    try:
+        return _faction_call("request_join", name, via=(req.via or "").strip() or None)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@app.post("/api/factions/{name}/leave")
+def api_faction_leave(name: str):
+    try:
+        return _faction_call("leave_faction", name)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@app.post("/api/factions/tick")
+def api_faction_tick(ticks: int = 1):
+    """立刻推进势力历史若干轮（每轮 = FACTION_TICK_HOURS 游戏小时）。"""
+    try:
+        import faction_sim
+        from llm_service import get_web_memory
+
+        events = faction_sim.force_tick(get_world(), ticks=ticks, memory=get_web_memory())
+        return {"ok": True, "events": events, "chronicle": faction_sim.chronicle(get_world(), 12)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+class ArcChoiceRequest(BaseModel):
+    scene: str
+    option: str
+
+
+class ArcActRequest(BaseModel):
+    action: str
+
+
+@app.get("/api/arc")
+def api_arc():
+    """一局（三夜）：今天要什么、能做什么、待选的选择、因为你日志、结局。"""
+    import street_arc
+
+    view = street_arc.view(get_world(), get_world_simulator().sim_time)
+    return view or {"active": False}
+
+
+@app.post("/api/arc/choose")
+def api_arc_choose(req: ArcChoiceRequest):
+    import street_arc
+    from llm_service import get_web_memory
+
+    with _tick_lock:
+        res = street_arc.choose(get_world(), req.scene, req.option, get_world_simulator().sim_time,
+                                memory=get_web_memory())
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "can't choose that")
+    return res
+
+
+@app.post("/api/arc/act")
+def api_arc_act(req: ArcActRequest):
+    import street_arc
+    from llm_service import get_web_memory
+
+    with _tick_lock:
+        res = street_arc.act(get_world(), req.action, get_world_simulator().sim_time, memory=get_web_memory())
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "can't do that")
+    return res
+
+
 @app.get("/api/play/state")
 def api_play_state():
     """Fetch full play state (player, scene, actions, map) in one call."""
@@ -333,6 +626,20 @@ def api_actions():
     return {"actions": out}
 
 
+@app.post("/api/player/chat_start")
+def player_chat_start(req: ChatEndRequest):
+    """玩家打开了（或还开着）和 NPC 的对话框：NPC 站着等，世界停表（客户端开着框时隔一会儿再报一次）。"""
+    get_world_simulator().chat(req.npc, req.player)
+    return {"ok": True}
+
+
+@app.post("/api/player/chat_end")
+def player_chat_end(req: ChatEndRequest):
+    """玩家关掉了和 NPC 的对话框：NPC 不用再等了。"""
+    get_world_simulator().chat(req.npc, req.player, ended=True)
+    return {"ok": True}
+
+
 @app.post("/api/actions/execute")
 async def api_execute(req: ExecuteActionRequest):
     reg = get_registry()
@@ -351,11 +658,19 @@ async def api_execute(req: ExecuteActionRequest):
 
     try:
         world = get_world()
+        capability = get_content().capability_of(req.action)
+        import street_arc
+
+        # 吃掉的东西执行完就没了：先记下是什么
+        arc_kind = street_arc.before_player_action(world, capability, kwargs)
         ok, reason = reg.execute(world, req.action, **kwargs)
         dialogue = None
-        capability = get_content().capability_of(req.action)
+        if ok:
+            reason = _player_consequences(world, req.action, kwargs, capability, reason)
         # 按能力签名的参数位置取值（内容包可自由命名参数）
         positional = [kwargs.get(p.name, "") for p in reg.get(req.action).parameters] if ok else []
+        if ok and positional:
+            _note_player_action(positional[0], req.action, positional[1] if len(positional) > 1 else "")
         if ok and capability == "converse":
             try:
                 import sys as _sys
@@ -368,6 +683,8 @@ async def api_execute(req: ExecuteActionRequest):
                 a, b, loc = positional[:3]
                 mem = get_web_memory()
                 msg = (req.message or "").strip()
+                # 玩家在聊：对方站着等，别聊到一半走掉
+                get_world_simulator().chat(b, a)
 
                 def _talk():
                     return handle_talk_dialogue(
@@ -375,11 +692,20 @@ async def api_execute(req: ExecuteActionRequest):
                         memory=mem,
                         force_mock=False,
                         player_message=msg,
+                        history=list(req.history or []),
                     )
 
                 # Run dialogue LLM in thread pool to avoid blocking the event loop / connection pool
                 loop = asyncio.get_running_loop()
                 dialogue = await loop.run_in_executor(_executor, _talk)
+                # 玩家自己说的那句也放进去：先玩家头上冒，再是 NPC 的回话
+                lines_out = list(dialogue.get("lines") or [])
+                # 对话服务已经把玩家这句放在最前面了；没放才补上（免得同一句冒两次泡）
+                already = bool(lines_out) and lines_out[0].get("speaker") == a and (lines_out[0].get("text") or "").strip() == msg
+                said = ([{"speaker": a, "text": msg}] if msg and not already else []) + lines_out
+                get_world_simulator().record_conversation(world, a, b, loc, said)
+                # 聊完 NPC 要想想要不要照你说的做（带上前面几句，知道在聊什么）
+                get_world_simulator().heard(b, a, list(req.history or [])[-4:] + said)
             except Exception as e:
                 dialogue = {
                     "summary": "dialogue failed",
@@ -411,8 +737,50 @@ async def api_execute(req: ExecuteActionRequest):
                 if is_player and receiver:
                     adjust_trust(world, receiver, 2)
                     reason = f"{reason} ({receiver} trust → {get_trust(world, receiver)})"
+                # 交的是他委托要的东西：完成委托、他付酬劳
+                from job_board import on_give
+
+                done = on_give(world, giver, receiver, _item, at=get_world_simulator().sim_time)
+                if done:
+                    reason = f"{reason}. {done}"
             except Exception:
                 pass
+            try:
+                from inner_life import settle_favors
+                from llm_service import get_web_memory
+
+                settled = settle_favors(world, memory=get_web_memory())
+                if settled:
+                    reason = f"{reason} (favor kept: {'; '.join(settled)})"
+            except Exception:
+                pass
+        faction_changes = []
+        if ok:
+            try:
+                import sys as _sys
+                agent_path = str(_AITOWN3 / "agent")
+                if agent_path not in _sys.path:
+                    _sys.path.insert(0, agent_path)
+                from factions import on_action
+                from llm_service import get_web_memory
+
+                faction_changes = on_action(world, capability, positional, memory=get_web_memory())
+                if faction_changes:
+                    reason = f"{reason} (factions: {'; '.join(faction_changes)})"
+                from street_economy import on_action as economy_action
+
+                money = economy_action(world, req.action, positional, memory=get_web_memory())
+                if money:
+                    reason = f"{reason} ({'; '.join(money)})"
+                # 一局（arc）：吃饱了没、送了谁什么、向谁收了数 → 因为你日志
+                arc_notes = street_arc.on_player_action(
+                    world, get_world_simulator().sim_time, req.action, capability, positional,
+                    item_kind=arc_kind, notes=money, memory=get_web_memory(),
+                )
+                if arc_notes:
+                    reason = f"{reason} ({'; '.join(arc_notes)})"
+            except Exception as e:
+                print(f"[WARN] after player action {req.action}: {e}")
         interaction = None
         if ok and req.action == "interact":
             try:
@@ -434,6 +802,7 @@ async def api_execute(req: ExecuteActionRequest):
             "params": kwargs,
             "dialogue": dialogue,
             "interaction": interaction,
+            "faction_changes": faction_changes,
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -512,6 +881,37 @@ def api_character_memories(name: str, limit: int = 50, query: Optional[str] = No
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+class BrainRequest(BaseModel):
+    brain: str  # llm | routine
+
+
+@app.post("/api/characters/{name}/brain")
+def api_character_brain(name: str, req: BrainRequest):
+    """切换一个人是用大模型做决策（llm），还是只照日程行动的背景 NPC（routine）。"""
+    from game_loop import normalize_brain
+
+    world = get_world()
+    if name not in {c["name"] for c in list_characters(world)}:
+        raise HTTPException(status_code=404, detail=f"Character not found: {name}")
+    brain = normalize_brain(req.brain)
+    world.run_query("MATCH (p:Person {name: $n}) SET p.brain = $b", n=name, b=brain)
+    what = "thinks with the LLM" if brain == "llm" else "follows the daily routine only"
+    return {"ok": True, "name": name, "brain": brain, "message": f"{name} now {what}."}
+
+
+@app.get("/api/characters/{name}/mind")
+def api_character_mind(name: str, query: str = "", kind: str = "", limit: int = 80):
+    """NPC 选项卡「记忆 / 知道的事」：记忆（按类型筛 / 按意思搜）+ 事实、地点、矛盾、信任。"""
+    from mind_view import mind_view
+    from llm_service import get_web_memory
+
+    world = get_world()
+    if name not in {c["name"] for c in list_characters(world)}:
+        raise HTTPException(status_code=404, detail=f"Character not found: {name}")
+    return mind_view(world, get_web_memory(), name, query=query, kind=kind, limit=limit,
+                     loop=get_world_simulator()._game_loop)
 
 
 @app.delete("/api/characters/{name}/memories")
@@ -654,11 +1054,22 @@ def api_turn(req: TurnRequest):
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-def _run_simulation_tick() -> Dict[str, Any]:
+# 卡顿（存档、慢 tick）之后单拍最多推进这么多模拟秒，避免一次跳太远
+_SIM_MAX_DT = 2.0
+
+
+def _run_simulation_tick(dt: float) -> Dict[str, Any]:
+    with _tick_lock:
+        return _run_simulation_tick_locked(dt)
+
+
+def _run_simulation_tick_locked(dt: float) -> Dict[str, Any]:
     mgr = get_plan_manager()
+    # 模拟节奏 → 说话的人要站多少模拟秒才对得上客户端的气泡
+    get_world_simulator()._ensure_loop(get_world()).sim_per_wall = _sim_dt / max(_sim_interval, 0.05)
     return mgr.tick(
         get_world(),
-        dt=_sim_dt,
+        dt=dt,
         auto_plan=True,
         use_llm=_sim_use_llm,
         force_mock=_sim_force_mock,
@@ -670,11 +1081,24 @@ def _run_simulation_tick() -> Dict[str, Any]:
 
 async def _simulation_loop() -> None:
     global _sim_running, _sim_last_result
+    last_autosave = datetime.now(timezone.utc)
+    last_tick_at: Optional[float] = None
     while _sim_running:
+        tick_started = time.monotonic()
+        # 按真实经过时间推进：上一拍开始到这一拍开始的墙钟秒数（含存档耗时）× 模拟/真实比例
+        dt = _sim_dt
+        if last_tick_at is not None:
+            ratio = _sim_dt / max(_sim_interval, 0.05)
+            dt = min(max((tick_started - last_tick_at) * ratio, _sim_dt), max(_SIM_MAX_DT, _sim_dt))
+        last_tick_at = tick_started
         try:
             loop = asyncio.get_event_loop()
-            result = await loop.run_in_executor(_executor, _run_simulation_tick)
+            result = await loop.run_in_executor(_executor, _run_simulation_tick, dt)
             _sim_last_result = result
+            _state_hub.mark_dirty()
+            if AUTOSAVE_SECONDS > 0 and (datetime.now(timezone.utc) - last_autosave).total_seconds() >= AUTOSAVE_SECONDS:
+                last_autosave = datetime.now(timezone.utc)
+                await loop.run_in_executor(_executor, _autosave_quietly)
             if isinstance(result, dict) and result.get("missions_complete"):
                 _sim_last_result = {
                     **result,
@@ -689,7 +1113,7 @@ async def _simulation_loop() -> None:
                 break
         except Exception as e:
             _sim_last_result = {"error": str(e)}
-        await asyncio.sleep(_sim_interval)
+        await asyncio.sleep(max(0.0, _sim_interval - (time.monotonic() - tick_started)))
 
 
 async def _stop_simulation() -> None:
@@ -792,8 +1216,133 @@ async def api_build(req: BuildRequest):
 @app.post("/api/simulation/stop")
 async def api_simulation_stop():
     async with _sim_lock:
+        was_running = _sim_running
         await _stop_simulation()
+    if was_running:
+        await asyncio.get_running_loop().run_in_executor(_executor, _autosave_quietly)
     return {"ok": True, "running": False}
+
+
+# ----- 存档 -----
+
+def _save_now(slot: str) -> Dict[str, Any]:
+    from savegame import save_game
+    from llm_service import get_web_memory
+
+    with _tick_lock:
+        loop = get_world_simulator()._game_loop
+        if loop is not None:
+            loop.wait_decisions(timeout=30)
+        return save_game(slot, get_world(), loop, get_web_memory())
+
+
+def _autosave_quietly() -> None:
+    from savegame import AUTOSAVE
+
+    try:
+        _save_now(AUTOSAVE)
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARN] autosave failed: {e}")
+
+
+def _restore_sim(world, sim_body: Dict[str, Any]) -> None:
+    """把存档里的模拟进度（时间、计划、历史、导演……）填进一个新建的 GameLoop。"""
+    from savegame import restore_loop
+
+    sim = get_world_simulator()
+    sim.sync_agents(world, force_mock=_sim_force_mock or not _sim_use_llm)
+    restore_loop(sim._game_loop, sim_body)
+    sim.sim_time = sim._game_loop.sim_time
+    sim.tick_count = sim.turn_count = sim._game_loop.tick_count
+
+
+def _load_now(slot: str) -> Dict[str, Any]:
+    from savegame import read_save, restore_graph, restore_memory
+    from llm_service import get_web_memory
+
+    body = read_save(slot)
+    world = get_world()
+    with _tick_lock:
+        loop = get_world_simulator()._game_loop
+        if loop is not None:
+            loop.wait_decisions(timeout=30)
+        counts = restore_graph(world, body.get("world") or {})
+        get_plan_manager().reset_all()
+        get_world_simulator().reset()
+        restore_memory(get_web_memory(), body.get("memory") or {})
+        if body.get("sim"):
+            _restore_sim(world, body["sim"])
+    return {**(body.get("meta") or {}), **counts}
+
+
+@app.on_event("startup")
+def _resume_last_session() -> None:
+    """重启服务器：数据库里还是上次存下的那个世界，就接着那次的进度（NPC 的计划、历史……）。"""
+    from savegame import matching_save
+
+    try:
+        world = get_world()
+        body = matching_save(world)
+        if body is None:
+            return
+        with _tick_lock:
+            _restore_sim(world, body["sim"])
+        meta = body.get("meta") or {}
+        print(f"[RESUME] continued from save {meta.get('slot')} ({meta.get('clock')})")
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARN] could not resume the last session: {e}")
+
+
+@app.on_event("shutdown")
+def _save_on_exit() -> None:
+    """关服务器前存一次，下次启动就能接着来。"""
+    if get_world_simulator()._game_loop is not None:
+        _autosave_quietly()
+
+
+@app.get("/api/saves")
+def api_list_saves():
+    from savegame import list_saves
+
+    return {"saves": list_saves()}
+
+
+@app.post("/api/saves/{slot}")
+async def api_save(slot: str):
+    try:
+        meta = await asyncio.get_running_loop().run_in_executor(_executor, _save_now, slot)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"ok": True, "message": f"Saved to {slot} ({meta.get('clock')})", **meta}
+
+
+@app.post("/api/saves/{slot}/load")
+async def api_load_save(slot: str):
+    async with _sim_lock:
+        await _stop_simulation()
+    try:
+        meta = await asyncio.get_running_loop().run_in_executor(_executor, _load_now, slot)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"ok": True, "message": f"Loaded {slot} ({meta.get('clock')})", **meta}
+
+
+@app.get("/api/director")
+def director_status():
+    """导演选项卡：故事走向、最近几拍、冲突仇怨、任务线进度。"""
+    try:
+        world = get_world()
+    except Exception:  # noqa: BLE001
+        world = None
+    return get_world_simulator().director_view(world)
+
+
+@app.post("/api/director/nudge")
+def director_nudge():
+    """让导演下一拍就出手。"""
+    return {"ok": get_world_simulator().nudge_story()}
 
 
 @app.get("/api/simulation/status")
@@ -884,6 +1433,17 @@ async def api_load_world(world_id: str, clear: bool = True):
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+@app.get("/api/maps")
+def api_maps():
+    """手动配置的地图（导演只在这些地图上排布事件）。"""
+    try:
+        from director.maps import list_maps
+
+        return {"maps": list_maps(get_world())}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
 @app.post("/api/director/plan")
 async def api_director_plan(body: DirectorPlanRequest):
     """Plan/complete an event blueprint from user draft (does not write to world)."""
@@ -895,6 +1455,8 @@ async def api_director_plan(body: DirectorPlanRequest):
                 body.prompt,
                 force_mock=body.force_mock,
                 draft=body.draft,
+                map_id=body.map_id,
+                world=get_world(),
             ).to_dict()
 
         loop = asyncio.get_running_loop()
@@ -942,6 +1504,7 @@ async def api_director_build(body: DirectorBuildRequest):
                 clear=body.clear,
                 force_mock=body.force_mock,
                 draft=body.draft,
+                map_id=body.map_id,
             )
 
         loop = asyncio.get_running_loop()

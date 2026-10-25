@@ -1,16 +1,20 @@
 mod adapter;
+mod arc_ui;
 mod hud;
+mod icons;
+mod mutter;
 mod net;
 mod scene;
+mod speech;
+mod terrain;
 mod ui;
 mod world_map;
 
 use bevy::prelude::*;
 
 use adapter::NpcDirector;
-use hud::ZoneBannerState;
-use net::{ClientConfig, NetBridge, WorldSnapshot};
-use scene::SceneState;
+use net::{ClientConfig, NetBridge, SimClock, WorldSnapshot};
+use scene::{PlayerSync, SceneState, WalkGrid};
 use ui::{NearbyInteract, UiState};
 use world_map::WorldMapState;
 
@@ -23,31 +27,48 @@ fn main() {
         .insert_resource(net)
         .insert_resource(WorldSnapshot::offline())
         .insert_resource(SceneState::default())
+        .insert_resource(terrain::RegionImages::default())
+        .insert_resource(terrain::StructureImage::default())
+        .insert_resource(icons::PersonIcons::default())
+        .insert_resource(ClearColor(terrain::WILDERNESS))
+        .insert_resource(WalkGrid::default())
+        .insert_resource(PlayerSync::default())
+        .insert_resource(speech::SpeechPlayer::default())
+        .insert_resource(mutter::MutterBoard::default())
+        .insert_resource(SimClock::default())
         .insert_resource(NpcDirector::default())
         .insert_resource(NearbyInteract::default())
         .insert_resource(UiState::default())
         .insert_resource(WorldMapState::default())
-        .insert_resource(ZoneBannerState::default())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "AITown3".to_string(),
+                title: "AITown3 Bevy Client".to_string(),
                 resolution: (1280, 760).into(),
                 ..default()
             }),
             ..default()
         }))
-        .add_systems(Startup, (scene::setup_scene, ui::setup_ui, hud::setup_hud))
+        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui, arc_ui::setup_arc_ui, hud::setup_hud))
         .add_systems(
             Update,
             (
                 net::schedule_state_sync,
                 net::receive_network_messages,
-                world_map::drive_travel,
+                speech::update_speech,
+                mutter::update_mutters,
+                terrain::sync_region_images,
+                terrain::sync_structure_image,
+                ui::ui_buttons,
+                ui::chat_typing,
+                ui::npc_chat_requests,
+                scene::rebuild_walk_grid,
                 scene::render_scene,
-                scene::place_player_in_room,
+                scene::sync_player_from_server,
                 adapter::sync_npcs,
                 adapter::run_npc_behaviour,
                 scene::player_input,
+                scene::report_player_position,
+                scene::camera_follow,
                 ui::detect_nearby,
                 ui::interaction_input,
             )
@@ -56,10 +77,13 @@ fn main() {
         .add_systems(
             Update,
             (
+                speech::render_speech_bubbles,
                 adapter::update_npc_bubbles,
-                scene::draw_room_gizmos,
+                mutter::render_mood_icons,
+                scene::draw_world_gizmos,
                 world_map::render_world_map,
                 world_map::draw_world_map_gizmos,
+                ui::update_status,
                 ui::update_clock,
                 ui::update_history_panel,
                 ui::poll_history,
@@ -67,6 +91,8 @@ fn main() {
                 ui::update_prompt,
                 ui::update_toast,
                 ui::update_menu_panel,
+                ui::update_toolbar,
+                ui::button_hover,
                 ui::update_dialogue_panel,
                 ui::update_debug_hud,
                 ui::update_night_overlay,
@@ -76,14 +102,20 @@ fn main() {
         .add_systems(
             Update,
             (
+                ui::update_director_panel,
+                ui::poll_director,
+                ui::director_wheel,
+                ui::poll_mind,
+                scene::player_look,
+                ui::mind_search_typing,
+                arc_ui::update_arc_panel,
+                arc_ui::update_choice_panel,
+                arc_ui::update_ending_panel,
                 hud::update_vitals,
-                hud::update_vitals_header,
-                hud::update_hotbar,
-                hud::update_zone_banner,
+                hud::update_status_effects,
                 hud::update_danger_overlay,
-                hud::update_death_screen,
             )
-                .after(net::receive_network_messages),
+                .after(ui::interaction_input),
         )
         .run();
 }

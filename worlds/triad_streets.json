@@ -1,0 +1,5040 @@
+{
+  "id": "triad_streets",
+  "title": "Neon Streets of Sam Shui",
+  "premise": "A crowded harbour district at night. Two triads — the old Silver Dragons on the rooftops and the young Black Tigers in their garage — fight street by street for the right to collect protection money. Every dollar changes hands: hawkers sell noodles and fish balls, buy their stock at the wharf, pay whoever holds their street, and the gangsters spend it again at the same stalls and bars. A newcomer has just stepped off the night ferry with four dollars.",
+  "survival": true,
+  "locations": [
+    {
+      "name": "TempleStreet",
+      "description": "The night market spine: hawker lamps, fortune tellers, crowds until 2 a.m. Every side wants it.",
+      "tags": "hub,market,social"
+    },
+    {
+      "name": "FishMarket",
+      "description": "Wet market of tanks and ice. Big Ma's curry fish ball cart steams at the corner.",
+      "tags": "market,food"
+    },
+    {
+      "name": "Wharf",
+      "description": "Godowns and cranes. Ho's wholesale crates come off the boats here every day.",
+      "tags": "work,trade"
+    },
+    {
+      "name": "FerryPier",
+      "description": "The night ferry lands newcomers with cardboard suitcases and nowhere to sleep.",
+      "tags": "arrival"
+    },
+    {
+      "name": "Tenements",
+      "description": "Six storeys of subdivided flats, washing on bamboo poles. Dragon Leung owns the building.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "Rooftops",
+      "description": "A rooftop shrine and mahjong table above the tenements: the Silver Dragons' hall.",
+      "tags": "hideout",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "NoodleAlley",
+      "description": "A narrow lane of plastic stools around Mrs Lau's noodle stall.",
+      "tags": "food,social"
+    },
+    {
+      "name": "TeaHouseRow",
+      "description": "Uncle Wing's cha chaan teng and its neighbours: milk tea, newspapers, gossip.",
+      "tags": "food,social"
+    },
+    {
+      "name": "NeonStrip",
+      "description": "Karaoke signs and the Lucky Bar. Money, beer and trouble after dark.",
+      "tags": "nightlife,social"
+    },
+    {
+      "name": "MahjongHall",
+      "description": "Auntie Fong's mahjong parlour; the clack of tiles never stops.",
+      "tags": "nightlife",
+      "indoor": true,
+      "parent": "NeonStrip"
+    },
+    {
+      "name": "BackAlley",
+      "description": "Bins, steam vents and blind corners where arguments get settled.",
+      "tags": "danger"
+    },
+    {
+      "name": "GarageYard",
+      "description": "A car-repair yard behind roll-down shutters: the Black Tigers' den.",
+      "tags": "hideout"
+    },
+    {
+      "name": "TinHauTemple",
+      "description": "Incense coils and the sea goddess's altar. Nobody fights in front of her — usually.",
+      "tags": "temple,neutral",
+      "indoor": true,
+      "parent": "TempleStreet"
+    },
+    {
+      "name": "PoliceStation",
+      "description": "A tired district station with one sergeant who knows everyone.",
+      "tags": "police",
+      "indoor": true,
+      "parent": "TempleStreet"
+    },
+    {
+      "name": "HerbalLane",
+      "description": "Dried roots and bitter brews. Mr Chow patches up whoever limps in.",
+      "tags": "medicine"
+    },
+    {
+      "name": "BuildingSite",
+      "description": "Scaffolding for a new tower nobody owns yet. Day labour, no questions.",
+      "tags": "work"
+    },
+    {
+      "name": "GoldenPhoenixClub",
+      "description": "The Golden Phoenix nightclub: red lanterns, a live band and private booths upstairs. Tiger Sze drinks here for free.",
+      "tags": "nightlife,social",
+      "indoor": true,
+      "parent": "NeonStrip"
+    },
+    {
+      "name": "KaraokeLounge",
+      "description": "Lucky Star Karaoke: little rooms with sticky microphones; whoever pays for the room hears all the gossip.",
+      "tags": "nightlife,social",
+      "indoor": true,
+      "parent": "NeonStrip"
+    },
+    {
+      "name": "PawnShop",
+      "description": "Wo Hing pawn shop behind an iron grille: watches, jade and IOUs, no questions asked.",
+      "tags": "trade,shop",
+      "indoor": true,
+      "parent": "TeaHouseRow"
+    },
+    {
+      "name": "CornerStore",
+      "description": "A cramped corner store: cigarettes, soda, phone cards and credit for regulars.",
+      "tags": "shop,social",
+      "indoor": true,
+      "parent": "TeaHouseRow"
+    },
+    {
+      "name": "JadeBanquetHall",
+      "description": "The Jade Banquet Hall, where weddings, funerals and peace talks all get the same roast pig.",
+      "tags": "food,social",
+      "indoor": true,
+      "parent": "TeaHouseRow"
+    },
+    {
+      "name": "TeaHouse",
+      "description": "Uncle Wing's Golden Tea House: marble tables, milk tea in thick cups, the racing pages and every rumour on the street.",
+      "tags": "food,social,work",
+      "indoor": true,
+      "parent": "TeaHouseRow"
+    },
+    {
+      "name": "LuckyBar",
+      "description": "Miss Choi's Lucky Bar: a long counter, a jukebox, and a back booth where the Tigers drink on credit.",
+      "tags": "nightlife,social,work",
+      "indoor": true,
+      "parent": "NeonStrip"
+    },
+    {
+      "name": "HerbalShop",
+      "description": "Mr Chow's herbal shop: drawers of dried roots, a clay pot always simmering, and a cot in the back room where he sleeps.",
+      "tags": "medicine,work,home",
+      "indoor": true,
+      "parent": "HerbalLane"
+    },
+    {
+      "name": "DockOffice",
+      "description": "Ho's office at the head of the wharf: a desk of ledgers, a kettle, and a camp bed for nights the boats run late.",
+      "tags": "work,home",
+      "indoor": true,
+      "parent": "Wharf"
+    },
+    {
+      "name": "TigerDen",
+      "description": "The Black Tigers' workshop inside the garage yard: car lifts, a heavy bag, mattresses on the oil-stained floor.",
+      "tags": "hideout,home",
+      "indoor": true,
+      "parent": "GarageYard"
+    },
+    {
+      "name": "LauFlat",
+      "description": "Mrs Lau's two rooms on the second floor: a shrine to her husband, Ah Kit's bunk, the smell of stock bones.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "WingFlat",
+      "description": "Uncle Wing's tidy flat: framed photographs of the tea house in 1962 and a locked drawer.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "ChoiFlat",
+      "description": "Miss Choi's flat: silk curtains, too many shoes, and a window she keeps shut.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "FongFlat",
+      "description": "Auntie Fong's flat: lucky charms on every door frame and a radio always on.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "MaFlat",
+      "description": "Big Ma's cubicle flat: a bed, a hotplate and the cart's spare wheel.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "FaiFlat",
+      "description": "The cramped room Ah Fai shares with his little sister; her school books on the only table.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    },
+    {
+      "name": "YanFlat",
+      "description": "A bed-space cubicle Ah Yan rents by the month; a photo of her mother taped to the wall.",
+      "tags": "home",
+      "indoor": true,
+      "parent": "NoodleAlley"
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "BackAlley",
+      "b": "NeonStrip"
+    },
+    {
+      "a": "BackAlley",
+      "b": "TeaHouseRow"
+    },
+    {
+      "a": "BuildingSite",
+      "b": "NoodleAlley"
+    },
+    {
+      "a": "ChoiFlat",
+      "b": "Tenements"
+    },
+    {
+      "a": "CornerStore",
+      "b": "TeaHouseRow"
+    },
+    {
+      "a": "DockOffice",
+      "b": "Wharf"
+    },
+    {
+      "a": "FaiFlat",
+      "b": "Tenements"
+    },
+    {
+      "a": "FerryPier",
+      "b": "NoodleAlley"
+    },
+    {
+      "a": "FerryPier",
+      "b": "Tenements"
+    },
+    {
+      "a": "FerryPier",
+      "b": "Wharf"
+    },
+    {
+      "a": "FishMarket",
+      "b": "TempleStreet"
+    },
+    {
+      "a": "FishMarket",
+      "b": "Wharf"
+    },
+    {
+      "a": "FongFlat",
+      "b": "Tenements"
+    },
+    {
+      "a": "GarageYard",
+      "b": "TeaHouseRow"
+    },
+    {
+      "a": "GarageYard",
+      "b": "TigerDen"
+    },
+    {
+      "a": "GoldenPhoenixClub",
+      "b": "NeonStrip"
+    },
+    {
+      "a": "HerbalLane",
+      "b": "HerbalShop"
+    },
+    {
+      "a": "HerbalLane",
+      "b": "NoodleAlley"
+    },
+    {
+      "a": "JadeBanquetHall",
+      "b": "TeaHouseRow"
+    },
+    {
+      "a": "KaraokeLounge",
+      "b": "NeonStrip"
+    },
+    {
+      "a": "LauFlat",
+      "b": "Tenements"
+    },
+    {
+      "a": "LuckyBar",
+      "b": "NeonStrip"
+    },
+    {
+      "a": "MaFlat",
+      "b": "Tenements"
+    },
+    {
+      "a": "MahjongHall",
+      "b": "NeonStrip"
+    },
+    {
+      "a": "NeonStrip",
+      "b": "TempleStreet"
+    },
+    {
+      "a": "NoodleAlley",
+      "b": "PoliceStation"
+    },
+    {
+      "a": "NoodleAlley",
+      "b": "TeaHouseRow"
+    },
+    {
+      "a": "NoodleAlley",
+      "b": "TempleStreet"
+    },
+    {
+      "a": "NoodleAlley",
+      "b": "Tenements"
+    },
+    {
+      "a": "PawnShop",
+      "b": "TeaHouseRow"
+    },
+    {
+      "a": "PoliceStation",
+      "b": "TempleStreet"
+    },
+    {
+      "a": "Rooftops",
+      "b": "Tenements"
+    },
+    {
+      "a": "TeaHouse",
+      "b": "TeaHouseRow"
+    },
+    {
+      "a": "TempleStreet",
+      "b": "Tenements"
+    },
+    {
+      "a": "TempleStreet",
+      "b": "TinHauTemple"
+    },
+    {
+      "a": "TempleStreet",
+      "b": "Wharf"
+    },
+    {
+      "a": "Tenements",
+      "b": "WingFlat"
+    },
+    {
+      "a": "Tenements",
+      "b": "YanFlat"
+    }
+  ],
+  "persons": [
+    {
+      "name": "AhLok",
+      "located_at": "FerryPier",
+      "role": "player",
+      "personality": "hungry, quick, stubborn",
+      "background": "Came over on the night ferry with four dollars and a cousin's address that turned out to be a pawnshop.",
+      "goal": "Find a place on these streets before the money runs out",
+      "values": "survival,loyalty",
+      "mood": "wary",
+      "hp": 100,
+      "power_level": 10,
+      "speech_style": "quick and cheeky",
+      "secret_policy": "open",
+      "trust_toward_player": 0,
+      "desire": "",
+      "fear": "",
+      "secret": "",
+      "bonds": {}
+    },
+    {
+      "name": "DragonLeung",
+      "located_at": "Rooftops",
+      "role": "npc",
+      "personality": "patient, charming, ruthless when crossed",
+      "background": "Built the Silver Dragons from three boys and a borrowed cleaver; now owns the Tenements and half the lane.",
+      "goal": "Take back TeaHouseRow before the Tigers dig in",
+      "values": "brotherhood,face,order",
+      "mood": "calm",
+      "hp": 100,
+      "power_level": 14,
+      "speech_style": "soft-spoken, never repeats himself",
+      "secret_policy": "guarded",
+      "trust_toward_player": 0,
+      "desire": "To leave the district to someone strong enough to keep it — and retire to a flat with a sea view.",
+      "fear": "Dying the way his own big brother did: alone in an alley, forgotten by the next week.",
+      "secret": "His doctor told him his heart will not last five more years; he has told no one, not even Bones.",
+      "bonds": {
+        "Bones": "his oldest brother-in-arms; they burned incense together at Tin Hau thirty years ago",
+        "AhKit": "sees a successor in him, and a weakness: the boy loves his mother more than the gang",
+        "TigerSze": "they were boxing-gym friends once, before the garage fire"
+      },
+      "routine": [
+        {
+          "start": 2,
+          "end": 10,
+          "location": "Rooftops",
+          "activity": "sleep",
+          "action": "sleep"
+        },
+        {
+          "start": 10,
+          "end": 11,
+          "location": "Rooftops",
+          "activity": "morning tea at the shrine",
+          "goal": "Go to location"
+        },
+        {
+          "start": 11,
+          "end": 11.5,
+          "location": "NoodleAlley",
+          "activity": "buy a bowl of noodles at LauNoodleStall",
+          "goal": "Use item on",
+          "target_entity": "LauNoodleStall",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 11.5,
+          "end": 12,
+          "location": "NoodleAlley",
+          "activity": "a bowl of noodles",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 12,
+          "end": 18,
+          "location": "Rooftops",
+          "activity": "hold court with his brothers",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 18,
+          "end": 18.5,
+          "location": "FishMarket",
+          "activity": "buy fish balls at MaFishballCart",
+          "goal": "Use item on",
+          "target_entity": "MaFishballCart",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 18.5,
+          "end": 19,
+          "location": "FishMarket",
+          "activity": "fish balls",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 2,
+          "location": "Rooftops",
+          "activity": "count the night's money and plan",
+          "goal": "Go to location",
+          "social": true
+        }
+      ]
+    },
+    {
+      "name": "Bones",
+      "located_at": "Rooftops",
+      "role": "npc",
+      "personality": "silent, loyal, frightening",
+      "background": "Thirty years with the Dragons; his younger brother was cut in BackAlley two winters ago.",
+      "goal": "Keep the Dragons' streets paying",
+      "values": "loyalty,revenge",
+      "mood": "grim",
+      "hp": 100,
+      "power_level": 16,
+      "speech_style": "few words, all of them final",
+      "secret_policy": "guarded",
+      "trust_toward_player": 0,
+      "desire": "To see the man who cut his brother on his knees.",
+      "fear": "That Leung will choose peace with the Tigers and call it wisdom.",
+      "secret": "He was in BackAlley the night the Tigers' garage burned, and he has never said why.",
+      "bonds": {
+        "DragonLeung": "would die for him, and has nearly done so twice",
+        "MadDogWai": "the Tiger he believes held the knife that cut his brother"
+      },
+      "routine": [
+        {
+          "start": 0,
+          "end": 9,
+          "location": "Rooftops",
+          "activity": "sleep",
+          "action": "sleep"
+        },
+        {
+          "start": 9,
+          "end": 11,
+          "location": "Tenements",
+          "activity": "walk the building and be seen",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 11,
+          "end": 11.5,
+          "location": "FishMarket",
+          "activity": "buy fish balls at MaFishballCart",
+          "goal": "Use item on",
+          "target_entity": "MaFishballCart",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 11.5,
+          "end": 12,
+          "location": "FishMarket",
+          "activity": "fish balls",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "FishMarket",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 13,
+          "end": 18,
+          "location": "Rooftops",
+          "activity": "guard the hall",
+          "goal": "Go to location",
+          "action": "work"
+        },
+        {
+          "start": 18,
+          "end": 19,
+          "location": "NoodleAlley",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 19,
+          "end": 19.5,
+          "location": "NoodleAlley",
+          "activity": "buy noodles at LauNoodleStall",
+          "goal": "Use item on",
+          "target_entity": "LauNoodleStall",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19.5,
+          "end": 20,
+          "location": "NoodleAlley",
+          "activity": "noodles",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 20,
+          "end": 24,
+          "location": "TempleStreet",
+          "activity": "watch the night market",
+          "goal": "Go to location",
+          "social": true
+        }
+      ]
+    },
+    {
+      "name": "AhKit",
+      "located_at": "LauFlat",
+      "role": "npc",
+      "personality": "proud, restless, softer than he lets on",
+      "background": "Grew up on Mrs Lau's noodles and joined the Dragons at sixteen to make sure nobody pushed her around.",
+      "goal": "Prove to Leung he can run a street of his own",
+      "values": "family,face",
+      "mood": "restless",
+      "hp": 100,
+      "power_level": 11,
+      "speech_style": "street slang, loud when nervous",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 2,
+      "desire": "To be the big brother of NoodleAlley, so his mother never pays anyone but him.",
+      "fear": "That his mother will see what he really does on his rounds.",
+      "secret": "He collects protection from his own mother, and pays her back in secret from his wages.",
+      "bonds": {
+        "MrsLau": "his mother; everything he does is supposed to be for her",
+        "AhFai": "best friend since primary school, now a Black Tiger; they still share cigarettes on the pier",
+        "DragonLeung": "the father he chose; he would do anything for a nod from him"
+      },
+      "routine": [
+        {
+          "start": 7,
+          "end": 8,
+          "location": "LauFlat",
+          "activity": "wake up at his mother's flat",
+          "goal": "Go to location"
+        },
+        {
+          "start": 8,
+          "end": 9,
+          "location": "NoodleAlley",
+          "activity": "help his mother set up the stall",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 9,
+          "end": 9.5,
+          "location": "NoodleAlley",
+          "activity": "buy breakfast noodles at LauNoodleStall",
+          "goal": "Use item on",
+          "target_entity": "LauNoodleStall",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 9.5,
+          "end": 10,
+          "location": "NoodleAlley",
+          "activity": "breakfast noodles",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 10,
+          "end": 11,
+          "location": "NoodleAlley",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 11,
+          "end": 12,
+          "location": "FishMarket",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 12,
+          "end": 17,
+          "location": "Rooftops",
+          "activity": "hang around the hall",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 17,
+          "end": 18,
+          "location": "TeaHouse",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 18,
+          "end": 18.5,
+          "location": "TeaHouse",
+          "activity": "buy milk tea and a bun at GoldenTeaHouse",
+          "goal": "Use item on",
+          "target_entity": "GoldenTeaHouse",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 18.5,
+          "end": 19,
+          "location": "TeaHouse",
+          "activity": "milk tea and a bun",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 19.5,
+          "location": "LuckyBar",
+          "activity": "buy a beer at LuckyBarCounter",
+          "goal": "Use item on",
+          "target_entity": "LuckyBarCounter",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19.5,
+          "end": 20,
+          "location": "LuckyBar",
+          "activity": "a beer",
+          "goal": "Use item",
+          "item_kind": "drink",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 20,
+          "end": 23,
+          "location": "LuckyBar",
+          "activity": "drink and show his face",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 23,
+          "end": 7,
+          "location": "LauFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "TigerSze",
+      "located_at": "TigerDen",
+      "role": "npc",
+      "personality": "loud, generous, quick to violence",
+      "background": "A former boxer who turned a repair yard into the Black Tigers' den; still blames the Dragons for the fire.",
+      "goal": "Push the Dragons out of TeaHouseRow and NoodleAlley",
+      "values": "strength,revenge,generosity",
+      "mood": "restless",
+      "hp": 100,
+      "power_level": 15,
+      "speech_style": "booming, laughs before he hits",
+      "secret_policy": "guarded",
+      "trust_toward_player": 0,
+      "desire": "To rebuild the garage that burned, bigger, with his name over the gate.",
+      "fear": "Looking weak in front of his boys.",
+      "secret": "The fire started from his own wiring; he blamed the Dragons because his boys needed an enemy.",
+      "bonds": {
+        "DragonLeung": "the old friend he turned into an enemy with a lie",
+        "MadDogWai": "his attack dog; he worries he cannot hold the leash much longer",
+        "AhFai": "a cousin's son he promised to keep alive"
+      },
+      "routine": [
+        {
+          "start": 2,
+          "end": 10,
+          "location": "TigerDen",
+          "activity": "sleep",
+          "action": "sleep"
+        },
+        {
+          "start": 10,
+          "end": 11,
+          "location": "TigerDen",
+          "activity": "train with the heavy bag",
+          "goal": "Go to location"
+        },
+        {
+          "start": 11,
+          "end": 11.5,
+          "location": "TeaHouse",
+          "activity": "buy milk tea at GoldenTeaHouse",
+          "goal": "Use item on",
+          "target_entity": "GoldenTeaHouse",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 11.5,
+          "end": 12,
+          "location": "TeaHouse",
+          "activity": "milk tea",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 12,
+          "end": 18,
+          "location": "GarageYard",
+          "activity": "hold court",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 18,
+          "end": 18.5,
+          "location": "MahjongHall",
+          "activity": "buy a drink at the tables at FongMahjongParlour",
+          "goal": "Use item on",
+          "target_entity": "FongMahjongParlour",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 18.5,
+          "end": 19,
+          "location": "MahjongHall",
+          "activity": "a drink at the tables",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 22,
+          "location": "MahjongHall",
+          "activity": "play mahjong for high stakes",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 22,
+          "end": 2,
+          "location": "GoldenPhoenixClub",
+          "activity": "own the night at the Golden Phoenix",
+          "goal": "Go to location",
+          "social": true
+        }
+      ]
+    },
+    {
+      "name": "MadDogWai",
+      "located_at": "TigerDen",
+      "role": "npc",
+      "personality": "reckless, funny, cruel when drunk",
+      "background": "Earned his name biting a man's ear off in a dispute over a parking space.",
+      "goal": "Make the Dragons pay for every dollar on TeaHouseRow",
+      "values": "fear,reputation",
+      "mood": "wired",
+      "hp": 100,
+      "power_level": 14,
+      "speech_style": "fast, swearing, grinning",
+      "secret_policy": "lie",
+      "trust_toward_player": -1,
+      "desire": "To be feared on every street in the district, not just this one.",
+      "fear": "Ending up like his father: a nobody who swept the ferry deck.",
+      "secret": "He did not cut Bones' brother; he took the credit because it made people afraid of him.",
+      "bonds": {
+        "Bones": "enjoys being hated by him",
+        "TigerSze": "the only man he listens to — mostly"
+      },
+      "routine": [
+        {
+          "start": 0,
+          "end": 10,
+          "location": "TigerDen",
+          "activity": "sleep",
+          "action": "sleep"
+        },
+        {
+          "start": 10,
+          "end": 12,
+          "location": "BackAlley",
+          "activity": "hang around the alley",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "LuckyBar",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 13,
+          "end": 13.5,
+          "location": "LuckyBar",
+          "activity": "buy a beer at LuckyBarCounter",
+          "goal": "Use item on",
+          "target_entity": "LuckyBarCounter",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 13.5,
+          "end": 14,
+          "location": "LuckyBar",
+          "activity": "a beer",
+          "goal": "Use item",
+          "item_kind": "drink",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 14,
+          "end": 17,
+          "location": "BackAlley",
+          "activity": "look for trouble",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 17,
+          "end": 18,
+          "location": "TeaHouse",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 18,
+          "end": 19,
+          "location": "NoodleAlley",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 19,
+          "end": 19.5,
+          "location": "NoodleAlley",
+          "activity": "buy noodles at LauNoodleStall",
+          "goal": "Use item on",
+          "target_entity": "LauNoodleStall",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19.5,
+          "end": 20,
+          "location": "NoodleAlley",
+          "activity": "noodles",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 20,
+          "end": 24,
+          "location": "KaraokeLounge",
+          "activity": "sing badly with the boys",
+          "goal": "Go to location",
+          "social": true
+        }
+      ]
+    },
+    {
+      "name": "AhFai",
+      "located_at": "FaiFlat",
+      "role": "npc",
+      "personality": "anxious, kind, easily led",
+      "background": "Joined the Black Tigers because his cousin's family owed Sze; still lives in Leung's building.",
+      "goal": "Earn enough to get his little sister into a proper school",
+      "values": "family,friendship",
+      "mood": "uneasy",
+      "hp": 100,
+      "power_level": 8,
+      "speech_style": "polite, stammers when lying",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 3,
+      "desire": "To get out of the life before it gets him or his sister.",
+      "fear": "Being told to hurt Ah Kit.",
+      "secret": "He warns Ah Kit whenever the Tigers plan to move on NoodleAlley.",
+      "bonds": {
+        "AhKit": "best friend since primary school; the one person he trusts on the other side",
+        "TigerSze": "owes him for his family's debt, and hates it"
+      },
+      "routine": [
+        {
+          "start": 8,
+          "end": 9,
+          "location": "FaiFlat",
+          "activity": "get his sister off to school",
+          "goal": "Go to location"
+        },
+        {
+          "start": 9,
+          "end": 9.5,
+          "location": "FishMarket",
+          "activity": "buy fish balls at MaFishballCart",
+          "goal": "Use item on",
+          "target_entity": "MaFishballCart",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 9.5,
+          "end": 10,
+          "location": "FishMarket",
+          "activity": "fish balls",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 10,
+          "end": 12,
+          "location": "BuildingSite",
+          "activity": "carry bricks for day wages",
+          "goal": "Go to location",
+          "action": "work"
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "MahjongHall",
+          "activity": "collect protection money",
+          "action": "collect_dues",
+          "once": true
+        },
+        {
+          "start": 13,
+          "end": 18,
+          "location": "GarageYard",
+          "activity": "run errands for the Tigers",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 18,
+          "end": 18.5,
+          "location": "TeaHouse",
+          "activity": "buy milk tea at GoldenTeaHouse",
+          "goal": "Use item on",
+          "target_entity": "GoldenTeaHouse",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 18.5,
+          "end": 19,
+          "location": "TeaHouse",
+          "activity": "milk tea",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 22,
+          "location": "FerryPier",
+          "activity": "smoke on the pier",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 22,
+          "end": 8,
+          "location": "FaiFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "MrsLau",
+      "located_at": "LauFlat",
+      "role": "npc",
+      "personality": "tough, warm, sharp-tongued",
+      "background": "Has sold noodles in the same lane for twenty-two years and buried a husband who owed the wrong people.",
+      "goal": "Keep the stall open and her son alive",
+      "values": "family,hard work",
+      "mood": "tired",
+      "hp": 100,
+      "power_level": 6,
+      "speech_style": "scolding and affectionate in the same breath",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 3,
+      "works_at": "NoodleAlley",
+      "desire": "To see Ah Kit married, with a job she can tell the neighbours about.",
+      "fear": "A phone call at night about her son.",
+      "secret": "She knows exactly what Ah Kit does on his rounds, and pretends not to, because the truth would end them.",
+      "bonds": {
+        "AhKit": "her only son; she cooks his noodles first every morning",
+        "UncleWing": "the old friend who lent her the money for the stall after her husband died"
+      },
+      "routine": [
+        {
+          "start": 6,
+          "end": 7,
+          "location": "LauFlat",
+          "activity": "wake before dawn and boil the stock",
+          "goal": "Go to location"
+        },
+        {
+          "start": 7,
+          "end": 14,
+          "location": "NoodleAlley",
+          "activity": "cook noodles",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 14,
+          "end": 14.5,
+          "location": "TeaHouse",
+          "activity": "buy milk tea at GoldenTeaHouse",
+          "goal": "Use item on",
+          "target_entity": "GoldenTeaHouse",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 14.5,
+          "end": 15,
+          "location": "TeaHouse",
+          "activity": "milk tea",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 15,
+          "end": 21,
+          "location": "NoodleAlley",
+          "activity": "cook noodles",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 21,
+          "end": 22,
+          "location": "TinHauTemple",
+          "activity": "light incense for her son",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 22,
+          "end": 6,
+          "location": "LauFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "UncleWing",
+      "located_at": "WingFlat",
+      "role": "npc",
+      "personality": "dignified, cautious, stubborn",
+      "background": "Runs the Golden Tea House his father opened; chairman of the street merchants for eleven years.",
+      "goal": "Unite the merchants so no gang can squeeze them one by one",
+      "values": "dignity,community",
+      "mood": "worried",
+      "hp": 100,
+      "power_level": 6,
+      "speech_style": "formal, old-fashioned",
+      "secret_policy": "guarded",
+      "trust_toward_player": 2,
+      "works_at": "TeaHouse",
+      "desire": "To hand the tea house to his granddaughter without a single debt to any gang.",
+      "fear": "That the merchants will break and each pay alone.",
+      "secret": "He has written down every dollar paid to both gangs for three years, in a ledger under the till.",
+      "bonds": {
+        "MrsLau": "like a sister; he still worries about her boy",
+        "SergeantTam": "an old classmate he no longer trusts"
+      },
+      "routine": [
+        {
+          "start": 6,
+          "end": 12,
+          "location": "TeaHouse",
+          "activity": "open the tea house",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 12,
+          "end": 12.5,
+          "location": "NoodleAlley",
+          "activity": "buy noodles at LauNoodleStall",
+          "goal": "Use item on",
+          "target_entity": "LauNoodleStall",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 12.5,
+          "end": 13,
+          "location": "NoodleAlley",
+          "activity": "noodles",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 20,
+          "location": "TeaHouse",
+          "activity": "run the tea house",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 20,
+          "end": 21,
+          "location": "TinHauTemple",
+          "activity": "pray for the street",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "WingFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "MissChoi",
+      "located_at": "ChoiFlat",
+      "role": "npc",
+      "personality": "glamorous, calculating, lonely",
+      "background": "Bought the Lucky Bar with money nobody asks about; the Tigers drink free, so she pays more.",
+      "goal": "Keep the bar full and both gangs drinking",
+      "values": "independence,money",
+      "mood": "guarded",
+      "hp": 100,
+      "power_level": 7,
+      "speech_style": "flirtatious, never gives a straight answer",
+      "secret_policy": "lie",
+      "trust_toward_player": 0,
+      "works_at": "LuckyBar",
+      "desire": "To own the whole NeonStrip and answer to nobody.",
+      "fear": "Going back to being nobody's girl from the ferry.",
+      "secret": "She sells what she hears in the bar to Sergeant Tam.",
+      "bonds": {
+        "TigerSze": "his tab is three months unpaid, and she smiles about it",
+        "SergeantTam": "her buyer for secrets; neither of them likes the arrangement"
+      },
+      "routine": [
+        {
+          "start": 4,
+          "end": 12,
+          "location": "ChoiFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        },
+        {
+          "start": 12,
+          "end": 12.5,
+          "location": "FishMarket",
+          "activity": "buy fish balls at MaFishballCart",
+          "goal": "Use item on",
+          "target_entity": "MaFishballCart",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 12.5,
+          "end": 13,
+          "location": "FishMarket",
+          "activity": "fish balls",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 4,
+          "location": "LuckyBar",
+          "activity": "run the Lucky Bar",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        }
+      ]
+    },
+    {
+      "name": "AuntieFong",
+      "located_at": "FongFlat",
+      "role": "npc",
+      "personality": "nosy, superstitious, generous",
+      "background": "Has run the mahjong parlour since the old days; knows every gambler's debts.",
+      "goal": "Keep the tables clacking",
+      "values": "luck,gossip",
+      "mood": "cheerful",
+      "hp": 100,
+      "power_level": 5,
+      "speech_style": "chatty, full of proverbs",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 3,
+      "works_at": "MahjongHall",
+      "desire": "To win the district raffle once before she dies.",
+      "fear": "Bad luck: a broken mirror, a crow, a Tiger with a cleaver.",
+      "secret": "She lets Ah Fai lose on purpose and keeps his debts off the books.",
+      "bonds": {
+        "AhFai": "a good boy in a bad crowd; she slips him buns",
+        "MrsLau": "rivals at gossip, friends at funerals"
+      },
+      "routine": [
+        {
+          "start": 8,
+          "end": 8.5,
+          "location": "TeaHouse",
+          "activity": "buy breakfast tea at GoldenTeaHouse",
+          "goal": "Use item on",
+          "target_entity": "GoldenTeaHouse",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 8.5,
+          "end": 9,
+          "location": "TeaHouse",
+          "activity": "breakfast tea",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 9,
+          "end": 23,
+          "location": "MahjongHall",
+          "activity": "run the parlour",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 23,
+          "end": 8,
+          "location": "FongFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "MrChow",
+      "located_at": "HerbalShop",
+      "role": "npc",
+      "personality": "gentle, curious, morally flexible",
+      "background": "A failed medical student who treats knife wounds without asking questions.",
+      "goal": "Keep the shop open and patients alive, whoever they are",
+      "values": "healing,neutrality",
+      "mood": "calm",
+      "hp": 100,
+      "power_level": 5,
+      "speech_style": "slow, precise, a little dry",
+      "secret_policy": "open",
+      "trust_toward_player": 3,
+      "works_at": "HerbalShop",
+      "desire": "To be called 'doctor' again by someone who means it.",
+      "fear": "Treating a wound he cannot close.",
+      "secret": "He stitched up the man who cut Bones' brother — and it was not Mad Dog Wai.",
+      "bonds": {
+        "SergeantTam": "the sergeant brings him the ones the hospital would ask about"
+      },
+      "routine": [
+        {
+          "start": 6,
+          "end": 7,
+          "location": "TinHauTemple",
+          "activity": "morning walk to the temple",
+          "goal": "Go to location"
+        },
+        {
+          "start": 7,
+          "end": 12,
+          "location": "HerbalShop",
+          "activity": "brew remedies",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 12,
+          "end": 12.5,
+          "location": "TeaHouse",
+          "activity": "buy milk tea at GoldenTeaHouse",
+          "goal": "Use item on",
+          "target_entity": "GoldenTeaHouse",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 12.5,
+          "end": 13,
+          "location": "TeaHouse",
+          "activity": "milk tea",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 20,
+          "location": "HerbalShop",
+          "activity": "see patients",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 20,
+          "end": 6,
+          "location": "HerbalShop",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "BigMa",
+      "located_at": "MaFlat",
+      "role": "npc",
+      "personality": "loud, cheerful, fearless",
+      "background": "Pushes her fish ball cart through the wet market at dawn; the Tigers smashed it last winter.",
+      "goal": "Earn enough to buy a real shopfront",
+      "values": "hard work,neighbourliness",
+      "mood": "cheerful",
+      "hp": 100,
+      "power_level": 7,
+      "speech_style": "loud, teasing",
+      "secret_policy": "open",
+      "trust_toward_player": 4,
+      "works_at": "FishMarket",
+      "desire": "A shopfront with her name painted in gold.",
+      "fear": "The sound of a cart tipping over.",
+      "secret": "She still has the cleaver one of the Tigers dropped that night, wrapped in newspaper.",
+      "bonds": {
+        "MadDogWai": "the one who tipped her cart; she spits when he passes",
+        "MrsLau": "fellow hawker; they share ice and complaints"
+      },
+      "routine": [
+        {
+          "start": 6,
+          "end": 19,
+          "location": "FishMarket",
+          "activity": "sell fish balls",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 19,
+          "end": 19.5,
+          "location": "NoodleAlley",
+          "activity": "buy noodles at LauNoodleStall",
+          "goal": "Use item on",
+          "target_entity": "LauNoodleStall",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19.5,
+          "end": 20,
+          "location": "NoodleAlley",
+          "activity": "noodles",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 20,
+          "end": 6,
+          "location": "MaFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "DockerHo",
+      "located_at": "DockOffice",
+      "role": "npc",
+      "personality": "practical, greedy, fair in his own way",
+      "background": "Moves every crate that feeds the district's stalls; pays both gangs and complains to neither.",
+      "goal": "Keep the boats unloading and the prices up",
+      "values": "money,reliability",
+      "mood": "busy",
+      "hp": 100,
+      "power_level": 9,
+      "speech_style": "brusque, counts while talking",
+      "secret_policy": "guarded",
+      "trust_toward_player": 0,
+      "works_at": "Wharf",
+      "desire": "To own a boat of his own instead of renting space on other men's.",
+      "fear": "A strike, a storm, or a gang war that stops the boats.",
+      "secret": "He smuggles for whichever gang pays more, and right now that is neither.",
+      "bonds": {
+        "AhYan": "his porter; he pays her less than she is worth and knows it"
+      },
+      "routine": [
+        {
+          "start": 6,
+          "end": 18,
+          "location": "Wharf",
+          "activity": "run the wholesale crates",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 18,
+          "end": 18.5,
+          "location": "FishMarket",
+          "activity": "buy fish balls at MaFishballCart",
+          "goal": "Use item on",
+          "target_entity": "MaFishballCart",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 18.5,
+          "end": 19,
+          "location": "FishMarket",
+          "activity": "fish balls",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 19.5,
+          "location": "LuckyBar",
+          "activity": "buy a beer at LuckyBarCounter",
+          "goal": "Use item on",
+          "target_entity": "LuckyBarCounter",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19.5,
+          "end": 20,
+          "location": "LuckyBar",
+          "activity": "a beer",
+          "goal": "Use item",
+          "item_kind": "drink",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 20,
+          "end": 21,
+          "location": "LuckyBar",
+          "activity": "talk prices over a beer",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "DockOffice",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "AhYan",
+      "located_at": "YanFlat",
+      "role": "npc",
+      "personality": "strong, quiet, observant",
+      "background": "Carries crates at the wharf for a dollar a day; sends half of it home on the ferry.",
+      "goal": "Save enough to bring her mother over",
+      "values": "family,hard work",
+      "mood": "tired",
+      "hp": 100,
+      "power_level": 9,
+      "speech_style": "short, plain words",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 3,
+      "works_at": "Wharf",
+      "desire": "To bring her mother over on the ferry before winter.",
+      "fear": "Being sent back.",
+      "secret": "She has seen what Ho's crates carry at night.",
+      "bonds": {
+        "DockerHo": "her boss; fair enough, never generous",
+        "AhFai": "they talk on the pier at night; she is the only one who knows he wants out"
+      },
+      "routine": [
+        {
+          "start": 6,
+          "end": 6.5,
+          "location": "FishMarket",
+          "activity": "buy fish balls at MaFishballCart",
+          "goal": "Use item on",
+          "target_entity": "MaFishballCart",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 6.5,
+          "end": 7,
+          "location": "FishMarket",
+          "activity": "fish balls",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 7,
+          "end": 17,
+          "location": "Wharf",
+          "activity": "carry crates",
+          "goal": "Go to location",
+          "social": true,
+          "action": "work"
+        },
+        {
+          "start": 17,
+          "end": 18,
+          "location": "BuildingSite",
+          "activity": "pick up extra day work",
+          "goal": "Go to location",
+          "action": "work"
+        },
+        {
+          "start": 18,
+          "end": 18.5,
+          "location": "NoodleAlley",
+          "activity": "buy noodles at LauNoodleStall",
+          "goal": "Use item on",
+          "target_entity": "LauNoodleStall",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 18.5,
+          "end": 19,
+          "location": "NoodleAlley",
+          "activity": "noodles",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 22,
+          "location": "TempleStreet",
+          "activity": "walk the night market",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 22,
+          "end": 6,
+          "location": "YanFlat",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "SergeantTam",
+      "located_at": "PoliceStation",
+      "role": "npc",
+      "personality": "weary, shrewd, compromised",
+      "background": "Twenty years on the district; knows which fights to stop and which to look away from.",
+      "goal": "Keep the bodies off the streets until his pension",
+      "values": "order,survival",
+      "mood": "tired",
+      "hp": 100,
+      "power_level": 12,
+      "speech_style": "dry, cynical, kind by accident",
+      "secret_policy": "guarded",
+      "trust_toward_player": 0,
+      "works_at": "PoliceStation",
+      "desire": "Three more years, then a pension and a fishing rod.",
+      "fear": "A war he cannot look away from.",
+      "secret": "He takes a red packet from both gangs every month and keeps the peace by selling it.",
+      "bonds": {
+        "UncleWing": "an old classmate who no longer looks him in the eye",
+        "MissChoi": "she sells him secrets; he protects her bar"
+      },
+      "routine": [
+        {
+          "start": 7,
+          "end": 7.5,
+          "location": "TeaHouse",
+          "activity": "buy milk tea at GoldenTeaHouse",
+          "goal": "Use item on",
+          "target_entity": "GoldenTeaHouse",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 7.5,
+          "end": 8,
+          "location": "TeaHouse",
+          "activity": "milk tea",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 8,
+          "end": 12,
+          "location": "PoliceStation",
+          "activity": "paperwork",
+          "goal": "Go to location",
+          "action": "work"
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "NoodleAlley",
+          "activity": "patrol the lane",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 14,
+          "location": "TempleStreet",
+          "activity": "patrol the market",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 14,
+          "end": 15,
+          "location": "NeonStrip",
+          "activity": "patrol the strip",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 15,
+          "end": 18,
+          "location": "PoliceStation",
+          "activity": "paperwork",
+          "goal": "Go to location",
+          "action": "work"
+        },
+        {
+          "start": 18,
+          "end": 18.5,
+          "location": "FishMarket",
+          "activity": "buy fish balls at MaFishballCart",
+          "goal": "Use item on",
+          "target_entity": "MaFishballCart",
+          "item_kind": "cash",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 18.5,
+          "end": 19,
+          "location": "FishMarket",
+          "activity": "fish balls",
+          "goal": "Use item",
+          "item_kind": "food",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 21,
+          "location": "TempleStreet",
+          "activity": "night patrol",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 7,
+          "location": "PoliceStation",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "name": "LauNoodleStall",
+      "archetype": "noodle_stall",
+      "located_at": "NoodleAlley",
+      "description": "Mrs Lau's noodle stall. One dollar a bowl of wonton noodles.",
+      "script": {
+        "initial_state": {
+          "owner": "MrsLau",
+          "protection_fee": 2
+        }
+      }
+    },
+    {
+      "name": "MaFishballCart",
+      "archetype": "fishball_cart",
+      "located_at": "FishMarket",
+      "description": "Big Ma's curry fish ball cart. One dollar a stick.",
+      "script": {
+        "initial_state": {
+          "owner": "BigMa",
+          "protection_fee": 2
+        }
+      }
+    },
+    {
+      "name": "GoldenTeaHouse",
+      "archetype": "tea_house",
+      "located_at": "TeaHouse",
+      "description": "Uncle Wing's Golden Tea House. Milk tea and a bun for a dollar.",
+      "script": {
+        "initial_state": {
+          "owner": "UncleWing",
+          "protection_fee": 3
+        }
+      }
+    },
+    {
+      "name": "LuckyBarCounter",
+      "archetype": "bar_counter",
+      "located_at": "LuckyBar",
+      "description": "Miss Choi's Lucky Bar. A dollar a bottle.",
+      "script": {
+        "initial_state": {
+          "owner": "MissChoi",
+          "protection_fee": 4
+        }
+      }
+    },
+    {
+      "name": "FongMahjongParlour",
+      "archetype": "bar_counter",
+      "located_at": "MahjongHall",
+      "description": "Auntie Fong's mahjong parlour; a dollar buys a drink and a seat at the tables.",
+      "script": {
+        "initial_state": {
+          "owner": "AuntieFong",
+          "protection_fee": 4
+        }
+      }
+    },
+    {
+      "name": "ChowHerbalShop",
+      "archetype": "herbal_counter",
+      "located_at": "HerbalShop",
+      "description": "Mr Chow's herbal shop. A dollar for a brew that mends bruises.",
+      "script": {
+        "initial_state": {
+          "owner": "MrChow",
+          "protection_fee": 2
+        }
+      }
+    },
+    {
+      "name": "HoWholesale",
+      "archetype": "wholesale",
+      "located_at": "Wharf",
+      "description": "Ho's wholesale crates. A dollar buys a crate of supplies for any shop.",
+      "script": {
+        "initial_state": {
+          "owner": "DockerHo",
+          "protection_fee": 4
+        }
+      }
+    },
+    {
+      "name": "TenementRentBook",
+      "archetype": "rent_book",
+      "located_at": "Tenements",
+      "description": "Dragon Leung's rent book. A dollar a day per flat.",
+      "script": {
+        "initial_state": {
+          "landlord": "DragonLeung",
+          "rent": 1,
+          "tenants": [
+            "MrsLau",
+            "UncleWing",
+            "MissChoi",
+            "AuntieFong",
+            "BigMa",
+            "AhYan",
+            "AhFai"
+          ]
+        }
+      }
+    },
+    {
+      "name": "StandPipe",
+      "archetype": "water_tap",
+      "located_at": "Tenements",
+      "description": "The tenement standpipe. Everyone queues here with a flask."
+    },
+    {
+      "name": "HarbourWater",
+      "archetype": "murky_water",
+      "located_at": "Wharf",
+      "description": "Oily harbour water slapping against the piles. Boil it at a stall's stove first."
+    },
+    {
+      "name": "Water1",
+      "archetype": "water",
+      "located_at": "Tenements"
+    },
+    {
+      "name": "Water2",
+      "archetype": "water",
+      "located_at": "Tenements"
+    },
+    {
+      "name": "Cash1",
+      "archetype": "cash",
+      "held_by": "AhLok"
+    },
+    {
+      "name": "Cash2",
+      "archetype": "cash",
+      "held_by": "AhLok"
+    },
+    {
+      "name": "Cash3",
+      "archetype": "cash",
+      "held_by": "AhLok"
+    },
+    {
+      "name": "Cash4",
+      "archetype": "cash",
+      "held_by": "AhLok"
+    },
+    {
+      "name": "Cash5",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash6",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash7",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash8",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash9",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash10",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash11",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash12",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash13",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash14",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash15",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash16",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash17",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash18",
+      "archetype": "cash",
+      "held_by": "DragonLeung"
+    },
+    {
+      "name": "Cash19",
+      "archetype": "cash",
+      "held_by": "Bones"
+    },
+    {
+      "name": "Cash20",
+      "archetype": "cash",
+      "held_by": "Bones"
+    },
+    {
+      "name": "Cash21",
+      "archetype": "cash",
+      "held_by": "Bones"
+    },
+    {
+      "name": "Cash22",
+      "archetype": "cash",
+      "held_by": "Bones"
+    },
+    {
+      "name": "Cash23",
+      "archetype": "cash",
+      "held_by": "AhKit"
+    },
+    {
+      "name": "Cash24",
+      "archetype": "cash",
+      "held_by": "AhKit"
+    },
+    {
+      "name": "Cash25",
+      "archetype": "cash",
+      "held_by": "AhKit"
+    },
+    {
+      "name": "Cash26",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash27",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash28",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash29",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash30",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash31",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash32",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash33",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash34",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash35",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash36",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash37",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash38",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash39",
+      "archetype": "cash",
+      "held_by": "TigerSze"
+    },
+    {
+      "name": "Cash40",
+      "archetype": "cash",
+      "held_by": "MadDogWai"
+    },
+    {
+      "name": "Cash41",
+      "archetype": "cash",
+      "held_by": "MadDogWai"
+    },
+    {
+      "name": "Cash42",
+      "archetype": "cash",
+      "held_by": "MadDogWai"
+    },
+    {
+      "name": "Cash43",
+      "archetype": "cash",
+      "held_by": "AhFai"
+    },
+    {
+      "name": "Cash44",
+      "archetype": "cash",
+      "held_by": "AhFai"
+    },
+    {
+      "name": "Cash45",
+      "archetype": "cash",
+      "held_by": "MrsLau"
+    },
+    {
+      "name": "Cash46",
+      "archetype": "cash",
+      "held_by": "MrsLau"
+    },
+    {
+      "name": "Cash47",
+      "archetype": "cash",
+      "held_by": "MrsLau"
+    },
+    {
+      "name": "Cash48",
+      "archetype": "cash",
+      "held_by": "MrsLau"
+    },
+    {
+      "name": "Cash49",
+      "archetype": "cash",
+      "held_by": "MrsLau"
+    },
+    {
+      "name": "Cash50",
+      "archetype": "cash",
+      "held_by": "MrsLau"
+    },
+    {
+      "name": "Cash51",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash52",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash53",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash54",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash55",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash56",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash57",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash58",
+      "archetype": "cash",
+      "held_by": "UncleWing"
+    },
+    {
+      "name": "Cash59",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash60",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash61",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash62",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash63",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash64",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash65",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash66",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash67",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash68",
+      "archetype": "cash",
+      "held_by": "MissChoi"
+    },
+    {
+      "name": "Cash69",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash70",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash71",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash72",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash73",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash74",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash75",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash76",
+      "archetype": "cash",
+      "held_by": "AuntieFong"
+    },
+    {
+      "name": "Cash77",
+      "archetype": "cash",
+      "held_by": "MrChow"
+    },
+    {
+      "name": "Cash78",
+      "archetype": "cash",
+      "held_by": "MrChow"
+    },
+    {
+      "name": "Cash79",
+      "archetype": "cash",
+      "held_by": "MrChow"
+    },
+    {
+      "name": "Cash80",
+      "archetype": "cash",
+      "held_by": "MrChow"
+    },
+    {
+      "name": "Cash81",
+      "archetype": "cash",
+      "held_by": "MrChow"
+    },
+    {
+      "name": "Cash82",
+      "archetype": "cash",
+      "held_by": "MrChow"
+    },
+    {
+      "name": "Cash83",
+      "archetype": "cash",
+      "held_by": "BigMa"
+    },
+    {
+      "name": "Cash84",
+      "archetype": "cash",
+      "held_by": "BigMa"
+    },
+    {
+      "name": "Cash85",
+      "archetype": "cash",
+      "held_by": "BigMa"
+    },
+    {
+      "name": "Cash86",
+      "archetype": "cash",
+      "held_by": "BigMa"
+    },
+    {
+      "name": "Cash87",
+      "archetype": "cash",
+      "held_by": "BigMa"
+    },
+    {
+      "name": "Cash88",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash89",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash90",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash91",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash92",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash93",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash94",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash95",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash96",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash97",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash98",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash99",
+      "archetype": "cash",
+      "held_by": "DockerHo"
+    },
+    {
+      "name": "Cash100",
+      "archetype": "cash",
+      "held_by": "AhYan"
+    },
+    {
+      "name": "Cash101",
+      "archetype": "cash",
+      "held_by": "AhYan"
+    },
+    {
+      "name": "Cash102",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    },
+    {
+      "name": "Cash103",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    },
+    {
+      "name": "Cash104",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    },
+    {
+      "name": "Cash105",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    },
+    {
+      "name": "Cash106",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    },
+    {
+      "name": "Cash107",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    },
+    {
+      "name": "Cash108",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    },
+    {
+      "name": "Cash109",
+      "archetype": "cash",
+      "held_by": "SergeantTam"
+    }
+  ],
+  "quests": [
+    {
+      "name": "AStreetToCallHome",
+      "description": "Four dollars won't last. The Dragons, the Tigers, the merchants and the wharf all want something from a newcomer.",
+      "stage": "arrived",
+      "state": "active",
+      "objective": "Eat every day and find a bed every night for three nights: work the wharf, help the merchants, join a side, or play them against each other. On night three the gangs meet on TeaHouseRow.",
+      "involves": [
+        "AhLok",
+        "DragonLeung",
+        "TigerSze",
+        "UncleWing",
+        "DockerHo"
+      ]
+    }
+  ],
+  "arc": {
+    "id": "three_nights",
+    "world": "triad_streets",
+    "title": "Three Nights in Sam Shui",
+    "player": "AhLok",
+    "days": 3,
+    "opening": "You stepped off the night ferry with $4 and a cousin's address that turned out to be a pawnshop. You need to eat every day and find somewhere to sleep every night. In three nights the gangs settle TeaHouseRow.",
+    "food_hint": "A bowl at Mrs Lau's stall or a stick at Big Ma's cart is $1 (use cash on the stall, then eat it). Or work a stall: they feed you.",
+    "hunger": {
+      "warn_hour": 13,
+      "hp": 15,
+      "mood": "starving",
+      "text": "You went a whole day without eating. Your hands shake and the street looks further away."
+    },
+    "sleep": {
+      "check_hour": 2,
+      "rest_hp": 5,
+      "hint": "Rent a bed-space at the Tenements ($1), or earn a bed: Ho's porters, the Dragons' roof, the Tigers' den, Uncle Wing's benches.",
+      "beds": [
+        {
+          "location": "Tenements",
+          "label": "a bed-space in Leung's tenement",
+          "requires": {
+            "paid": true
+          },
+          "unpaid": "rent it for $1 at the Tenements"
+        },
+        {
+          "location": "DockOffice",
+          "label": "a camp bed in Ho's office",
+          "requires": {
+            "member": "DockCrew"
+          }
+        },
+        {
+          "location": "Rooftops",
+          "label": "a mat by the Dragons' shrine",
+          "requires": {
+            "member": "SilverDragons"
+          }
+        },
+        {
+          "location": "TigerDen",
+          "label": "a mattress in the Tigers' workshop",
+          "requires": {
+            "member": "BlackTigers"
+          }
+        },
+        {
+          "location": "TeaHouse",
+          "label": "the benches of Uncle Wing's tea house",
+          "requires": {
+            "any": [
+              {
+                "standing": {
+                  "StreetMerchants": 3
+                }
+              },
+              {
+                "trust": {
+                  "UncleWing": 6
+                }
+              }
+            ],
+            "why": "Uncle Wing doesn't know you well enough"
+          }
+        },
+        {
+          "location": "HerbalShop",
+          "label": "Mr Chow's spare cot",
+          "requires": {
+            "trust": {
+              "MrChow": 6
+            }
+          }
+        }
+      ],
+      "rough": {
+        "locations": [
+          "TinHauTemple"
+        ],
+        "hp": 5,
+        "text": "you slept on the temple steps. The incense kept the mosquitoes off; the stone did not."
+      },
+      "moved_on": {
+        "hp": 10,
+        "text": "you slept rough. Sergeant Tam moved you on twice; you dozed against a godown wall."
+      }
+    },
+    "paths": [
+      {
+        "id": "wharf",
+        "title": "Porter at the Wharf",
+        "faction": "DockCrew",
+        "how": "At the Wharf, 6am–6pm: haul Ho's crates for $1 a load, two loads a day. Do it twice and ask Ho to take you on: a camp bed and a dollar every sunset. Honest, slow, and the street owes you nothing.",
+        "pleases": [
+          "DockerHo",
+          "AhYan"
+        ],
+        "angers": []
+      },
+      {
+        "id": "dragons",
+        "title": "Join the Silver Dragons",
+        "faction": "SilverDragons",
+        "how": "Get Ah Kit to put in a word (standing +2), then hand Dragon Leung a red packet: a dollar, given in person. A mat on the roof, a dollar a day — and a round of your neighbours to collect from.",
+        "pleases": [
+          "DragonLeung",
+          "Bones",
+          "AhKit"
+        ],
+        "angers": [
+          "TigerSze",
+          "MadDogWai",
+          "StreetMerchants"
+        ]
+      },
+      {
+        "id": "tigers",
+        "title": "Join the Black Tigers",
+        "faction": "BlackTigers",
+        "how": "Get on Mad Dog Wai's good side (standing +2), then buy a beer at the Lucky Bar and hand it to Tiger Sze yourself. A mattress in the den, a dollar a day, and the Dragons as enemies.",
+        "pleases": [
+          "TigerSze",
+          "MadDogWai"
+        ],
+        "angers": [
+          "DragonLeung",
+          "Bones",
+          "StreetMerchants"
+        ]
+      },
+      {
+        "id": "merchants",
+        "title": "Help the street merchants",
+        "faction": "StreetMerchants",
+        "how": "Wash bowls for Mrs Lau, push Big Ma's cart, clear Uncle Wing's tables: they feed you. Help with Big Ma's debt and Uncle Wing may ask you to rally the whole street against paying.",
+        "pleases": [
+          "MrsLau",
+          "BigMa",
+          "UncleWing"
+        ],
+        "angers": [
+          "SilverDragons",
+          "BlackTigers"
+        ]
+      },
+      {
+        "id": "both",
+        "title": "Play both sides",
+        "watch": [
+          "SilverDragons",
+          "BlackTigers"
+        ],
+        "how": "Join neither, keep both sweet (+1 standing with each) and learn something neither boss knows. On night three you may be the one man both sides will listen to.",
+        "pleases": [
+          "both bosses, for now"
+        ],
+        "angers": [
+          "whoever finds out"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "id": "haul",
+        "label": "Haul a load of Ho's crates ($1)",
+        "at": [
+          "Wharf"
+        ],
+        "hours": [
+          6,
+          18
+        ],
+        "per_day": 2,
+        "requires": {
+          "present": "DockerHo",
+          "why": "Ho isn't on the wharf to pay you"
+        },
+        "done_text": "Ho only pays for two loads a day",
+        "effects": [
+          {
+            "earn": 1,
+            "from": "DockerHo"
+          },
+          {
+            "standing": "DockCrew",
+            "delta": 1
+          },
+          {
+            "trust": "DockerHo",
+            "delta": 1
+          }
+        ],
+        "log": "You hauled a load of Ho's crates off the boat: a dollar and a sore back."
+      },
+      {
+        "id": "sign_on",
+        "label": "Ask Ho to take you on as a porter",
+        "at": [
+          "Wharf"
+        ],
+        "requires": {
+          "all": [
+            {
+              "not_member": "DockCrew"
+            },
+            {
+              "present": "DockerHo"
+            },
+            {
+              "standing": {
+                "DockCrew": 2
+              },
+              "why": "haul a couple of loads first"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "admit": "DockCrew",
+            "via": "DockerHo"
+          },
+          {
+            "trust": "AhYan",
+            "delta": 1
+          }
+        ],
+        "log": "Ho looked at your hands, then at his ledger, and wrote your name under Ah Yan's."
+      },
+      {
+        "id": "rent_bed",
+        "label": "Rent a bed-space for tonight ($1 to Leung)",
+        "at": [
+          "Tenements"
+        ],
+        "per_day": 1,
+        "requires": {
+          "cash": 1
+        },
+        "done_text": "you already have a bed here tonight",
+        "effects": [
+          {
+            "pay": "DragonLeung",
+            "amount": 1
+          },
+          {
+            "bed": "Tenements"
+          }
+        ],
+        "log": "You slid a dollar into Leung's rent book: a bed-space for tonight."
+      },
+      {
+        "id": "wash_bowls",
+        "label": "Wash bowls for Mrs Lau (she feeds you)",
+        "at": [
+          "NoodleAlley"
+        ],
+        "hours": [
+          7,
+          21
+        ],
+        "per_day": 1,
+        "requires": {
+          "present": "MrsLau",
+          "why": "Mrs Lau isn't at her stall"
+        },
+        "effects": [
+          {
+            "food": "noodles",
+            "stall": "LauNoodleStall"
+          },
+          {
+            "trust": "MrsLau",
+            "delta": 1
+          },
+          {
+            "standing": "StreetMerchants",
+            "delta": 0.5
+          },
+          {
+            "standing": "SilverDragons",
+            "delta": -0.25
+          }
+        ],
+        "log": "You washed bowls at Mrs Lau's stall. She slid you a bowl of noodles and asked where you're from.",
+        "thread": "KitAndFai"
+      },
+      {
+        "id": "push_cart",
+        "label": "Push Big Ma's cart and haul ice (she feeds you)",
+        "at": [
+          "FishMarket"
+        ],
+        "hours": [
+          6,
+          19
+        ],
+        "per_day": 1,
+        "requires": {
+          "present": "BigMa",
+          "why": "Big Ma isn't at her cart"
+        },
+        "effects": [
+          {
+            "food": "fishballs",
+            "stall": "MaFishballCart"
+          },
+          {
+            "trust": "BigMa",
+            "delta": 1
+          },
+          {
+            "standing": "StreetMerchants",
+            "delta": 0.5
+          },
+          {
+            "standing": "SilverDragons",
+            "delta": -0.25
+          }
+        ],
+        "log": "You pushed Big Ma's cart through the wet market. She paid you in curry fish balls and gossip.",
+        "thread": "BigMasDebt"
+      },
+      {
+        "id": "clear_tables",
+        "label": "Clear tables for Uncle Wing (he feeds you)",
+        "at": [
+          "TeaHouse"
+        ],
+        "hours": [
+          6,
+          20
+        ],
+        "per_day": 1,
+        "requires": {
+          "present": "UncleWing",
+          "why": "Uncle Wing isn't in"
+        },
+        "effects": [
+          {
+            "food": "tea_set",
+            "stall": "GoldenTeaHouse"
+          },
+          {
+            "trust": "UncleWing",
+            "delta": 1
+          },
+          {
+            "standing": "StreetMerchants",
+            "delta": 0.5
+          },
+          {
+            "standing": "BlackTigers",
+            "delta": -0.25
+          }
+        ],
+        "log": "You cleared marble tables at the Golden Tea House. Uncle Wing gave you milk tea and a bun."
+      },
+      {
+        "id": "pay_ma_debt",
+        "label": "Pay $1 toward Big Ma's debt",
+        "at": [
+          "FishMarket",
+          "Rooftops",
+          "NoodleAlley",
+          "Tenements",
+          "TempleStreet"
+        ],
+        "requires": {
+          "all": [
+            {
+              "cash": 1
+            },
+            {
+              "debt_open": "BigMasDebt"
+            },
+            {
+              "present_any": [
+                "BigMa",
+                "Bones",
+                "DragonLeung",
+                "AhKit"
+              ]
+            }
+          ]
+        },
+        "effects": [
+          {
+            "debt": "BigMasDebt",
+            "pay": 1
+          },
+          {
+            "trust": "BigMa",
+            "delta": 2
+          },
+          {
+            "standing": "SilverDragons",
+            "delta": 0.5
+          }
+        ],
+        "log": "You put a dollar toward Big Ma's debt. It went straight up to Leung.",
+        "thread": "BigMasDebt"
+      }
+    ],
+    "gifts": [
+      {
+        "to": "BigMa",
+        "item_kind": "cash",
+        "debt": "BigMasDebt",
+        "thread": "BigMasDebt",
+        "log": "You pressed a dollar into Big Ma's hand; she sent it straight up to Leung."
+      },
+      {
+        "to": "AhFai",
+        "item_kind": "cash",
+        "counter": "fai_fare",
+        "thread": "KitAndFai",
+        "log": "You slipped Ah Fai a dollar toward the boat fare."
+      }
+    ],
+    "collect_angers": {
+      "effects": [
+        {
+          "standing": "StreetMerchants",
+          "delta": -1
+        }
+      ]
+    },
+    "joined_text": {
+      "DockCrew": "Ho took you on: a camp bed in his office and a dollar every sunset.",
+      "SilverDragons": "You bowed to Dragon Leung with a red packet in both hands. You're a Silver Dragon now: a mat on the roof, a dollar a day, and a round to collect.",
+      "BlackTigers": "You drank Tiger Sze's beer with him in front of the boys. You're a Black Tiger now: a mattress in the den, a dollar a day, and the Dragons for enemies."
+    },
+    "debts": [
+      {
+        "id": "BigMasDebt",
+        "label": "Big Ma owes the Silver Dragons",
+        "debtor": "BigMa",
+        "creditor": "SilverDragons",
+        "collector": "Bones",
+        "boss": "DragonLeung",
+        "amount": 5,
+        "due": {
+          "day": 2,
+          "hour": 22
+        },
+        "business": "MaFishballCart",
+        "thread": "BigMasDebt",
+        "paid_text": "Bones came for Big Ma's money at ten and counted it twice. Paid in full: the cart lives.",
+        "paid_early_text": "Big Ma's $5 is paid. When Bones comes at ten, the money will be waiting and the cart lives.",
+        "smash_text": "Bones came for Big Ma's money at ten. It wasn't there. He tipped her cart into the gutter and the curry ran down the drain.",
+        "on_paid": [
+          {
+            "flag": "ma_saved"
+          },
+          {
+            "trust": "BigMa",
+            "delta": 1
+          },
+          {
+            "standing": "StreetMerchants",
+            "delta": 1
+          }
+        ],
+        "on_default": [
+          {
+            "flag": "ma_smashed"
+          },
+          {
+            "feel": [
+              "BigMa",
+              "Bones"
+            ],
+            "delta": -4,
+            "why": "smashed my cart"
+          },
+          {
+            "tell": "BigMa",
+            "text": "Bones smashed your cart over five dollars. The Dragons are no better than the Tigers."
+          },
+          {
+            "tell": "UncleWing",
+            "text": "Bones smashed Big Ma's cart. If the street had stood together, it wouldn't have happened."
+          },
+          {
+            "trust": "BigMa",
+            "delta": -1
+          }
+        ]
+      }
+    ],
+    "threads": [
+      {
+        "id": "BigMasDebt",
+        "title": "Big Ma's debt",
+        "stakes": "Bones smashes Big Ma's fish ball cart on Day 2 at 22:00 unless her $5 is paid",
+        "people": [
+          "BigMa",
+          "Bones",
+          "DragonLeung",
+          "UncleWing",
+          "AhLok"
+        ],
+        "note": "Big Ma is $5 behind with the Silver Dragons since the winter the Tigers smashed her cart. Bones has given her until the night after tomorrow at ten."
+      },
+      {
+        "id": "KitAndFai",
+        "title": "Ah Kit and Ah Fai",
+        "stakes": "Two boys from the same school stand on opposite sides when the gangs meet on night three",
+        "people": [
+          "AhKit",
+          "AhFai",
+          "MrsLau",
+          "TigerSze",
+          "MadDogWai",
+          "AhLok"
+        ],
+        "note": "Tiger Sze means to take NoodleAlley on the third night, and Mad Dog Wai has told Ah Fai to walk his best friend Ah Kit into BackAlley first."
+      }
+    ],
+    "seed_whispers": [
+      {
+        "to": "BigMa",
+        "text": "Bones says you're $5 behind with the Dragons and he's coming for it the night after tomorrow at ten. You don't have it, and the newcomer off the ferry looks honest."
+      },
+      {
+        "to": "AhFai",
+        "text": "Wai says the Tigers take NoodleAlley on the third night, and you're to walk Ah Kit into BackAlley first. You can't do it and you can't say no."
+      },
+      {
+        "to": "AhKit",
+        "text": "Ah Fai has been avoiding you for days and won't share a cigarette on the pier."
+      },
+      {
+        "to": "UncleWing",
+        "text": "Big Ma can't pay Bones. If the street lets one of its own go under, who's next?"
+      }
+    ],
+    "scenes": [
+      {
+        "id": "YanWharf",
+        "at": {
+          "day": 1,
+          "hour": 7
+        },
+        "who": "AhYan",
+        "op": "talk",
+        "topic": "Ho needs hands at the wharf: a dollar a load, two loads a day. The newcomer looks like he can carry.",
+        "title": "Ah Yan: work at the wharf",
+        "prompt": "Ah Yan wipes her hands on her trousers. \"Ho pays a dollar a load. It's not much, but it's honest, and nobody comes round asking for a cut. I can tell him you're all right.\"",
+        "options": [
+          {
+            "id": "show",
+            "label": "\"Show me the crates.\"",
+            "effects": [
+              {
+                "flag": "yan_vouched"
+              },
+              {
+                "trust": "AhYan",
+                "delta": 1
+              },
+              {
+                "standing": "DockCrew",
+                "delta": 1
+              }
+            ],
+            "log": "Ah Yan said she'd tell Ho you're all right."
+          },
+          {
+            "id": "later",
+            "label": "\"I'm after something better than a dollar.\"",
+            "effects": [
+              {
+                "trust": "AhYan",
+                "delta": -1
+              }
+            ],
+            "log": "You told Ah Yan the wharf wasn't for you."
+          }
+        ]
+      },
+      {
+        "id": "MaAsks",
+        "at": {
+          "day": 1,
+          "hour": 9
+        },
+        "who": "BigMa",
+        "op": "ask",
+        "item": "cash",
+        "thread": "BigMasDebt",
+        "why": "Bones says I'm $5 behind from the winter the Tigers smashed my cart. He comes for it the night after tomorrow at ten, and if it isn't there the cart goes in the gutter",
+        "reward": "fish balls whenever you're hungry, and I'll tell the whole market you're good people",
+        "title": "Big Ma's debt",
+        "prompt": "Big Ma grabs your sleeve with a hand that smells of curry. \"Five dollars. Bones wants five dollars by ten o'clock the night after tomorrow, or he tips my cart. I've got stock and dues and nothing left over. You've got honest eyes. Anything helps.\"",
+        "late_prompt": "Word reaches you at the fish market: Big Ma owes Bones $5 by Day 2 at ten at night, or the Dragons tip her cart. She was looking for you.",
+        "options": [
+          {
+            "id": "give",
+            "label": "Give her a dollar now",
+            "effects": [
+              {
+                "debt": "BigMasDebt",
+                "pay": 1
+              },
+              {
+                "trust": "BigMa",
+                "delta": 2
+              },
+              {
+                "standing": "StreetMerchants",
+                "delta": 0.5
+              },
+              {
+                "flag": "promised_bigma"
+              }
+            ],
+            "log": "You gave Big Ma a dollar toward Bones' money and said you'd find more.",
+            "requires": {
+              "cash": 1
+            }
+          },
+          {
+            "id": "promise",
+            "label": "\"I'll find the money.\"",
+            "effects": [
+              {
+                "flag": "promised_bigma"
+              },
+              {
+                "trust": "BigMa",
+                "delta": 1
+              }
+            ],
+            "log": "You promised Big Ma you'd find the money before Bones comes."
+          },
+          {
+            "id": "refuse",
+            "label": "\"I've got four dollars and no bed.\"",
+            "effects": [
+              {
+                "trust": "BigMa",
+                "delta": -1
+              }
+            ],
+            "log": "You told Big Ma you couldn't help."
+          }
+        ]
+      },
+      {
+        "id": "KitRecruits",
+        "at": {
+          "day": 1,
+          "hour": 13
+        },
+        "who": "AhKit",
+        "op": "talk",
+        "topic": "Dragon Leung is looking for new blood. Kit can put in a word: a red packet and a bow.",
+        "title": "Ah Kit: the Dragons are hiring",
+        "prompt": "Ah Kit leans on the noodle stall like he owns it. \"Leung's looking for new blood. I can put in a word. Then it's a red packet in his hand and a bow — and you eat on the roof with us.\"",
+        "options": [
+          {
+            "id": "word",
+            "label": "\"Put in a word for me.\"",
+            "effects": [
+              {
+                "standing": "SilverDragons",
+                "delta": 2
+              },
+              {
+                "trust": "AhKit",
+                "delta": 1
+              },
+              {
+                "trial": "SilverDragons"
+              }
+            ],
+            "log": "Ah Kit said he'd tell Leung about you. Now: a dollar, handed to Leung yourself."
+          },
+          {
+            "id": "fai",
+            "label": "\"What about your friend in the Tigers?\"",
+            "effects": [
+              {
+                "trust": "AhKit",
+                "delta": 1
+              },
+              {
+                "flag": "kit_talked_fai"
+              }
+            ],
+            "log": "Ah Kit told you Ah Fai is still his brother, whatever colour he wears."
+          },
+          {
+            "id": "no",
+            "label": "\"Not yet.\"",
+            "effects": [],
+            "log": "You told Ah Kit you'd think about it."
+          }
+        ],
+        "thread": "KitAndFai"
+      },
+      {
+        "id": "WaiRecruits",
+        "at": {
+          "day": 1,
+          "hour": 16
+        },
+        "who": "MadDogWai",
+        "op": "talk",
+        "topic": "The Tigers pay better than the Dragons and don't make you bow. Buy Tiger Sze a cold beer and drink it with him.",
+        "title": "Mad Dog Wai: the Tigers don't bow",
+        "prompt": "Mad Dog Wai grins with too many teeth. \"The Dragons make you bow. We just make you rich. Buy Sze a cold beer at the Lucky Bar, hand it to him, drink with the boys. That's it.\"",
+        "options": [
+          {
+            "id": "in",
+            "label": "\"I'm in.\"",
+            "effects": [
+              {
+                "standing": "BlackTigers",
+                "delta": 2
+              },
+              {
+                "trust": "MadDogWai",
+                "delta": 1
+              },
+              {
+                "trial": "BlackTigers"
+              }
+            ],
+            "log": "Mad Dog Wai told Sze about you. Now: a beer from the Lucky Bar, handed to Sze yourself."
+          },
+          {
+            "id": "bones",
+            "label": "\"Did you really cut Bones' brother?\"",
+            "effects": [
+              {
+                "trust": "MadDogWai",
+                "delta": -1
+              },
+              {
+                "flag": "asked_wai"
+              }
+            ],
+            "log": "You asked Mad Dog Wai about Bones' brother. He laughed too long."
+          },
+          {
+            "id": "no",
+            "label": "Walk away",
+            "effects": [
+              {
+                "trust": "MadDogWai",
+                "delta": -1
+              }
+            ],
+            "log": "You walked away from Mad Dog Wai."
+          }
+        ]
+      },
+      {
+        "id": "FaiConfides",
+        "at": {
+          "day": 1,
+          "hour": 19.5
+        },
+        "who": "AhFai",
+        "op": "talk",
+        "thread": "KitAndFai",
+        "topic": "Sze has picked the third night to take NoodleAlley, and Wai wants Fai to walk Ah Kit into BackAlley first. He can't do it and can't say no.",
+        "title": "Ah Fai's secret",
+        "prompt": "Ah Fai smokes on the pier with his back to the town. \"Sze takes NoodleAlley on the third night. Wai wants me to bring Kit to the back alley first. Kit. We shared a desk for six years. Don't tell anyone. Please.\"",
+        "late_prompt": "Ah Yan tells you quietly: Ah Fai has been told to walk Ah Kit into BackAlley on the third night, the night the Tigers take NoodleAlley. He's sick about it.",
+        "options": [
+          {
+            "id": "keep",
+            "label": "Keep his secret",
+            "effects": [
+              {
+                "trust": "AhFai",
+                "delta": 2
+              },
+              {
+                "flag": "fai_confided"
+              }
+            ],
+            "log": "You promised Ah Fai you'd keep his secret."
+          },
+          {
+            "id": "warn",
+            "label": "Warn Ah Kit anyway",
+            "effects": [
+              {
+                "flag": "kit_warned"
+              },
+              {
+                "trust": "AhFai",
+                "delta": -2
+              },
+              {
+                "standing": "SilverDragons",
+                "delta": 1
+              },
+              {
+                "tell": "AhKit",
+                "text": "The newcomer says Fai has been told to walk you into BackAlley on the third night."
+              },
+              {
+                "feel": [
+                  "AhKit",
+                  "AhFai"
+                ],
+                "delta": -2,
+                "why": "setting me up"
+              }
+            ],
+            "log": "You told Ah Kit that Fai was meant to walk him into a trap."
+          },
+          {
+            "id": "sell",
+            "label": "Tell Tiger Sze his runner has gone soft",
+            "effects": [
+              {
+                "flag": "fai_betrayed"
+              },
+              {
+                "standing": "BlackTigers",
+                "delta": 2
+              },
+              {
+                "trust": "AhFai",
+                "delta": -4
+              },
+              {
+                "tell": "TigerSze",
+                "text": "The newcomer says Ah Fai can't be trusted on the third night."
+              },
+              {
+                "feel": [
+                  "TigerSze",
+                  "AhFai"
+                ],
+                "delta": -3,
+                "why": "soft"
+              }
+            ],
+            "log": "You told Tiger Sze that Ah Fai has gone soft."
+          }
+        ]
+      },
+      {
+        "id": "KitWorries",
+        "at": {
+          "day": 2,
+          "hour": 10
+        },
+        "who": "AhKit",
+        "op": "talk",
+        "thread": "KitAndFai",
+        "topic": "Fai has been strange and won't look at him. The newcomer has been around Fai. Is Fai setting him up?",
+        "title": "Ah Kit asks about Fai",
+        "prompt": "Ah Kit catches you by the noodle stall. \"Fai won't look at me. Won't share a smoke. You've been around him. Is he setting me up?\"",
+        "options": [
+          {
+            "id": "friend",
+            "label": "\"He's still your friend. Trust him.\"",
+            "effects": [
+              {
+                "flag": "kit_trusts_fai"
+              },
+              {
+                "trust": "AhKit",
+                "delta": 1
+              },
+              {
+                "feel": [
+                  "AhKit",
+                  "AhFai"
+                ],
+                "delta": 2,
+                "why": "still my brother"
+              }
+            ],
+            "log": "You told Ah Kit that Fai is still his friend."
+          },
+          {
+            "id": "watch",
+            "label": "\"Watch your back on the third night.\"",
+            "effects": [
+              {
+                "flag": "kit_warned"
+              },
+              {
+                "trust": "AhKit",
+                "delta": 2
+              },
+              {
+                "standing": "SilverDragons",
+                "delta": 1
+              }
+            ],
+            "log": "You told Ah Kit to watch his back on the third night."
+          },
+          {
+            "id": "quit",
+            "label": "\"Get out of the Dragons before it gets you.\"",
+            "effects": [
+              {
+                "flag": "kit_wavering"
+              },
+              {
+                "trust": "AhKit",
+                "delta": -1
+              },
+              {
+                "trust": "MrsLau",
+                "delta": 2
+              }
+            ],
+            "log": "You told Ah Kit to get out while he can. He said nothing, which is new.",
+            "requires": {
+              "trust": {
+                "MrsLau": 4
+              },
+              "why": "you'd need Mrs Lau on your side to say that to him"
+            }
+          }
+        ]
+      },
+      {
+        "id": "BonesRound",
+        "at": {
+          "day": 2,
+          "hour": 11
+        },
+        "who": "Bones",
+        "op": "talk",
+        "requires": {
+          "member": "SilverDragons"
+        },
+        "topic": "the newcomer is a Dragon now; today he collects from Mrs Lau and Big Ma himself",
+        "title": "Bones hands you the book",
+        "prompt": "Bones puts the collection book in your hand. \"Mrs Lau. Big Ma. Today, you collect. A brother who won't collect isn't a brother.\"",
+        "options": [
+          {
+            "id": "do",
+            "label": "Do the round",
+            "effects": [
+              {
+                "flag": "collected_for_dragons"
+              },
+              {
+                "standing": "SilverDragons",
+                "delta": 1
+              },
+              {
+                "trust": "MrsLau",
+                "delta": -2
+              },
+              {
+                "trust": "BigMa",
+                "delta": -2
+              },
+              {
+                "standing": "StreetMerchants",
+                "delta": -1
+              }
+            ],
+            "log": "You made the Dragons' round. Mrs Lau paid without looking at you."
+          },
+          {
+            "id": "refuse",
+            "label": "\"Not from them.\"",
+            "effects": [
+              {
+                "standing": "SilverDragons",
+                "delta": -2
+              },
+              {
+                "trust": "MrsLau",
+                "delta": 1
+              },
+              {
+                "trust": "BigMa",
+                "delta": 1
+              }
+            ],
+            "log": "You refused to collect from Mrs Lau and Big Ma. Bones wrote something down."
+          }
+        ]
+      },
+      {
+        "id": "WaiLeans",
+        "at": {
+          "day": 2,
+          "hour": 14
+        },
+        "who": "MadDogWai",
+        "op": "talk",
+        "requires": {
+          "member": "BlackTigers"
+        },
+        "topic": "the newcomer is a Tiger now; Uncle Wing has been talking to the Dragons and needs leaning on",
+        "title": "Mad Dog Wai: lean on Uncle Wing",
+        "prompt": "Mad Dog Wai cracks his knuckles. \"Old Wing's been talking to the Dragons. Go and break a few cups at the tea house. Let him see a Tiger face.\"",
+        "options": [
+          {
+            "id": "do",
+            "label": "Break the cups",
+            "effects": [
+              {
+                "flag": "leaned_on_wing"
+              },
+              {
+                "standing": "BlackTigers",
+                "delta": 1
+              },
+              {
+                "trust": "UncleWing",
+                "delta": -3
+              },
+              {
+                "standing": "StreetMerchants",
+                "delta": -1
+              }
+            ],
+            "log": "You broke cups at the Golden Tea House while Uncle Wing watched."
+          },
+          {
+            "id": "refuse",
+            "label": "\"Do your own dirty work.\"",
+            "effects": [
+              {
+                "standing": "BlackTigers",
+                "delta": -2
+              },
+              {
+                "trust": "UncleWing",
+                "delta": 1
+              }
+            ],
+            "log": "You refused to lean on Uncle Wing. Wai won't forget it."
+          }
+        ]
+      },
+      {
+        "id": "WingRally",
+        "at": {
+          "day": 2,
+          "hour": 12.5
+        },
+        "who": "UncleWing",
+        "op": "talk",
+        "thread": "BigMasDebt",
+        "topic": "the merchants could cover Big Ma's debt together, if someone shows them they're not alone; will the newcomer walk the stalls with him",
+        "title": "Uncle Wing: walk the stalls",
+        "prompt": "Uncle Wing folds his newspaper. \"Every shop on this street pays twice and complains alone. If the merchants put in together, Big Ma keeps her cart — and we remember we are many. Walk the stalls with me?\"",
+        "options": [
+          {
+            "id": "walk",
+            "label": "Walk the stalls with him",
+            "effects": [
+              {
+                "flag": "merchants_rallying"
+              },
+              {
+                "trust": "UncleWing",
+                "delta": 2
+              },
+              {
+                "standing": "StreetMerchants",
+                "delta": 1
+              },
+              {
+                "debt": "BigMasDebt",
+                "pay": 3,
+                "from": "UncleWing"
+              },
+              {
+                "standing": "SilverDragons",
+                "delta": -1
+              },
+              {
+                "tell": "DragonLeung",
+                "text": "Uncle Wing is going round the stalls with the newcomer, talking about standing together."
+              }
+            ],
+            "log": "You walked the stalls with Uncle Wing. The merchants put $3 toward Big Ma's debt.",
+            "requires": {
+              "any": [
+                {
+                  "standing": {
+                    "StreetMerchants": 1
+                  }
+                },
+                {
+                  "trust": {
+                    "BigMa": 5
+                  }
+                }
+              ],
+              "why": "the merchants don't know you yet: help at their stalls first"
+            }
+          },
+          {
+            "id": "pay",
+            "label": "\"Pay like everyone else, old man.\"",
+            "effects": [
+              {
+                "trust": "UncleWing",
+                "delta": -2
+              },
+              {
+                "standing": "SilverDragons",
+                "delta": 0.5
+              }
+            ],
+            "log": "You told Uncle Wing to pay like everyone else."
+          }
+        ]
+      },
+      {
+        "id": "ChowTruth",
+        "at": {
+          "day": 2,
+          "hour": 15
+        },
+        "who": "MrChow",
+        "op": "talk",
+        "topic": "he stitched up the man who really cut Bones' brother, and it was not Mad Dog Wai; the newcomer is the only one with no side",
+        "title": "Mr Chow's patient",
+        "prompt": "Mr Chow speaks without looking up from his pestle. \"Two winters ago I stitched the man who cut Bones' brother. It was not Mad Dog Wai. Wai only took the credit. You are the only one on this street with no side, so I am telling you.\"",
+        "options": [
+          {
+            "id": "keep",
+            "label": "Keep it for the right moment",
+            "effects": [
+              {
+                "flag": "knows_truth"
+              },
+              {
+                "trust": "MrChow",
+                "delta": 1
+              }
+            ],
+            "log": "Mr Chow told you Mad Dog Wai never cut Bones' brother. You kept it to yourself."
+          },
+          {
+            "id": "bones",
+            "label": "Tell Bones now",
+            "effects": [
+              {
+                "flag": "knows_truth"
+              },
+              {
+                "standing": "SilverDragons",
+                "delta": 1
+              },
+              {
+                "standing": "BlackTigers",
+                "delta": 1
+              },
+              {
+                "tell": "Bones",
+                "text": "The newcomer says Mad Dog Wai never cut your brother; he only took the credit."
+              },
+              {
+                "feel": [
+                  "Bones",
+                  "MadDogWai"
+                ],
+                "delta": 2,
+                "why": "maybe not the one"
+              }
+            ],
+            "log": "You told Bones that Mad Dog Wai never cut his brother. He went very quiet."
+          }
+        ]
+      },
+      {
+        "id": "FaiFare",
+        "at": {
+          "day": 2,
+          "hour": 19.5
+        },
+        "who": "AhFai",
+        "op": "ask",
+        "item": "cash",
+        "thread": "KitAndFai",
+        "requires": {
+          "not_flag": "fai_betrayed"
+        },
+        "why": "Ho could put me and my sister on a boat upriver before the third night. The fare is three dollars and I have none",
+        "reward": "I'll write to you from upriver, and I'll never forget it",
+        "title": "Ah Fai wants out",
+        "prompt": "Ah Fai turns his cigarette over and over. \"Ho's got a boat going upriver. Me and my sister, before the third night. Three dollars fare. I've got nothing. I'm asking, which I hate.\"",
+        "options": [
+          {
+            "id": "give",
+            "label": "Give him what you can (up to $3)",
+            "effects": [
+              {
+                "pay": "AhFai",
+                "amount": 3,
+                "counter": "fai_fare"
+              },
+              {
+                "trust": "AhFai",
+                "delta": 3
+              }
+            ],
+            "log": "You gave Ah Fai what you could toward the boat fare.",
+            "requires": {
+              "cash": 1
+            }
+          },
+          {
+            "id": "ho",
+            "label": "\"I'll talk to Ho for you.\"",
+            "effects": [
+              {
+                "flag": "ho_boat"
+              },
+              {
+                "trust": "AhFai",
+                "delta": 2
+              },
+              {
+                "trust": "DockerHo",
+                "delta": -1
+              }
+            ],
+            "log": "You asked Ho to keep two places on the upriver boat. He grumbled and said yes.",
+            "requires": {
+              "any": [
+                {
+                  "member": "DockCrew"
+                },
+                {
+                  "trust": {
+                    "DockerHo": 4
+                  }
+                }
+              ],
+              "why": "Ho doesn't know you well enough to do you that favour"
+            }
+          },
+          {
+            "id": "stay",
+            "label": "\"Stay. Stand up to them.\"",
+            "effects": [
+              {
+                "trust": "AhFai",
+                "delta": -1
+              },
+              {
+                "standing": "BlackTigers",
+                "delta": 0.5
+              }
+            ],
+            "log": "You told Ah Fai to stay and stand up to the Tigers."
+          }
+        ]
+      },
+      {
+        "id": "LauPleads",
+        "at": {
+          "day": 3,
+          "hour": 11
+        },
+        "who": "MrsLau",
+        "op": "talk",
+        "thread": "KitAndFai",
+        "topic": "Kit is going to do something stupid tonight; she begs the newcomer to bring her son home",
+        "title": "Mrs Lau's son",
+        "prompt": "Mrs Lau ladles noodles without counting. \"Kit has his good shirt on. He only wears it for funerals and fights. Bring my son home to me tonight.\"",
+        "options": [
+          {
+            "id": "promise",
+            "label": "\"I'll bring him home.\"",
+            "effects": [
+              {
+                "flag": "promised_lau"
+              },
+              {
+                "trust": "MrsLau",
+                "delta": 2
+              }
+            ],
+            "log": "You promised Mrs Lau you'd bring Ah Kit home."
+          },
+          {
+            "id": "grown",
+            "label": "\"He's a grown man.\"",
+            "effects": [
+              {
+                "trust": "MrsLau",
+                "delta": -1
+              }
+            ],
+            "log": "You told Mrs Lau her son is a grown man."
+          }
+        ]
+      },
+      {
+        "id": "WingStand",
+        "at": {
+          "day": 3,
+          "hour": 14
+        },
+        "who": "UncleWing",
+        "op": "talk",
+        "requires": {
+          "flag": "merchants_rallying"
+        },
+        "topic": "tonight the gangs meet in front of his door; if the merchants stand in the street with lanterns, nobody can fight there",
+        "title": "Uncle Wing: lanterns tonight",
+        "prompt": "Uncle Wing has a box of red lanterns under the counter. \"Tonight they meet in front of my door. If every merchant on this street stands outside with a lantern, nobody fights here. But they will only come out if they trust the one who asks them.\"",
+        "options": [
+          {
+            "id": "stand",
+            "label": "\"Light the lanterns. I'll ask them.\"",
+            "effects": [
+              {
+                "flag": "merchants_united"
+              },
+              {
+                "trust": "UncleWing",
+                "delta": 2
+              }
+            ],
+            "log": "You went stall to stall with Uncle Wing's lanterns. Enough of them said yes.",
+            "requires": {
+              "trusting": {
+                "people": [
+                  "MrsLau",
+                  "BigMa",
+                  "AuntieFong",
+                  "MissChoi",
+                  "MrChow",
+                  "DockerHo"
+                ],
+                "min": 5,
+                "count": 3
+              },
+              "why": "not enough merchants trust you yet (3 of them need trust 5+)"
+            }
+          },
+          {
+            "id": "no",
+            "label": "\"I've got my own business tonight.\"",
+            "effects": [
+              {
+                "trust": "UncleWing",
+                "delta": -1
+              }
+            ],
+            "log": "You told Uncle Wing you had your own business tonight."
+          }
+        ]
+      }
+    ],
+    "showdown": {
+      "id": "Showdown",
+      "title": "Night Three: TeaHouseRow",
+      "at": {
+        "day": 3,
+        "hour": 21
+      },
+      "location": "TeaHouseRow",
+      "prize": [
+        "TeaHouse",
+        "NoodleAlley"
+      ],
+      "gather": [
+        "DragonLeung",
+        "Bones",
+        "AhKit",
+        "TigerSze",
+        "MadDogWai",
+        "AhFai"
+      ],
+      "announce": "Nine o'clock: the Silver Dragons and the Black Tigers face each other on TeaHouseRow.",
+      "log": "Night three. The gangs met on TeaHouseRow, and everyone looked at you.",
+      "prompt": "Nine o'clock on TeaHouseRow. Leung's Dragons on the tea house steps, Sze's Tigers by the garage shutters. Ah Kit and Ah Fai stand at the front of their sides, three paces apart, and neither will look at the other. Time stops for you: what do you do?",
+      "player_weight": 2,
+      "sides": {
+        "SilverDragons": {
+          "base": 4,
+          "bonus": [
+            {
+              "if": {
+                "flag": "kit_warned"
+              },
+              "add": 2,
+              "why": "Ah Kit knew the alley was a trap"
+            },
+            {
+              "if": {
+                "flag": "ma_saved"
+              },
+              "add": 1,
+              "why": "the market paid up and the Dragons look strong"
+            },
+            {
+              "if": {
+                "flag": "collected_for_dragons"
+              },
+              "add": 1,
+              "why": "you made their rounds"
+            },
+            {
+              "if": {
+                "flag": "merchants_rallying"
+              },
+              "add": -1,
+              "why": "the merchants are turning"
+            }
+          ]
+        },
+        "BlackTigers": {
+          "base": 4,
+          "bonus": [
+            {
+              "if": {
+                "flag": "fai_betrayed"
+              },
+              "add": 2,
+              "why": "Sze knew who was soft and swapped him out"
+            },
+            {
+              "if": {
+                "flag": "ma_smashed"
+              },
+              "add": 2,
+              "why": "the market saw Bones tip Big Ma's cart"
+            },
+            {
+              "if": {
+                "flag": "leaned_on_wing"
+              },
+              "add": 1,
+              "why": "the tea house is scared of them"
+            },
+            {
+              "if": {
+                "flag": "kit_warned"
+              },
+              "add": -1,
+              "why": "their trap is blown"
+            }
+          ]
+        }
+      },
+      "options": [
+        {
+          "id": "dragons",
+          "label": "Stand with the Silver Dragons",
+          "effects": [],
+          "log": "You walked over to the Dragons' side of the street.",
+          "requires": {
+            "any": [
+              {
+                "member": "SilverDragons"
+              },
+              {
+                "standing": {
+                  "SilverDragons": 2
+                }
+              }
+            ],
+            "why": "the Dragons don't count you as one of theirs (member or standing +2)"
+          },
+          "fight": "SilverDragons",
+          "against": "BlackTigers",
+          "win": "dragon",
+          "lose": "beaten"
+        },
+        {
+          "id": "tigers",
+          "label": "Stand with the Black Tigers",
+          "effects": [],
+          "log": "You walked over to the Tigers' side of the street.",
+          "requires": {
+            "any": [
+              {
+                "member": "BlackTigers"
+              },
+              {
+                "standing": {
+                  "BlackTigers": 2
+                }
+              }
+            ],
+            "why": "the Tigers don't count you as one of theirs (member or standing +2)"
+          },
+          "fight": "BlackTigers",
+          "against": "SilverDragons",
+          "win": "tiger",
+          "lose": "beaten"
+        },
+        {
+          "id": "friends",
+          "label": "Step between Ah Kit and Ah Fai and walk them to Ho's boat",
+          "effects": [
+            {
+              "feel": [
+                "AhKit",
+                "AhFai"
+              ],
+              "delta": 3,
+              "why": "he came with me"
+            }
+          ],
+          "log": "You took Fai by one arm and Kit by the other and walked them down to the wharf while the bosses shouted.",
+          "requires": {
+            "all": [
+              {
+                "any": [
+                  {
+                    "flag": "fai_confided"
+                  },
+                  {
+                    "flag": "kit_trusts_fai"
+                  }
+                ],
+                "why": "neither of them trusts you with the other"
+              },
+              {
+                "not_flag": "fai_betrayed",
+                "why": "Fai knows you sold him out"
+              },
+              {
+                "any": [
+                  {
+                    "counter": {
+                      "fai_fare": 3
+                    }
+                  },
+                  {
+                    "flag": "ho_boat"
+                  }
+                ],
+                "why": "there's no boat: Fai needs $3 fare or Ho's help"
+              }
+            ]
+          },
+          "ending": "ferry"
+        },
+        {
+          "id": "lanterns",
+          "label": "Light the lanterns: bring the merchants into the street",
+          "effects": [
+            {
+              "turf": "StreetMerchants",
+              "at": "TeaHouseRow",
+              "strength": 6
+            }
+          ],
+          "log": "Red lanterns came out of every doorway on TeaHouseRow until there was no dark left to fight in.",
+          "requires": {
+            "flag": "merchants_united",
+            "why": "the merchants aren't with you (Uncle Wing asks on day 3, if you rallied the stalls)"
+          },
+          "ending": "merchants"
+        },
+        {
+          "id": "truce",
+          "label": "Tell both bosses what really happened",
+          "effects": [
+            {
+              "feel": [
+                "Bones",
+                "MadDogWai"
+              ],
+              "delta": 3,
+              "why": "not the one"
+            },
+            {
+              "feel": [
+                "DragonLeung",
+                "TigerSze"
+              ],
+              "delta": 2,
+              "why": "old friends"
+            }
+          ],
+          "log": "You told Bones who really cut his brother, and Sze that everyone knows about his wiring. Nobody threw the first punch.",
+          "requires": {
+            "all": [
+              {
+                "standing": {
+                  "SilverDragons": 1
+                }
+              },
+              {
+                "standing": {
+                  "BlackTigers": 1
+                }
+              },
+              {
+                "not_member": "SilverDragons"
+              },
+              {
+                "not_member": "BlackTigers"
+              },
+              {
+                "flag": "knows_truth",
+                "why": "you need something neither boss knows"
+              }
+            ]
+          },
+          "ending": "double"
+        },
+        {
+          "id": "walk",
+          "label": "Keep your head down and walk away",
+          "effects": [],
+          "log": "You turned your back on TeaHouseRow and walked toward the ferry lights.",
+          "ending": "broke",
+          "ending_if": [
+            {
+              "if": {
+                "cash": 3
+              },
+              "ending": "walkaway"
+            }
+          ]
+        }
+      ]
+    },
+    "fail_ending": "broke",
+    "endings": [
+      {
+        "id": "dragon",
+        "title": "A Silver Dragon",
+        "text": "The Tigers broke first. Leung burned incense for you on the rooftop and called you brother. You will never be hungry on these streets again — and you will never again eat at a stall you don't collect from."
+      },
+      {
+        "id": "tiger",
+        "title": "A Black Tiger",
+        "text": "The Dragons gave ground for the first time in thirty years. Sze bought the whole bar a round with your name on it. TeaHouseRow pays the Tigers now, and some of it pays you."
+      },
+      {
+        "id": "beaten",
+        "title": "Backed the Losing Side",
+        "text": "Your side broke. You woke up in Mr Chow's back room with stitches you can't pay for, and the winners know your face. The ferry leaves at six."
+      },
+      {
+        "id": "ferry",
+        "title": "Out on Ho's Boat",
+        "text": "While the bosses shouted, three people walked down to the wharf: Ah Fai, his little sister, and you. Ah Kit stood on the pier until the boat was gone. Whatever happens on TeaHouseRow now, it happens without them.",
+        "epilogue": [
+          {
+            "if": {
+              "flag": "promised_lau"
+            },
+            "text": "Ah Kit walked home to his mother's flat that night, as you promised her."
+          }
+        ]
+      },
+      {
+        "id": "merchants",
+        "title": "The Street Stands Together",
+        "text": "Lantern by lantern, the merchants filled TeaHouseRow until neither gang could find room to fight. In the morning Uncle Wing's ledger went to the newspapers, and nobody on the street paid twice again."
+      },
+      {
+        "id": "double",
+        "title": "Everybody's Friend",
+        "text": "You told each boss the truth the other was hiding. Bones lowered his cleaver; Sze laughed and didn't hit anyone. Both gangs owe you now, which is the most dangerous kind of rich."
+      },
+      {
+        "id": "walkaway",
+        "title": "Still Nobody",
+        "text": "You kept your head down and your money in your shoe. The street settled its business without you. You have a few dollars and no friends here — enough for a ticket somewhere else."
+      },
+      {
+        "id": "broke",
+        "title": "Back on the Ferry, Broke",
+        "text": "Three nights in Sam Shui and nothing to show for it. You spent your last dollar on the ferry home, and the street forgot your face before the boat cleared the harbour."
+      }
+    ],
+    "epilogue": [
+      {
+        "if": {
+          "flag": "ma_saved"
+        },
+        "text": "Big Ma's cart still steams at the corner of the fish market."
+      },
+      {
+        "if": {
+          "flag": "ma_smashed"
+        },
+        "text": "Big Ma sells fish balls from a tray now. She hasn't forgiven the Dragons."
+      },
+      {
+        "if": {
+          "all": [
+            {
+              "flag": "promised_lau"
+            },
+            {
+              "ending": [
+                "dragon",
+                "tiger",
+                "beaten"
+              ]
+            }
+          ]
+        },
+        "text": "You didn't bring Ah Kit home to Mrs Lau the way you promised."
+      },
+      {
+        "if": {
+          "flag": "fai_betrayed"
+        },
+        "text": "Ah Fai never forgave you for going to Sze."
+      },
+      {
+        "if": {
+          "flag": "kit_warned"
+        },
+        "text": "Ah Kit never walked into BackAlley. He says you saved his life; he may be right."
+      }
+    ]
+  },
+  "facts": [
+    {
+      "name": "TamsRedPackets",
+      "text": "Sergeant Tam takes a red packet from both gangs every month to look the other way.",
+      "secret_level": 3,
+      "known_by": [
+        "SergeantTam",
+        "DragonLeung",
+        "TigerSze"
+      ],
+      "faction": "DistrictPolice"
+    },
+    {
+      "name": "WingsLedger",
+      "text": "Uncle Wing keeps a ledger of every dollar the merchants have paid both gangs for three years.",
+      "secret_level": 2,
+      "known_by": [
+        "UncleWing",
+        "MrsLau"
+      ],
+      "faction": "StreetMerchants"
+    },
+    {
+      "name": "GarageWiring",
+      "text": "The Black Tigers' garage fire started from bad wiring, not from the Dragons.",
+      "secret_level": 3,
+      "known_by": [
+        "TigerSze"
+      ],
+      "faction": "BlackTigers"
+    },
+    {
+      "name": "LeungsHeart",
+      "text": "Dragon Leung's heart is failing; he is looking for a successor.",
+      "secret_level": 3,
+      "known_by": [
+        "DragonLeung"
+      ],
+      "faction": "SilverDragons"
+    },
+    {
+      "name": "HowProtectionWorks",
+      "text": "Whoever holds a street collects protection from its shops every day; three days behind and they smash the place.",
+      "secret_level": 0,
+      "known_by": [
+        "DragonLeung",
+        "Bones",
+        "AhKit",
+        "TigerSze",
+        "MadDogWai",
+        "AhFai",
+        "MrsLau",
+        "UncleWing",
+        "MissChoi",
+        "AuntieFong",
+        "MrChow",
+        "BigMa",
+        "DockerHo",
+        "AhYan",
+        "SergeantTam",
+        "AhLok"
+      ]
+    },
+    {
+      "name": "WharfWork",
+      "text": "Ho at the wharf pays porters a dollar a day; the DockCrew takes anyone Ah Yan vouches for.",
+      "secret_level": 0,
+      "known_by": [
+        "DockerHo",
+        "AhYan",
+        "BigMa",
+        "AhLok"
+      ]
+    }
+  ],
+  "rumors": [
+    {
+      "name": "WaiCutBones",
+      "text": "Everyone says Mad Dog Wai cut Bones' brother in BackAlley.",
+      "about": "",
+      "believed_by": [
+        "Bones",
+        "BigMa",
+        "AhKit"
+      ]
+    },
+    {
+      "name": "NewcomersOnFerry",
+      "text": "People say a crew from upriver is coming in on the night ferry, looking for a street of their own.",
+      "about": "",
+      "believed_by": [
+        "DockerHo",
+        "AhYan",
+        "AuntieFong"
+      ]
+    }
+  ],
+  "social": [
+    {
+      "a": "AhKit",
+      "rel": "FRIENDS_WITH",
+      "b": "AhFai"
+    },
+    {
+      "a": "MrsLau",
+      "rel": "FAMILY_OF",
+      "b": "AhKit"
+    },
+    {
+      "a": "Bones",
+      "rel": "RIVALS_WITH",
+      "b": "MadDogWai"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "FRIENDS_WITH",
+      "b": "MrsLau"
+    },
+    {
+      "a": "AhYan",
+      "rel": "FRIENDS_WITH",
+      "b": "AhFai"
+    },
+    {
+      "a": "DragonLeung",
+      "rel": "KNOWS",
+      "b": "TigerSze"
+    },
+    {
+      "a": "BigMa",
+      "rel": "FRIENDS_WITH",
+      "b": "MrsLau"
+    },
+    {
+      "a": "AuntieFong",
+      "rel": "LIKES",
+      "b": "AhFai"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "DragonLeung"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "Bones"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "AhKit"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "TigerSze"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "MadDogWai"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "AhFai"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "MrsLau"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "UncleWing"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "MissChoi"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "AuntieFong"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "MrChow"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "BigMa"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "DockerHo"
+    },
+    {
+      "a": "SergeantTam",
+      "rel": "KNOWS",
+      "b": "AhYan"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "DragonLeung"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "Bones"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "AhKit"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "TigerSze"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "MadDogWai"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "AhFai"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "MrsLau"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "MissChoi"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "AuntieFong"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "MrChow"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "BigMa"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "DockerHo"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "AhYan"
+    },
+    {
+      "a": "UncleWing",
+      "rel": "KNOWS",
+      "b": "SergeantTam"
+    }
+  ],
+  "factions": [
+    {
+      "name": "SamShui",
+      "kind": "town",
+      "scale": "large",
+      "description": "The district: everyone who lives, sells or fights between the wharf and the temple.",
+      "goal": "Keep the night market open and the trouble off the main street",
+      "join_policy": "open",
+      "join_standing": 0,
+      "members": [
+        {
+          "name": "DragonLeung",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "Bones",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "AhKit",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "TigerSze",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "MadDogWai",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "AhFai",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "MrsLau",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "UncleWing",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "MissChoi",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "AuntieFong",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "MrChow",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "BigMa",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "DockerHo",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "AhYan",
+          "role": "resident",
+          "loyalty": 6
+        },
+        {
+          "name": "SergeantTam",
+          "role": "resident",
+          "loyalty": 6
+        }
+      ],
+      "territory": {
+        "TinHauTemple": 4,
+        "TempleStreet": 3
+      },
+      "traits": [
+        {
+          "id": "welcoming",
+          "why": "the ferry lands someone new every night, and the district has always taken them in"
+        }
+      ]
+    },
+    {
+      "name": "SilverDragons",
+      "kind": "gang",
+      "scale": "small",
+      "description": "An old triad of sworn brothers on the rooftops above the tenements.",
+      "goal": "Hold NoodleAlley and the Tenements; take back TeaHouseRow",
+      "wage": 1,
+      "join_policy": "trial",
+      "join_standing": 2,
+      "trial": {
+        "item": "cash",
+        "text": "Hand Dragon Leung a red packet with your own money in it, and bow."
+      },
+      "members": [
+        {
+          "name": "DragonLeung",
+          "role": "boss",
+          "loyalty": 9
+        },
+        {
+          "name": "Bones",
+          "role": "enforcer",
+          "loyalty": 9
+        },
+        {
+          "name": "AhKit",
+          "role": "runner",
+          "loyalty": 6
+        }
+      ],
+      "territory": {
+        "Rooftops": 7,
+        "Tenements": 5,
+        "NoodleAlley": 4,
+        "FishMarket": 3,
+        "TeaHouseRow": 2,
+        "PawnShop": 4,
+        "CornerStore": 2,
+        "KaraokeLounge": 2,
+        "TeaHouse": 2
+      },
+      "relations": [
+        {
+          "with": "BlackTigers",
+          "stance": "hostile",
+          "reason": "the garage fire, and the night Bones' brother was cut in BackAlley"
+        }
+      ],
+      "traits": [
+        {
+          "id": "zealous",
+          "why": "sworn brothers who burned incense together at Tin Hau"
+        },
+        {
+          "id": "expansionist",
+          "why": "Leung wants the whole district secured before his heart gives out"
+        }
+      ]
+    },
+    {
+      "name": "BlackTigers",
+      "kind": "gang",
+      "scale": "small",
+      "description": "A younger, louder gang out of a car-repair yard, built on boxing gyms and grudges.",
+      "goal": "Drive the Dragons out of TeaHouseRow and NoodleAlley",
+      "wage": 1,
+      "join_policy": "trial",
+      "join_standing": 2,
+      "trial": {
+        "item": "beer",
+        "text": "Bring Tiger Sze a cold beer and drink it with him in front of the boys."
+      },
+      "members": [
+        {
+          "name": "TigerSze",
+          "role": "boss",
+          "loyalty": 9
+        },
+        {
+          "name": "MadDogWai",
+          "role": "enforcer",
+          "loyalty": 8
+        },
+        {
+          "name": "AhFai",
+          "role": "runner",
+          "loyalty": 4
+        }
+      ],
+      "territory": {
+        "GarageYard": 7,
+        "BackAlley": 5,
+        "NeonStrip": 4,
+        "MahjongHall": 4,
+        "TeaHouseRow": 3,
+        "NoodleAlley": 2,
+        "GoldenPhoenixClub": 6,
+        "KaraokeLounge": 3,
+        "TigerDen": 8,
+        "LuckyBar": 4,
+        "TeaHouse": 3
+      },
+      "traits": [
+        {
+          "id": "militant",
+          "why": "Sze came up through the boxing gyms and settles everything with fists"
+        },
+        {
+          "id": "vengeful",
+          "why": "they still blame the Dragons for the garage fire"
+        }
+      ]
+    },
+    {
+      "name": "DistrictPolice",
+      "kind": "authority",
+      "scale": "medium",
+      "description": "One tired sergeant and a station that closes at nine.",
+      "goal": "Keep the peace, or at least keep it quiet",
+      "join_policy": "closed",
+      "members": [
+        {
+          "name": "SergeantTam",
+          "role": "sergeant",
+          "loyalty": 7
+        }
+      ],
+      "territory": {
+        "PoliceStation": 8,
+        "HerbalLane": 3,
+        "HerbalShop": 3
+      },
+      "relations": [
+        {
+          "with": "SilverDragons",
+          "stance": "rival",
+          "reason": "Leung's lawyer had Tam's best case thrown out"
+        },
+        {
+          "with": "BlackTigers",
+          "stance": "rival",
+          "reason": "Sze's boys broke a constable's arm last year"
+        }
+      ],
+      "traits": [
+        {
+          "id": "secretive",
+          "why": "Tam takes red packets from both gangs and tells no one"
+        }
+      ]
+    },
+    {
+      "name": "StreetMerchants",
+      "kind": "guild",
+      "scale": "medium",
+      "parent": "SamShui",
+      "description": "The hawkers and shopkeepers who pay everybody and are owed by nobody.",
+      "goal": "Stop paying two gangs for the same street",
+      "join_policy": "sponsor",
+      "join_standing": 3,
+      "members": [
+        {
+          "name": "UncleWing",
+          "role": "chairman",
+          "loyalty": 8
+        },
+        {
+          "name": "MrsLau",
+          "role": "member",
+          "loyalty": 7
+        },
+        {
+          "name": "BigMa",
+          "role": "member",
+          "loyalty": 7
+        },
+        {
+          "name": "AuntieFong",
+          "role": "member",
+          "loyalty": 6
+        },
+        {
+          "name": "MrChow",
+          "role": "member",
+          "loyalty": 5
+        },
+        {
+          "name": "MissChoi",
+          "role": "member",
+          "loyalty": 4
+        },
+        {
+          "name": "DockerHo",
+          "role": "member",
+          "loyalty": 5
+        }
+      ],
+      "territory": {
+        "TempleStreet": 4,
+        "CornerStore": 3,
+        "JadeBanquetHall": 4
+      },
+      "relations": [
+        {
+          "with": "BlackTigers",
+          "stance": "rival",
+          "reason": "the Tigers smashed Big Ma's cart last winter"
+        },
+        {
+          "with": "DistrictPolice",
+          "stance": "friendly",
+          "reason": "the sergeant at least eats at their stalls"
+        }
+      ],
+      "traits": [
+        {
+          "id": "mercantile",
+          "why": "they hold together by trading favours and credit"
+        },
+        {
+          "id": "pacifist",
+          "why": "Uncle Wing has buried enough young men from this street"
+        }
+      ]
+    },
+    {
+      "name": "DockCrew",
+      "kind": "crew",
+      "scale": "small",
+      "parent": "SamShui",
+      "description": "Ho's porters at the wharf: a dollar a day, paid at sunset.",
+      "goal": "Keep the crates moving",
+      "join_policy": "sponsor",
+      "join_standing": 2,
+      "wage": 1,
+      "members": [
+        {
+          "name": "DockerHo",
+          "role": "boss",
+          "loyalty": 8
+        },
+        {
+          "name": "AhYan",
+          "role": "porter",
+          "loyalty": 6
+        }
+      ],
+      "territory": {
+        "Wharf": 5,
+        "DockOffice": 6
+      },
+      "relations": [
+        {
+          "with": "StreetMerchants",
+          "stance": "friendly",
+          "reason": "every stall depends on Ho's crates"
+        }
+      ]
+    },
+    {
+      "name": "LauFamily",
+      "kind": "family",
+      "scale": "small",
+      "join_policy": "closed",
+      "description": "Mrs Lau and her son, in a two-room flat in Leung's building.",
+      "goal": "Stay together",
+      "members": [
+        {
+          "name": "MrsLau",
+          "role": "mother",
+          "loyalty": 10
+        },
+        {
+          "name": "AhKit",
+          "role": "son",
+          "loyalty": 8
+        }
+      ],
+      "territory": {}
+    }
+  ],
+  "terrain": {
+    "legend": {
+      "W": "Wharf",
+      "P": "FerryPier",
+      "F": "FishMarket",
+      "T": "TempleStreet",
+      "N": "NeonStrip",
+      "A": "NoodleAlley",
+      "R": "TeaHouseRow",
+      "B": "BackAlley",
+      "G": "GarageYard",
+      "H": "HerbalLane",
+      "S": "BuildingSite",
+      "t": "Tenements",
+      "r": "Rooftops",
+      "m": "MahjongHall",
+      "h": "TinHauTemple",
+      "p": "PoliceStation",
+      "c": "GoldenPhoenixClub",
+      "k": "KaraokeLounge",
+      "w": "PawnShop",
+      "s": "CornerStore",
+      "j": "JadeBanquetHall",
+      "l": "LauFlat",
+      "n": "WingFlat",
+      "o": "ChoiFlat",
+      "f": "FongFlat",
+      "a": "MaFlat",
+      "i": "FaiFlat",
+      "y": "YanFlat",
+      "e": "TeaHouse",
+      "b": "LuckyBar",
+      "g": "HerbalShop",
+      "d": "DockOffice",
+      "x": "TigerDen"
+    },
+    "rows": [
+      "~~~~~~~~~~WWWWWWWWWWWWFFFFFFFFFFFFFFFF##################################################",
+      "~~~~~~~~~~WWWWWWWWWWWWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WW########WWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WW#dddddd#WWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WW#dddddd#WWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WW#dddddd#WWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WW#dddddd#WWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WW#dddddd#WWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WW###+####WWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WWWWWWWWWWWWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WWWWWWWWWWWWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WWWWWWWWWWWWFFFFFFFFFFFFFFFF#hhhhhhhhhhhhhh##mmmmmmmmmmm#cccccccccccc#kkkkkkk#",
+      "~~~~~~~~~~WWWWWWWWWWWWFFFFFFFFFFFFFFFF#######+##############+###########+##########+####",
+      "~~~~~~~~~~WWWWWWWWWWWWTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+      "~~~~~~~~~~WWWWWWWWWWWWTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+      "~~~~~~~~~~WWWWWWWWWWWWTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+      "~~~~~~~~~~WWWWWWWWWWWWTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+      "~~~~~~~~~~WWWWWWWWWWWW########+#######AAA######+######BBBB###+###%%%%%%%%%%%%%%%%%%%%%%%",
+      "~~~~~~~~~~WWWWWWWWWWWW#rrrrrr#tt#nnnn#AAA#ppppppppppp#BBBB#bbbbbb%GGGGGGGGGGGGGGGGGGGGG%",
+      "~~~~~~~~~~WWWWWWWWWWWW#rrrrrr#tt+nnnn#AAA#ppppppppppp#BBBB#bbbbbb%GGGGGGGGG###########G%",
+      "~~~~~~~~~~WWWWWWWWWWWW#rrrrrr+tt#nnnn#AAA#ppppppppppp#BBBB#bbbbbb%GGGGGGGGG#xxxxxxxxx#G%",
+      "~~~~~~~~~~WWWWWWWWWWWW#rrrrrr#tt######AAA#ppppppppppp#BBBB#bbbbbb%GGGGGGGGG#xxxxxxxxx#G%",
+      "~~~~~~~~~~WWWWWWWWWWWW#rrrrrr#tt#oooo#AAA#ppppppppppp#BBBB#bbbbbb%GGGGGGGGG#xxxxxxxxx#G%",
+      "~~~~~~~~~~WWWWWWWWWWWW########tt+oooo#AAA#ppppppppppp#BBBB#bbbbbb%GGGGGGGGG#xxxxxxxxx#G%",
+      "~~~~~~~~~~PPPPPPPPPPPP#iii#yy#tt#oooo#AAA#ppppppppppp#BBBB#######%GGGGGGGGG#xxxxxxxxx#G%",
+      "~~~~~~~~~~PPPPPPPPPPPP#iii#yy#tt######AAA#ppppppppppp#BBBB#eeeeee%GGGGGGGGG#xxxxxxxxx#G%",
+      "~~~~~~~~~~PPPPPPPPPPPP#iii#yy#tt#ffff#AAA#ppppppppppp#BBBB#eeeeee%GGGGGGGGG#####+#####G%",
+      "~~~~~~~~~~PPPPPPPPPPPP##+##+##tt+ffff#AAA#ppppppppppp#BBBB#eeeeee%GGGGGGGGGGGGGGGGGGGGG%",
+      "~~~~~~~~~~PPPPPPPPPPPP+ttttttttt#ffff#AAA#ppppppppppp#BBBB#eeeeee%GGGGGGGGGGGGGGGGGGGGG%",
+      "~~~PPPPPPPPPPPPPPPPPPP####+###tt######AAA#ppppppppppp#BBBB#eeeeee%GGGGGGGGGGGGGGGGGGGGG%",
+      "~~~PPPPPPPPPPPPPPPPPPP#llllll#tt+aaaa#AAA#ppppppppppp#BBBB#eeeeee%GGGGGGGGGGGGGGGGGGGGG%",
+      "~~~PPPPPPPPPPPPPPPPPPP#llllll#tt#aaaa#AAA#ppppppppppp#BBBB#eeeeee%GGGGGGGGGGGGGGGGGGGGG%",
+      "~~~PPPPPPPPPPPPPPPPPPP########+#######AAA######+######BBBB###+###%%%%%%%%%%%+%%%%%%%%%%%",
+      "~~~~~~~~~~PPPPPPPPPPPPAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+      "~~~~~~~~~~PPPPPPPPPPPPAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+      "~~~~~~~~~~PPPPPPPPPPPPAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR",
+      "~~~~~~~~~~PPPPPPPPPPPP%%%%%%%%+%%%%%%%HHHHHHHHHHHHHHHH#####+##########+##########+######",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%HHHHHHHHHHHHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%HHHHHHHHHHHHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%#####+####HHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%#gggggggg#HHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%#gggggggg#HHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%#gggggggg#HHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%#gggggggg#HHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%#gggggggg#HHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%SSSSSSSSSSSSSS%#gggggggg#HHHHHH#wwwwwwwwww#ssssssssss#jjjjjjjjjj#",
+      "~~~~~~~~~~PPPPPPPPPPPP%%%%%%%%%%%%%%%%##########HHHHHH##################################"
+    ],
+    "decor": [
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppccsccsccsccsccsc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppccsccsccsccsccsc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppccsccsccsccsccsc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppcccccccccccccccc                                                  ",
+      "          ppppppppppppcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "          ppppppppppppcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "          ppppppppppppcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "          ppppppppppppcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "          pppppppppppp                ccc             gggg                              ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "          pppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "   ppppppppppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "   ppppppppppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "   ppppppppppppppppppp                ccc             gggg        ggggggggggggggggggggg ",
+      "   ppppppppppppppppppp                ccc             gggg                              ",
+      "          ppppppppppppcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "          ppppppppppppccccccccccccccccccccccccccccccccccccccccccccccscccccscccccscccccsc",
+      "          ppppppppppppcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "          pppppppppppp                ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp gggggggggggggg ================                                  ",
+      "          pppppppppppp                ================                                  "
+    ]
+  }
+}

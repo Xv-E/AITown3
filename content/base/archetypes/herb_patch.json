@@ -1,0 +1,25 @@
+{
+  "archetype": "herb_patch",
+  "name": "HerbPatch",
+  "item_kind": "herb_patch",
+  "portable": false,
+  "value": 0,
+  "description": "A patch of bitter medicinal herbs.",
+  "script": {
+    "lore": "Medicinal herbs grow back slowly; they ease a fever or a sick stomach.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 2
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.0067,
+        "max": 2
+      }
+    ]
+  }
+}

@@ -61,7 +61,6 @@ def test_actions_compile_from_requires_and_effects():
     assert "(adjacent-to ?from ?to)" in c.domain
     assert "(not (held ?i))" in c.domain
     assert "use_on--log--workbench" in c.domain
-    assert "interact" in c.report.text()
 
 
 def test_relevance_prunes_actions_that_cannot_help():
@@ -100,7 +99,7 @@ def test_spawned_items_decode_to_kind_placeholders():
 
 def test_manual_pruning_turns_problem_into_strips():
     cfg = PlanningConfig.from_dict({
-        "exclude_actions": ["give", "use_item", "drop", "use_on--*--site"],
+        "exclude_actions": ["give", "use_item", "drop", "use_on--*--site", "craft_*", "gather_*", "buy", "sell"],
         "drop_props": ["hp"],
     })
     c = compile_pddl(_village(), "Kai", [{"op": "has_item", "person": "@self", "item": "kind:plank"}], config=cfg)
@@ -183,3 +182,109 @@ def test_only_the_planning_character_acts():
                      config=PlanningConfig.from_dict({"drop_props": ["hp"]}))
     _, plan = _solve(c)
     assert plan and all(args[0] == "Oren" for _, args in plan)
+
+
+def _with_ephemeral(snap: Snapshot, item: str, actions) -> Snapshot:
+    label, props = snap.objects[item]
+    snap.objects[item] = (label, dict(props, ephemeral_actions=json.dumps(actions)))
+    return snap
+
+
+def test_llm_invented_actions_are_planned_with():
+    """物品上的声明式临时动作 = 普通 PDDL 动作：规划器能把它串进链里，解码回 interact。"""
+    snap = _village()
+    snap.objects["Tree"] = ("Item", {"item_kind": "tree", "portable": False, "logs": 2})
+    snap.location["Tree"] = "Forest"
+    del snap.location["Log1"], snap.location["Log2"]
+    del snap.objects["Log1"], snap.objects["Log2"]
+    _with_ephemeral(snap, "Tree", [
+        {"id": "chop", "requires": [{"op": "prop_gte", "entity": "@target", "prop": "logs", "value": 1}],
+         "effects": [{"op": "spawn_item", "archetype": "log", "held_by": "@actor"},
+                     {"op": "add_prop", "entity": "@target", "prop": "logs", "delta": -1}]},
+        {"id": "old_style", "cypher": "MATCH (n) RETURN n"},
+    ])
+    c = compile_pddl(snap, "Kai", [{"op": "has_item", "person": "@self", "item": "kind:plank"}],
+                     config=PlanningConfig())
+    assert "interact--Tree--chop" in c.domain
+    assert "legacy Cypher" in c.report.text()
+    _, plan = _solve(c)
+    assert ("interact", ["Kai", "Tree", "chop"]) in plan
+    assert plan[-1][0] == "use_on"
+
+
+def test_unchanging_ground_conditions_are_folded_away():
+    """全常量、且没有动作会改的条件编译期求值（ENHSP 会把它误判成无解）。"""
+    snap = _village()
+    snap.objects["Kai"] = ("Person", dict(snap.objects["Kai"][1], mood="calm"))
+    snap.objects["Tree"] = ("Item", {"item_kind": "tree", "portable": False})
+    snap.location["Tree"] = "Village"
+    _with_ephemeral(snap, "Tree", [
+        {"id": "hug", "requires": [{"op": "prop_eq", "entity": "@actor", "label": "Person",
+                                    "prop": "mood", "value": "calm"}],
+         "effects": [{"op": "set_prop", "entity": "@target", "prop": "hugged", "value": True}]},
+    ])
+    goal = [{"op": "prop_eq", "entity": "Tree", "prop": "hugged", "value": True}]
+    c = compile_pddl(snap, "Kai", goal, config=PlanningConfig())
+    assert "mood-is" not in c.domain.split("(:action interact")[1]
+    _, plan = _solve(c)
+    assert plan == [("interact", ["Kai", "Tree", "hug"])]
+
+
+# ----- RPG systems: gathering, crafting, trading are planned like any other action
+
+def _camp() -> Snapshot:
+    snap = Snapshot()
+    snap.objects.update(
+        Forest=("Location", {}),
+        River=("Location", {}),
+        Kai=("Person", {"hp": 100, "coins": 0}),
+        Reed=("Person", {"hp": 100, "coins": 30, "trader": True}),
+        Rock=_item("rock_outcrop"),
+        Oak=("Item", {"item_kind": "tree", "portable": False, "logs": 3, "value": 0}),
+        Stick=_item("firewood"),
+    )
+    snap.edges["ADJACENT_TO"] = {("Forest", "River"), ("River", "Forest")}
+    snap.location.update(Kai="Forest", Reed="River", Rock="Forest", Oak="Forest", Stick="Forest")
+    return snap
+
+
+def test_an_npc_gathers_and_crafts_a_tool_it_needs():
+    c = compile_pddl(_camp(), "Kai", [{"op": "has_item", "person": "@self", "item": "kind:axe"}],
+                     config=PlanningConfig())
+    _, plan = _solve(c)
+    names = [a for a, _ in plan]
+    assert "gather_collect_stone" in names and "craft_stone_axe" in names, plan
+    assert names.index("gather_collect_stone") < names.index("craft_stone_axe")
+
+
+def test_a_log_needs_an_axe_first():
+    c = compile_pddl(_camp(), "Kai", [{"op": "has_item", "person": "@self", "item": "kind:log"}],
+                     config=PlanningConfig())
+    _, plan = _solve(c)
+    names = [a for a, _ in plan]
+    assert names.index("craft_stone_axe") < names.index("gather_fell_log"), plan
+
+
+def test_with_coins_buying_is_a_way_to_get_things():
+    snap = _camp()
+    del snap.objects["Rock"], snap.objects["Stick"]
+    snap.location.pop("Rock"), snap.location.pop("Stick")
+    snap.objects["Kai"] = ("Person", {"hp": 100, "coins": 20})
+    snap.objects["Axe1"] = _item("axe", for_sale=True, price=8)
+    snap.holder["Axe1"] = "Reed"
+    c = compile_pddl(snap, "Kai", [{"op": "has_item", "person": "@self", "item": "kind:axe"}],
+                     config=PlanningConfig())
+    _, plan = _solve(c)
+    assert plan[-1][0] == "buy" and plan[-1][1][1] == "Axe1", plan
+    assert "(>= (coins" in c.domain and "(price ?" in c.domain
+
+
+def test_an_npc_walks_over_to_propose_an_alliance():
+    snap = _camp()
+    want = [{"op": "has_rel", "a": "@self", "b": "Reed", "rel": "ALLY", "a_label": "Person", "b_label": "Person",
+             "directed": True}]
+    c = compile_pddl(snap, "Kai", want, config=PlanningConfig())
+    _, plan = _solve(c)
+    assert plan[0] == ("move", ["Kai", "Forest", "River"]), plan
+    assert plan[-1] == ("propose_alliance", ["Kai", "Reed", "River"]), plan
+    assert "feels_gte" in c.report.text(), "whether they agree is only known face to face"

@@ -4,6 +4,8 @@ Web world simulator — bridges GameLoop with UI plan state (continuous clock).
 
 from __future__ import annotations
 
+import os
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -142,6 +144,8 @@ class WorldSimulator:
         self._last_result: Optional[Dict[str, Any]] = None
 
     def reset(self) -> None:
+        if self._game_loop is not None:
+            self._game_loop.close()
         self._game_loop = None
         self._overlays.clear()
         self.turn_count = 0
@@ -184,6 +188,22 @@ class WorldSimulator:
                 verbose=False,
                 plan_engines=["unified_planning", "bfs"],
             )
+            self._hook_earlier_lines()
+            if os.environ.get("AITOWN3_STORYTELLER", "1") != "0":
+                from storyteller import Storyteller
+
+                self._game_loop.storyteller = Storyteller()
+            from quest import QuestTracker
+
+            self._game_loop.hooks.append(QuestTracker())
+            from street_arc import StreetArc
+
+            # 世界里有「一局」（arc 段）时推进它；没有就什么都不做
+            self._game_loop.hooks.append(StreetArc())
+            if os.environ.get("AITOWN3_MUTTER", "1") != "0":
+                from mutter import Mutterer
+
+                self._game_loop.hooks.append(Mutterer())
         else:
             self._game_loop.world = world
         return self._game_loop
@@ -363,6 +383,12 @@ class WorldSimulator:
                 "pending_action": pending.get("name") if isinstance(pending, dict) else None,
                 "pending_args": [str(a) for a in (pending.get("args") or [])] if isinstance(pending, dict) else [],
                 "pending_label": pending_label,
+                # 模拟秒；客户端结合 simulation.sim_time 把走路 / 动作动画对齐到服务端完成时刻
+                "pending_started_at": pending.get("started_at") if isinstance(pending, dict) else None,
+                "pending_completes_at": pending.get("completes_at") if isinstance(pending, dict) else None,
+                # 世界格子路径：客户端照着它在 completes_at 之前走完
+                "pending_path": pending.get("path") if isinstance(pending, dict) else None,
+                "pending_walk_seconds": pending.get("walk_seconds") if isinstance(pending, dict) else None,
                 "busy_remaining": p.get("busy_remaining", 0),
                 "plan_remaining": p.get("plan_remaining", 0),
                 "replan_reason": p.get("replan_reason"),
@@ -373,8 +399,92 @@ class WorldSimulator:
                 "state": states.get(name),
                 "state_label": _state_label(content, states.get(name)),
                 "trigger": trig.get("text") if isinstance(trig, dict) else None,
+                **self._plan_brief(name),
+                "request": self._request_brief(world, name),
+                "thinking_hard": self._thinking_hard(name),
             })
         return out
+
+    def _thinking_hard(self, name: str) -> bool:
+        """背景 NPC 此刻临时在用大模型想事情（急事 / 卡住）。"""
+        loop = self._game_loop
+        state = loop.get_agent_state(name) if loop else None
+        return bool(state is not None and loop.sim_time < state.escalated_until)
+
+    def _request_brief(self, world, name: str) -> str:
+        """头顶的「!」：他挂着的委托（"needs stone (3c)"）。"""
+        try:
+            from job_board import open_requests
+
+            mine = [r for r in open_requests(world) if r["poster"] == name]
+        except Exception:  # noqa: BLE001
+            return ""
+        return "; ".join(f"needs {r['kind']}" + (f" ({r['reward']}c)" if r.get("reward") else "") for r in mine)
+
+    def _plan_brief(self, name: str) -> Dict[str, Any]:
+        """头顶小字用：第几步 / 共几步、这一步写成人话、此刻在干什么。"""
+        loop = self._game_loop
+        state = loop.get_agent_state(name) if loop else None
+        if state is None:
+            return {}
+        try:
+            from narration import doing_line, plan_view
+
+            view = plan_view(state, loop.sim_time, loop.world)
+        except Exception:  # noqa: BLE001
+            return {}
+        try:
+            doing = doing_line(state, loop.sim_time, loop.world, view)
+        except Exception:  # noqa: BLE001
+            doing = ""
+        current = next((s["line"] for s in view["steps"] if s["state"] == "current"), "")
+        return {
+            "plan_step": view["step"],
+            "plan_len": len(view["steps"]),
+            "step_line": current,
+            "now_label": view["now"]["label"],
+            "doing": doing,
+        }
+
+    def story(self) -> Dict[str, Any]:
+        """Storyteller 当前走向 + 最近几拍（新的在前）。"""
+        loop = self._game_loop
+        if loop is None or loop.storyteller is None:
+            return {"arc": "", "beats": []}
+        return loop.storyteller.to_dict()
+
+    def conversations(self, limit: int = 8) -> List[Dict[str, Any]]:
+        """最近的对话（旧的在前，客户端按 id 去重后依次播放）。"""
+        loop = self._game_loop
+        return list(loop.conversations[-max(1, int(limit)):]) if loop else []
+
+    def mutters(self, limit: int = 8) -> List[Dict[str, Any]]:
+        """最近的嘀咕（旧的在前，客户端按 id 去重后在头顶显示一会儿）。"""
+        loop = self._game_loop
+        return list((getattr(loop, "mutters", None) or [])[-max(1, int(limit)):]) if loop else []
+
+    def record_conversation(self, world, a: str, b: str, location: str, lines: List[Any]) -> None:
+        """玩家通过界面说的话也进同一个列表（NPC 的回话同样冒气泡）。"""
+        self._ensure_loop(world).record_conversation(a, b, location, lines)
+        self._hook_earlier_lines()
+
+    def _hook_earlier_lines(self) -> None:
+        """对话 prompt 里带上「之前已经跟对方说过的话」，NPC 不再每次都从头说一遍。"""
+        try:
+            import dialogue_service
+
+            dialogue_service.EARLIER_LINES = lambda speaker, listener: (
+                self._game_loop.said_to(speaker, listener) if self._game_loop is not None else []
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def conflicts(self, limit: int = 8) -> List[Dict[str, Any]]:
+        """最近的计划冲突（新的在前）。"""
+        loop = self._game_loop
+        if loop is None:
+            return []
+        return list(reversed(loop.conflicts[-max(1, int(limit)):]))
 
     def chronicle(self, limit: int = 12) -> List[Dict[str, Any]]:
         """世界大事记（新的在前）。"""
@@ -383,36 +493,83 @@ class WorldSimulator:
             return []
         return list(reversed(loop.chronicle[-max(1, int(limit)):]))
 
+    def heard(self, name: str, other: str, lines: List[Dict[str, str]]) -> None:
+        """玩家和 name 聊了几句：name 之后要想想要不要因此改主意（模拟没启动时什么都不做）。"""
+        loop = self._game_loop
+        if loop is not None:
+            loop.heard(name, other, lines)
+
+    def director_view(self, world=None) -> Dict[str, Any]:
+        """导演选项卡：故事走向、最近出手、下一次什么时候、冲突与仇怨、任务线进度。"""
+        from director_view import build_director_view
+
+        loop = self._game_loop
+        world = world if world is not None else (loop.world if loop else None)
+        return build_director_view(loop, world)
+
+    def nudge_story(self) -> bool:
+        """让导演下一拍就出手（不等到点）。"""
+        loop = self._game_loop
+        if loop is None or loop.storyteller is None:
+            return False
+        loop.storyteller.last_at = -1e9
+        return True
+
+    def chat(self, npc: str, player: str, *, ended: bool = False) -> None:
+        """玩家在和 npc 聊天：npc 站着等回话；ended=True 时放开。模拟没启动时什么都不做。"""
+        loop = self._game_loop
+        if loop is None:
+            return
+        from game_loop import PLAYER_REPLY_WAIT
+
+        if ended:
+            loop.release(npc, player)
+        else:
+            loop.engage(npc, player, PLAYER_REPLY_WAIT)
+
     def announce(self, text: str) -> None:
         """玩家等外部来源的新闻：进大事记并作为 news trigger 推给 NPC（模拟未启动时忽略）。"""
         loop = self._game_loop
         if loop is not None and text:
             loop._record_announcements({"events": [{"type": "announce", "text": text}]})
 
-    def history(self, name: str, limit: int = 60) -> Dict[str, Any]:
-        """角色行为日志（新的在前）+ 当前目标 / 剩余计划。"""
+    def history(self, name: str, limit: int = 60, world=None) -> Dict[str, Any]:
+        """角色行为日志（新的在前）+ 当前目标 / 剩余计划。
+
+        每条带 line（给玩家看的一句话）；技术字段（text / action / args …）保留给调试视图。
+        """
         loop = self._game_loop
         state = loop.get_agent_state(name) if loop else None
         if state is None:
             return {"name": name, "entries": [], "goal": None, "plan": []}
         from game_loop import _goal_text, _step_text
+        from content import get_content
+        from narration import NO_WORDS, entry_line, entry_reason, goal_phrase, plan_view
 
+        talk = get_content().action_for("converse")
+        world = world if world is not None else loop.world
         plan = [_step_text(s) for s in (state.current_plan or [])[state.plan_index:]]
         goal = state.last_goal or {}
+        entries = []
+        for e in reversed(state.history[-max(1, int(limit)):]):
+            e = dict(e, line=entry_line(e, name, world), **entry_reason(e, world))
+            if e.get("kind") == "done" and e.get("action") == talk and not e.get("dialogue"):
+                e["note"] = NO_WORDS
+            entries.append(e)
         return {
             "name": name,
             "goal": _goal_text(goal) if goal else None,
+            "goal_line": goal_phrase(goal, world) if goal else None,
             "goal_reason": goal.get("reason") or goal.get("reasoning"),
             "plan": plan,
             "status": state.status,
-            "entries": list(reversed(state.history[-max(1, int(limit)):])),
+            **plan_view(state, loop.sim_time, world),
+            "entries": entries,
         }
 
     def advance_time(self, world, hours: float) -> float:
         """跳过一段仿真时间（测试日程用）；进行中的动作会在下一 tick 到期完成。"""
-        from routine import DAY_LENGTH_SECONDS
-
-        from routine import hour_of_day
+        from routine import DAY_LENGTH_SECONDS, hour_of_day
         from survival import tick_survival
 
         loop = self._ensure_loop(world)
@@ -425,6 +582,13 @@ class WorldSimulator:
             state.decision_cooldown_until = 0.0
             state.replan_backoff_until = 0.0
         self.sim_time = loop.sim_time
+        # 跳时间时势力也在发展（一次最多补算几轮）
+        try:
+            from faction_sim import maybe_tick
+
+            maybe_tick(world, loop.sim_time, memory=getattr(loop, "memory", None))
+        except Exception:
+            pass
         return self.sim_time
 
     def _tick_result_to_agent_entry(self, entry: Dict[str, Any]) -> Dict[str, Any]:
@@ -471,6 +635,33 @@ class WorldSimulator:
         force_mock: bool = False,
         instant: bool = False,
         include_player: bool = False,
+    ) -> Dict[str, Any]:
+        # 整拍（同步角色、GameLoop.tick、汇总结果）共用一个读缓存作用域；开头批量预加载常用的单条读
+        read_cache = getattr(world, "read_cache", None)
+        with read_cache() if read_cache else nullcontext():
+            self._ensure_loop(world).preload_tick_reads()
+            return self._tick_cached(
+                world,
+                dt,
+                characters=characters,
+                auto_plan=auto_plan,
+                use_llm=use_llm,
+                force_mock=force_mock,
+                instant=instant,
+                include_player=include_player,
+            )
+
+    def _tick_cached(
+        self,
+        world,
+        dt: float,
+        *,
+        characters: Optional[List[str]],
+        auto_plan: bool,
+        use_llm: bool,
+        force_mock: bool,
+        instant: bool,
+        include_player: bool,
     ) -> Dict[str, Any]:
         use_mock = force_mock or not use_llm
         self.sync_agents(world, force_mock=use_mock)

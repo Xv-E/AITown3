@@ -1,0 +1,11 @@
+{
+  "archetype": "cooked_fish",
+  "name": "CookedFish",
+  "item_kind": "food",
+  "portable": true,
+  "value": 14,
+  "description": "Fish roasted over the fire. Filling.",
+  "props": {
+    "satiety": 35
+  }
+}

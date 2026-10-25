@@ -243,6 +243,16 @@ def ensure_cast_quality(
                 trust_toward_player=trust,
                 accepts_from=list(p.accepts_from or []),
                 routine=[dict(s) for s in (getattr(p, "routine", None) or []) if isinstance(s, dict)],
+                brain=getattr(p, "brain", "llm"),
+                coins=getattr(p, "coins", 0),
+                trader=getattr(p, "trader", False),
+                sells=list(getattr(p, "sells", []) or []),
+                shop_stock=getattr(p, "shop_stock", 1),
+                secret=getattr(p, "secret", ""),
+                knows=dict(p.knows or {}),
+                desire=(p.desire or "").strip(),
+                fear=(p.fear or "").strip(),
+                bonds=dict(p.bonds or {}),
             )
         )
 
@@ -317,6 +327,7 @@ def ensure_cast_quality(
                 text=f.text,
                 secret_level=f.secret_level,
                 known_by=known or ([player] if player else []),
+                faction=f.faction,
             )
         )
     cleaned_rumors = []
@@ -344,6 +355,8 @@ def ensure_cast_quality(
         rumors=cleaned_rumors,
         social=social,
         source=bp.source,
+        terrain=getattr(bp, "terrain", None),
+        factions=list(bp.factions),
         survival=bp.survival,
     )
 
@@ -541,6 +554,8 @@ def ensure_playable_mechanics(bp: EventBlueprint) -> EventBlueprint:
                 rumors=list(bp.rumors),
                 social=list(bp.social),
                 source=bp.source,
+                terrain=getattr(bp, "terrain", None),
+                factions=list(bp.factions),
                 survival=bp.survival,
             ),
             door,
@@ -634,6 +649,8 @@ def ensure_playable_mechanics(bp: EventBlueprint) -> EventBlueprint:
         rumors=list(bp.rumors),
         social=list(bp.social),
         source=bp.source,
+        terrain=getattr(bp, "terrain", None),
+        factions=list(bp.factions),
         survival=bp.survival,
     )
 
