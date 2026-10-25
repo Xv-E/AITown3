@@ -344,6 +344,7 @@ def ensure_cast_quality(
         rumors=cleaned_rumors,
         social=social,
         source=bp.source,
+        survival=bp.survival,
     )
 
 
@@ -540,6 +541,7 @@ def ensure_playable_mechanics(bp: EventBlueprint) -> EventBlueprint:
                 rumors=list(bp.rumors),
                 social=list(bp.social),
                 source=bp.source,
+                survival=bp.survival,
             ),
             door,
         )
@@ -632,6 +634,7 @@ def ensure_playable_mechanics(bp: EventBlueprint) -> EventBlueprint:
         rumors=list(bp.rumors),
         social=list(bp.social),
         source=bp.source,
+        survival=bp.survival,
     )
 
 

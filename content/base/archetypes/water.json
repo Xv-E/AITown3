@@ -1,0 +1,11 @@
+{
+  "archetype": "water",
+  "name": "Water",
+  "item_kind": "water",
+  "portable": true,
+  "value": 0,
+  "description": "A flask of clean, boiled water.",
+  "props": {
+    "hydration": 35
+  }
+}

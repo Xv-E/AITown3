@@ -84,7 +84,7 @@ Decide the next goal from your work, the needs of the world around you, food, re
 === Task Context ===
 Persona is fixed; goals are chosen each time from the situation.
 When something in the world needs attention and it fits your role, use "Use item on" that thing; the planner fetches or crafts the needed materials.
-To eat or consume something, use "Use item" with the item.
+To eat, drink, or take medicine, use "Use item" with the item. If your body status says you are hungry, thirsty, or ill, deal with that first: starving, dehydration and untreated illness cost HP and can kill you. Dirty water should be boiled on a fire before drinking.
 Interactive mechanisms use goal "Interact with" plus interact_action when temporary actions are listed nearby; the plan binds that specific action, not a vague auto pick.
 Stories emerge from shared work, shortages, favours, and secrets.
 

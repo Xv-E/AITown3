@@ -29,7 +29,12 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
                p.parent_goal AS parent_goal,
                coalesce(p.goal, '') AS goal,
                p.values AS values,
-               p.mood AS mood
+               p.mood AS mood,
+               p.satiety AS satiety, p.hydration AS hydration,
+               coalesce(p.disease, '') AS disease,
+               coalesce(p.disease_severity, 0) AS severity,
+               p.max_hp AS max_hp,
+               coalesce(p.state, '') AS state
         """,
         name=name,
     )
@@ -58,7 +63,48 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
         "goal": r.get("goal") or "",
         "values": r.get("values") or "",
         "mood": r.get("mood") or "",
+        "state": r.get("state") or "",
+        "survival": _survival_of(world, r),
     }
+
+
+def _survival_of(world, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Survival needs (satiety / hydration / disease) when the world uses them."""
+    try:
+        from survival import survival_enabled, survival_from_row
+
+        return survival_from_row(row) if survival_enabled(world) else None
+    except Exception:
+        return None
+
+
+_CONSUMABLE_PROPS = ("satiety", "hydration", "risk", "disease", "cure_power")
+
+
+def _held_item_details(world, person: str) -> List[Dict[str, Any]]:
+    """Inventory with what each item does when eaten / drunk (for the HUD hotbar)."""
+    rows = world.run_query(
+        """
+        MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item)
+        RETURN i.name AS name, coalesce(i.item_kind, '') AS item_kind,
+               coalesce(i.description, '') AS description,
+               i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
+               i.disease AS disease, i.cure_power AS cure_power
+        ORDER BY name
+        """,
+        n=person,
+    ) or []
+    out = []
+    for r in rows:
+        if not r.get("name"):
+            continue
+        item = {"name": r["name"], "item_kind": r.get("item_kind") or "",
+                "description": r.get("description") or ""}
+        for k in _CONSUMABLE_PROPS:
+            if r.get(k) not in (None, ""):
+                item[k] = r[k]
+        out.append(item)
+    return out
 
 
 def _adjacent_locations(world, loc: str) -> List[str]:
@@ -105,7 +151,10 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
                coalesce(p.personality, '') AS personality,
                coalesce(p.trust_toward_player, 0) AS trust_toward_player,
                coalesce(p.speech_style, '') AS speech_style,
-               coalesce(p.secret_policy, 'share_gossip') AS secret_policy
+               coalesce(p.secret_policy, 'share_gossip') AS secret_policy,
+               p.satiety AS satiety, p.hydration AS hydration,
+               coalesce(p.disease, '') AS disease,
+               coalesce(p.disease_severity, 0) AS severity, p.max_hp AS max_hp
         ORDER BY name
         """,
         loc=loc,
@@ -132,6 +181,7 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
             "trust_toward_player": int(r.get("trust_toward_player") or 0),
             "speech_style": r.get("speech_style") or "",
             "secret_policy": r.get("secret_policy") or "share_gossip",
+            "survival": _survival_of(world, r),
         })
     return out
 
@@ -192,7 +242,9 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
                i.script AS script,
                i.x AS x, i.y AS y,
                coalesce(i.footprint_w, 1) AS w, coalesce(i.footprint_h, 1) AS h,
-               coalesce(i.archetype, '') AS archetype
+               coalesce(i.archetype, '') AS archetype,
+               i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
+               i.disease AS disease, i.cure_power AS cure_power
         ORDER BY name
         """,
         loc=loc,
@@ -230,6 +282,9 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
             "archetype": r.get("archetype") or "",
             "_loc": loc,
         }
+        for k in _CONSUMABLE_PROPS:
+            if r.get(k) not in (None, ""):
+                item[k] = r[k]
         out.append(_enrich_item_interaction(item))
     return out
 
@@ -548,6 +603,8 @@ def list_characters(world) -> List[Dict[str, Any]]:
                 "held_items": state["held_items"],
                 "is_player": state["is_player"],
                 "role": state["role"],
+                "state": state["state"],
+                "survival": state["survival"],
             })
     return out
 
@@ -749,6 +806,7 @@ def get_play_state(world) -> Dict[str, Any]:
             "interactables": context.get("interactables_here") or [],
         },
         "inventory": player.get("held_items") or [],
+        "inventory_detail": _held_item_details(world, name),
         "use_on_by_target": _use_on_catalog_safe(),
         "known_clues": known_clues,
         "available_actions": [

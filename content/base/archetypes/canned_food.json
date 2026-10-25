@@ -1,0 +1,12 @@
+{
+  "archetype": "canned_food",
+  "name": "CannedFood",
+  "item_kind": "canned",
+  "portable": true,
+  "value": 12,
+  "description": "A dented tin of beans scavenged from the old world. Safe and filling.",
+  "props": {
+    "satiety": 35,
+    "hydration": 5
+  }
+}

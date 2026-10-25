@@ -1,0 +1,11 @@
+{
+  "archetype": "herbs",
+  "name": "Herbs",
+  "item_kind": "medicine",
+  "portable": true,
+  "value": 4,
+  "description": "Bitter medicinal herbs. Eases illness a little.",
+  "props": {
+    "cure_power": 30
+  }
+}

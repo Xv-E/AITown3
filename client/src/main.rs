@@ -1,4 +1,5 @@
 mod adapter;
+mod hud;
 mod net;
 mod scene;
 mod ui;
@@ -7,6 +8,7 @@ mod world_map;
 use bevy::prelude::*;
 
 use adapter::NpcDirector;
+use hud::ZoneBannerState;
 use net::{ClientConfig, NetBridge, WorldSnapshot};
 use scene::SceneState;
 use ui::{NearbyInteract, UiState};
@@ -25,15 +27,16 @@ fn main() {
         .insert_resource(NearbyInteract::default())
         .insert_resource(UiState::default())
         .insert_resource(WorldMapState::default())
+        .insert_resource(ZoneBannerState::default())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "AITown3 Bevy Client".to_string(),
+                title: "AITown3".to_string(),
                 resolution: (1280, 760).into(),
                 ..default()
             }),
             ..default()
         }))
-        .add_systems(Startup, (scene::setup_scene, ui::setup_ui))
+        .add_systems(Startup, (scene::setup_scene, ui::setup_ui, hud::setup_hud))
         .add_systems(
             Update,
             (
@@ -57,7 +60,6 @@ fn main() {
                 scene::draw_room_gizmos,
                 world_map::render_world_map,
                 world_map::draw_world_map_gizmos,
-                ui::update_status,
                 ui::update_clock,
                 ui::update_history_panel,
                 ui::poll_history,
@@ -70,6 +72,18 @@ fn main() {
                 ui::update_night_overlay,
             )
                 .after(ui::interaction_input),
+        )
+        .add_systems(
+            Update,
+            (
+                hud::update_vitals,
+                hud::update_vitals_header,
+                hud::update_hotbar,
+                hud::update_zone_banner,
+                hud::update_danger_overlay,
+                hud::update_death_screen,
+            )
+                .after(net::receive_network_messages),
         )
         .run();
 }

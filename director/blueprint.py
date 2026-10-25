@@ -172,6 +172,8 @@ class ItemSpec:
     pos: Optional[List[int]] = None
     footprint: Optional[List[int]] = None
     archetype: str = ""
+    # 额外的标量属性（饱食度、水分、风险……），原样写到物品上
+    props: Dict[str, Any] = field(default_factory=dict)
 
     def normalized(self) -> "ItemSpec":
         kind = (self.item_kind or "").strip().lower()
@@ -238,6 +240,10 @@ class ItemSpec:
             pos=_num_pair(self.pos, int),
             footprint=_num_pair(self.footprint, int),
             archetype=(self.archetype or "").strip(),
+            props={
+                k: v for k, v in (self.props or {}).items()
+                if isinstance(v, (str, int, float, bool))
+            },
         )
 
 
@@ -539,6 +545,7 @@ def ensure_story_consistency(bp: "EventBlueprint") -> "EventBlueprint":
         rumors=rumors,
         social=list(bp.social),
         source=bp.source,
+        survival=bp.survival,
     )
 
 
@@ -574,6 +581,8 @@ class EventBlueprint:
     rumors: List[RumorSpec] = field(default_factory=list)
     social: List[SocialLink] = field(default_factory=list)
     source: str = "mock"  # mock | llm | world | api
+    # 生存数值（饱食度 / 水分 / 疾病，见 agent/survival.py）
+    survival: bool = False
 
     def normalized(self) -> "EventBlueprint":
         locs = [x.normalized() for x in self.locations]
@@ -658,6 +667,7 @@ class EventBlueprint:
                     pos=it.pos,
                     footprint=it.footprint,
                     archetype=it.archetype,
+                    props=dict(getattr(it, "props", None) or {}),
                 )
             )
         item_names_set = {i.name for i in fixed_items}
@@ -712,6 +722,7 @@ class EventBlueprint:
             rumors=rumors,
             social=social,
             source=self.source,
+            survival=bool(self.survival),
         )
         # 故事一致性：悬空 involves / 文案中的剧情物件等
         return ensure_story_consistency(bp)
@@ -730,6 +741,7 @@ class EventBlueprint:
             "title": bp.title,
             "premise": bp.premise,
             "source": bp.source,
+            "survival": bp.survival,
             "locations": [asdict(x) for x in bp.locations],
             "adjacencies": adj_out,
             "persons": [asdict(x) for x in bp.persons],
@@ -818,6 +830,7 @@ class EventBlueprint:
                 pos=x.get("pos"),
                 footprint=x.get("footprint"),
                 archetype=str(x.get("archetype") or ""),
+                props=dict(x["props"]) if isinstance(x.get("props"), dict) else {},
             )
             for x in raw_items
         ]
@@ -884,4 +897,5 @@ class EventBlueprint:
             rumors=rumors,
             social=social,
             source=str(data.get("source") or source),
+            survival=bool(data.get("survival", False)),
         ).normalized()

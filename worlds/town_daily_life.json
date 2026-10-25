@@ -2,6 +2,7 @@
   "id": "town_daily_life",
   "title": "Campfire Camp",
   "premise": "A production-and-consumption camp: chop wood, gather berries, and keep the eternal campfire burning; lunch and dinner are roasted by the fire. Day and night pass, and the fire slowly dies down—stories emerge in the struggle to survive.",
+  "survival": true,
   "locations": [
     {
       "name": "CampfireClearing",
@@ -574,6 +575,82 @@
       "archetype": "berry",
       "located_at": "BerryGrove",
       "respawn_at": "BerryGrove"
+    },
+    {
+      "name": "RiverFlow",
+      "value": 0,
+      "located_at": "RiverBank",
+      "item_kind": "source",
+      "portable": false,
+      "description": "The cold river. Its water is murky — boil it on the campfire before drinking.",
+      "script": {
+        "lore": "River water carries sickness; people who drink it raw often get dysentery. Boiling it on the fire makes it safe.",
+        "on_tick": [
+          {
+            "op": "ensure_kind",
+            "item_kind": "dirty_water",
+            "min": 2,
+            "at": "RiverBank",
+            "prefix": "DirtyWater",
+            "spawn": {
+              "archetype": "dirty_water"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "HerbPatch",
+      "value": 0,
+      "located_at": "BerryGrove",
+      "item_kind": "source",
+      "portable": false,
+      "description": "Bitter herbs grow between the berry bushes.",
+      "script": {
+        "lore": "Sage knows which herbs ease a fever or a sick stomach.",
+        "on_tick": [
+          {
+            "op": "ensure_kind",
+            "item_kind": "medicine",
+            "min": 1,
+            "at": "BerryGrove",
+            "prefix": "Herbs",
+            "spawn": {
+              "archetype": "herbs"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CannedFood1",
+      "archetype": "canned_food",
+      "located_at": "Shelter"
+    },
+    {
+      "name": "CannedFood2",
+      "archetype": "canned_food",
+      "located_at": "Shelter"
+    },
+    {
+      "name": "Antibiotics1",
+      "archetype": "antibiotics",
+      "located_at": "Shelter"
+    },
+    {
+      "name": "Water1",
+      "archetype": "water",
+      "located_at": "CampfireClearing"
+    },
+    {
+      "name": "DirtyWater1",
+      "archetype": "dirty_water",
+      "located_at": "RiverBank"
+    },
+    {
+      "name": "DirtyWater2",
+      "archetype": "dirty_water",
+      "located_at": "RiverBank"
     }
   ],
   "quests": [

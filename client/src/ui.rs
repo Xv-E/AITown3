@@ -8,15 +8,20 @@ use std::{
 use crate::net::{trim_line, Blueprint, History, NetBridge, WorldSnapshot};
 use crate::scene::{Interactive, PlayerAvatar, TargetKind, ZoneGrid};
 
-const TOAST_DURATION: Duration = Duration::from_secs(4);
+const TOAST_DURATION: Duration = Duration::from_secs(7);
+const LOG_LINES: usize = 5;
 const HISTORY_POLL: Duration = Duration::from_secs(1);
 const HISTORY_LINES: usize = 34;
 
 #[derive(Resource)]
 pub struct UiState {
     pub debug_visible: bool,
-    pub toast: String,
-    pub toast_at: Instant,
+    /// Recent messages (newest last) shown in the bottom-left log.
+    pub log: Vec<(String, Instant)>,
+    /// The client starts the NPC simulation once so the world feels alive.
+    pub sim_autostarted: bool,
+    /// What the player last chose ("Eat - CannedFood1"), shown when the server just says "ok".
+    pub last_action: String,
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
@@ -33,8 +38,9 @@ impl Default for UiState {
     fn default() -> Self {
         Self {
             debug_visible: false,
-            toast: String::new(),
-            toast_at: Instant::now(),
+            log: Vec::new(),
+            sim_autostarted: false,
+            last_action: String::new(),
             dialogue: None,
             menu: None,
             history: None,
@@ -92,8 +98,13 @@ impl HistoryView {
 
 impl UiState {
     pub fn toast(&mut self, text: impl Into<String>) {
-        self.toast = text.into();
-        self.toast_at = Instant::now();
+        let text = text.into();
+        if self.log.last().is_some_and(|(t, at)| *t == text && at.elapsed() < TOAST_DURATION) {
+            return;
+        }
+        self.log.push((text, Instant::now()));
+        let excess = self.log.len().saturating_sub(LOG_LINES * 2);
+        self.log.drain(..excess);
     }
 
     pub fn blocks_movement(&self) -> bool {
@@ -220,7 +231,7 @@ fn act(action: &'static str, params: &[(&'static str, &str)]) -> Command {
     }
 }
 
-fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
+fn target_menu(world: &WorldSnapshot, target: &Interactive, debug: bool) -> Menu {
     let me = world.player.name.as_str();
     let here = world.current_location.name.as_str();
     let held = world.held_items();
@@ -237,8 +248,17 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
             let alive = actor.is_none_or(|a| a.alive);
             let subtitle = match actor {
                 Some(a) if !a.alive => format!("{} (down)", a.role),
-                Some(a) if a.mood.is_empty() => format!("{}  HP {}", a.role, a.hp),
-                Some(a) => format!("{}  HP {}  mood: {}", a.role, a.hp, a.mood),
+                Some(a) => {
+                    let mut s = format!("{}  HP {}/{}", a.role, a.hp, a.max_hp());
+                    if !a.mood.is_empty() {
+                        s.push_str(&format!("  mood: {}", a.mood));
+                    }
+                    let status = a.status_line();
+                    if !status.is_empty() {
+                        s.push_str(&format!("\n{status}"));
+                    }
+                    s
+                }
                 None => String::new(),
             };
             let mut menu = Menu::new(name.clone(), subtitle);
@@ -264,9 +284,9 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
             }
             let text = match actor {
                 Some(a) if !a.personality.is_empty() => {
-                    format!("{name} — {}. {}", a.role, a.personality)
+                    format!("{name} - {}. {}", a.role, a.personality)
                 }
-                Some(a) => format!("{name} — {}.", a.role),
+                Some(a) => format!("{name} - {}.", a.role),
                 None => format!("{name}."),
             };
             menu.add(
@@ -276,7 +296,9 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                     text,
                 },
             );
-            menu.add("History (why they do things)", Command::History { person: name.clone() });
+            if debug {
+                menu.add("[debug] History (why they do things)", Command::History { person: name.clone() });
+            }
             menu.add("Leave", Command::Close);
             menu
         }
@@ -285,6 +307,10 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
             let mut subtitle = thing.item_kind.clone();
             if thing.locked {
                 subtitle = format!("{subtitle} (locked)").trim().to_string();
+            }
+            let effects = thing.effect_summary();
+            if !effects.is_empty() {
+                subtitle = format!("{subtitle}\n{effects}").trim().to_string();
             }
             let mut menu = Menu::new(name, subtitle);
             if thing.can_pick_up() {
@@ -303,11 +329,14 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                 let mark = if recommended.contains(tool) { "  *" } else { "" };
                 menu.add(format!("Use {tool} on {name}{mark}"), use_on(me, tool, name, here));
             }
-            let text = if thing.description.is_empty() {
+            let mut text = if thing.description.is_empty() {
                 "Nothing special about it.".to_string()
             } else {
                 thing.description.clone()
             };
+            if !effects.is_empty() {
+                text.push_str(&format!("\n\n{effects}"));
+            }
             menu.add(
                 "Examine",
                 Command::Examine {
@@ -331,20 +360,50 @@ fn use_on(me: &str, tool: &str, target: &str, here: &str) -> Command {
 fn inventory_menu(world: &WorldSnapshot) -> Menu {
     let held = world.held_items();
     let mut menu = Menu::new("Inventory", format!("{} item(s)", held.len()));
-    let me = world.player.name.as_str();
-    let here = world.current_location.name.as_str();
     for item in &held {
-        let mut sub = Menu::new(item.clone(), "In your bag");
-        sub.add("Use", act("use_item", &[("c", me), ("i", item)]));
-        sub.add("Drop", act("drop", &[("c", me), ("i", item), ("l", here)]));
-        sub.add("Back", Command::Back);
-        menu.add(item.clone(), Command::Submenu(Box::new(sub)));
+        let sub = item_menu(world, item);
+        let label = match world.held_thing(item).map(|t| t.effect_summary()) {
+            Some(fx) if !fx.is_empty() => format!("{item}   ({fx})"),
+            _ => item.clone(),
+        };
+        menu.add(label, Command::Submenu(Box::new(sub)));
     }
     if held.is_empty() {
         menu.add("(empty)", Command::Close);
     }
     menu.add("Close", Command::Close);
     menu
+}
+
+fn item_menu(world: &WorldSnapshot, item: &str) -> Menu {
+    let me = world.player.name.as_str();
+    let here = world.current_location.name.as_str();
+    let thing = world.held_thing(item);
+    let effects = thing.map(|t| t.effect_summary()).unwrap_or_default();
+    let subtitle = if effects.is_empty() {
+        "In your bag".to_string()
+    } else {
+        format!("In your bag\n{effects}")
+    };
+    let mut sub = Menu::new(item.to_string(), subtitle);
+    let verb = thing.and_then(|t| t.consume_verb()).unwrap_or("Use");
+    sub.add(verb, act("use_item", &[("c", me), ("i", item)]));
+    sub.add("Drop", act("drop", &[("c", me), ("i", item), ("l", here)]));
+    if let Some(t) = thing.filter(|t| !t.description.is_empty()) {
+        sub.add(
+            "Examine",
+            Command::Examine {
+                title: item.to_string(),
+                text: if effects.is_empty() {
+                    t.description.clone()
+                } else {
+                    format!("{}\n\n{effects}", t.description)
+                },
+            },
+        );
+    }
+    sub.add("Back", Command::Back);
+    sub
 }
 
 // ---------------------------------------------------------------------------
@@ -454,7 +513,7 @@ pub fn interaction_input(
         });
         return;
     }
-    if keys.just_pressed(KeyCode::KeyH) {
+    if keys.just_pressed(KeyCode::KeyH) && ui.debug_visible {
         let near_person = match nearby.target.as_ref().map(|t| &t.kind) {
             Some(TargetKind::Person { name }) => Some(name.clone()),
             _ => None,
@@ -468,6 +527,16 @@ pub fn interaction_input(
     if keys.just_pressed(KeyCode::KeyI) || keys.just_pressed(KeyCode::Tab) {
         ui.menu = Some(inventory_menu(&world));
         return;
+    }
+    let hotbar = crate::hud::hotbar_items(&world);
+    for (i, key) in DIGITS.iter().enumerate().take(crate::hud::HOTBAR_SLOTS) {
+        if keys.just_pressed(*key) {
+            match hotbar.get(i) {
+                Some(item) => ui.menu = Some(item_menu(&world, item)),
+                None => ui.toast(format!("Hotbar slot {} is empty.", i + 1)),
+            }
+            return;
+        }
     }
 
     let clicked = mouse.just_pressed(MouseButton::Left);
@@ -490,7 +559,9 @@ pub fn interaction_input(
             hit = Some((cursor_dist, interactive, in_range));
         }
         match hit {
-            Some((_, interactive, true)) => ui.menu = Some(target_menu(&world, interactive)),
+            Some((_, interactive, true)) => {
+                ui.menu = Some(target_menu(&world, interactive, ui.debug_visible))
+            }
             Some((_, interactive, false)) => ui.toast(format!("Move closer to {}.", interactive.name)),
             None => {}
         }
@@ -499,16 +570,20 @@ pub fn interaction_input(
 
     if keys.just_pressed(KeyCode::KeyE) {
         match &nearby.target {
-            Some(target) => ui.menu = Some(target_menu(&world, target)),
+            Some(target) => ui.menu = Some(target_menu(&world, target, ui.debug_visible)),
             None => ui.toast("Walk up to someone or something, then press E."),
         }
     }
 }
 
+/// Developer keys (simulation, time skip) only work while the debug panel is open.
 fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridge) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::KeyR) {
         net.refresh_now();
+    }
+    if !ui.debug_visible {
+        return;
     }
     if keys.just_pressed(KeyCode::KeyP) {
         let start = !ui.sim_running;
@@ -607,6 +682,18 @@ pub fn poll_history(net: Res<NetBridge>, mut ui: ResMut<UiState>) {
     net.fetch_history(&view.name);
 }
 
+const DIGITS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
 fn menu_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiState, net: &NetBridge) {
     let Some(menu) = ui.menu.as_mut() else {
         return;
@@ -619,17 +706,7 @@ fn menu_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiSta
         menu.selected = (menu.selected + 1) % count;
     }
 
-    let digits = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-        KeyCode::Digit9,
-    ];
+    let digits = DIGITS;
     let mut confirm = [KeyCode::KeyE, KeyCode::Enter, KeyCode::Space]
         .iter()
         .any(|k| keys.just_pressed(*k));
@@ -654,6 +731,11 @@ fn menu_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiSta
 
     let selected = menu.selected.min(menu.options.len() - 1);
     let command = menu.options[selected].command.clone();
+    let done_text = if menu.title.starts_with("Exit to") || menu.options[selected].label.contains(&menu.title) {
+        menu.options[selected].label.clone()
+    } else {
+        format!("{} - {}", menu.options[selected].label, menu.title)
+    };
     match command {
         Command::Close => ui.menu = None,
         Command::Back => ui.menu = menu.parent.take().map(|parent| *parent),
@@ -706,6 +788,7 @@ fn menu_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiSta
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v))
                 .collect::<HashMap<_, _>>();
+            ui.last_action = done_text;
             net.execute(action, params);
         }
     }
@@ -735,9 +818,6 @@ fn cursor_world(
 
 #[derive(Component)]
 pub struct DebugHud;
-
-#[derive(Component)]
-pub struct StatusText;
 
 #[derive(Component)]
 pub struct PromptText;
@@ -775,34 +855,24 @@ pub fn setup_ui(mut commands: Commands) {
     commands.spawn((
         Text::new(""),
         TextFont {
-            font_size: 14.0,
+            font_size: 13.0,
             ..default()
         },
+        TextColor(Color::srgb(0.62, 0.95, 0.70)),
         Node {
             position_type: PositionType::Absolute,
-            top: px(14),
-            left: px(16),
-            max_width: px(560),
-            padding: UiRect::all(px(8)),
+            top: px(150),
+            left: px(12),
+            max_width: px(620),
+            padding: UiRect::all(px(10)),
+            border: UiRect::all(px(1)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+        BackgroundColor(Color::srgba(0.0, 0.02, 0.0, 0.86)),
+        BorderColor::all(Color::srgba(0.4, 0.9, 0.5, 0.5)),
+        GlobalZIndex(8),
         Visibility::Hidden,
         DebugHud,
-    ));
-    commands.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: 16.0,
-            ..default()
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(14),
-            left: px(16),
-            ..default()
-        },
-        StatusText,
     ));
     commands.spawn((
         Text::new(""),
@@ -832,7 +902,7 @@ pub fn setup_ui(mut commands: Commands) {
         TextLayout::new_with_justify(Justify::Center),
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(200),
+            bottom: px(112),
             width: percent(100),
             justify_content: JustifyContent::Center,
             ..default()
@@ -842,18 +912,19 @@ pub fn setup_ui(mut commands: Commands) {
     commands.spawn((
         Text::new(""),
         TextFont {
-            font_size: 16.0,
+            font_size: 14.0,
             ..default()
         },
+        TextColor(Color::srgb(0.93, 0.91, 0.84)),
         Node {
             position_type: PositionType::Absolute,
-            top: px(100),
-            right: px(16),
-            max_width: px(460),
-            padding: UiRect::axes(px(12), px(8)),
+            bottom: px(80),
+            left: px(12),
+            max_width: px(520),
+            padding: UiRect::axes(px(10), px(6)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.05, 0.07, 0.09, 0.85)),
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
         Visibility::Hidden,
         ToastText,
     ));
@@ -876,6 +947,7 @@ pub fn setup_ui(mut commands: Commands) {
         },
         BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.94)),
         BorderColor::all(Color::srgb(0.55, 0.70, 0.85)),
+        GlobalZIndex(10),
         Visibility::Hidden,
         MenuPanel,
     ));
@@ -898,6 +970,7 @@ pub fn setup_ui(mut commands: Commands) {
         },
         BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.92)),
         BorderColor::all(Color::srgb(0.85, 0.68, 0.30)),
+        GlobalZIndex(10),
         Visibility::Hidden,
         DialoguePanel,
     ));
@@ -1082,31 +1155,6 @@ pub fn update_night_overlay(
     }
 }
 
-pub fn update_status(
-    world: Res<WorldSnapshot>,
-    ui: Res<UiState>,
-    mut query: Query<&mut Text, With<StatusText>>,
-) {
-    let Ok(mut text) = query.single_mut() else {
-        return;
-    };
-    let value = if ui.debug_visible {
-        String::new()
-    } else if !world.online {
-        "Offline — waiting for server   [~] Debug".to_string()
-    } else {
-        format!(
-            "{}  ·  {}  ·  HP {}      [I] Bag ({})   [B] Build   [M] Map   [P] NPCs: {}   [T] +1h   [H] History   [~] Debug",
-            world.player.name,
-            world.current_location.name,
-            world.player.hp,
-            world.held_items().len(),
-            if ui.sim_running { "running" } else { "paused" },
-        )
-    };
-    set_text(&mut text, value);
-}
-
 pub fn update_clock(
     world: Res<WorldSnapshot>,
     ui: Res<UiState>,
@@ -1157,10 +1205,17 @@ pub fn update_toast(ui: Res<UiState>, mut query: Query<(&mut Text, &mut Visibili
     let Ok((mut text, mut vis)) = query.single_mut() else {
         return;
     };
-    let show = !ui.toast.is_empty() && ui.toast_at.elapsed() < TOAST_DURATION;
-    set_visible(&mut vis, show);
-    if show {
-        set_text(&mut text, ui.toast.clone());
+    let recent: Vec<&str> = ui
+        .log
+        .iter()
+        .filter(|(_, at)| at.elapsed() < TOAST_DURATION)
+        .map(|(t, _)| t.as_str())
+        .collect();
+    let start = recent.len().saturating_sub(LOG_LINES);
+    set_visible(&mut vis, !recent.is_empty());
+    if !recent.is_empty() {
+        set_text(&mut text, recent[start..].join("
+"));
     }
 }
 
@@ -1206,7 +1261,7 @@ pub fn update_dialogue_panel(
     let mut body = if view.partner.is_empty() {
         String::new()
     } else {
-        format!("— {} —\n\n", view.partner)
+        format!("- {} -\n\n", view.partner)
     };
     if view.waiting {
         body.push_str("...");
@@ -1237,6 +1292,17 @@ pub fn update_debug_hud(
     if !ui.debug_visible {
         return;
     }
+    let survival_of = |a: &crate::net::Actor| match &a.survival {
+        Some(sv) => {
+            let disease = if sv.disease.is_empty() {
+                String::new()
+            } else {
+                format!(" {}({:.0})", sv.disease_label, sv.disease_severity)
+            };
+            format!(" food {:.0} water {:.0}{disease}", sv.satiety, sv.hydration)
+        }
+        None => String::new(),
+    } + &if a.state.is_empty() { String::new() } else { format!(" ({})", a.state) };
     let people = world
         .people_here
         .iter()
@@ -1261,18 +1327,24 @@ pub fn update_debug_hud(
             } else {
                 format!("{}({})", a.pending_action, a.pending_args.join(", "))
             };
+            let body = world
+                .character(&a.name)
+                .map(|c| format!("  [HP {}{}]", c.hp, survival_of(c)))
+                .unwrap_or_default();
             let mut line = if a.reason.is_empty() {
-                format!("  {}: {doing}", a.name)
+                format!("  {}: {doing}{body}", a.name)
             } else {
-                format!("  {}: {doing} — {}", a.name, trim_line(&a.reason, 60))
+                format!("  {}: {doing}{body} - {}", a.name, trim_line(&a.reason, 50))
             };
             if !a.trigger.is_empty() {
-                line.push_str(&format!("\n      because: {}", trim_line(&a.trigger, 70)));
+                line.push_str(&format!("
+      because: {}", trim_line(&a.trigger, 70)));
             }
             line
         })
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("
+");
     let news = world
         .simulation
         .chronicle
@@ -1280,9 +1352,26 @@ pub fn update_debug_hud(
         .take(4)
         .map(|e| format!("  {}: {}", e.clock, trim_line(&e.text, 80)))
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("
+");
     let value = format!(
-        "AITown3 [{mode}]  sim {sim}  tick {tick}  {clock}\n{player} @ {loc}  HP {hp}\n{desc}\n\nPeople: {people}\nItems: {items}\nBag: {bag}\nExits: {exits}\n\nNPC activity:\n{activity}\n\nVillage news:\n{news}\n\nWASD walk | E interact | I bag | P sim (Shift+P: LLM) | T +1h (Shift+T: +6h) | R refresh | ~ debug\n{message}",
+        "DEBUG  [{mode}]  sim {sim}  tick {tick}  {clock}
+{player} @ {loc}  HP {hp}/{max_hp}{body}
+{desc}
+
+People: {people}
+Items: {items}
+Bag: {bag}
+Exits: {exits}
+
+NPC activity:
+{activity}
+
+News:
+{news}
+
+Dev keys: P sim on/off (Shift+P: LLM) | T +1h (Shift+T: +6h) | H NPC history | R refresh | ~ close
+net: {message}",
         mode = if world.online { "online" } else { "offline" },
         sim = if ui.sim_running { "running" } else { "paused" },
         tick = world.simulation.tick,
@@ -1290,6 +1379,8 @@ pub fn update_debug_hud(
         player = world.player.name,
         loc = world.current_location.name,
         hp = world.player.hp,
+        max_hp = world.player.max_hp(),
+        body = survival_of(&world.player),
         desc = trim_line(&world.current_location.description, 100),
         bag = world.held_items().join(", "),
         exits = world.adjacent.join(", "),

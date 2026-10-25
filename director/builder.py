@@ -51,6 +51,7 @@ def build_from_blueprint(
             premise=bp.premise,
             source=bp.source,
             event_title=bp.title,
+            survival=bool(bp.survival),
         )
     except Exception:
         # Meta 标签可选；失败不阻断
@@ -152,6 +153,8 @@ def build_from_blueprint(
             props["footprint_w"], props["footprint_h"] = item.footprint
         if item.pos:
             props["x"], props["y"] = item.pos
+        for k, v in (getattr(item, "props", None) or {}).items():
+            props.setdefault(k, v)
         world.add_entity(item.name, entity_type="Item", **props)
         # script.initial_state → 物品属性（facing/steps/solved 等）
         init = {}

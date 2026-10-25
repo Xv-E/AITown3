@@ -1,0 +1,11 @@
+{
+  "archetype": "antibiotics",
+  "name": "Antibiotics",
+  "item_kind": "medicine",
+  "portable": true,
+  "value": 30,
+  "description": "A precious strip of antibiotics. Cures almost anything.",
+  "props": {
+    "cure_power": 100
+  }
+}

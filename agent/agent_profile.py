@@ -183,6 +183,14 @@ class AgentProfile:
         if loc:
             parts.append(f"location: {loc}")
         parts.append(f"hp: {self.hp}")
+        try:
+            from survival import describe_needs
+
+            body = describe_needs(self.world, self.name)
+        except Exception:
+            body = ""
+        if body:
+            parts.append(body)
         parts.append(f"power level: {self.power_level}")
         items = self.get_items()
         parts.append(f"bag: {items if items else []}")

@@ -406,7 +406,13 @@ pub fn receive_network_messages(
                     });
                 } else if result.success {
                     if !ui.travelling() {
-                        ui.toast(result.message);
+                        let plain = result.message.trim().eq_ignore_ascii_case("ok");
+                        let text = if plain && !ui.last_action.is_empty() {
+                            ui.last_action.clone()
+                        } else {
+                            result.message
+                        };
+                        ui.toast(text);
                     }
                 } else {
                     ui.cancel_travel();
@@ -436,6 +442,12 @@ pub fn receive_network_messages(
             }
             NetResponse::Simulation(Ok(running)) => {
                 ui.sim_running = running;
+                // A game world shouldn't start frozen: run the (rule-based) NPCs once.
+                if !running && !ui.sim_autostarted {
+                    ui.sim_autostarted = true;
+                    net.set_simulation(true, false);
+                }
+                ui.sim_autostarted = true;
             }
             NetResponse::Simulation(Err(err)) => {
                 ui.toast(format!("Simulation request failed: {err}"));
@@ -474,6 +486,8 @@ pub struct WorldSnapshot {
     pub current_location: Location,
     pub adjacent: Vec<String>,
     pub inventory: Vec<String>,
+    /// Held items with their consumable stats (may be empty on old servers).
+    pub inventory_detail: Vec<Thing>,
     pub people_here: Vec<Actor>,
     pub items_here: Vec<Thing>,
     pub use_on_by_target: HashMap<String, Vec<String>>,
@@ -504,6 +518,7 @@ impl WorldSnapshot {
             },
             adjacent: vec!["Clinic".to_string(), "Forest Path".to_string()],
             inventory: Vec::new(),
+            inventory_detail: Vec::new(),
             people_here: vec![Actor {
                 name: "Mira".to_string(),
                 location: Some("Town Square".to_string()),
@@ -535,6 +550,10 @@ impl WorldSnapshot {
             }
         }
         out
+    }
+
+    pub fn held_thing(&self, name: &str) -> Option<&Thing> {
+        self.inventory_detail.iter().find(|t| t.name == name)
     }
 
     pub fn person_here(&self, name: &str) -> Option<&Actor> {
@@ -603,6 +622,7 @@ impl From<PlayState> for WorldSnapshot {
             current_location,
             adjacent: state.adjacent.unwrap_or_default(),
             inventory: state.inventory.unwrap_or_default(),
+            inventory_detail: state.inventory_detail.unwrap_or_default(),
             people_here: here
                 .persons
                 .into_iter()
@@ -640,6 +660,8 @@ struct PlayState {
     #[serde(default)]
     inventory: Option<Vec<String>>,
     #[serde(default)]
+    inventory_detail: Option<Vec<Thing>>,
+    #[serde(default)]
     use_on_by_target: Value,
     #[serde(default)]
     characters: Option<Vec<Actor>>,
@@ -667,6 +689,70 @@ pub struct Actor {
     pub personality: String,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub held_items: Vec<String>,
+    /// Content state such as "asleep"; empty = none.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub state: String,
+    /// Hunger / thirst / disease; None when the world has no survival rules.
+    #[serde(default)]
+    pub survival: Option<Survival>,
+}
+
+impl Actor {
+    pub fn max_hp(&self) -> i32 {
+        self.survival
+            .as_ref()
+            .map(|s| s.max_hp)
+            .filter(|m| *m > 0)
+            .unwrap_or(100)
+            .max(self.hp)
+    }
+
+    /// "Hungry, Food Poisoning" style summary of active status effects.
+    pub fn status_line(&self) -> String {
+        self.survival
+            .as_ref()
+            .map(|s| s.status.iter().map(|b| b.label.clone()).collect::<Vec<_>>().join(", "))
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct Survival {
+    #[serde(default)]
+    pub satiety: f32,
+    #[serde(default = "hundred")]
+    pub satiety_max: f32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub satiety_level: String,
+    #[serde(default)]
+    pub hydration: f32,
+    #[serde(default = "hundred")]
+    pub hydration_max: f32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub hydration_level: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub max_hp: i32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub disease: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub disease_label: String,
+    #[serde(default)]
+    pub disease_severity: f32,
+    #[serde(default)]
+    pub status: Vec<StatusBadge>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct StatusBadge {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    /// "warn" | "danger"
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub level: String,
+}
+
+fn hundred() -> f32 {
+    100.0
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -690,9 +776,50 @@ pub struct Thing {
     pub w: i32,
     #[serde(default = "one")]
     pub h: i32,
+    /// What eating / drinking it does (survival worlds).
+    #[serde(default)]
+    pub satiety: Option<f32>,
+    #[serde(default)]
+    pub hydration: Option<f32>,
+    #[serde(default)]
+    pub risk: Option<f32>,
+    #[serde(default)]
+    pub cure_power: Option<f32>,
 }
 
 impl Thing {
+    /// Verb for consuming it, or None when it isn't food / drink / medicine.
+    pub fn consume_verb(&self) -> Option<&'static str> {
+        let pos = |v: Option<f32>| v.is_some_and(|x| x > 0.0);
+        if pos(self.cure_power) {
+            Some("Take")
+        } else if pos(self.satiety) {
+            Some("Eat")
+        } else if pos(self.hydration) {
+            Some("Drink")
+        } else {
+            None
+        }
+    }
+
+    /// "Food +22  Water +5  Risk 35%".
+    pub fn effect_summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(v) = self.satiety.filter(|v| *v > 0.0) {
+            parts.push(format!("Food +{v:.0}"));
+        }
+        if let Some(v) = self.hydration.filter(|v| *v > 0.0) {
+            parts.push(format!("Water +{v:.0}"));
+        }
+        if let Some(v) = self.cure_power.filter(|v| *v > 0.0) {
+            parts.push(format!("Cure {v:.0}"));
+        }
+        if let Some(v) = self.risk.filter(|v| *v > 0.0) {
+            parts.push(format!("Risk {:.0}%", v * 100.0));
+        }
+        parts.join("  ")
+    }
+
     pub fn cell(&self) -> Option<IVec2> {
         Some(IVec2::new(self.x?, self.y?))
     }

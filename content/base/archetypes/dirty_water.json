@@ -1,0 +1,67 @@
+{
+  "archetype": "dirty_water",
+  "name": "DirtyWater",
+  "item_kind": "dirty_water",
+  "portable": true,
+  "value": 0,
+  "description": "Murky water from the river. Boil it on a fire first, or risk dysentery.",
+  "props": {
+    "hydration": 30,
+    "risk": 0.35,
+    "disease": "dysentery"
+  },
+  "effects_on": [
+    {
+      "target": "kind:campfire",
+      "consume": true,
+      "preconditions": [
+        {
+          "op": "prop_gte",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "fuel",
+          "value": 1
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_prop",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "fuel",
+          "delta": -1,
+          "min": 0
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "water",
+          "held_by": "@actor"
+        }
+      ]
+    },
+    {
+      "target": "kind:stove",
+      "consume": true,
+      "preconditions": [],
+      "ops": [
+        {
+          "op": "spawn_item",
+          "archetype": "water",
+          "held_by": "@actor"
+        }
+      ]
+    },
+    {
+      "target": "kind:oven",
+      "consume": true,
+      "preconditions": [],
+      "ops": [
+        {
+          "op": "spawn_item",
+          "archetype": "water",
+          "held_by": "@actor"
+        }
+      ]
+    }
+  ]
+}

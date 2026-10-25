@@ -23,6 +23,8 @@ DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
 # LLM 模式下闲置多久（游戏小时）没有任何触发，就主动想一次
 IDLE_REDECIDE_HOURS = 2.0
+# 规则模式下多久（仿真秒）看一次自己饿不饿
+SURVIVAL_CHECK_INTERVAL = 2.0
 
 
 @dataclass
@@ -99,6 +101,8 @@ class AgentState:
     last_decision_at: float = -1e9
     # 上次观察（knowledge.observe）时所在地点；换地点时才更新「知道的地点」
     seen_loc: Optional[str] = None
+    # 下次检查饥渴 / 生病的时刻（规则模式打断用）
+    survival_check_at: float = 0.0
     # 行为日志：决策 / 动作开始与结果 / 打断（最近 HISTORY_LIMIT 条）
     history: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -169,6 +173,12 @@ class GameLoop:
         from triggers import Trigger
 
         for ev in world_report.get("events") or []:
+            if isinstance(ev, dict) and ev.get("type") in ("fell_ill", "recovered"):
+                state = self.get_agent_state(str(ev.get("person") or ""))
+                if state is not None:
+                    verb = "fell ill with" if ev["type"] == "fell_ill" else "recovered from"
+                    self._log(state, "state", f"{verb} {ev.get('disease')}")
+                continue
             if not isinstance(ev, dict) or ev.get("type") != "announce" or not ev.get("text"):
                 continue
             clock = format_clock(self.sim_time)
@@ -910,7 +920,13 @@ class GameLoop:
 
         agent = state.agent
 
-        # 0) 物品脚本告警（缺货 / 有订单 / 燃料不足…）；是否分内事由 alert.audience 决定
+        # 0) 饿 / 渴 / 生病：先顾自己的身体
+        if self.sim_time >= state.survival_check_at:
+            state.survival_check_at = self.sim_time + SURVIVAL_CHECK_INTERVAL
+            if self._adopt_survival_goal(state):
+                return True
+
+        # 1) 物品脚本告警（缺货 / 有订单 / 燃料不足…）；是否分内事由 alert.audience 决定
         fire_goal = urgent_alert_goal(self.world, agent.name, sim_time=self.sim_time)
         if fire_goal:
             same = (
@@ -1251,6 +1267,20 @@ class GameLoop:
             plan=self._remaining_plan(state),
         )
 
+    def _adopt_survival_goal(self, state: AgentState) -> bool:
+        from survival import survival_goal_candidates
+
+        if (state.last_goal or {}).get("source") == "survival" and state.current_plan:
+            return False
+        for goal in survival_goal_candidates(self.world, state.agent.name):
+            assessed = assess_goal(self.world, state.agent.name, goal, engines=self.plan_engines)
+            if assessed.ok and not assessed.already_satisfied and assessed.plan:
+                if self.verbose:
+                    print(f"[SURVIVAL] [{state.agent.name}] {goal.get('reason')}")
+                self._adopt_planned_goal(state, assessed, reason=goal.get("reason") or "Survival need")
+                return True
+        return False
+
     def _routine_candidates(self, state: AgentState) -> List[Dict[str, Any]]:
         from routine import (
             current_slot,
@@ -1261,7 +1291,9 @@ class GameLoop:
         )
         from world_systems import urgent_alert_goal
 
-        out: List[Dict[str, Any]] = []
+        from survival import survival_goal_candidates
+
+        out: List[Dict[str, Any]] = list(survival_goal_candidates(self.world, state.agent.name))
         fire_goal = urgent_alert_goal(self.world, state.agent.name, sim_time=self.sim_time)
         if fire_goal:
             out.append(fire_goal)
@@ -1497,6 +1529,7 @@ class GameLoop:
                     "item_script",
                     "fire_emergency",
                     "ephemeral_action",
+                    "survival",
                 ):
                     continue
                 c0 = dict(c or {})
@@ -1538,7 +1571,7 @@ class GameLoop:
 
         # 物品脚本告警 / 日程优先（规则模式，或 LLM 目标不可行时的兜底）
         for rc in ([] if picked is not None else routine_cands):
-            if rc.get("source") not in ("item_script", "fire_emergency"):
+            if rc.get("source") not in ("survival", "item_script", "fire_emergency"):
                 continue
             assessed = assess_goal(
                 self.world,

@@ -2,6 +2,7 @@
   "id": "market_town",
   "title": "Market Town",
   "premise": "A small market town with a general stall, a tavern kitchen, a warehouse, and a farm. People work by day and sleep at night. When the stall sells out, someone has to restock it; when customers order food, someone has to cook and serve it.",
+  "survival": true,
   "locations": [
     {
       "name": "TownSquare",
@@ -35,11 +36,26 @@
     }
   ],
   "adjacencies": [
-    { "a": "TownSquare", "b": "Market" },
-    { "a": "TownSquare", "b": "Tavern" },
-    { "a": "TownSquare", "b": "Warehouse" },
-    { "a": "TownSquare", "b": "Cottages" },
-    { "a": "Warehouse", "b": "Farm" }
+    {
+      "a": "TownSquare",
+      "b": "Market"
+    },
+    {
+      "a": "TownSquare",
+      "b": "Tavern"
+    },
+    {
+      "a": "TownSquare",
+      "b": "Warehouse"
+    },
+    {
+      "a": "TownSquare",
+      "b": "Cottages"
+    },
+    {
+      "a": "Warehouse",
+      "b": "Farm"
+    }
   ],
   "persons": [
     {
@@ -70,12 +86,46 @@
       "secret_policy": "share_gossip",
       "trust_toward_player": 3,
       "works_at": "Market",
-      "knows": { "places": ["TownSquare", "Market", "Tavern", "Warehouse", "Farm"] },
+      "knows": {
+        "places": [
+          "TownSquare",
+          "Market",
+          "Tavern",
+          "Warehouse",
+          "Farm"
+        ]
+      },
       "routine": [
-        { "start": 6, "end": 7.5, "location": "Cottages", "activity": "wake up and get ready", "goal": "Go to location" },
-        { "start": 7.5, "end": 19, "location": "Market", "activity": "run the stall", "goal": "Go to location", "social": true },
-        { "start": 19, "end": 21.5, "location": "Tavern", "activity": "dinner and gossip", "goal": "Go to location", "social": true },
-        { "start": 21.5, "end": 6, "location": "Cottages", "activity": "sleep", "action": "sleep" }
+        {
+          "start": 6,
+          "end": 7.5,
+          "location": "Cottages",
+          "activity": "wake up and get ready",
+          "goal": "Go to location"
+        },
+        {
+          "start": 7.5,
+          "end": 19,
+          "location": "Market",
+          "activity": "run the stall",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 21.5,
+          "location": "Tavern",
+          "activity": "dinner and gossip",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21.5,
+          "end": 6,
+          "location": "Cottages",
+          "activity": "sleep",
+          "action": "sleep"
+        }
       ]
     },
     {
@@ -93,11 +143,38 @@
       "secret_policy": "share_gossip",
       "trust_toward_player": 2,
       "works_at": "Tavern",
-      "knows": { "places": ["TownSquare", "Market", "Tavern", "Warehouse", "Farm"] },
+      "knows": {
+        "places": [
+          "TownSquare",
+          "Market",
+          "Tavern",
+          "Warehouse",
+          "Farm"
+        ]
+      },
       "routine": [
-        { "start": 6, "end": 7, "location": "Cottages", "activity": "wake up", "goal": "Go to location" },
-        { "start": 7, "end": 22, "location": "Tavern", "activity": "run the kitchen", "goal": "Go to location", "social": true },
-        { "start": 22, "end": 6, "location": "Cottages", "activity": "sleep", "action": "sleep" }
+        {
+          "start": 6,
+          "end": 7,
+          "location": "Cottages",
+          "activity": "wake up",
+          "goal": "Go to location"
+        },
+        {
+          "start": 7,
+          "end": 22,
+          "location": "Tavern",
+          "activity": "run the kitchen",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 22,
+          "end": 6,
+          "location": "Cottages",
+          "activity": "sleep",
+          "action": "sleep"
+        }
       ]
     },
     {
@@ -115,15 +192,79 @@
       "secret_policy": "share_gossip",
       "trust_toward_player": 4,
       "works_at": "Farm",
-      "knows": { "places": ["TownSquare", "Market", "Tavern", "Warehouse", "Farm"] },
+      "knows": {
+        "places": [
+          "TownSquare",
+          "Market",
+          "Tavern",
+          "Warehouse",
+          "Farm"
+        ]
+      },
       "routine": [
-        { "start": 6, "end": 12, "location": "Farm", "activity": "tend the fields", "goal": "Go to location" },
-        { "start": 12, "end": 13, "location": "Tavern", "activity": "order lunch", "goal": "Use item on", "target_entity": "OrderBoard", "item_kind": "coin", "once": true, "social": true },
-        { "start": 13, "end": 14, "location": "Tavern", "activity": "eat lunch", "goal": "Use item", "item_kind": "meal", "once": true, "social": true },
-        { "start": 14, "end": 18, "location": "Farm", "activity": "afternoon field work", "goal": "Go to location" },
-        { "start": 18, "end": 19, "location": "Tavern", "activity": "order dinner", "goal": "Use item on", "target_entity": "OrderBoard", "item_kind": "coin", "once": true, "social": true },
-        { "start": 19, "end": 21, "location": "Tavern", "activity": "eat dinner and chat", "goal": "Use item", "item_kind": "meal", "once": true, "social": true },
-        { "start": 21, "end": 6, "location": "Cottages", "activity": "sleep", "action": "sleep" }
+        {
+          "start": 6,
+          "end": 12,
+          "location": "Farm",
+          "activity": "tend the fields",
+          "goal": "Go to location"
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "Tavern",
+          "activity": "order lunch",
+          "goal": "Use item on",
+          "target_entity": "OrderBoard",
+          "item_kind": "coin",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 14,
+          "location": "Tavern",
+          "activity": "eat lunch",
+          "goal": "Use item",
+          "item_kind": "meal",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 14,
+          "end": 18,
+          "location": "Farm",
+          "activity": "afternoon field work",
+          "goal": "Go to location"
+        },
+        {
+          "start": 18,
+          "end": 19,
+          "location": "Tavern",
+          "activity": "order dinner",
+          "goal": "Use item on",
+          "target_entity": "OrderBoard",
+          "item_kind": "coin",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 19,
+          "end": 21,
+          "location": "Tavern",
+          "activity": "eat dinner and chat",
+          "goal": "Use item",
+          "item_kind": "meal",
+          "once": true,
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Cottages",
+          "activity": "sleep",
+          "action": "sleep"
+        }
       ]
     }
   ],
@@ -144,8 +285,16 @@
       "script": {
         "lore": "Carts drop off new crates whenever the warehouse runs low.",
         "on_tick": [
-          { "op": "ensure_kind", "item_kind": "crate", "min": 2, "at": "Warehouse", "prefix": "Crate",
-            "spawn": { "archetype": "crate" } }
+          {
+            "op": "ensure_kind",
+            "item_kind": "crate",
+            "min": 2,
+            "at": "Warehouse",
+            "prefix": "Crate",
+            "spawn": {
+              "archetype": "crate"
+            }
+          }
         ]
       }
     },
@@ -159,8 +308,16 @@
       "script": {
         "lore": "Fresh vegetables keep growing; anyone can pick them for the kitchen.",
         "on_tick": [
-          { "op": "ensure_kind", "item_kind": "ingredient", "min": 3, "at": "Farm", "prefix": "Vegetable",
-            "spawn": { "archetype": "vegetable" } }
+          {
+            "op": "ensure_kind",
+            "item_kind": "ingredient",
+            "min": 3,
+            "at": "Farm",
+            "prefix": "Vegetable",
+            "spawn": {
+              "archetype": "vegetable"
+            }
+          }
         ]
       }
     },
@@ -175,11 +332,92 @@
       "archetype": "order_board",
       "located_at": "Tavern"
     },
-    { "name": "Coin1", "archetype": "coin", "held_by": "Traveler" },
-    { "name": "Coin2", "archetype": "coin", "held_by": "Traveler" },
-    { "name": "Coin3", "archetype": "coin", "held_by": "Traveler" },
-    { "name": "Coin4", "archetype": "coin", "held_by": "Tilda" },
-    { "name": "Coin5", "archetype": "coin", "held_by": "Tilda" }
+    {
+      "name": "Coin1",
+      "archetype": "coin",
+      "held_by": "Traveler"
+    },
+    {
+      "name": "Coin2",
+      "archetype": "coin",
+      "held_by": "Traveler"
+    },
+    {
+      "name": "Coin3",
+      "archetype": "coin",
+      "held_by": "Traveler"
+    },
+    {
+      "name": "Coin4",
+      "archetype": "coin",
+      "held_by": "Tilda"
+    },
+    {
+      "name": "Coin5",
+      "archetype": "coin",
+      "held_by": "Tilda"
+    },
+    {
+      "name": "TownWell",
+      "value": 0,
+      "located_at": "TownSquare",
+      "item_kind": "source",
+      "portable": false,
+      "description": "The town well. Clean water for everyone.",
+      "script": {
+        "lore": "Townsfolk draw their drinking water from the well in the square.",
+        "on_tick": [
+          {
+            "op": "ensure_kind",
+            "item_kind": "water",
+            "min": 2,
+            "at": "TownSquare",
+            "prefix": "Water",
+            "spawn": {
+              "archetype": "water"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "HerbBed",
+      "value": 0,
+      "located_at": "Farm",
+      "item_kind": "source",
+      "portable": false,
+      "description": "A bed of medicinal herbs at the edge of the farm.",
+      "script": {
+        "lore": "Herbs for the sick; the farmer lets anyone pick them.",
+        "on_tick": [
+          {
+            "op": "ensure_kind",
+            "item_kind": "medicine",
+            "min": 1,
+            "at": "Farm",
+            "prefix": "Herbs",
+            "spawn": {
+              "archetype": "herbs"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Bread1",
+      "archetype": "bread",
+      "located_at": "Tavern"
+    },
+    {
+      "name": "Bread2",
+      "archetype": "bread",
+      "located_at": "Tavern"
+    },
+    {
+      "name": "Antibiotics1",
+      "archetype": "antibiotics",
+      "located_at": "Market"
+    }
   ],
   "quests": [
     {
@@ -188,7 +426,13 @@
       "stage": "living",
       "state": "active",
       "objective": "Buy out the stall, order food, and watch people react on their own.",
-      "involves": ["Mira", "Bruno", "Tilda", "MarketStall", "OrderBoard"],
+      "involves": [
+        "Mira",
+        "Bruno",
+        "Tilda",
+        "MarketStall",
+        "OrderBoard"
+      ],
       "giver": "Mira"
     }
   ],
@@ -197,20 +441,46 @@
       "name": "BreadForACoin",
       "text": "Mira's stall sells bread for one coin; crates from the Warehouse restock it.",
       "secret_level": 0,
-      "known_by": ["Mira", "Bruno", "Tilda", "Traveler"]
+      "known_by": [
+        "Mira",
+        "Bruno",
+        "Tilda",
+        "Traveler"
+      ]
     },
     {
       "name": "TavernOrders",
       "text": "Pay a coin at the tavern OrderBoard and Bruno cooks a meal from farm vegetables.",
       "secret_level": 0,
-      "known_by": ["Mira", "Bruno", "Tilda", "Traveler"]
+      "known_by": [
+        "Mira",
+        "Bruno",
+        "Tilda",
+        "Traveler"
+      ]
     }
   ],
   "rumors": [],
   "social": [
-    { "a": "Mira", "rel": "KNOWS", "b": "Bruno" },
-    { "a": "Mira", "rel": "KNOWS", "b": "Tilda" },
-    { "a": "Bruno", "rel": "KNOWS", "b": "Tilda" },
-    { "a": "Tilda", "rel": "FRIENDS_WITH", "b": "Bruno" }
+    {
+      "a": "Mira",
+      "rel": "KNOWS",
+      "b": "Bruno"
+    },
+    {
+      "a": "Mira",
+      "rel": "KNOWS",
+      "b": "Tilda"
+    },
+    {
+      "a": "Bruno",
+      "rel": "KNOWS",
+      "b": "Tilda"
+    },
+    {
+      "a": "Tilda",
+      "rel": "FRIENDS_WITH",
+      "b": "Bruno"
+    }
   ]
 }
