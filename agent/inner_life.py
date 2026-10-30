@@ -144,8 +144,8 @@ def inner_life_block(
             )
         else:
             lines.append(
-                f"Your secret: {inner.secret} (keep it hidden from {listener}; "
-                "it only shows as hesitation, deflection, or a change of subject)"
+                f"Your secret (NEVER tell {listener}: don't state it, don't hint at what it is about, don't admit "
+                f"to hiding anything; at most hesitate or change the subject): {inner.secret}"
             )
     lines.append(relationship_line(inner, listener, rels))
     others = others_in_heart(inner, exclude=listener)

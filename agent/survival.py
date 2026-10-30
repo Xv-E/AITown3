@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
@@ -440,3 +441,106 @@ def survival_goal_candidates(world: "Neo4jWorld", name: str) -> List[Dict[str, A
             })
     out.sort(key=lambda g: -float(g.get("priority") or 0))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Dialogue grounding
+# ---------------------------------------------------------------------------
+
+
+def _condition(s: Dict[str, Any], hp: int) -> str:
+    """"healthy" / "thirsty, ill with Dysentery" / "badly hurt (HP 30)"."""
+    bits = [b["label"].lower() if b["key"] != "disease" else f"ill with {b['label']}" for b in s.get("status") or []]
+    max_hp = int(s.get("max_hp") or 100)
+    if hp < max_hp * 0.5:
+        bits.append(f"badly hurt (HP {hp})")
+    return ", ".join(bits) or "healthy"
+
+
+def dialogue_health_block(world: "Neo4jWorld", name: str, *, limit: int = 8) -> str:
+    """对话用的真实身体状况：自己 + 认识的人。没有它，LLM 会为了「担心有人生病」凭空编病人。"""
+    if not survival_enabled(world):
+        return ""
+    rows = world.run_query(
+        """
+        MATCH (p:Person)
+        WHERE coalesce(p.dead, false) = false
+        OPTIONAL MATCH (me:Person {name: $n})
+        OPTIONAL MATCH (me)-[r]-(p)
+        WITH p, me, count(r) AS ties,
+             exists { MATCH (me)-[:LOCATED_AT]->(:Location)<-[:LOCATED_AT]-(p) } AS here
+        WHERE p.name = $n OR ties > 0 OR here
+        RETURN p.name AS name, coalesce(p.hp, 0) AS hp, p.max_hp AS max_hp,
+               p.satiety AS satiety, p.hydration AS hydration,
+               coalesce(p.disease, '') AS disease, coalesce(p.disease_severity, 0) AS severity
+        ORDER BY p.name = $n DESC, here DESC, p.name
+        LIMIT $lim
+        """,
+        n=name,
+        lim=limit + 1,
+    ) or []
+    mine, others = "", []
+    for r in rows:
+        s = survival_from_row(r)
+        cond = _condition(s, int(r.get("hp") or 0))
+        if r["name"] == name:
+            mine = f"Your body right now: {cond}."
+        else:
+            others.append(f"- {r['name']}: {cond}")
+    lines = [mine] if mine else []
+    if others:
+        lines.append("How the people you know really are right now:")
+        lines.extend(others)
+    lines.append(
+        "These are everyone's real conditions. Nobody is sick, coughing, injured or dying unless it is listed here; "
+        "never invent illnesses, injuries or emergencies. This overrides anything said earlier or in your memories: "
+        "if you mentioned someone being ill before and they are not ill here, that was wrong or it has passed - "
+        "don't bring it up again."
+    )
+    return "\n".join(lines)
+
+
+_ILL_WORDS = re.compile(
+    r"\b(cough\w*|sick\w*|ill|illness|fever\w*|infect\w*|dysentery|poison\w*|wound\w*|dying|bleed\w*|"
+    r"breath(?:ing)?\s+(?:sounds\s+)?(?:worse|bad)|can'?t\s+breathe)\b",
+    re.I,
+)
+_DEATH_BEFORE = r"\b(?:lost|buried|mourn\w*|death\s+of|grave\s+of)\s+(?:poor\s+|our\s+|my\s+)?"
+_DEATH_AFTER = r"\s+(?:died|is\s+dead|passed\s+away|didn'?t\s+make\s+it)\b"
+
+
+def false_health_claims(world: "Neo4jWorld", text: str) -> List[str]:
+    """台词里和真实身体状况冲突的说法：「Kofi 在咳嗽」（Kofi 没病）、「我失去了 Dmitri」（Dmitri 活着）。
+
+    返回纠正说明（空 = 没问题）。只在生存世界里检查，只看活着的人。
+    """
+    if not text or not survival_enabled(world):
+        return []
+    rows = world.run_query(
+        """
+        MATCH (p:Person) WHERE coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0
+        RETURN p.name AS name, coalesce(p.disease, '') AS disease
+        """
+    ) or []
+    out: List[str] = []
+    sentences = re.split(r"(?<=[.!?…])\s+|\n", text)
+    for r in rows:
+        name = str(r["name"])
+        pat = re.escape(name)
+        if not re.search(rf"\b{pat}\b", text):
+            continue
+        if not r.get("disease") and any(
+            re.search(rf"\b{pat}\b", s) and _ILL_WORDS.search(s) for s in sentences
+        ):
+            out.append(f"{name} is not ill or hurt")
+        if re.search(_DEATH_BEFORE + pat + r"\b", text, re.I) or re.search(rf"\b{pat}\b" + _DEATH_AFTER, text, re.I):
+            out.append(f"{name} is alive")
+    return out
+
+
+def drop_false_health_lines(world: "Neo4jWorld", texts: List[str]) -> List[str]:
+    """记忆 / 之前说过的话里删掉与真实状况冲突的（否则编出来的病人会一直被当真）。"""
+    try:
+        return [t for t in texts if not false_health_claims(world, t)]
+    except Exception:
+        return list(texts)

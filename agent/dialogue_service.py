@@ -24,6 +24,7 @@ from inner_life import (
     favor_prompt_block,
     graph_relations,
     inner_life_block,
+    is_close,
     load_inner_life,
     register_favor,
 )
@@ -554,7 +555,7 @@ def _llm_speaker_utterance(
     )
     facts_block = _speaker_facts_block(knowledge_a)
     mem_hints = [m[:160] for m in (knowledge_a.memory_snippets or [])[:3] if m]
-    mem_hints = _shared_history(memory, speaker_a, speaker_b) + mem_hints
+    mem_hints = _health_checked(world, _shared_history(memory, speaker_a, speaker_b) + mem_hints)
     heart_block, favor_block = _heart_blocks(world, speaker_a, speaker_b, knowledge_a)
 
     situation_a = situation_brief(world, speaker_a)
@@ -592,9 +593,22 @@ def _llm_speaker_utterance(
     text = _parse_utterance_payload(raw)
     if text and _is_placeholder_npc_text(text):
         text = None
+    said_before: List[str] = []
+    try:
+        if EARLIER_LINES is not None:
+            said_before = [str(t) for t in EARLIER_LINES(speaker_a, speaker_b)]
+    except Exception:  # noqa: BLE001
+        said_before = []
+    false_claims = _line_problems(world, speaker_a, speaker_b, [text], said=said_before, knowledge=knowledge_a) if text else []
+    if false_claims:
+        text = None
 
     if not text:
         # 一次短重试
+        why = (
+            f"Your previous line was not usable: {'; '.join(false_claims)}. "
+            if false_claims else "Previous answer was invalid. "
+        )
         retry_prompt = _build_speaker_utterance_prompt(
             speaker_a=speaker_a,
             speaker_b=speaker_b,
@@ -606,7 +620,7 @@ def _llm_speaker_utterance(
             situation=situation_a,
             max_chars=max_chars,
             retry_note=(
-                "IMPORTANT: Previous answer was invalid. "
+                f"IMPORTANT: {why}"
                 f"Output real speech from {speaker_a} to {speaker_b} as JSON."
             ),
             heart_block=heart_block,
@@ -615,7 +629,10 @@ def _llm_speaker_utterance(
         try:
             raw2, _ = _invoke_dialogue_primary(retry_prompt)
             text = _parse_utterance_payload(raw2)
-            if text and _is_placeholder_npc_text(text):
+            if text and (
+                _is_placeholder_npc_text(text)
+                or _line_problems(world, speaker_a, speaker_b, [text], said=said_before, strict=False)
+            ):
                 text = None
             raw = raw2 or raw
             prompt = retry_prompt
@@ -685,7 +702,87 @@ def history_block(history: Optional[List[Dict[str, str]]]) -> str:
 EARLIER_LINES: Optional[Callable[[str, str], List[str]]] = None
 
 
-def earlier_block(speaker: str, listener: str) -> str:
+def _health_checked(world, texts: List[str]) -> List[str]:
+    """去掉与真实身体状况冲突的旧台词 / 记忆（survival.false_health_claims）。"""
+    if world is None or not texts:
+        return texts
+    try:
+        from survival import drop_false_health_lines
+
+        return drop_false_health_lines(world, texts)
+    except Exception:  # noqa: BLE001
+        return texts
+
+
+def _health_claims(world, text: str) -> List[str]:
+    if world is None or not text:
+        return []
+    try:
+        from survival import false_health_claims
+
+        return false_health_claims(world, text)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+_SECRET_STOP = {
+    "yourself", "himself", "herself", "nobody", "anyone", "everyone", "always", "never", "before", "after",
+    "about", "their", "there", "which", "other", "would", "could", "still", "never", "every", "where", "while",
+}
+
+
+def _secret_keys(secret: str) -> set:
+    words = re.findall(r"[a-z]{5,}", (secret or "").lower())
+    return {w[:6] for w in words if w not in _SECRET_STOP}
+
+
+def _leaks_secret(world, speaker: str, listener: str, text: str, knowledge=None) -> bool:
+    """说出了（或明显暗示了）不该对这个人说的秘密：一句话里出现秘密的两个以上关键词。"""
+    if world is None or not text:
+        return False
+    try:
+        inner = load_inner_life(world, speaker)
+        if not inner.secret:
+            return False
+        trust = None
+        if knowledge is not None and _is_player(world, listener):
+            trust = int(getattr(knowledge, "trust_toward_player", 0) or 0)
+        if is_close(graph_relations(world, speaker, listener), trust):
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    keys = _secret_keys(inner.secret)
+    if len(keys) < 2:
+        return False
+    for sentence in re.split(r"(?<=[.!?…])\s+", text):
+        found = {w[:6] for w in re.findall(r"[a-z]{5,}", sentence.lower())} & keys
+        if len(found) >= 2:
+            return True
+    return False
+
+
+def _repeats(text: str, said: List[str]) -> bool:
+    """和这段对话里自己说过的某句几乎一样。"""
+    from difflib import SequenceMatcher
+
+    t = (text or "").lower().strip()
+    return bool(t) and any(SequenceMatcher(None, t, (s or "").lower().strip()).ratio() > 0.75 for s in said)
+
+
+def _line_problems(
+    world, speaker: str, listener: str, texts: List[str], *, said: List[str], knowledge=None, strict: bool = True
+) -> List[str]:
+    """生成的台词哪里不对（空 = 可以用）。健康造谣永远不行；泄密 / 复读只在第一次时退回重写。"""
+    problems = [f"wrong about people's health: {c}" for c in _health_claims(world, " ".join(texts))]
+    if strict:
+        if any(_leaks_secret(world, speaker, listener, t, knowledge) for t in texts):
+            problems.append(f"you gave away your secret to {listener}; keep it to yourself")
+        if any(_repeats(t, said) for t in texts):
+            problems.append("you repeated something you already said in this conversation; answer what they just said instead")
+    return problems
+
+
+def earlier_block(speaker: str, listener: str, world=None) -> str:
     """之前已经跟对方说过的话：别再说一遍，接着往下聊。"""
     if EARLIER_LINES is None or not speaker or not listener:
         return ""
@@ -693,13 +790,14 @@ def earlier_block(speaker: str, listener: str) -> str:
         lines = [str(t).strip().replace('"', "'") for t in EARLIER_LINES(speaker, listener) if str(t).strip()]
     except Exception:  # noqa: BLE001
         return ""
+    lines = _health_checked(world, lines)
     if not lines:
         return ""
     said = "\n".join(f'- "{t[:160]}"' for t in lines[-4:])
     return (
         f"\nEarlier you already told {listener}:\n{said}\n"
-        "Don't repeat that (not even reworded). Move on: answer what they say now, mention what changed, "
-        "or talk about something else.\n"
+        "Don't repeat that (not even reworded). First answer what they just said. If they only thank you, agree "
+        "or say goodbye, one short reply is enough - don't raise a new problem to fill the silence.\n"
     )
 
 
@@ -743,6 +841,14 @@ def situation_brief(world, name: str) -> str:
                 lines.append(f"Your shop is out of: {', '.join(missing)} - you'd welcome anyone bringing some.")
         except Exception:
             pass
+    try:
+        from survival import dialogue_health_block
+
+        health = dialogue_health_block(world, name)
+    except Exception:
+        health = ""
+    if health:
+        lines.append(health)
     return "\n".join(lines)
 
 
@@ -882,7 +988,7 @@ def _llm_dialogue(
     safe_msg = msg.replace('"', "'")
     clue_block = knowledge_prompt_block(knowledge) if knowledge else "No knowledge loaded."
     mem = (knowledge.memory_snippets if knowledge else []) or []
-    mem_hints = _shared_history(memory, speaker_b, speaker_a) + [m[:160] for m in mem[:3] if m]
+    mem_hints = _health_checked(world, _shared_history(memory, speaker_b, speaker_a) + [m[:160] for m in mem[:3] if m])
     heart_block, favor_block = _heart_blocks(world, speaker_b, speaker_a, knowledge)
     style = ""
     if knowledge:
@@ -912,7 +1018,7 @@ def _llm_dialogue(
         limits=limits,
         history=history,
         speaker_is_player=_is_player_name(world, speaker_a),
-        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a),
+        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a, world),
         heart_block=heart_block,
         favor_block=favor_block,
     )
@@ -973,6 +1079,14 @@ def _llm_dialogue(
         text = ""
         last_raw = ""
 
+    false_claims: List[str] = []
+    said_before = [str(h.get("text") or "") for h in (history or []) if isinstance(h, dict) and h.get("speaker") == speaker_b]
+    try:
+        if EARLIER_LINES is not None:
+            said_before += [str(t) for t in EARLIER_LINES(speaker_b, speaker_a)]
+    except Exception:  # noqa: BLE001
+        pass
+
     def _finalize_from_raw(raw_text: str, used_prompt: str, ginfo: Dict[str, Any], attempt: int) -> Optional[Dict[str, Any]]:
         elapsed = (_time.perf_counter() - t0) * 1000
         logger.info(
@@ -1023,6 +1137,24 @@ def _llm_dialogue(
                 raw=raw_text,
                 ok=False,
                 error="no NPC lines after parse",
+                meta=attempt_meta,
+                parsed=parsed,
+                gbnf=ginfo,
+                elapsed_ms=elapsed,
+            )
+            return None
+
+        claims = _line_problems(
+            world, speaker_b, speaker_a, [ln.get("text", "") for ln in npc_lines],
+            said=said_before, knowledge=knowledge, strict=attempt == 1,
+        )
+        if claims:
+            false_claims[:] = claims
+            _record_dialogue_trace(
+                prompt=used_prompt,
+                raw=raw_text,
+                ok=False,
+                error="rejected: " + "; ".join(claims),
                 meta=attempt_meta,
                 parsed=parsed,
                 gbnf=ginfo,
@@ -1082,8 +1214,11 @@ def _llm_dialogue(
         limits=limits,
         history=history,
         speaker_is_player=_is_player_name(world, speaker_a),
-        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a),
+        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a, world),
         retry_note=(
+            f"IMPORTANT: Your previous answer was not usable: {'; '.join(false_claims)}. "
+            f"Answer again. Don't claim anyone is ill, hurt or dead unless the health list below says so."
+            if false_claims else
             f"IMPORTANT: Previous answer was invalid (placeholder or bad JSON). "
             f"Write a real in-character reply for {speaker_b} about the player's question. "
             f"Do not output angle brackets or template words."
