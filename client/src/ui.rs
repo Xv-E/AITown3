@@ -33,6 +33,8 @@ pub struct UiState {
     pub debug_visible: bool,
     pub toast: String,
     pub toast_at: Instant,
+    /// What NPCs came over to say, kept until the player talks to them (the chat never pops open by itself).
+    pub waiting_chats: HashMap<String, Vec<(String, String)>>,
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
@@ -74,6 +76,7 @@ impl Default for UiState {
             debug_visible: false,
             toast: String::new(),
             toast_at: Instant::now(),
+            waiting_chats: HashMap::new(),
             dialogue: None,
             menu: None,
             history: None,
@@ -524,7 +527,7 @@ fn act(action: &'static str, params: &[(&'static str, &str)]) -> Command {
     }
 }
 
-fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
+fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<String, Vec<(String, String)>>) -> Menu {
     let me = world.player.name.as_str();
     let here = world.current_location.name.as_str();
     let held = world.held_items();
@@ -563,7 +566,8 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
             }
             let mut menu = Menu::new(name.clone(), subtitle);
             if alive {
-                menu.add("Talk", Command::Talk { person: name.clone() });
+                let label = if waiting.contains_key(name) { "Talk  (they have something to tell you)" } else { "Talk" };
+                menu.add(label, Command::Talk { person: name.clone() });
                 if actor.is_some_and(|a| a.trader) {
                     menu.add("Trade", Command::Trade { person: name.clone() });
                 }
@@ -972,7 +976,7 @@ pub fn interaction_input(
         ui.cancel_travel();
         match hit {
             Some((_, pos, interactive)) if player_pos.distance(pos) <= interactive.radius => {
-                let menu = target_menu(&world, interactive);
+                let menu = target_menu(&world, interactive, &ui.waiting_chats);
                 ui.open_menu(menu, screen_cursor);
             }
             Some((_, pos, interactive)) => {
@@ -1008,7 +1012,7 @@ pub fn interaction_input(
                         .single()
                         .ok()
                         .and_then(|(cam, gt)| cam.world_to_viewport(gt, pos.extend(0.0)).ok());
-                    let menu = target_menu(&world, interactive);
+                    let menu = target_menu(&world, interactive, &ui.waiting_chats);
                     ui.open_menu(menu, anchor);
                 } else if (ui.auto_walk.is_empty()
                     || ui.approach_path_at.is_none_or(|t| t.elapsed() >= APPROACH_REPATH))
@@ -1024,7 +1028,7 @@ pub fn interaction_input(
     if keys.just_pressed(KeyCode::KeyE) {
         match &nearby.target {
             Some(target) => {
-                let menu = target_menu(&world, target);
+                let menu = target_menu(&world, target, &ui.waiting_chats);
                 ui.open_menu(menu, None);
             }
             None => ui.toast("Click someone or something (or walk up to it and press E)."),
@@ -1311,8 +1315,10 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             if !ensure_online(world, ui) {
                 return;
             }
-            // Open the chat box; nothing is said until the player types something.
-            ui.dialogue = Some(DialogueView::chat(person));
+            // Open the chat box; whatever they came over to say is waiting at the top.
+            let mut view = DialogueView::chat(person.clone());
+            view.lines = ui.waiting_chats.remove(&person).unwrap_or_default();
+            ui.dialogue = Some(view);
         }
         Command::Act { action, params } => {
             ui.menu = None;
@@ -2767,15 +2773,13 @@ pub fn npc_chat_requests(
         }
         match ui.dialogue.as_mut() {
             Some(view) if view.chat && view.partner == convo.a => view.lines.extend(lines),
-            Some(_) => ui.toast(format!("{} wants to talk to you.", convo.a)),
-            None => {
-                ui.menu = None;
-                ui.history = None;
-                ui.world_map = None;
-                ui.cancel_travel();
-                let mut view = DialogueView::chat(convo.a.clone());
-                view.lines = lines;
-                ui.dialogue = Some(view);
+            _ => {
+                // Don't pop the chat open: the player finds out what they want by going over and talking.
+                let first = !ui.waiting_chats.contains_key(&convo.a);
+                ui.waiting_chats.entry(convo.a.clone()).or_default().extend(lines);
+                if first {
+                    ui.toast(format!("{} wants to talk to you - walk over and talk to them.", convo.a));
+                }
             }
         }
     }

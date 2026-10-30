@@ -877,16 +877,21 @@ def get_play_state(world) -> Dict[str, Any]:
     loc_info = get_location_info(world, loc) if loc else None
     quests = []
     try:
+        # Only the player's own quests: the world's goals, favors / trials the player was asked to do,
+        # and questlines the player has come across. Dormant questlines and favors between NPCs stay hidden.
         qrows = world.run_query(
             """
             MATCH (q:Quest)
+            WHERE coalesce(q.state, '') <> 'dormant'
+              AND (NOT coalesce(q.kind, '') IN ['favor', 'trial'] OR coalesce(q.helper, '') = $me)
             RETURN q.name AS name,
                    coalesce(q.description, '') AS description,
                    coalesce(q.stage, '') AS stage,
                    coalesce(q.state, '') AS state,
                    coalesce(q.objective, '') AS objective
             ORDER BY name
-            """
+            """,
+            me=name,
         )
         quests = [
             {
