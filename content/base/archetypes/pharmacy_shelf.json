@@ -1,0 +1,25 @@
+{
+  "archetype": "pharmacy_shelf",
+  "name": "PharmacyShelf",
+  "item_kind": "pharmacy_shelf",
+  "portable": false,
+  "value": 0,
+  "description": "A looted pharmacy. Now and then a strip of pills turns up under the debris.",
+  "script": {
+    "lore": "Search here for antibiotics. Almost picked clean; a strip turns up every couple of days.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 1
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.0017,
+        "max": 1
+      }
+    ]
+  }
+}

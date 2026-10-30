@@ -1,0 +1,12 @@
+{
+  "id": "search_medicine",
+  "label": "Search for medicine",
+  "node": "pharmacy_shelf",
+  "stock": "stock",
+  "yield": {
+    "archetype": "antibiotics"
+  },
+  "duration": 3,
+  "narrative": "@c finds a strip of antibiotics behind @node.",
+  "empty_message": "@node is bare; nothing left but empty boxes"
+}

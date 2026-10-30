@@ -1,0 +1,12 @@
+{
+  "id": "scavenge_food",
+  "label": "Scavenge for food",
+  "node": "rubble",
+  "stock": "stock",
+  "yield": {
+    "archetype": "canned_food"
+  },
+  "duration": 3,
+  "narrative": "@c digs through @node and comes up with a dented tin.",
+  "empty_message": "@node has been picked over; dig again later"
+}

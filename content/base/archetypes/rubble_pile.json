@@ -1,0 +1,25 @@
+{
+  "archetype": "rubble_pile",
+  "name": "RubblePile",
+  "item_kind": "rubble",
+  "portable": false,
+  "value": 0,
+  "description": "Collapsed flats. Dig through and you might find a tin of food.",
+  "script": {
+    "lore": "Scavenge here for canned food. The ruins give up a few tins a day as people dig deeper.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 3
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.0133,
+        "max": 3
+      }
+    ]
+  }
+}
