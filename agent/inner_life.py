@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional
 
 # 亲近到可以吐露秘密：互为朋友，或对玩家信任达到这个值
 CONFIDE_TRUST = 6
+# 熟到会主动去找玩家说事：有交情（朋友 / 家人 / 盟友），或信任达到这个值（聊过几次就有了）
+FAMILIAR_TRUST = 3
 MAX_OPEN_FAVORS_PER_GIVER = 1
 _FAVOR_TEXT_MAX = 240
 
@@ -96,6 +98,41 @@ def graph_relations(world, a: str, b: str) -> List[str]:
     except Exception:
         return []
     return sorted({str(r["rel"]) for r in rows if r.get("rel")})
+
+
+def is_player_name(world, name: str) -> bool:
+    if world is None or not name:
+        return False
+    try:
+        rows = world.run_query(
+            "MATCH (p:Person {name: $n}) RETURN coalesce(p.is_player, false) AS pl, coalesce(p.role, '') AS role",
+            n=name,
+        ) or []
+    except Exception:
+        return False
+    return bool(rows) and (bool(rows[0].get("pl")) or rows[0].get("role") == "player")
+
+
+def knows_player(world, npc: str, player: str) -> bool:
+    """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。"""
+    if world is None or not npc or not player:
+        return False
+    try:
+        rows = world.run_query(
+            """
+            MATCH (n:Person {name: $n})
+            OPTIONAL MATCH (n)-[r]-(:Person {name: $p})
+            WHERE type(r) IN ['FRIENDS_WITH', 'FAMILY_OF', 'ALLY']
+            RETURN coalesce(n.trust_toward_player, 0) AS trust, count(r) AS ties
+            """,
+            n=npc,
+            p=player,
+        ) or []
+    except Exception:
+        return False
+    if not rows:
+        return False
+    return int(rows[0].get("ties") or 0) > 0 or int(float(rows[0].get("trust") or 0)) >= FAMILIAR_TRUST
 
 
 def is_close(rels: List[str], trust: Optional[int] = None) -> bool:

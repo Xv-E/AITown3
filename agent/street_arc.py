@@ -254,6 +254,7 @@ class GraphPort:
             beat = {"op": "talk", "who": scene["who"], "to": self.player, "topic": scene.get("topic") or ""}
         if scene.get("thread"):
             beat["thread"] = scene["thread"]
+        beat["seek"] = True  # 写好的场景：就是要上门来找玩家
         return bool(st.apply(loop, {"beats": [beat]}))
 
     def note(self, thread: str, text: str) -> None:

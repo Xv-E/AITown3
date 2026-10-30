@@ -494,6 +494,8 @@ class GameLoop:
             return None
         if not errand or not errand.get("to") or errand.get("to") == state.agent.name:
             return None
+        if errand.get("wait"):
+            return None  # 等对方来搭话，不专程去找
         set_at = errand.get("set_at")
         if set_at is not None and self.sim_time - float(set_at) > _hours(ERRAND_HOURS):
             return None

@@ -389,3 +389,11 @@ def say_action(loop, name: str, action: str, args: List[str], *, goal: str = "")
     feed.append(entry)
     del feed[:-MUTTER_LIMIT]
     return entry
+
+
+def mutter_aloud(loop, who: str, text: str, *, icon: str = "thinking") -> Optional[Dict[str, Any]]:
+    """让某人自言自语一句（剧情里的心事：说给自己听，路过的人可能听见）。"""
+    for hook in getattr(loop, "hooks", None) or []:
+        if isinstance(hook, Mutterer):
+            return hook._emit(loop, who, text, icon)  # noqa: SLF001
+    return None

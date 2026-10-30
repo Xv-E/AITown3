@@ -414,6 +414,10 @@ def _plan_gain_information(
     persons = [p for p in world.list_entities("Person") if p != character]
 
     if not target:
+        from inner_life import is_player_name, knows_player
+
+        # 自己挑人聊：不去找还不认识的玩家（玩家想聊会自己过来）
+        persons = [p for p in persons if not is_player_name(world, p) or knows_player(world, character, p)]
         for p in persons:
             if not _already_knows(world, character, p):
                 target = p
@@ -1103,6 +1107,15 @@ def _plan_for_goal_impl(
         )
 
     if goal_term == "Gain information":
+        if target and goal_data.get("source") != "story":
+            from inner_life import is_player_name, knows_player
+
+            if is_player_name(world, str(target)) and not knows_player(world, character, str(target)):
+                return PlanResult(
+                    success=False,
+                    error=f"{target} is still a stranger; wait for them to come and talk",
+                    used_rule_based=True,
+                )
         return _finalize(_plan_gain_information(world, character, target))
 
     if goal_term == "Perform action":
