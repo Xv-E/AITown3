@@ -440,7 +440,14 @@ def survival_goal_candidates(world: "Neo4jWorld", name: str) -> List[Dict[str, A
                 "survival_need": "disease",
             })
     out.sort(key=lambda g: -float(g.get("priority") or 0))
-    return out
+    # 同一类东西既解饿又解渴时只留一条（优先级高的那条）
+    seen: set = set()
+    unique = []
+    for g in out:
+        if g["target_entity"] not in seen:
+            seen.add(g["target_entity"])
+            unique.append(g)
+    return unique
 
 
 # ---------------------------------------------------------------------------

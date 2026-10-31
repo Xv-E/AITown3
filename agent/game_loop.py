@@ -95,6 +95,9 @@ def _llm_configured() -> bool:
         return False
 # 规则模式下多久（仿真秒）看一次自己饿不饿
 SURVIVAL_CHECK_INTERVAL = 2.0
+# 某类吃喝规划不出来：这么久（仿真秒，一个游戏小时）内不再试；一次检查最多花这么多真实秒
+SURVIVAL_RETRY_AFTER = 12.5
+SURVIVAL_BUDGET_SEC = 1.5
 
 
 @dataclass
@@ -195,6 +198,8 @@ class AgentState:
     seen_loc: Optional[str] = None
     # 下次检查饥渴 / 生病的时刻（规则模式打断用）
     survival_check_at: float = 0.0
+    # 规划失败的吃喝目标 -> 到这个仿真时刻之前不再试（PDDL 一次要一两秒，别每拍重算）
+    survival_failed: Dict[str, float] = field(default_factory=dict)
     # 行为日志：决策 / 动作开始与结果 / 打断（最近 HISTORY_LIMIT 条）
     history: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -1819,13 +1824,32 @@ class GameLoop:
             outcome="chosen",
         )
 
-    def _adopt_survival_goal(self, state: AgentState) -> bool:
+    def _survival_candidates(self, state: AgentState) -> List[Dict[str, Any]]:
+        """生存目标候选，去掉最近规划失败过的（一个游戏小时后再试）。"""
         from survival import survival_goal_candidates
 
+        failed = state.survival_failed
+        for k in [k for k, until in failed.items() if until <= self.sim_time]:
+            del failed[k]
+        return [g for g in survival_goal_candidates(self.world, state.agent.name) if g["target_entity"] not in failed]
+
+    def _note_survival_result(self, state: AgentState, goal: Dict[str, Any], assessed) -> None:
+        if goal.get("source") != "survival":
+            return
+        if assessed.ok and assessed.plan:
+            state.survival_failed.pop(goal["target_entity"], None)
+        else:
+            state.survival_failed[goal["target_entity"]] = self.sim_time + SURVIVAL_RETRY_AFTER
+
+    def _adopt_survival_goal(self, state: AgentState) -> bool:
         if (state.last_goal or {}).get("source") == "survival" and state.current_plan:
             return False
-        for goal in survival_goal_candidates(self.world, state.agent.name):
+        started = time.monotonic()
+        for goal in self._survival_candidates(state):
+            if time.monotonic() - started > SURVIVAL_BUDGET_SEC:
+                break  # 剩下的下次再试，别让一个人卡住整拍
             assessed = assess_goal(self.world, state.agent.name, goal, engines=self.plan_engines)
+            self._note_survival_result(state, goal, assessed)
             if assessed.ok and not assessed.already_satisfied and assessed.plan:
                 if self.verbose:
                     print(f"[SURVIVAL] [{state.agent.name}] {goal.get('reason')}")
@@ -1843,9 +1867,7 @@ class GameLoop:
         )
         from world_systems import urgent_alert_goal
 
-        from survival import survival_goal_candidates
-
-        out: List[Dict[str, Any]] = list(survival_goal_candidates(self.world, state.agent.name))
+        out: List[Dict[str, Any]] = list(self._survival_candidates(state))
         fire_goal = urgent_alert_goal(self.world, state.agent.name, sim_time=self.sim_time)
         if fire_goal:
             out.append(fire_goal)
@@ -2822,6 +2844,7 @@ class GameLoop:
                 rc,
                 engines=self.plan_engines,
             )
+            self._note_survival_result(state, rc, assessed)
             key = _goal_key(assessed.goal_data)
             if key in exclude:
                 continue
