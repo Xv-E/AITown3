@@ -1307,6 +1307,8 @@ class GameLoop:
             for ln in lines or []
             if isinstance(ln, dict) and ln.get("text")
         ]
+        if not said and action_name == act("converse") and action_result.success and len(args) >= 2:
+            said = [f"({args[0]} and {args[1]} exchanged a few words.)"]
         if action_name != act("idle") or not action_result.success:
             self._log(
                 state,
@@ -2468,7 +2470,7 @@ class GameLoop:
         if old is not None:
             old["future"].cancel()
         if action_name != act("converse") or len(args) < 3 or (
-            self._rule_based_name(state.agent) and not self._story_talk(args[0], args[1])
+            self.force_mock and not self._story_talk(args[0], args[1])
         ):
             return
         from dialogue_service import generate_talk_dialogue
@@ -2558,6 +2560,19 @@ class GameLoop:
             if goal.get("source"):
                 entry["goal_source"] = goal.get("source")
         entry.update({k: v for k, v in detail.items() if v not in (None, "", [], {})})
+        last = state.history[-1] if state.history else None
+        if (
+            last is not None
+            and last.get("kind") == kind
+            and last.get("text") == text
+            and last.get("message") == entry.get("message")
+            and not entry.get("dialogue")
+        ):
+            # 同一件事连着记（"没事可做，等着" × 7）：合成一条，记次数和最后一次的时间，历史不被刷屏
+            entry["count"] = int(last.get("count") or 1) + 1
+            entry["first_clock"] = last.get("first_clock") or last.get("clock")
+            state.history[-1] = entry
+            return
         state.history.append(entry)
         if len(state.history) > HISTORY_LIMIT:
             del state.history[:-HISTORY_LIMIT]
@@ -3130,8 +3145,8 @@ class GameLoop:
                         args[1],
                         args[2],
                         memory=self.memory,
-                        # 背景 NPC 去找人说话（日程里的寒暄）不调用大模型：不写台词
-                        force_mock=self._rule_based_name(agent) and not self._story_talk(args[0], args[1]),
+                        # 规则模式不调用大模型：不写台词（LLM 模式下背景 NPC 也照常说话，只是不用大模型做决定）
+                        force_mock=self.force_mock and not self._story_talk(args[0], args[1]),
                         # 跟玩家说话：只说自己这句，不替玩家回答
                         listener_speaks=not to_player,
                     )

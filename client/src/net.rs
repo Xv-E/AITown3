@@ -684,6 +684,11 @@ pub struct PlanNow {
 pub struct HistoryEntry {
     #[serde(default, deserialize_with = "lenient_string")]
     pub clock: String,
+    /// The same thing logged several times in a row is one entry: how many times, and since when.
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub first_clock: String,
     /// The goal this entry served ("get Wood1"), and why it was chosen at the time.
     #[serde(default, rename = "for", deserialize_with = "lenient_string")]
     pub for_goal: String,
@@ -996,6 +1001,16 @@ pub fn receive_network_messages(
                     view.in_flight = false;
                     match result {
                         Ok(data) => {
+                            // Scrolled down? Keep the entry being read in place while new ones arrive on top.
+                            let top = view
+                                .data
+                                .as_ref()
+                                .and_then(|d| crate::ui::listed_keys(d).into_iter().nth(view.scroll));
+                            if let Some(i) = top.filter(|_| view.scroll > 0).and_then(|key| {
+                                crate::ui::listed_keys(&data).iter().position(|k| *k == key)
+                            }) {
+                                view.scroll = i;
+                            }
                             view.data = Some(data);
                             view.error.clear();
                         }

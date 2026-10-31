@@ -2365,13 +2365,25 @@ pub fn update_menu_panel(
 }
 
 fn entry_key(e: &HistoryEntry) -> String {
-    format!("{}|{}|{}", e.clock, e.kind, e.text)
+    // A repeated entry keeps its first time, so its key (and whether it is open) survives the repeats.
+    let when = if e.first_clock.is_empty() { &e.clock } else { &e.first_clock };
+    format!("{}|{}|{}", when, e.kind, e.text)
+}
+
+/// Keys of the listed entries, in display order (for keeping the scroll position).
+pub fn listed_keys(data: &History) -> Vec<String> {
+    listed_entries(data).into_iter().map(entry_key).collect()
 }
 
 /// One plain sentence for the list.
 fn entry_summary(e: &HistoryEntry) -> String {
     let text = if e.line.is_empty() { e.text.as_str() } else { e.line.as_str() };
-    format!("{}   {}", short_clock(&e.clock), trim_line(text, 140))
+    let times = if e.count > 1 {
+        format!("   (x{}, since {})", e.count, short_clock(&e.first_clock))
+    } else {
+        String::new()
+    };
+    format!("{}   {}{times}", short_clock(&e.clock), trim_line(text, 140))
 }
 
 /// What opens up when the entry is clicked: what was said, why, the plan, the raw step.

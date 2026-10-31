@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-NO_WORDS = "no words recorded: talk is only written in LLM mode, Shift+P"
+NO_WORDS = "no words recorded (NPCs were running on rules; Run NPCs (LLM) to hear what they say)"
 
 
 def pretty(name: Any) -> str:
