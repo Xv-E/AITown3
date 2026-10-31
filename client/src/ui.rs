@@ -2428,6 +2428,7 @@ fn listed_entries(data: &History) -> Vec<&HistoryEntry> {
 pub fn update_history_panel(
     mut commands: Commands,
     mut ui: ResMut<UiState>,
+    world: Res<WorldSnapshot>,
     mut panel: Query<(Entity, &mut Visibility), With<HistoryPanel>>,
     mut shown: Local<String>,
 ) {
@@ -2446,7 +2447,8 @@ pub fn update_history_panel(
     if view.page != NpcPage::History {
         let rows = view.mind.as_ref().map_or(0, |d| d.memories.len().max(d.knows.seen.len()));
         view.scroll = view.scroll.min(rows.saturating_sub(1));
-        let signature = mind_signature(view);
+        let body = world.character(&view.name).cloned();
+        let signature = format!("{}|{}", mind_signature(view), body.as_ref().map(body_signature).unwrap_or_default());
         if *shown == signature {
             return;
         }
@@ -2457,7 +2459,7 @@ pub fn update_history_panel(
             tab_row(p, false);
             npc_header(p, &view.name, view.page);
             match view.page {
-                NpcPage::Profile => profile_page(p, view),
+                NpcPage::Profile => profile_page(p, view, body.as_ref()),
                 NpcPage::Memories => memories_page(p, view),
                 _ => knows_page(p, view),
             }
@@ -3405,7 +3407,59 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
 }
 
 /// Profile page: who they are (as written), how they are now, and their day.
-fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+/// Whole numbers only, so the profile redraws when a need drops a point, not every tick.
+fn body_signature(a: &crate::net::Actor) -> String {
+    match &a.survival {
+        Some(s) => format!(
+            "{}|{}|{:.0}|{:.0}|{}|{:.0}",
+            a.hp, a.max_hp(), s.satiety, s.hydration, s.disease, s.disease_severity
+        ),
+        None => format!("{}", a.hp),
+    }
+}
+
+fn stat_bar(p: &mut ChildSpawnerCommands, label: &str, cur: f32, max: f32, color: Color) {
+    let ratio = (cur / max.max(1.0)).clamp(0.0, 1.0);
+    p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::axes(px(8), px(2)), ..default() })
+        .with_children(|row| {
+            row.spawn((Text::new(label.to_string()), TextFont { font_size: 13.0, ..default() }, TextColor(MUTED), Node { width: px(56), ..default() }));
+            row.spawn((
+                Node { width: px(200), height: px(10), border: UiRect::all(px(1)), ..default() },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+            ))
+            .with_children(|track| {
+                track.spawn((Node { width: percent(ratio * 100.0), height: percent(100), ..default() }, BackgroundColor(color)));
+            });
+            row.spawn((Text::new(format!("{cur:.0}/{max:.0}")), TextFont { font_size: 13.0, ..default() }, TextColor(TEXT)));
+        });
+}
+
+/// HP, hunger, thirst and illness (survival worlds); just HP elsewhere.
+fn body_section(p: &mut ChildSpawnerCommands, a: &crate::net::Actor) {
+    section(p, "Body");
+    if !a.alive {
+        line(p, "  Dead.".into(), MUTED, 14.0);
+        return;
+    }
+    stat_bar(p, "HP", a.hp.max(0) as f32, a.max_hp() as f32, Color::srgb(0.82, 0.22, 0.20));
+    let Some(s) = &a.survival else {
+        return;
+    };
+    stat_bar(p, "Food", s.satiety, s.satiety_max, Color::srgb(0.86, 0.58, 0.20));
+    stat_bar(p, "Water", s.hydration, s.hydration_max, Color::srgb(0.25, 0.58, 0.90));
+    if !s.disease.is_empty() {
+        line(p, format!("  Ill: {} (severity {:.0}/100)", s.disease_label, s.disease_severity), Color::srgb(0.95, 0.45, 0.40), 14.0);
+    }
+    let status = a.status_line();
+    if status.is_empty() {
+        line(p, "  Healthy.".into(), MUTED, 14.0);
+    } else {
+        line(p, format!("  {status}"), Color::srgb(0.96, 0.74, 0.30), 14.0);
+    }
+}
+
+fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&crate::net::Actor>) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
         line(p, text, MUTED, 15.0);
@@ -3429,6 +3483,9 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
                 row.spawn((Text::new(what.to_string()), TextFont { font_size: 14.0, ..default() }, TextColor(TEXT)));
                 button(row, label, UiAction::SetBrain(other.to_string()), 13.0, false, false);
             });
+    }
+    if let Some(a) = body {
+        body_section(p, a);
     }
     section(p, "Character");
     if data.profile.fields.is_empty() {
