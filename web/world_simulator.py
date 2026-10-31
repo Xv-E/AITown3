@@ -389,6 +389,12 @@ class WorldSimulator:
         if loop is not None and text:
             loop._record_announcements({"events": [{"type": "announce", "text": text}]})
 
+    def notify_dialogue(self, speaker: str, listener: str, location: str, lines) -> None:
+        """玩家等外部发起的对话：通知被搭话的 NPC 重新决策（模拟未启动时忽略）。"""
+        loop = self._game_loop
+        if loop is not None:
+            loop.notify_spoken_to(speaker, listener, location, lines)
+
     def history(self, name: str, limit: int = 60) -> Dict[str, Any]:
         """角色行为日志（新的在前）+ 当前目标 / 剩余计划。"""
         loop = self._game_loop

@@ -407,7 +407,7 @@ Respond with a JSON object:
         if mem is not None:
             try:
                 for q, where in (
-                    ("what people told me about cure herbs items", {"type": "dialogue"}),
+                    (f"what people said to {agent.name} recently", {"type": "dialogue"}),
                     ("learned facts clues", {"type": "fact"}),
                     ("recent actions", {"type": "action"}),
                 ):

@@ -380,6 +380,7 @@ async def api_execute(req: ExecuteActionRequest):
                 # Run dialogue LLM in thread pool to avoid blocking the event loop / connection pool
                 loop = asyncio.get_running_loop()
                 dialogue = await loop.run_in_executor(_executor, _talk)
+                get_world_simulator().notify_dialogue(a, b, loc, dialogue.get("lines") or [])
             except Exception as e:
                 dialogue = {
                     "summary": "dialogue failed",

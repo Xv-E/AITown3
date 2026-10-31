@@ -182,6 +182,48 @@ class GameLoop:
                     "event", "news", f"{clock}: {ev['text']}", 0.5, self.sim_time,
                 )])
 
+    def notify_spoken_to(
+        self,
+        speaker: str,
+        listener: str,
+        location: str,
+        lines: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """有人跟 listener 说了话：推一条 spoken_to trigger，让对方据此重新决策。
+
+        玩家开口优先级可打断当前计划；NPC 之间的闲聊不打断，避免互相来回触发。
+        """
+        from routine import format_clock
+        from triggers import INTERRUPT_PRIORITY, Trigger
+
+        state = self.get_agent_state(listener)
+        if state is None or not speaker or speaker == listener:
+            return
+        said = [
+            str(ln.get("text") or "").strip()
+            for ln in lines or []
+            if isinstance(ln, dict) and ln.get("speaker") == speaker and ln.get("text")
+        ]
+        replied = [
+            str(ln.get("text") or "").strip()
+            for ln in lines or []
+            if isinstance(ln, dict) and ln.get("speaker") == listener and ln.get("text")
+        ]
+        text = f"{format_clock(self.sim_time)}: {speaker} talked to you at {location}"
+        if said:
+            text += f' and said: "{said[-1][:160]}"'
+        if replied:
+            text += f' You replied: "{replied[-1][:160]}"'
+        text += " — decide whether this changes what you do."
+        speaker_state = self.get_agent_state(speaker)
+        from_player = self._is_player(speaker_state) if speaker_state else False
+        priority = max(INTERRUPT_PRIORITY, 0.85) if from_player else 0.5
+        self._log(state, "heard", text)
+        self._push_triggers(state, [Trigger(
+            "event", "spoken_to", text, priority, self.sim_time,
+            {"person": speaker, "location": location},
+        )])
+
     def _default_decider_factory(self, world, memory=None, force_mock=False):
         from multi_step_decider import MultiStepDecider
 
@@ -809,6 +851,7 @@ class GameLoop:
                 ][-4:]
                 state.recent_talk_targets.append(other)
                 state.last_social_at = self.sim_time
+                self.notify_spoken_to(agent.name, other, args[2] if len(args) >= 3 else "", lines)
 
         if self.verbose:
             icon = "OK" if action_result.success else "FAIL"
