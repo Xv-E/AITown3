@@ -201,9 +201,11 @@ DIALOGUE_CRAFT = """How to speak:
 def favor_prompt_block(item_options: List[str]) -> str:
     opts = ", ".join(item_options[:16]) if item_options else "(none)"
     return (
-        "Optional favor: only if you genuinely ask the listener for something in your lines, add\n"
+        "Favor: whenever any of your lines asks the listener to bring, give or find something, you MUST add\n"
         '"favor":{"item":"<one of: ' + opts + '>","why":"the personal reason, one sentence",'
-        '"reward":"what you offer or promise"}. Otherwise omit "favor".'
+        '"reward":"what you offer or promise"}. Otherwise omit "favor".\n'
+        "Only these things exist to be brought: never ask the listener to bring, fetch or find any other "
+        "object (no lanterns, tools or keys that aren't in that list)."
     )
 
 

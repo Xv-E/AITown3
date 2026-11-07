@@ -748,9 +748,19 @@ def _world_story_signals(world, npcs: List[str], now: float) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        from inner_life import favor_item_options
+        from local_subgraph import local_subgraph
 
-        out["favor_items"] = favor_item_options(world)
+        # 每个 NPC 身边够得着的东西合起来；世界再大清单也只随在场的人增长
+        items: List[str] = []
+        for n in npcs[:12]:
+            for it in local_subgraph(world, n).options(8):
+                if it not in items:
+                    items.append(it)
+        if not items:
+            from inner_life import favor_item_options
+
+            items = favor_item_options(world)
+        out["favor_items"] = items[:24]
     except Exception:  # noqa: BLE001
         pass
     for n in npcs:

@@ -20,7 +20,6 @@ from factions import faction_block, pair_view, ripple
 from inner_life import (
     DIALOGUE_CRAFT,
     apply_mood,
-    favor_item_options,
     favor_prompt_block,
     graph_relations,
     inner_life_block,
@@ -28,6 +27,7 @@ from inner_life import (
     load_inner_life,
     register_favor,
 )
+from local_subgraph import exists_named, local_subgraph
 from npc_knowledge import (
     adjust_trust,
     knowledge_prompt_block,
@@ -226,6 +226,51 @@ def _invoke_dialogue_primary(prompt: str) -> tuple[str, Dict[str, Any]]:
     }
     raw = invoke_primary(prompt, max_tokens=max_tokens, timeout=timeout)
     return (raw if isinstance(raw, str) else str(raw)), info
+
+
+def npc_tools_enabled() -> bool:
+    return os.getenv("NPC_TOOLS", "0").strip().lower() in ("1", "true", "yes")
+
+
+def _invoke_dialogue_agentic(
+    prompt: str, world, me: str, other: str, location: str, *, memory=None, answer_to: str = ""
+) -> tuple[str, Dict[str, Any]]:
+    """开了 NPC_TOOLS：说话前可以先调工具查（物品 / 记忆 / 关系……）；出错退回单次调用。"""
+    if not npc_tools_enabled() or world is None or not me or _is_player_name(world, me):
+        return _invoke_dialogue_primary(prompt)
+    from npc_tools import TOOL_HINT, build_npc_tools
+    from tool_loop import run_tool_loop
+
+    try:
+        result = run_tool_loop(
+            f"{prompt}\n\n{TOOL_HINT}",
+            build_npc_tools(world, me, other, memory=memory, location=location),
+            max_rounds=int(os.getenv("DIALOGUE_TOOL_ROUNDS", "1")),
+            time_budget=float(os.getenv("DIALOGUE_TOOL_BUDGET", "15")),
+            max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
+            timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
+            final_note=(
+                f'Now answer what {other} just said to you: "{answer_to}". Use what you looked up '
+                "when it helps; don't change the subject to your own needs unless they asked."
+                if answer_to else f"Now say your line to {other}, using what you looked up when it helps."
+            ),
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("dialogue tool loop failed, falling back: %s", e)
+        text, info = _invoke_dialogue_primary(prompt)
+        info["tool_error"] = str(e)
+        return text, info
+    info: Dict[str, Any] = {
+        "used": False,
+        "error": "",
+        "grammar_preview": "",
+        "provider": "qwen+tools",
+        "fallback_used": False,
+        "tools": result.steps,
+        "tool_rounds": result.rounds,
+        "tool_forced_final": result.forced_final,
+    }
+    return result.text, info
 
 
 def _repair_dialogue_local_gbnf(
@@ -437,7 +482,7 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
     favor = ""
     try:
         if not _is_player(world, me):
-            options = favor_item_options(world)
+            options = local_subgraph(world, me, other).options()
             if ask_item and ask_item not in options:
                 options = [ask_item] + options
             if options:
@@ -576,8 +621,10 @@ def _llm_speaker_utterance(
     t0 = _time.perf_counter()
     raw = ""
     try:
-        raw, ginfo = _invoke_dialogue_primary(prompt)
+        raw, ginfo = _invoke_dialogue_agentic(prompt, world, speaker_a, speaker_b, location, memory=memory)
         meta["provider"] = ginfo.get("provider", "qwen")
+        if ginfo.get("tools"):
+            meta["tools"] = ginfo["tools"]
     except Exception as e:
         logger.warning("speaker utterance LLM failed: %s", e)
         _record_dialogue_trace(
@@ -645,6 +692,13 @@ def _llm_speaker_utterance(
         extras = _parse_utterance_extras(raw)
         if not favor_block:
             extras.pop("favor", None)
+        else:
+            favor = _checked_favor(world, extras.get("favor"), speaker_a, speaker_b)
+            favor = favor or _guess_favor(world, [text], speaker_a, speaker_b)
+            if favor:
+                extras["favor"] = favor
+            else:
+                extras.pop("favor", None)
         meta.update(extras)
         tid = _record_dialogue_trace(
             prompt=prompt,
@@ -779,7 +833,104 @@ def _line_problems(
             problems.append(f"you gave away your secret to {listener}; keep it to yourself")
         if any(_repeats(t, said) for t in texts):
             problems.append("you repeated something you already said in this conversation; answer what they just said instead")
+        missing = _unknown_requests(world, texts, speaker, listener)
+        if missing:
+            options = ", ".join(local_subgraph(world, speaker, listener).options()) or "nothing"
+            problems.append(
+                f"you asked for {', '.join(missing)}, which you have no reason to think is around; "
+                f"only ask for things from this list: {options}"
+            )
     return problems
+
+
+# 「带 / 拿 / 找 X 来」：X 是索要的东西（英文兜底；主防线是 favor 字段）
+_REQUEST_RE = re.compile(
+    r"\b(?:bring|fetch|grab|find|get)\s+(?:me\s+|us\s+)?(?:back\s+)?"
+    r"(?:(?:a|an|the|some|any|my|your|that|this|those|more)\s+)?([a-z][a-z_\-]*(?:\s+[a-z][a-z_\-]*){0,2})",
+    re.IGNORECASE,
+)
+# 跟在动词后但不是物件
+_NOT_THINGS = {
+    "it", "them", "this", "that", "these", "those", "him", "her", "me", "us", "you", "yourself", "here",
+    "there", "back", "along", "out", "away", "up", "down", "in", "inside", "going", "ready", "word", "news",
+    "help", "hope", "rest", "time", "someone", "anyone", "everyone", "something", "anything", "nothing",
+    "lost", "hurt", "sick", "caught", "home", "over", "together", "what", "who", "where", "how",
+    "why", "if", "to", "a", "an", "the", "one", "friend", "friends", "people", "way", "answers", "truth",
+    "sleep", "warm", "moving", "started", "lucky", "better", "worse", "closer", "safe", "some", "real", "used",
+    "any", "more", "enough", "plenty", "extra", "another", "others", "all", "much", "many", "few",
+}
+
+
+_CONNECTORS = {"if", "for", "and", "or", "to", "so", "when", "please", "from", "with", "before", "by", "at", "in", "you", "i"}
+
+
+def _requested_phrases(texts: List[str]) -> List[str]:
+    out: List[str] = []
+    for t in texts:
+        for m in _REQUEST_RE.finditer(str(t or "")):
+            words = m.group(1).lower().split()
+            # 「lantern if you can」只要 lantern
+            cut = next((i for i, w in enumerate(words) if i and w in _CONNECTORS), len(words))
+            words = words[:cut]
+            if words and words[0] not in _NOT_THINGS:
+                out.append(" ".join(words))
+    return out
+
+
+def _phrase_keys(phrase: str) -> List[str]:
+    """短语里 1..3 个连续词拼成的候选键，长的在前。"""
+    words = phrase.split()
+    return ["".join(words[i:i + n]) for n in range(len(words), 0, -1) for i in range(len(words) - n + 1)]
+
+
+def _unknown_requests(world, texts: List[str], speaker: str = "", listener: str = "") -> List[str]:
+    """台词里索要了她够不着的东西：不在她的局部子图里，也不是某个人 / 地点（如凭空的 lantern）。"""
+    if world is None or not speaker:
+        return []
+    phrases = _requested_phrases(texts)
+    if not phrases:
+        return []
+    sg = local_subgraph(world, speaker, listener)
+    out = []
+    for p in phrases:
+        keys = _phrase_keys(p)
+        if not any(sg.allows(k) for k in keys) and not any(exists_named(world, k) for k in keys[-len(p.split()):]):
+            out.append(p)
+    return out
+
+
+def _guess_favor(world, texts: List[str], speaker: str = "", listener: str = "") -> Optional[Dict[str, str]]:
+    """台词里明明在要她清单上的东西却没填 favor：补一个，好落成任务。"""
+    if world is None or not speaker:
+        return None
+    phrases = _requested_phrases(texts)
+    if not phrases:
+        return None
+    sg = local_subgraph(world, speaker, listener)
+    for p in phrases:
+        item = next((sg.option_for(k) for k in _phrase_keys(p) if sg.option_for(k)), None)
+        if item:
+            why = next((t for t in texts if p.split()[0] in str(t).lower()), texts[0] if texts else "")
+            return {"item": item, "why": str(why).strip()[:160], "reward": ""}
+    return None
+
+
+def _checked_favor(world, favor: Optional[Dict[str, str]], speaker: str, listener: str) -> Optional[Dict[str, str]]:
+    """favor.item 只能是她清单上的东西（按叫法对上）；对不上就不落任务。"""
+    if not favor or world is None:
+        return favor
+    want = favor.get("item") or ""
+    item = local_subgraph(world, speaker, listener).option_for(want)
+    if not item:
+        try:
+            from storyteller import story_context
+
+            ask_item = story_context(world, speaker, listener)[1]
+        except Exception:  # noqa: BLE001
+            ask_item = None
+        if ask_item and str(ask_item).lower() == want.lower():
+            item = ask_item  # Storyteller 派来要的东西也算在她清单上
+    return {**favor, "item": item} if item else None
 
 
 def earlier_block(speaker: str, listener: str, world=None) -> str:
@@ -791,6 +942,8 @@ def earlier_block(speaker: str, listener: str, world=None) -> str:
     except Exception:  # noqa: BLE001
         return ""
     lines = _health_checked(world, lines)
+    # 以前凭空要过的东西不再喂回去，免得越说越当真
+    lines = [t for t in lines if not _unknown_requests(world, [t], speaker, listener)]
     if not lines:
         return ""
     said = "\n".join(f'- "{t[:160]}"' for t in lines[-4:])
@@ -1035,7 +1188,9 @@ def _llm_dialogue(
     last_raw = ""
     primary_failed = False
     try:
-        text, gbnf_info = _invoke_dialogue_primary(prompt)
+        text, gbnf_info = _invoke_dialogue_agentic(
+            prompt, world, speaker_b, speaker_a, location, memory=memory, answer_to=safe_msg
+        )
         last_raw = text or ""
         if not (text or "").strip():
             primary_failed = True
@@ -1175,6 +1330,13 @@ def _llm_dialogue(
             )
             return None  # signal retry / fail
 
+        if favor_block:
+            favor = _checked_favor(world, parsed.get("favor"), speaker_b, speaker_a)
+            favor = favor or _guess_favor(world, [ln.get("text", "") for ln in npc_lines], speaker_b, speaker_a)
+            if favor:
+                parsed["favor"] = favor
+            else:
+                parsed.pop("favor", None)
         parts = [f'{ln["speaker"]}: "{ln["text"]}"' for ln in parsed["lines"]]
         parsed["summary"] = f"At {location}, " + " | ".join(parts)
         parsed["source"] = "llm"
