@@ -1,5 +1,6 @@
 mod adapter;
 mod icons;
+mod iso;
 mod mutter;
 mod net;
 mod scene;
@@ -46,7 +47,7 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui))
+        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui))
         .add_systems(
             Update,
             (
@@ -109,5 +110,10 @@ fn main() {
             )
                 .after(ui::interaction_input),
         )
+        .add_systems(
+            PostUpdate,
+            (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),
+        )
         .run();
 }
+

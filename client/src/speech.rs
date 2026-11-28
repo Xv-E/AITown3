@@ -14,7 +14,13 @@ use crate::scene::{PlayerAvatar, TILE};
 
 const BUBBLE_WIDTH: f32 = 230.0;
 const BUBBLE_PAD: Vec2 = Vec2::new(10.0, 6.0);
-const BUBBLE_Z: f32 = 30.0;
+/// Over everything standing in the world (depth-sorted things stay far below this).
+const BUBBLE_Z: f32 = 900.0;
+
+/// Where a speech bubble goes for someone standing at `pos`: a little way up the screen.
+fn above_head(pos: Vec2) -> Vec3 {
+    (pos + crate::iso::from_screen(Vec2::new(0.0, TILE * 1.75))).extend(BUBBLE_Z)
+}
 const GAP_SECS: f32 = 0.25;
 
 /// How long a line stays up: long enough to read, never forever.
@@ -149,7 +155,7 @@ pub fn render_speech_bubbles(
             continue;
         };
         shown.insert(bubble.speaker.clone());
-        transform.translation = (pos + Vec2::new(0.0, TILE * 1.6)).extend(BUBBLE_Z);
+        transform.translation = above_head(pos);
         let mut size = Vec2::ZERO;
         for child in children.iter() {
             if let Ok((mut t, layout)) = texts.get_mut(child) {
@@ -176,7 +182,8 @@ pub fn render_speech_bubbles(
         let Some(pos) = head(speaker) else { continue };
         commands
             .spawn((
-                Transform::from_translation((pos + Vec2::new(0.0, TILE * 1.6)).extend(BUBBLE_Z)),
+                Transform::from_translation(above_head(pos)),
+                crate::iso::Upright,
                 Visibility::default(),
                 SpeechBubble { speaker: speaker.to_string() },
             ))

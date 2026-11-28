@@ -862,7 +862,7 @@ pub fn interaction_input(
     if ui.world_map.is_some() {
         let here = player_pos.map(cell_at);
         let hovered_region = match (ui.cursor_world, camera_at.single()) {
-            (Some(cursor), Ok(cam)) => crate::world_map::region_at(&world, cursor - cam.translation.truncate()),
+            (Some(cursor), Ok(cam)) => crate::world_map::region_at(&world, crate::iso::to_screen(cursor - cam.translation.truncate())),
             _ => None,
         };
         if let (Some(name), Some(view)) = (hovered_region.as_ref(), ui.world_map.as_mut()) {
