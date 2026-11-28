@@ -67,8 +67,10 @@ pub fn region_image(rows: &[String]) -> Image {
     image
 }
 
-/// Walls, fences, water and doorways over the whole world; everything else clear.
-pub fn structure_image(tiles: &[String]) -> Image {
+/// Walls, fences, trees, water and doorways over the whole world, as seen from straight above
+/// (the world map); everything else clear. With `standing: false` only what lies flat on the
+/// ground (water, doorways): walls, fences and trees stand up as blocks in the world view.
+pub fn structure_image(tiles: &[String], standing: bool) -> Image {
     let h = tiles.len().max(1);
     let w = tiles.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
     let at = |x: isize, y: isize| -> u8 {
@@ -83,7 +85,8 @@ pub fn structure_image(tiles: &[String]) -> Image {
     for cy in 0..h {
         for cx in 0..w {
             let kind = at(cx as isize, cy as isize);
-            if !matches!(kind, b'#' | b'%' | b'~' | b'+' | b'^') {
+            let flat = matches!(kind, b'~' | b'+');
+            if !(flat || standing && matches!(kind, b'#' | b'%' | b'^')) {
                 continue;
             }
             let (x, y) = (cx as isize, cy as isize);
@@ -167,16 +170,24 @@ pub fn structure_image(tiles: &[String]) -> Image {
     image
 }
 
-/// The walls / fences texture, rebuilt only when the terrain changes.
+/// The structures textures (all of them for the map, the flat ones for the world view),
+/// rebuilt only when the terrain changes.
 #[derive(Resource, Default)]
 pub struct StructureImage {
     tiles: Vec<String>,
     handle: Option<Handle<Image>>,
+    flat: Option<Handle<Image>>,
 }
 
 impl StructureImage {
+    /// Everything, seen from above (the world map).
     pub fn get(&self) -> Option<Handle<Image>> {
         self.handle.clone()
+    }
+
+    /// Only water and doorways (the rest stands up in the world view).
+    pub fn flat(&self) -> Option<Handle<Image>> {
+        self.flat.clone()
     }
 }
 
@@ -184,12 +195,13 @@ pub fn sync_structure_image(world: Res<WorldSnapshot>, mut cache: ResMut<Structu
     if !world.is_changed() || cache.tiles == world.world.tiles {
         return;
     }
-    if let Some(old) = cache.handle.take() {
+    for old in [cache.handle.take(), cache.flat.take()].into_iter().flatten() {
         assets.remove(old.id());
     }
     cache.tiles = world.world.tiles.clone();
     if !cache.tiles.is_empty() {
-        cache.handle = Some(assets.add(structure_image(&cache.tiles)));
+        cache.handle = Some(assets.add(structure_image(&cache.tiles, true)));
+        cache.flat = Some(assets.add(structure_image(&cache.tiles, false)));
     }
 }
 
@@ -236,7 +248,7 @@ mod tests {
     #[test]
     fn walls_are_drawn_and_ground_stays_clear() {
         let tiles = vec!["#.".to_string(), "+%".to_string()];
-        let image = structure_image(&tiles);
+        let image = structure_image(&tiles, true);
         let data = image.data.as_ref().unwrap();
         let w = 2 * STRUCT_PX;
         let px = |x: usize, y: usize| &data[(y * w + x) * 4..(y * w + x) * 4 + 4];
@@ -244,5 +256,9 @@ mod tests {
         assert_eq!(px(STRUCT_PX + 2, 2)[3], 0, "ground cell is clear");
         assert!(px(2, STRUCT_PX + 2)[3] > 0, "doorway has a threshold");
         assert!(px(STRUCT_PX + 3, STRUCT_PX + 3)[1] > px(STRUCT_PX + 3, STRUCT_PX + 3)[0], "hedge is green");
+        let flat = structure_image(&tiles, false);
+        let data = flat.data.as_ref().unwrap();
+        assert_eq!(data[(w + 1) * 4 + 3], 0, "walls stand up instead of lying flat");
+        assert!(data[((STRUCT_PX + 2) * w + 2) * 4 + 3] > 0, "the doorway still lies on the ground");
     }
 }
