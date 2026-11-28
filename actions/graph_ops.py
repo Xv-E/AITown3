@@ -580,6 +580,7 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         )
         if label == "Item":
             world.run_query("MATCH (:Person)-[r:HAS_ITEM]->(i:Item {name: $n}) DELETE r", n=entity)
+            world.run_query("MATCH (:Item)-[r:CONTAINS]->(i:Item {name: $n}) DELETE r", n=entity)  # 从容器里拿出来
         world.link_entities(entity, label, to, "Location", "LOCATED_AT")
         return
 

@@ -970,6 +970,12 @@ pub struct WorldSnapshot {
     pub current_location: Location,
     pub adjacent: Vec<String>,
     pub inventory: Vec<String>,
+    /// What the player carries, with kind / value / owner (bag and container panels).
+    pub inventory_detail: Vec<ItemInfo>,
+    /// Containers here (chests...) and what is in them.
+    pub containers: Vec<ContainerInfo>,
+    /// What each person here carries (give / buy / loot by dragging).
+    pub person_items: HashMap<String, Vec<ItemInfo>>,
     pub people_here: Vec<Actor>,
     pub items_here: Vec<Thing>,
     pub use_on_by_target: HashMap<String, Vec<String>>,
@@ -1001,6 +1007,9 @@ impl WorldSnapshot {
             },
             adjacent: vec!["Clinic".to_string(), "Forest Path".to_string()],
             inventory: Vec::new(),
+            inventory_detail: Vec::new(),
+            containers: Vec::new(),
+            person_items: HashMap::new(),
             people_here: vec![Actor {
                 name: "Mira".to_string(),
                 location: Some("Town Square".to_string()),
@@ -1059,6 +1068,21 @@ impl WorldSnapshot {
         self.simulation.npc_activity.iter().find(|a| a.name == name)
     }
 
+    pub fn container(&self, name: &str) -> Option<&ContainerInfo> {
+        self.containers.iter().find(|c| c.name == name)
+    }
+
+    /// The player's things with details; names the detail list lacks still show up.
+    pub fn bag(&self) -> Vec<ItemInfo> {
+        let mut out = self.inventory_detail.clone();
+        for name in self.held_items() {
+            if !out.iter().any(|i| i.name == name) {
+                out.push(ItemInfo { name, ..default() });
+            }
+        }
+        out
+    }
+
     pub fn recommended_tools(&self, target: &str) -> &[String] {
         self.use_on_by_target
             .get(target)
@@ -1113,6 +1137,9 @@ impl From<PlayState> for WorldSnapshot {
             current_location,
             adjacent: state.adjacent.unwrap_or_default(),
             inventory: state.inventory.unwrap_or_default(),
+            inventory_detail: state.inventory_detail.unwrap_or_default(),
+            containers: state.containers.unwrap_or_default(),
+            person_items: state.person_items.unwrap_or_default(),
             people_here: here
                 .persons
                 .into_iter()
@@ -1149,6 +1176,12 @@ struct PlayState {
     here: Option<Here>,
     #[serde(default)]
     inventory: Option<Vec<String>>,
+    #[serde(default)]
+    inventory_detail: Option<Vec<ItemInfo>>,
+    #[serde(default)]
+    containers: Option<Vec<ContainerInfo>>,
+    #[serde(default)]
+    person_items: Option<HashMap<String, Vec<ItemInfo>>>,
     #[serde(default)]
     use_on_by_target: Value,
     #[serde(default)]
@@ -1317,6 +1350,43 @@ pub struct Thing {
     /// Whose it is ("" = nobody's: finders keepers). Taking someone else's is stealing.
     #[serde(default, deserialize_with = "lenient_string")]
     pub owner: String,
+    /// A chest / box: things can be put in and taken out (opens the container panel).
+    #[serde(default)]
+    pub container: bool,
+}
+
+/// One carried or stored item (bag, chest, someone's pockets).
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct ItemInfo {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub item_kind: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub description: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub value: i32,
+    /// Whose it is ("" = nobody's). Taking someone else's is stealing.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub owner: String,
+    /// A trader's goods: for sale at this price.
+    #[serde(default)]
+    pub for_sale: bool,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub price: i32,
+}
+
+/// A container here and what is in it.
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ContainerInfo {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub owner: String,
+    #[serde(default)]
+    pub items: Vec<ItemInfo>,
 }
 
 #[derive(Deserialize, Clone, Default)]

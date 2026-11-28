@@ -1,4 +1,5 @@
 mod adapter;
+mod container;
 mod icons;
 mod mutter;
 mod net;
@@ -46,7 +47,7 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui))
+        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui, container::setup_container_panel))
         .add_systems(
             Update,
             (
@@ -69,6 +70,7 @@ fn main() {
                 scene::camera_follow,
                 ui::detect_nearby,
                 ui::interaction_input,
+                container::container_input,
             )
                 .chain(),
         )
@@ -106,8 +108,9 @@ fn main() {
                 ui::poll_mind,
                 scene::player_look,
                 ui::mind_search_typing,
+                container::update_container_panel,
             )
-                .after(ui::interaction_input),
+                .after(container::container_input),
         )
         .run();
 }

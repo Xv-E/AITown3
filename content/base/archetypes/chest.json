@@ -1,0 +1,10 @@
+{
+  "archetype": "chest",
+  "name": "Chest",
+  "item_kind": "chest",
+  "portable": false,
+  "container": true,
+  "value": 0,
+  "footprint": [1, 1],
+  "description": "A wooden chest. Things can be put in it and taken out again."
+}

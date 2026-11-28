@@ -197,6 +197,7 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
                coalesce(i.key_item, '') AS key_item,
                coalesce(i.connects_to, '') AS connects_to,
                coalesce(i.portable, true) AS portable,
+               coalesce(i.container, false) AS container,
                i.script AS script,
                i.x AS x, i.y AS y,
                coalesce(i.footprint_w, 1) AS w, coalesce(i.footprint_h, 1) AS h,
@@ -234,6 +235,7 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
             "key_item": r.get("key_item") or "",
             "connects_to": r.get("connects_to") or "",
             "portable": False if r.get("portable") is False else True,
+            "container": bool(r.get("container")),
             "script": script_obj,
             "x": r.get("x"),
             "y": r.get("y"),
@@ -245,6 +247,75 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
         out.append(_enrich_item_interaction(item))
     return out
 
+
+
+_ITEM_DETAIL = """
+               i.name AS name,
+               coalesce(i.item_kind, '') AS item_kind,
+               coalesce(i.description, '') AS description,
+               coalesce(i.value, 0) AS value,
+               coalesce(i.for_sale, false) AS for_sale,
+               i.price AS price,
+               [(o:Person)-[:OWNS]->(i) | o.name][0] AS owner
+"""
+
+
+def _item_detail(r: Dict[str, Any]) -> Dict[str, Any]:
+    d = {
+        "name": r["name"],
+        "item_kind": r.get("item_kind") or "",
+        "description": r.get("description") or "",
+        "value": int(float(r.get("value") or 0)),
+        "owner": r.get("owner") or "",  # "" = 没主，谁拿归谁
+    }
+    if r.get("for_sale"):
+        d["for_sale"] = True
+        d["price"] = int(float(r.get("price") or 0))
+    return d
+
+
+def held_item_details(world, person: str) -> List[Dict[str, Any]]:
+    """某人身上的东西，带类别、价值、主人（以及在卖的标价）。"""
+    rows = world.run_query(
+        "MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item) RETURN " + _ITEM_DETAIL + " ORDER BY name",
+        p=person,
+    ) or []
+    return [_item_detail(r) for r in rows if r.get("name")]
+
+
+def containers_at_location(world, loc: str) -> List[Dict[str, Any]]:
+    """这里的容器（箱子……）和里面装的东西：(:Item {container: true})-[:CONTAINS]->(:Item)。"""
+    if not loc:
+        return []
+    rows = world.run_query(
+        """
+        MATCH (b:Item)-[:LOCATED_AT]->(:Location {name: $loc})
+        WHERE coalesce(b.container, false) = true
+        OPTIONAL MATCH (b)-[:CONTAINS]->(i:Item)
+        WITH b, i ORDER BY i.name
+        RETURN b.name AS box, coalesce(b.locked, false) AS locked,
+               [(o:Person)-[:OWNS]->(b) | o.name][0] AS box_owner,
+               collect(CASE WHEN i IS NULL THEN NULL ELSE {
+                   name: i.name, item_kind: coalesce(i.item_kind, ''),
+                   description: coalesce(i.description, ''), value: coalesce(i.value, 0),
+                   for_sale: coalesce(i.for_sale, false), price: i.price,
+                   owner: [(o:Person)-[:OWNS]->(i) | o.name][0]
+               } END) AS items
+        ORDER BY box
+        """,
+        loc=loc,
+    ) or []
+    out = []
+    for r in rows:
+        if not r.get("box"):
+            continue
+        out.append({
+            "name": r["box"],
+            "locked": bool(r.get("locked")),
+            "owner": r.get("box_owner") or "",
+            "items": [_item_detail(x) for x in (r.get("items") or []) if x and x.get("name")],
+        })
+    return out
 
 
 def _item_names_at_location(world, loc: str) -> List[str]:
@@ -372,6 +443,11 @@ def _build_action_entries(world, person: str, state: Dict[str, Any]) -> List[Dic
         {x["name"] for x in (_items_at_location(world, loc) if loc else [])}
         | set(alive_here)
     )
+    boxes = containers_at_location(world, loc) if loc else []
+    dead_here = [p["name"] for p in people_here if not p["alive"]]
+    corpse_items: List[str] = []
+    for body in dead_here:
+        corpse_items += [x["name"] for x in held_item_details(world, body)]
     entries: List[Dict[str, Any]] = []
     sources: Dict[str, List[str]] = {
         "self": [person],
@@ -380,6 +456,10 @@ def _build_action_entries(world, person: str, state: Dict[str, Any]) -> List[Dic
         "held": list(held),
         "ground": items_here,
         "people_here": alive_here,
+        "containers_here": [b["name"] for b in boxes if not b["locked"]],
+        "contained_here": [x["name"] for b in boxes if not b["locked"] for x in b["items"]],
+        "dead_here": dead_here,
+        "corpse_items": corpse_items,
     }
 
     for action in reg.all():
@@ -493,6 +573,10 @@ _SOURCE_MISSING = {
     "held": "Not holding any items",
     "ground": "No pickable items at current location",
     "people_here": "No other living characters at this location",
+    "containers_here": "No open container here",
+    "contained_here": "Nothing in the containers here",
+    "dead_here": "No bodies here",
+    "corpse_items": "Nothing to take from the bodies here",
 }
 
 
@@ -767,7 +851,7 @@ def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
         for it in _items_at_location(world, name):
             if it.get("x") is None or it.get("y") is None:
                 continue
-            entry = {k: it.get(k) for k in ("name", "item_kind", "portable", "locked", "description", "w", "h")}
+            entry = {k: it.get(k) for k in ("name", "item_kind", "portable", "locked", "description", "w", "h", "container")}
             # 工地还缺什么（"3 log, 2 stone"）、采集点还剩多少
             entry["needs"] = ", ".join(it.get("needs") or [])
             if it.get("stock") is not None:
@@ -883,6 +967,15 @@ def get_play_state(world) -> Dict[str, Any]:
             "interactables": context.get("interactables_here") or [],
         },
         "inventory": player.get("held_items") or [],
+        # 身上东西的详情（类别 / 价值 / 主人），容器面板和背包用
+        "inventory_detail": held_item_details(world, name),
+        # 这里的容器和里面装的东西（放入 put_in / 取出 take_out）
+        "containers": containers_at_location(world, loc) if loc else [],
+        # 这里的人身上带着什么（送 give / 买 buy / 搜尸体 loot）
+        "person_items": {
+            p["name"]: held_item_details(world, p["name"])
+            for p in (context.get("people_here") or []) if p.get("name")
+        },
         "use_on_by_target": _use_on_catalog_safe(),
         "known_clues": known_clues,
         "available_actions": [

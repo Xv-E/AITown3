@@ -418,6 +418,39 @@
   ],
   "items": [
     {
+      "name": "SupplyChest",
+      "archetype": "chest",
+      "located_at": "TownSquare",
+      "description": "A battered supply chest by the well. The guild leaves spare odds and ends in it for newcomers."
+    },
+    {
+      "name": "Rope",
+      "in": "SupplyChest",
+      "item_kind": "tool",
+      "value": 3,
+      "description": "A coil of hemp rope."
+    },
+    {
+      "name": "Bread_1",
+      "archetype": "bread",
+      "in": "SupplyChest"
+    },
+    {
+      "name": "CellarChest",
+      "archetype": "chest",
+      "located_at": "Tavern",
+      "owned_by": "Tom",
+      "description": "Tom's strongbox behind the bar."
+    },
+    {
+      "name": "SilverCup",
+      "in": "CellarChest",
+      "owned_by": "Tom",
+      "item_kind": "valuable",
+      "value": 12,
+      "description": "Tom's silver cup, his pride. Taking it would be stealing."
+    },
+    {
       "name": "CryptGate",
       "located_at": "GuildHall",
       "item_kind": "door",

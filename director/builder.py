@@ -285,6 +285,8 @@ def build_from_blueprint(
             props["footprint_w"], props["footprint_h"] = item.footprint
         if item.pos:
             props["x"], props["y"] = item.pos
+        if getattr(item, "container", False):
+            props["container"] = True
         world.add_entity(item.name, entity_type="Item", **props)
         # script.initial_state → 物品属性（facing/steps/solved 等）
         init = {}
@@ -302,7 +304,9 @@ def build_from_blueprint(
                     )
                 except Exception:
                     pass
-        if item.held_by and item.item_kind != "door" and item.portable is not False:
+        if getattr(item, "contained_in", None):
+            pass  # 装在容器里：等容器都建好再连（见下面）
+        elif item.held_by and item.item_kind != "door" and item.portable is not False:
             world.link_entities(item.held_by, "Person", item.name, "Item", "HAS_ITEM")
         elif item.located_at:
             world.link_entities(item.name, "Item", item.located_at, "Location", "LOCATED_AT")
@@ -311,6 +315,11 @@ def build_from_blueprint(
         elif item.held_by and item.item_kind != "door" and item.portable is not False:
             # 一开始就拿在手上的东西是他自己的
             world.link_entities(item.held_by, "Person", item.name, "Item", "OWNS")
+
+    # 一开始就装在容器里的东西
+    for item in bp.items:
+        if getattr(item, "contained_in", None):
+            world.link_entities(item.contained_in, "Item", item.name, "Item", "CONTAINS")
 
     _doors_for_locked_edges(world, bp)
 

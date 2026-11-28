@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import re
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
@@ -241,6 +243,9 @@ class ItemSpec:
     pos: Optional[List[int]] = None
     footprint: Optional[List[int]] = None
     archetype: str = ""
+    # 容器（箱子……）：别的物品可以放进去；contained_in = 一开始装在哪个容器里
+    container: bool = False
+    contained_in: Optional[str] = None
 
     def normalized(self) -> "ItemSpec":
         kind = (self.item_kind or "").strip().lower()
@@ -307,6 +312,8 @@ class ItemSpec:
             pos=_num_pair(self.pos, int),
             footprint=_num_pair(self.footprint, int),
             archetype=(self.archetype or "").strip(),
+            container=bool(self.container),
+            contained_in=_clean_name(self.contained_in) if self.contained_in else None,
         )
 
 
@@ -862,43 +869,36 @@ class EventBlueprint:
         person_names = {p.name for p in fixed_persons}
         items = [x.normalized() for x in self.items]
         fixed_items: List[ItemSpec] = []
+        container_names = {it.name for it in items if it.container}
         for it in items:
             located = it.located_at if it.located_at in loc_names else None
             held = it.held_by if it.held_by in person_names else None
             owned = it.owned_by if it.owned_by in person_names else None
-            if not held and not located:
+            inside = it.contained_in if (it.contained_in in container_names and it.contained_in != it.name) else None
+            if inside:
+                held, located = None, None
+            elif not held and not located:
                 located = default_loc
             connects = it.connects_to if it.connects_to in loc_names else ""
             # 门 / 固定物不可被持有
             if it.item_kind == "door" or it.portable is False:
                 held = None
-                if not located:
+                if not located and not inside:
                     located = default_loc
             respawn = it.respawn_at if getattr(it, "respawn_at", "") in loc_names else ""
             fixed_items.append(
-                ItemSpec(
-                    name=it.name,
-                    value=it.value,
+                dataclasses.replace(
+                    it,
                     located_at=None if held else located,
                     held_by=held,
                     owned_by=owned,
-                    quest_flag=it.quest_flag,
-                    description=it.description,
-                    item_kind=it.item_kind,
-                    locked=it.locked,
-                    key_item=it.key_item,
                     connects_to=connects,
-                    portable=it.portable,
                     effects_on=list(it.effects_on or []),
                     accepts_from=list(it.accepts_from or []),
                     stamped=bool(it.stamped),
-                    fuel=it.fuel,
-                    lit=it.lit,
                     respawn_at=respawn,
                     script=dict(it.script) if isinstance(getattr(it, "script", None), dict) else None,
-                    pos=it.pos,
-                    footprint=it.footprint,
-                    archetype=it.archetype,
+                    contained_in=inside,
                 )
             )
         item_names_set = {i.name for i in fixed_items}
@@ -1084,6 +1084,8 @@ class EventBlueprint:
                 pos=x.get("pos"),
                 footprint=x.get("footprint"),
                 archetype=str(x.get("archetype") or ""),
+                container=bool(x.get("container", False)),
+                contained_in=x.get("in") or x.get("contained_in") or None,
             )
             for x in raw_items
         ]

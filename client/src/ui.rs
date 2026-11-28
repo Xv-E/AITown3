@@ -7,6 +7,7 @@ use std::{
 };
 
 use crate::adapter::thought_line;
+use crate::container::{open_container, ContainerView, Other};
 use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
@@ -56,6 +57,8 @@ pub struct UiState {
     pub trading_with: Option<String>,
     /// The Craft panel is open (refreshed after each craft).
     pub crafting_open: bool,
+    /// Container panel: your bag next to a chest / someone's pockets (drag between them).
+    pub container: Option<ContainerView>,
 }
 
 impl Default for UiState {
@@ -80,6 +83,7 @@ impl Default for UiState {
             menu_anchor: None,
             trading_with: None,
             crafting_open: false,
+            container: None,
         }
     }
 }
@@ -167,6 +171,7 @@ impl UiState {
 
     pub fn blocks_movement(&self) -> bool {
         self.menu.is_some()
+            || self.container.is_some()
             || self.dialogue.is_some()
             || self.history.is_some()
             || self.director.is_some()
@@ -186,6 +191,26 @@ impl UiState {
     /// Where a building being placed goes: under the mouse, else at the player.
     pub fn build_anchor(&self, player: Vec2) -> Vec2 {
         self.cursor_world.unwrap_or(player)
+    }
+
+    /// Open the container panel (closes any menu; nothing else is in the way then).
+    pub fn open_container_panel(&mut self, other: Other) {
+        self.menu = None;
+        self.trading_with = None;
+        self.crafting_open = false;
+        self.cancel_travel();
+        self.container = Some(ContainerView::new(other));
+    }
+
+    /// Clicked / pressed E at something: a chest opens its panel, anything else its menu.
+    fn open_target(&mut self, world: &WorldSnapshot, target: &Interactive, anchor: Option<Vec2>) {
+        if let TargetKind::Item { thing } = &target.kind {
+            if thing.container {
+                open_container(self, world, thing);
+                return;
+            }
+        }
+        self.open_menu(target_menu(world, target), anchor);
     }
 
     fn open_menu(&mut self, menu: Menu, anchor: Option<Vec2>) {
@@ -478,6 +503,8 @@ enum Command {
         name: String,
         join: bool,
     },
+    /// Open the drag-and-drop panel on a chest or a person.
+    OpenItems(Other),
     Submenu(Box<Menu>),
     Back,
     Close,
@@ -572,7 +599,10 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                 menu.add(format!("Use {} on {name}  *", group.base), use_on(me, &group.first, name, here));
             }
             if alive {
+                menu.add("Their things (drag to give / trade)", Command::OpenItems(Other::Person(name.clone())));
                 menu.add("Attack", act("attack", &[("attacker", me), ("target", name), ("l", here)]));
+            } else {
+                menu.add("Search the body", Command::OpenItems(Other::Person(name.clone())));
             }
             let text = match actor {
                 Some(a) if !a.personality.is_empty() => {
@@ -605,6 +635,9 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                 subtitle = format!("{subtitle}  ·  yours").trim().to_string();
             }
             let mut menu = Menu::new(name, subtitle);
+            if thing.container {
+                menu.add("Open", Command::OpenItems(Other::Container(name.to_string())));
+            }
             if thing.can_pick_up() {
                 // Someone else's: taking it is stealing (anyone who sees it will remember).
                 let label = if theirs { format!("Steal ({}'s)", thing.owner) } else { "Pick up".to_string() };
@@ -797,6 +830,12 @@ pub fn interaction_input(
         ui.debug_visible = !ui.debug_visible;
     }
 
+    // The container panel has the mouse and keys (see container::container_input);
+    // clicks there or the click that closes it never walk the player anywhere.
+    if ui.container.is_some() {
+        return;
+    }
+
     if ui.dialogue.is_some() {
         let key = [KeyCode::Escape, KeyCode::Space, KeyCode::KeyE, KeyCode::Enter]
             .iter()
@@ -941,8 +980,7 @@ pub fn interaction_input(
         ui.cancel_travel();
         match hit {
             Some((_, pos, interactive)) if player_pos.distance(pos) <= interactive.radius => {
-                let menu = target_menu(&world, interactive);
-                ui.open_menu(menu, screen_cursor);
+                ui.open_target(&world, interactive, screen_cursor);
             }
             Some((_, pos, interactive)) => {
                 ui.approach = Some(interactive.name.clone());
@@ -977,8 +1015,7 @@ pub fn interaction_input(
                         .single()
                         .ok()
                         .and_then(|(cam, gt)| cam.world_to_viewport(gt, pos.extend(0.0)).ok());
-                    let menu = target_menu(&world, interactive);
-                    ui.open_menu(menu, anchor);
+                    ui.open_target(&world, interactive, anchor);
                 } else if (ui.auto_walk.is_empty()
                     || ui.approach_path_at.is_none_or(|t| t.elapsed() >= APPROACH_REPATH))
                     && !walk_toward(&grid, player_pos, pos, interactive.radius, &mut ui)
@@ -993,8 +1030,8 @@ pub fn interaction_input(
     if keys.just_pressed(KeyCode::KeyE) {
         match &nearby.target {
             Some(target) => {
-                let menu = target_menu(&world, target);
-                ui.open_menu(menu, None);
+                let target = target.clone();
+                ui.open_target(&world, &target, None);
             }
             None => ui.toast("Click someone or something (or walk up to it and press E)."),
         }
@@ -1192,6 +1229,16 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
     let command = menu.options[selected].command.clone();
     match command {
         Command::Close => ui.menu = None,
+        Command::OpenItems(other) => {
+            if let Other::Container(name) = &other {
+                if world.container(name).is_some_and(|c| c.locked) {
+                    ui.menu = None;
+                    ui.toast(format!("{name} is locked."));
+                    return;
+                }
+            }
+            ui.open_container_panel(other);
+        }
         Command::Do { action, target, other } => {
             // Shops and the craft panel stay open and refresh after the deal.
             if ensure_online(world, ui) {
