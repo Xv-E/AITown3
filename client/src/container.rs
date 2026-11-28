@@ -174,7 +174,7 @@ pub fn stacks(items: &[ItemInfo]) -> Vec<Stack> {
     out
 }
 
-fn describe(item: &ItemInfo, me: &str, side: Side, other: &Other) -> String {
+fn describe(item: &ItemInfo, me: &str, side: Side) -> String {
     let mut parts = vec![item.name.clone()];
     if !item.item_kind.is_empty() {
         parts.push(item.item_kind.clone());
@@ -189,13 +189,16 @@ fn describe(item: &ItemInfo, me: &str, side: Side, other: &Other) -> String {
         "nobody's".to_string()
     } else if item.owner == me {
         "yours".to_string()
-    } else if side == Side::Other && matches!(other, Other::Container(_)) {
-        format!("{}'s - taking it is stealing", item.owner)
     } else {
         format!("{}'s", item.owner)
     };
     parts.push(owner);
     let mut line = parts.join("  ·  ");
+    // Taking it: what the server's rules say (stealing? who would turn on you?), not a guess here.
+    if side == Side::Other && !item.forecast.is_empty() {
+        line.push_str(&format!("
+{}", item.forecast.join("; ")));
+    }
     if !item.description.is_empty() {
         line.push_str(&format!("\n{}", item.description));
     }
@@ -444,7 +447,7 @@ pub fn update_container_panel(
     if let Ok(mut text) = info.single_mut() {
         let line = match (&view.drag, &hovered) {
             (Some(d), _) => format!("Moving {} - drop it on the other side (release elsewhere to cancel)", d.label),
-            (None, Some((side, item))) => describe(item, &me, *side, &view.other),
+            (None, Some((side, item))) => describe(item, &me, *side),
             (None, None) => hint(&world, &view.other),
         };
         if text.0 != line {
@@ -519,7 +522,7 @@ pub fn update_container_panel(
 
 fn hint(world: &WorldSnapshot, other: &Other) -> String {
     match other {
-        Other::Container(_) => "Drag things between your bag and the container. Red = someone else's: taking it is stealing.".into(),
+        Other::Container(_) => "Drag things between your bag and the container. Red = taking it is stealing (hover to see who would mind).".into(),
         Other::Person(n) => match world.person_here(n) {
             Some(a) if !a.alive => format!("Drag things off {n} into your bag."),
             Some(a) if a.trader => format!("Drag {n}'s goods to buy, your things to sell (Shift = give as a gift)."),
@@ -569,7 +572,12 @@ fn column(
             for stack in &groups {
                 // Drag the first one that is not already on its way.
                 let item = stack.items.iter().find(|i| !moving.contains_key(&i.name)).unwrap_or(&stack.items[0]).clone();
-                let theirs = !item.owner.is_empty() && item.owner != me;
+                // Red: taking it would be stealing (the server's rules say so), or - in your bag -
+                // something that belongs to someone else.
+                let theirs = match side {
+                    Side::Other => item.stealing,
+                    Side::Bag => !item.owner.is_empty() && item.owner != me,
+                };
                 let label = if stack.items.len() > 1 { format!("{} x{}", stack.label, stack.items.len()) } else { stack.label.clone() };
                 let thing = Thing { name: item.name.clone(), item_kind: item.item_kind.clone(), ..default() };
                 grid.spawn((
@@ -670,6 +678,21 @@ mod tests {
         assert_eq!(a, "loot");
         assert_eq!(p[2], ("body", "Bandit".into()));
         assert!(plan_move(&w, &Other::Person("Bandit".into()), Side::Bag, Side::Other, &item("Knife", ""), false).is_err());
+    }
+
+    #[test]
+    fn hover_text_shows_what_the_rules_say() {
+        let cup = ItemInfo {
+            stealing: true,
+            forecast: vec!["taking it is stealing".into(), "then Tom would turn hostile (hatred)".into()],
+            ..item("SilverCup", "Tom")
+        };
+        let text = describe(&cup, "Hero", Side::Other);
+        assert!(text.contains("Tom's") && text.contains("taking it is stealing; then Tom would turn hostile"));
+        // An ally's thing: the rules say it's fine, so no stealing line even though it isn't yours.
+        let ally = ItemInfo { forecast: vec!["you may take it (not stealing)".into()], ..item("Rope", "Sage") };
+        assert!(!describe(&ally, "Hero", Side::Other).contains("is stealing"));
+        assert!(describe(&cup, "Hero", Side::Bag).lines().count() == 1, "in your bag the taking hints don't apply");
     }
 
     #[test]

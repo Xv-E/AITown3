@@ -1374,6 +1374,12 @@ pub struct ItemInfo {
     pub for_sale: bool,
     #[serde(default, deserialize_with = "lenient_i32")]
     pub price: i32,
+    /// Taking it (out of a chest / off a body) is stealing - decided by the server's rules.
+    #[serde(default)]
+    pub stealing: bool,
+    /// What the rules say before you take it ("taking it is stealing", "then Tom would turn hostile (...)").
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub forecast: Vec<String>,
 }
 
 /// A container here and what is in it.

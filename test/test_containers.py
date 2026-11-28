@@ -132,3 +132,13 @@ def test_world_items_can_start_inside_a_container():
     assert items["Bread1"].located_at is None and items["Bread1"].held_by is None
     # 容器不存在：放回地上
     assert items["Lost"].contained_in is None and items["Lost"].located_at == "Inn"
+
+
+def test_forecast_before_taking_out_follows_the_rules_not_the_owner_field():
+    """容器面板的提示来自这里（web/character_actions.taking_forecasts）：盟友的东西不算偷。"""
+    ally = person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope") + rel("ALLY", "Sage", "Ash")
+    lines = answers(ally, "T", "forecast(take_out('Ash', 'Rope', 'Chest', 'Inn'), T)")
+    assert lines == ["you may take it (not stealing)"]
+    assert answers(ally, "I", "member(I, ['Rope']), theft('Ash', I, _)") == []
+    stranger = person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope")
+    assert answers(stranger, "I", "member(I, ['Rope']), theft('Ash', I, _)") == ["Rope"]

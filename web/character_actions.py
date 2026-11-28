@@ -318,6 +318,35 @@ def containers_at_location(world, loc: str) -> List[Dict[str, Any]]:
     return out
 
 
+def taking_forecasts(world, me: str, loc: str, takes: List[Tuple[str, str, str]]) -> Dict[str, Dict[str, Any]]:
+    """内容包规则对「me 拿走这件东西」怎么看：{物品: {"stealing": 算不算偷, "forecast": [规则的提示句]}}。
+
+    takes：[(动作, 物品, 从哪拿)]，动作是 take_out（箱子）或 loot（尸体）。算偷、谁会翻脸都由
+    content/*/rules 决定（social.pl 的 taking/3、theft/3、forecast/2），客户端只照着显示。"""
+    if not takes or not me or not loc:
+        return {}
+    try:
+        from prolog_engine import atom
+        from rulebook import ask
+
+        events = [f"{act}({atom(me)}, {atom(i)}, {atom(src)}, {atom(loc)})" for act, i, src in takes]
+        names = [i for _, i, _ in takes]
+        # 两次问：每件东西算不算偷；以及做之前的提示句（谁会翻脸……）
+        stolen = ask(world, "I", f"member(I, {atom(names)}), theft({atom(me)}, I, _)")
+        lines = ask(world, "[I, T]", f"member(I-Ev, [{', '.join(f'{atom(i)}-{e}' for i, e in zip(names, events))}]), forecast(Ev, T)")
+    except Exception as e:  # noqa: BLE001  规则出问题时不挡着出 play state
+        print(f"[WARN] taking forecasts: {e}")
+        return {}
+    out: Dict[str, Dict[str, Any]] = {i: {"stealing": False, "forecast": []} for i in names}
+    for i in stolen:
+        if i in out:
+            out[i]["stealing"] = True
+    for i, text in lines:
+        if i in out and str(text) not in out[i]["forecast"]:
+            out[i]["forecast"].append(str(text))
+    return out
+
+
 def _item_names_at_location(world, loc: str) -> List[str]:
     return [x["name"] for x in _items_at_location(world, loc)]
 
@@ -954,6 +983,18 @@ def get_play_state(world) -> Dict[str, Any]:
     except Exception:
         economy = {}
 
+    containers = containers_at_location(world, loc) if loc else []
+    people = [p for p in (context.get("people_here") or []) if p.get("name")]
+    person_items = {p["name"]: held_item_details(world, p["name"]) for p in people}
+    # 拿走箱子里 / 尸体上的东西之前，规则怎么说（算不算偷、谁会翻脸）：附在每件东西上
+    takes = [("take_out", it["name"], box["name"]) for box in containers if not box["locked"] for it in box["items"]]
+    takes += [("loot", it["name"], p["name"]) for p in people if not p.get("alive", True)
+              for it in person_items.get(p["name"], [])]
+    told = taking_forecasts(world, name, loc, takes)
+    for it in [x for box in containers for x in box["items"]] + [x for items in person_items.values() for x in items]:
+        if it["name"] in told:
+            it.update(told[it["name"]])
+
     return {
         "found": True,
         "player": player,
@@ -970,12 +1011,9 @@ def get_play_state(world) -> Dict[str, Any]:
         # 身上东西的详情（类别 / 价值 / 主人），容器面板和背包用
         "inventory_detail": held_item_details(world, name),
         # 这里的容器和里面装的东西（放入 put_in / 取出 take_out）
-        "containers": containers_at_location(world, loc) if loc else [],
+        "containers": containers,
         # 这里的人身上带着什么（送 give / 买 buy / 搜尸体 loot）
-        "person_items": {
-            p["name"]: held_item_details(world, p["name"])
-            for p in (context.get("people_here") or []) if p.get("name")
-        },
+        "person_items": person_items,
         "use_on_by_target": _use_on_catalog_safe(),
         "known_clues": known_clues,
         "available_actions": [
