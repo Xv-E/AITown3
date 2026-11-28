@@ -3,6 +3,7 @@
   "category": "container",
   "description": "Put a held item into a container (chest, box...) here",
   "duration": 0.5,
+  "planning": false,
   "params": [
     { "name": "c", "type": "Person", "source": "self" },
     { "name": "i", "type": "Item", "source": "held" },

@@ -108,6 +108,7 @@ def test_container_actions_and_chest_archetype_load():
         spec = content.actions.get(name)
         assert spec, f"{name} is missing"
         assert [p.get("source") for p in spec["params"]] == sources
+        assert spec.get("planning") is False, "NPC planning doesn't use containers (and never kills to loot)"
     chest = apply_archetype({"name": "Chest1", "archetype": "chest"})
     assert chest["container"] is True and chest["portable"] is False
 

@@ -1023,6 +1023,9 @@ class Compiler:
     def _excluded(self, name: str) -> bool:
         from fnmatch import fnmatchcase
 
+        spec = self.content.actions.get(name) if hasattr(self.content, "actions") else None
+        if isinstance(spec, dict) and spec.get("planning") is False:
+            return True  # 动作自己声明不给规划器用（如 loot：别为了搜身去杀人）
         return any(fnmatchcase(name, pat) for pat in self.cfg.exclude_actions)
 
     def _compile_action(self, spec: Dict[str, Any]) -> None:
