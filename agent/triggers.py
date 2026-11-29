@@ -3,7 +3,7 @@
 
 两类来源：
   routine  日程换段（起床 / 上班 / 吃饭 / 回家）
-  event    突发事件：需求信号出现、有人来到身边、收到东西、受伤、计划失败、闲太久
+  event    突发事件：需求信号出现、有人来到身边、有人跟你说话、收到东西、受伤、计划失败、闲太久
 
 检测只比较「上次看到的世界」与「现在的世界」，不含任何具体玩法。
 """
@@ -29,7 +29,7 @@ ALERT_PRIORITY = {"critical": 1.0, "urgent": 0.85, "info": 0.5}
 @dataclass
 class Trigger:
     source: str  # routine | event
-    kind: str  # routine_slot | alert | person_arrived | received_item | hurt | plan_failed | idle | start
+    kind: str  # routine_slot | alert | person_arrived | spoken_to | received_item | hurt | plan_failed | idle | start
     text: str
     priority: float = 0.5
     at: float = 0.0
