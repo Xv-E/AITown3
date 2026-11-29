@@ -1,0 +1,107 @@
+<#
+.SYNOPSIS
+  Start the AITown3 server and the Bevy client together.
+
+.DESCRIPTION
+  - Starts web/server.py in its own window (close that window or press Ctrl+C there to stop it).
+    If a server already answers on the port, it is reused instead.
+  - Waits until /api/health answers, then builds (cargo build) and runs the Bevy client against it.
+  - Neo4j settings come from .env at the project root; in a git worktree without one, the main
+    checkout's .env is used.
+
+.EXAMPLE
+  .\scripts\play.ps1                  # port 8765, debug client
+  .\scripts\play.ps1 -Port 8766       # another port (e.g. next to a server that is already running)
+  .\scripts\play.ps1 -Release         # optimised client (slower first build, smoother game)
+  .\scripts\play.ps1 -NoBuild         # skip cargo build, run the last built client
+  .\scripts\play.ps1 -StopServer      # stop the server this script started when the client closes
+#>
+param(
+    [int]$Port = 8765,
+    [switch]$Release,
+    [switch]$NoBuild,
+    [switch]$StopServer,
+    [int]$WaitSeconds = 90
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$url = "http://127.0.0.1:$Port"
+
+function Test-Server {
+    try {
+        $r = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 3
+        return [bool]$r.ok
+    } catch {
+        return $false
+    }
+}
+
+# --- .env: this checkout's, or the main checkout's when this is a worktree without one ------
+$envFile = Join-Path $root ".env"
+if (-not (Test-Path $envFile)) {
+    $main = (git -C $root worktree list --porcelain 2>$null | Select-Object -First 1) -replace '^worktree ', ''
+    if ($main) {
+        $candidate = Join-Path $main ".env"
+        if (Test-Path $candidate) { $envFile = $candidate }
+    }
+}
+if (Test-Path $envFile) {
+    # Only the Neo4j settings: the server loads the rest (LLM keys...) itself from its own .env.
+    foreach ($line in Get-Content $envFile) {
+        if ($line -match '^\s*(NEO4J_[A-Z_]+)\s*=\s*(.*?)\s*$') {
+            Set-Item -Path "env:$($Matches[1])" -Value ($Matches[2].Trim('"', "'"))
+        }
+    }
+    Write-Host "Neo4j settings from $envFile"
+} else {
+    Write-Host "No .env found: the server uses its defaults (bolt://localhost:7687, neo4j/password)." -ForegroundColor Yellow
+}
+
+# --- Server ------------------------------------------------------------------------------------
+$server = $null
+if (Test-Server) {
+    Write-Host "A server is already running at $url - using it." -ForegroundColor Cyan
+} else {
+    $python = (Get-Command python -ErrorAction SilentlyContinue).Source
+    if (-not $python) { throw "python not found on PATH" }
+    Write-Host "Starting the server at $url (its own window)..."
+    $server = Start-Process -FilePath $python `
+        -ArgumentList @("web/server.py", "--host", "127.0.0.1", "--port", "$Port") `
+        -WorkingDirectory $root -PassThru
+    $deadline = (Get-Date).AddSeconds($WaitSeconds)
+    while (-not (Test-Server)) {
+        if ($server.HasExited) { throw "The server stopped while starting (exit code $($server.ExitCode)). Look at its window / output." }
+        if ((Get-Date) -gt $deadline) { throw "The server did not answer at $url within $WaitSeconds s." }
+        Start-Sleep -Milliseconds 500
+    }
+    Write-Host "Server is up." -ForegroundColor Green
+}
+
+# --- Client ------------------------------------------------------------------------------------
+$client = Join-Path $root "client"
+$profileDir = if ($Release) { "release" } else { "debug" }
+if (-not $NoBuild) {
+    Write-Host "Building the client ($profileDir)..."
+    Push-Location $client
+    try {
+        if ($Release) { cargo build --release } else { cargo build }
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    } finally {
+        Pop-Location
+    }
+}
+$exe = Join-Path $client "target\$profileDir\aitown3-bevy-client.exe"
+if (-not (Test-Path $exe)) { throw "Client not built yet: $exe (run without -NoBuild)" }
+
+Write-Host "Starting the client against $url ..."
+try {
+    & $exe --server $url
+} finally {
+    if ($StopServer -and $server -and -not $server.HasExited) {
+        Write-Host "Stopping the server (pid $($server.Id))..."
+        Stop-Process -Id $server.Id
+    } elseif ($server -and -not $server.HasExited) {
+        Write-Host "The server keeps running in its own window (pid $($server.Id)); close it there when you are done."
+    }
+}
