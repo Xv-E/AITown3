@@ -2464,8 +2464,9 @@ class GameLoop:
         old = self._talk_prefetch.pop(name, None)
         if old is not None:
             old["future"].cancel()
+        # Rule-based NPCs (rule mode, or routine-only people) talk without the LLM: nothing to write ahead.
         if action_name != act("converse") or len(args) < 3 or (
-            self.force_mock and not self._story_talk(args[0], args[1])
+            self._rule_based_name(state.agent) and not self._story_talk(args[0], args[1])
         ):
             return
         from dialogue_service import generate_talk_dialogue
