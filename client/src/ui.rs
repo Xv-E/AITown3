@@ -59,6 +59,10 @@ pub struct UiState {
     pub crafting_open: bool,
     /// Container panel: your bag next to a chest / someone's pockets (drag between them).
     pub container: Option<ContainerView>,
+    /// The bag window (I / Tab) is open.
+    pub bag_open: bool,
+    /// The item windows were opened this frame (the key / click that opened them is spent).
+    pub item_windows_fresh: bool,
 }
 
 impl Default for UiState {
@@ -84,6 +88,8 @@ impl Default for UiState {
             trading_with: None,
             crafting_open: false,
             container: None,
+            bag_open: false,
+            item_windows_fresh: false,
         }
     }
 }
@@ -199,7 +205,22 @@ impl UiState {
         self.trading_with = None;
         self.crafting_open = false;
         self.cancel_travel();
-        self.container = Some(ContainerView::new(other));
+        let was_open = self.bag_open || self.container.as_ref().is_some_and(|v| v.bag_was_open);
+        self.container = Some(ContainerView::new(other, was_open));
+        self.bag_open = true;
+        self.item_windows_fresh = true;
+    }
+
+    /// I / Tab / the Bag button: open or close the bag window (with a chest open, close both).
+    pub fn toggle_bag(&mut self) {
+        self.menu = None;
+        if self.container.is_some() {
+            self.container = None;
+            self.bag_open = false;
+        } else {
+            self.bag_open = !self.bag_open;
+            self.item_windows_fresh = true;
+        }
     }
 
     /// Clicked / pressed E at something: a chest opens its panel, anything else its menu.
@@ -754,25 +775,6 @@ fn use_on(me: &str, tool: &str, target: &str, here: &str) -> Command {
     )
 }
 
-fn inventory_menu(world: &WorldSnapshot) -> Menu {
-    let held = world.held_items();
-    let mut menu = Menu::new("Inventory", format!("{} item(s)", held.len()));
-    let me = world.player.name.as_str();
-    let here = world.current_location.name.as_str();
-    for group in group_items(&held) {
-        let mut sub = Menu::new(group.label(), "In your bag");
-        sub.add("Use one", act("use_item", &[("c", me), ("i", &group.first)]));
-        sub.add("Drop one", act("drop", &[("c", me), ("i", &group.first), ("l", here)]));
-        sub.add("Back", Command::Back);
-        menu.add(group.label(), Command::Submenu(Box::new(sub)));
-    }
-    if held.is_empty() {
-        menu.add("(empty)", Command::Close);
-    }
-    menu.add("Close", Command::Close);
-    menu
-}
-
 // ---------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------
@@ -960,6 +962,10 @@ pub fn interaction_input(
     }
     if keys.just_pressed(KeyCode::KeyI) || keys.just_pressed(KeyCode::Tab) {
         run_ui_action(UiAction::Bag, &world, &nearby, &mut ui, &mut net);
+        return;
+    }
+    if keys.just_pressed(KeyCode::Escape) && ui.bag_open {
+        ui.bag_open = false;
         return;
     }
 
@@ -1453,7 +1459,7 @@ pub struct HistoryPanel;
 #[derive(Component)]
 pub struct DirectorPanel;
 
-pub fn setup_ui(mut commands: Commands) {
+pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -1557,12 +1563,10 @@ pub fn setup_ui(mut commands: Commands) {
             right: percent(8),
             width: px(MENU_WIDTH),
             flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(10)),
-            border: UiRect::all(px(2)),
+            padding: crate::skin::UiSkin::window_padding(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.96)),
-        BorderColor::all(Color::srgb(0.55, 0.70, 0.85)),
+        skin.window_node(),
         Interaction::default(),
         FocusPolicy::Block,
         GlobalZIndex(10),
@@ -1586,8 +1590,8 @@ pub fn setup_ui(mut commands: Commands) {
             border: UiRect::all(px(2)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.92)),
-        BorderColor::all(Color::srgb(0.85, 0.68, 0.30)),
+        BackgroundColor(Color::srgba(0.10, 0.07, 0.05, 0.94)),
+        BorderColor::all(Color::srgb(0.72, 0.55, 0.26)),
         Button,
         UiButton(UiAction::CloseDialogue),
         GlobalZIndex(8),
@@ -1997,11 +2001,12 @@ pub struct ButtonColors {
 pub struct Toolbar;
 
 fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
-    let base = if highlighted { Color::srgb(0.20, 0.28, 0.38) } else { Color::srgb(0.11, 0.14, 0.18) };
+    // Wooden buttons to match the window frames (crate::skin).
+    let base = if highlighted { Color::srgb(0.40, 0.27, 0.14) } else { Color::srgb(0.20, 0.14, 0.09) };
     p.spawn((
         Button,
         UiButton(action),
-        ButtonColors { base, hover: Color::srgb(0.28, 0.40, 0.54) },
+        ButtonColors { base, hover: Color::srgb(0.52, 0.36, 0.18) },
         Node {
             padding: UiRect::axes(px(10), px(6)),
             margin: UiRect::vertical(px(2)),
@@ -2041,14 +2046,7 @@ pub fn ui_buttons(
 fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInteract, ui: &mut UiState, net: &mut NetBridge) {
     match action {
         UiAction::MenuOption(i) => choose_menu_option(i, world, ui, net),
-        UiAction::Bag => {
-            if ui.menu.as_ref().is_some_and(|m| m.title == "Inventory") {
-                ui.menu = None;
-            } else {
-                let menu = inventory_menu(world);
-                ui.open_menu(menu, None);
-            }
-        }
+        UiAction::Bag => ui.toggle_bag(),
         UiAction::Requests => {
             if ensure_online(world, ui) {
                 net.fetch_requests();

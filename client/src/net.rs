@@ -1209,6 +1209,10 @@ pub struct WorldView {
     /// floor, '+' doorway, '#' wall, '%' fence / hedge, '~' water, ' ' wilderness.
     #[serde(default)]
     pub tiles: Vec<String>,
+    /// Ground decoration, same size as `tiles`: '=' dirt path, 'c' cobbles, 'p' planks,
+    /// 'w' wheat, 'v' vegetables, 'f' flowers, 'g' gravel, 's' stall ground, ' ' none.
+    #[serde(default)]
+    pub decor: Vec<String>,
 }
 
 impl WorldView {

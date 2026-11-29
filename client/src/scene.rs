@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::icons::{icon_for, IconAtlas};
 use crate::iso::{self, BlockImages, DepthSorted, Upright};
-use crate::terrain::{RegionImages, StructureImage};
+use crate::terrain::{DecorImage, RegionImages, StructureImage};
 use crate::net::{NetBridge, Thing, WorldSnapshot};
 use crate::ui::{NearbyInteract, UiState};
 
@@ -325,6 +325,7 @@ pub fn render_scene(
     icons: Res<IconAtlas>,
     ground: Res<RegionImages>,
     structures: Res<StructureImage>,
+    decor: Res<DecorImage>,
     blocks: Res<BlockImages>,
     existing: Query<Entity, With<SceneEntity>>,
 ) {
@@ -342,17 +343,24 @@ pub fn render_scene(
     }
 
     for (i, region) in world.world.regions.iter().enumerate() {
-        let (r, g, b) = if region.indoor {
-            FLOOR_COLORS[i % FLOOR_COLORS.len()]
-        } else {
-            REGION_COLORS[i % REGION_COLORS.len()]
-        };
         let size = Vec2::new(region.w as f32, region.h as f32) * TILE;
         let center = Vec2::new(region.x as f32 * TILE, -(region.y as f32) * TILE) + Vec2::new(size.x, -size.y) * 0.5;
+        // Textured grass / wooden floor; the flat tint only while the texture is not there yet.
+        let (image, color) = match ground.textured(&region.name) {
+            Some(image) => (image, Color::WHITE),
+            None => {
+                let (r, g, b) = if region.indoor {
+                    FLOOR_COLORS[i % FLOOR_COLORS.len()]
+                } else {
+                    REGION_COLORS[i % REGION_COLORS.len()]
+                };
+                (Handle::default(), Color::srgb(r, g, b))
+            }
+        };
         commands.spawn((
             Sprite {
-                image: ground.get(&region.name).unwrap_or_default(),
-                color: Color::srgb(r, g, b),
+                image,
+                color,
                 custom_size: Some(size),
                 ..default()
             },
@@ -374,6 +382,15 @@ pub fn render_scene(
         ));
     }
 
+    // Paths, cobbles, fields: painted over the ground.
+    if let Some(image) = decor.get() {
+        let size = Vec2::new(world.world.width as f32, world.world.height as f32) * TILE;
+        commands.spawn((
+            Sprite { image, custom_size: Some(size), ..default() },
+            Transform::from_xyz(size.x * 0.5, -size.y * 0.5, iso::DECOR_Z),
+            SceneEntity,
+        ));
+    }
     // Water and doorways lie on the ground.
     if let Some(image) = structures.flat() {
         let size = Vec2::new(world.world.width as f32, world.world.height as f32) * TILE;

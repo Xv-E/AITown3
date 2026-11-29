@@ -28,6 +28,8 @@ const Z_PER_CELL: f32 = 0.5;
 
 /// Floors / regions of ground.
 pub const GROUND_Z: f32 = -900.0;
+/// Paths, cobbles, fields painted over the ground.
+pub const DECOR_Z: f32 = -899.5;
 /// Water and doorways lying on the ground.
 pub const GROUND_DETAIL_Z: f32 = -899.0;
 /// Shadows under fixtures.

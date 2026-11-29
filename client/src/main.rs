@@ -5,6 +5,7 @@ mod iso;
 mod mutter;
 mod net;
 mod scene;
+mod skin;
 mod speech;
 mod terrain;
 mod ui;
@@ -29,6 +30,7 @@ fn main() {
         .insert_resource(SceneState::default())
         .insert_resource(terrain::RegionImages::default())
         .insert_resource(terrain::StructureImage::default())
+        .insert_resource(terrain::DecorImage::default())
         .insert_resource(icons::PersonIcons::default())
         .insert_resource(ClearColor(terrain::WILDERNESS))
         .insert_resource(WalkGrid::default())
@@ -39,6 +41,7 @@ fn main() {
         .insert_resource(NpcDirector::default())
         .insert_resource(NearbyInteract::default())
         .insert_resource(UiState::default())
+        .insert_resource(container::ItemWindows::default())
         .insert_resource(WorldMapState::default())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -48,7 +51,8 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui, container::setup_container_panel))
+        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene))
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, container::setup_item_windows).chain())
         .add_systems(
             Update,
             (
@@ -71,10 +75,11 @@ fn main() {
                 scene::camera_follow,
                 ui::detect_nearby,
                 ui::interaction_input,
-                container::container_input,
+                container::item_windows_input,
             )
                 .chain(),
         )
+        .add_systems(Update, terrain::sync_decor_image.before(scene::render_scene))
         .add_systems(
             Update,
             (
@@ -109,9 +114,9 @@ fn main() {
                 ui::poll_mind,
                 scene::player_look,
                 ui::mind_search_typing,
-                container::update_container_panel,
+                container::update_item_windows,
             )
-                .after(container::container_input),
+                .after(container::item_windows_input),
         )
         .add_systems(
             PostUpdate,
