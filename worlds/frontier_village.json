@@ -2,41 +2,78 @@
   "id": "frontier_village",
   "title": "Frontier Village",
   "premise": "Three settlers have just staked out a village at the edge of the wild. Around it lie a forest, a quarry and a wheat field, each a short walk across the land. They follow Oren's plan board, building one thing after another, and anyone can mark out new building sites.",
+  "survival": true,
   "locations": [
     {
       "name": "Village",
       "description": "Flat ground by a stream, staked out for the new village. Everything gets built here.",
       "tags": "hub,home,build,social",
-      "map": [0, 0],
-      "grid": [24, 13]
+      "map": [
+        0,
+        0
+      ],
+      "grid": [
+        24,
+        13
+      ]
     },
     {
       "name": "Forest",
       "description": "Dense pine forest west of the village. Fallen and felled logs lie everywhere.",
       "tags": "work,wild",
-      "map": [-3, 1],
-      "grid": [16, 10]
+      "map": [
+        -3,
+        1
+      ],
+      "grid": [
+        16,
+        10
+      ]
     },
     {
       "name": "Quarry",
       "description": "A rocky outcrop in the hills, where stone can be split and carried away.",
       "tags": "work,wild",
-      "map": [3, 2],
-      "grid": [16, 10]
+      "map": [
+        3,
+        2
+      ],
+      "grid": [
+        16,
+        10
+      ]
     },
     {
       "name": "Field",
       "description": "A small wheat field south of the village, planted in spring.",
       "tags": "work,food",
-      "map": [2, -2],
-      "grid": [18, 10]
+      "map": [
+        2,
+        -2
+      ],
+      "grid": [
+        18,
+        10
+      ]
     }
   ],
   "adjacencies": [
-    { "a": "Village", "b": "Forest" },
-    { "a": "Village", "b": "Quarry" },
-    { "a": "Village", "b": "Field" },
-    { "a": "Quarry", "b": "Field" }
+    {
+      "a": "Village",
+      "b": "Forest"
+    },
+    {
+      "a": "Village",
+      "b": "Quarry"
+    },
+    {
+      "a": "Village",
+      "b": "Field"
+    },
+    {
+      "a": "Quarry",
+      "b": "Field"
+    }
   ],
   "persons": [
     {
@@ -75,10 +112,35 @@
       "trust_toward_player": 3,
       "works_at": "Village",
       "routine": [
-        { "start": 6, "end": 7, "location": "Village", "activity": "wake up and check the plan board", "goal": "Go to location" },
-        { "start": 7, "end": 19, "location": "Village", "activity": "build the village", "goal": "Go to location" },
-        { "start": 19, "end": 21, "location": "Village", "activity": "supper by the fire", "goal": "Go to location", "social": true },
-        { "start": 21, "end": 6, "location": "Village", "activity": "sleep", "action": "sleep" }
+        {
+          "start": 6,
+          "end": 7,
+          "location": "Village",
+          "activity": "wake up and check the plan board",
+          "goal": "Go to location"
+        },
+        {
+          "start": 7,
+          "end": 19,
+          "location": "Village",
+          "activity": "build the village",
+          "goal": "Go to location"
+        },
+        {
+          "start": 19,
+          "end": 21,
+          "location": "Village",
+          "activity": "supper by the fire",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
       ]
     },
     {
@@ -104,10 +166,35 @@
       "trust_toward_player": 4,
       "works_at": "Village",
       "routine": [
-        { "start": 6, "end": 7.5, "location": "Village", "activity": "wake up", "goal": "Go to location" },
-        { "start": 7.5, "end": 18, "location": "Village", "activity": "haul materials", "goal": "Go to location" },
-        { "start": 18, "end": 21.5, "location": "Village", "activity": "rest and chat", "goal": "Go to location", "social": true },
-        { "start": 21.5, "end": 6, "location": "Village", "activity": "sleep", "action": "sleep" }
+        {
+          "start": 6,
+          "end": 7.5,
+          "location": "Village",
+          "activity": "wake up",
+          "goal": "Go to location"
+        },
+        {
+          "start": 7.5,
+          "end": 18,
+          "location": "Village",
+          "activity": "haul materials",
+          "goal": "Go to location"
+        },
+        {
+          "start": 18,
+          "end": 21.5,
+          "location": "Village",
+          "activity": "rest and chat",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21.5,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
       ]
     },
     {
@@ -133,21 +220,220 @@
       "trust_toward_player": 4,
       "works_at": "Field",
       "routine": [
-        { "start": 6, "end": 7, "location": "Village", "activity": "wake up", "goal": "Go to location" },
-        { "start": 7, "end": 12, "location": "Field", "activity": "tend the wheat", "goal": "Go to location" },
-        { "start": 12, "end": 13, "location": "Field", "activity": "eat lunch (bread, if there is any)", "goal": "Use item", "item_kind": "food", "craft": true, "once": true },
-        { "start": 13, "end": 18, "location": "Field", "activity": "afternoon in the field", "goal": "Go to location" },
-        { "start": 18, "end": 21, "location": "Village", "activity": "supper and stories", "goal": "Go to location", "social": true },
-        { "start": 21, "end": 6, "location": "Village", "activity": "sleep", "action": "sleep" }
+        {
+          "start": 6,
+          "end": 7,
+          "location": "Village",
+          "activity": "wake up",
+          "goal": "Go to location"
+        },
+        {
+          "start": 7,
+          "end": 12,
+          "location": "Field",
+          "activity": "tend the wheat",
+          "goal": "Go to location"
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "Field",
+          "activity": "eat lunch (bread, if there is any)",
+          "goal": "Use item",
+          "item_kind": "food",
+          "craft": true,
+          "once": true
+        },
+        {
+          "start": 13,
+          "end": 18,
+          "location": "Field",
+          "activity": "afternoon in the field",
+          "goal": "Go to location"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Village",
+          "activity": "supper and stories",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
       ]
     }
   ],
   "items": [
-    { "name": "VillagePlan", "archetype": "village_plan", "located_at": "Village", "pos": [11, 1] },
-    { "name": "Tents", "archetype": "tents", "located_at": "Village", "pos": [2, 9] },
-    {"name": "Woodlot", "value": 0, "located_at": "Forest", "item_kind": "woodlot", "portable": false, "footprint": [3, 2], "pos": [6, 4], "description": "Storm-felled trees. Logs can be hauled out.", "script": {"lore": "Fallen trees. Haul logs out; storms bring more down.", "state_props": ["stock"], "initial_state": {"stock": 4}, "on_tick": [{"op": "add_prop", "prop": "stock", "delta_per_sec": 0.01, "max": 4}]}},
-    {"name": "StoneFace", "value": 0, "located_at": "Quarry", "item_kind": "rock", "portable": false, "footprint": [4, 2], "pos": [6, 2], "description": "A cliff of good building stone. Loose blocks can be gathered.", "script": {"lore": "Gather building stone here; it cracks off slowly.", "state_props": ["stock"], "initial_state": {"stock": 6}, "on_tick": [{"op": "add_prop", "prop": "stock", "delta_per_sec": 0.015, "max": 6}]}},
-    {"name": "WheatRows", "value": 0, "located_at": "Field", "item_kind": "wheat_field", "portable": false, "footprint": [6, 3], "pos": [6, 3], "description": "Rows of ripening wheat ready to harvest.", "script": {"lore": "Harvest wheat here; it grows back over a day.", "state_props": ["stock"], "initial_state": {"stock": 4}, "on_tick": [{"op": "add_prop", "prop": "stock", "delta_per_sec": 0.01, "max": 4}]}}
+    {
+      "name": "VillagePlan",
+      "archetype": "village_plan",
+      "located_at": "Village",
+      "pos": [
+        11,
+        1
+      ]
+    },
+    {
+      "name": "Tents",
+      "archetype": "tents",
+      "located_at": "Village",
+      "pos": [
+        2,
+        9
+      ]
+    },
+    {
+      "name": "Woodlot",
+      "value": 0,
+      "located_at": "Forest",
+      "item_kind": "woodlot",
+      "portable": false,
+      "footprint": [
+        3,
+        2
+      ],
+      "pos": [
+        6,
+        4
+      ],
+      "description": "Storm-felled trees. Logs can be hauled out.",
+      "script": {
+        "lore": "Fallen trees. Haul logs out; storms bring more down.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "StoneFace",
+      "value": 0,
+      "located_at": "Quarry",
+      "item_kind": "rock",
+      "portable": false,
+      "footprint": [
+        4,
+        2
+      ],
+      "pos": [
+        6,
+        2
+      ],
+      "description": "A cliff of good building stone. Loose blocks can be gathered.",
+      "script": {
+        "lore": "Gather building stone here; it cracks off slowly.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 6
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.015,
+            "max": 6
+          }
+        ]
+      }
+    },
+    {
+      "name": "WheatRows",
+      "value": 0,
+      "located_at": "Field",
+      "item_kind": "wheat_field",
+      "portable": false,
+      "footprint": [
+        6,
+        3
+      ],
+      "pos": [
+        6,
+        3
+      ],
+      "description": "Rows of ripening wheat ready to harvest.",
+      "script": {
+        "lore": "Harvest wheat here; it grows back over a day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "Well",
+      "archetype": "water_tap",
+      "located_at": "Village",
+      "description": "A stone well in the middle of the village. Clean water."
+    },
+    {
+      "name": "Bramble",
+      "value": 0,
+      "located_at": "Forest",
+      "item_kind": "bush",
+      "portable": false,
+      "description": "Wild berry brambles at the forest edge.",
+      "script": {
+        "lore": "Wild berries; pick them here, they ripen again over a few hours.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.012,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "HerbGarden",
+      "archetype": "herb_patch",
+      "located_at": "Field",
+      "description": "A few rows of medicinal herbs beside the wheat."
+    },
+    {
+      "name": "CannedFood1",
+      "archetype": "canned_food",
+      "located_at": "Village"
+    },
+    {
+      "name": "CannedFood2",
+      "archetype": "canned_food",
+      "located_at": "Village"
+    }
   ],
   "quests": [
     {
@@ -156,7 +442,12 @@
       "stage": "building",
       "state": "active",
       "objective": "Help the settlers gather materials, or mark out new building sites yourself (press B in the Village).",
-      "involves": ["Oren", "Kai", "Lia", "VillagePlan"],
+      "involves": [
+        "Oren",
+        "Kai",
+        "Lia",
+        "VillagePlan"
+      ],
       "giver": "Oren"
     }
   ],
@@ -165,26 +456,55 @@
       "name": "BuildOrder",
       "text": "Oren's plan board: first a Workshop (logs and stone), then a Bakery (planks and stone), then a Village Hall (planks and bread for the feast).",
       "secret_level": 0,
-      "known_by": ["Oren", "Kai", "Lia", "Traveler"]
+      "known_by": [
+        "Oren",
+        "Kai",
+        "Lia",
+        "Traveler"
+      ]
     },
     {
       "name": "Materials",
       "text": "Logs come from the Forest, stone from the Quarry, wheat from the Field. The Workshop turns logs into planks; the Bakery turns wheat into bread.",
       "secret_level": 0,
-      "known_by": ["Oren", "Kai", "Lia", "Traveler"]
+      "known_by": [
+        "Oren",
+        "Kai",
+        "Lia",
+        "Traveler"
+      ]
     }
   ],
   "rumors": [],
   "social": [
-    { "a": "Oren", "rel": "KNOWS", "b": "Kai" },
-    { "a": "Oren", "rel": "KNOWS", "b": "Lia" },
-    { "a": "Kai", "rel": "FRIENDS_WITH", "b": "Lia" }
+    {
+      "a": "Oren",
+      "rel": "KNOWS",
+      "b": "Kai"
+    },
+    {
+      "a": "Oren",
+      "rel": "KNOWS",
+      "b": "Lia"
+    },
+    {
+      "a": "Kai",
+      "rel": "FRIENDS_WITH",
+      "b": "Lia"
+    }
   ],
   "factions": [
     {
       "name": "Settlers",
-      "territory": {"Village": 6},
-      "traits": [{"id": "expansionist", "why": "they came to build something new at the edge of the wild"}],
+      "territory": {
+        "Village": 6
+      },
+      "traits": [
+        {
+          "id": "expansionist",
+          "why": "they came to build something new at the edge of the wild"
+        }
+      ],
       "join_policy": "open",
       "join_standing": 0,
       "kind": "town",
@@ -211,8 +531,16 @@
     },
     {
       "name": "OrenHousehold",
-      "territory": {"Village": 3, "Forest": 2},
-      "traits": [{"id": "zealous", "why": "Oren's promise to build the village his late wife wanted"}],
+      "territory": {
+        "Village": 3,
+        "Forest": 2
+      },
+      "traits": [
+        {
+          "id": "zealous",
+          "why": "Oren's promise to build the village his late wife wanted"
+        }
+      ],
       "join_policy": "closed",
       "kind": "family",
       "scale": "small",
@@ -241,8 +569,15 @@
     },
     {
       "name": "Fieldfolk",
-      "territory": {"Field": 6},
-      "traits": [{"id": "pacifist", "why": "Lia lived through a famine war and hates fighting"}],
+      "territory": {
+        "Field": 6
+      },
+      "traits": [
+        {
+          "id": "pacifist",
+          "why": "Lia lived through a famine war and hates fighting"
+        }
+      ],
       "join_policy": "sponsor",
       "join_standing": 2,
       "kind": "crew",

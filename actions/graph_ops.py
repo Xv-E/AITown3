@@ -479,6 +479,9 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
             props["footprint_w"], props["footprint_h"] = spatial.footprint_of(op_spec)
         import json
 
+        for k, v in (op_spec.get("props") or {}).items():
+            if isinstance(v, (str, int, float, bool)):
+                props.setdefault(k, v)
         for key in ("effects_on", "accepts_from", "script"):
             if op_spec.get(key) is not None:
                 raw = op_spec[key]
@@ -603,13 +606,23 @@ def check_all(world, conditions: List[Dict[str, Any]], ctx: Dict[str, str]) -> T
 
 
 def apply_all(world, ops: List[Dict[str, Any]], ctx: Dict[str, str]) -> None:
-    """依次执行；带 "when": [条件...] 的操作只在条件全部成立时执行。"""
+    """依次执行；带 "when": [条件...] 的操作只在条件全部成立时执行；
+    带 "chance"（0–1，可写 "@i.risk"）的操作按概率执行。"""
+    import random
+
     ctx = _with_world(world, ctx)
     applied = []
     for op_spec in ops or []:
         when = op_spec.get("when")
         if when and not check_all(world, when, ctx)[0]:
             continue
+        if op_spec.get("chance") is not None:
+            try:
+                chance = float(resolve_token(op_spec["chance"], ctx))
+            except (KeyError, TypeError, ValueError):
+                chance = 0.0
+            if random.random() >= chance:
+                continue
         apply_op(world, op_spec, ctx)
         applied.append(op_spec)
     _sync_map(world, applied, ctx)

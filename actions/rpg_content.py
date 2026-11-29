@@ -276,6 +276,23 @@ def gather_tool_kinds() -> set:
     }
 
 
+def gather_yield_kinds() -> set:
+    """采集能产出的物品种类（water、berry……）。"""
+    from content import apply_archetype, get_content
+
+    out = set()
+    for spec in get_content().actions.values():
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") != "gather":
+            continue
+        y = dict(rpg.get("yield") or {})
+        if y.get("archetype"):
+            y = apply_archetype(y)
+        if y.get("item_kind"):
+            out.add(str(y["item_kind"]).lower())
+    return out
+
+
 def gather_node_kinds() -> set:
     from content import get_content
 

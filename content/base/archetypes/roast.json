@@ -4,5 +4,8 @@
   "item_kind": "food",
   "portable": true,
   "value": 18,
-  "description": "Roasted berries — warm and filling."
+  "description": "Roasted berries — warm and filling.",
+  "props": {
+    "satiety": 22
+  }
 }

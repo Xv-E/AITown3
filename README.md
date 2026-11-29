@@ -101,7 +101,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 | `sick_girlfriend` | Lila's Blue Herb — clinic → forest herb |
 | `town_daily_life` | Campfire Camp — wood, berries, keep the fire |
 | `two_npc_talk` | Two-NPC Dialogue Template |
-| `triad_streets` | Neon Streets of Sam Shui — two triads fight street by street over protection money (16 places, 15 NPCs, street economy) |
+| `triad_streets` | Neon Streets of Sam Shui — two triads fight street by street over protection money (street economy); played as a three-night run with choices and endings |
 | `homestead` | Hollowbrook Homestead — residents with jobs and hobbies who eat from the stockpile and sleep in their own beds |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id).
@@ -231,6 +231,34 @@ Residents of a homestead (a group of kind `homestead`) live by their needs, jobs
 - **Needs**: people with a `hunger` property get hungry and tired. They eat what is at hand or in the stockpile, sleep in their own bed (better beds, and beds under a roof, rest them faster) and wake when rested and it is day. Bedless residents claim a free bed at home.
 - **Jobs and hobbies**: each resident has a `work` and a `hobby`. A job runs once the resident has a bed under a roof, the homestead has the workplace (a field, a chopping block, a kitchen hearth…) and a stockpile. Output goes to the stockpile; efficiency comes from skill, bed quality and how they feel about the keeper. Without a written routine they work 8–17, take up their hobby 17–21 and sleep at night.
 - Jobs and hobbies are data (`job/2`, `hobby/2` in `content/homestead/rules/jobs.pl`); world files set resident properties under `"props"`.
+
+## A run: Three Nights in Sam Shui (`agent/street_arc.py`)
+
+Neon Streets is played as one tight run of three game days (1 day = 300 sim seconds). The rules are data: the
+world JSON's `arc` section, written by `scripts/make_triad_streets.py`. `agent/street_arc.py` only executes them,
+and keeps its progress on an `(:Arc {name: 'Run'})` node, so saves carry it.
+
+- **Survive**: eat once a day (else −15 HP and "starving" at midnight) and be somewhere you may sleep at 2 a.m.
+  (a bed-space rented at the Tenements for $1, Ho's office for porters, the Dragons' roof, the Tigers' den, Uncle
+  Wing's benches...), else you sleep rough and Sergeant Tam moves you on.
+- **Ways to get by** (`arc.actions`, shown as buttons where you stand): haul crates at the Wharf ($1 a load, then
+  sign on with Ho), work a stall for food, rent a bed, pay toward Big Ma's debt. Joining a gang uses the normal
+  trials (`agent/factions.py`). Each way lists who it pleases and who it angers.
+- **Scenes** (`arc.scenes`): at set times an NPC is sent to the player through the Storyteller (`talk` / `ask`
+  beats). When they have talked — or a few hours later as "word reaches you" — a choice card opens. Options have
+  requirements (cash, trust, standing, flags...) shown when unmet, and effects (trust, standing, money, flags,
+  trials, whispers to other NPCs). Two pinned story threads run from day 1: **Big Ma's debt** ($5 to the Dragons,
+  Bones comes on day 2 at 22:00 and smashes the cart if it isn't paid) and **Ah Kit and Ah Fai**.
+- **Night three** (day 3, 21:00): both gangs are gathered on TeaHouseRow and **time stops** (a hook's
+  `holds_time`) until the player picks a side or a way out. Fights are decided by what happened over the three
+  days (`showdown.sides` bonuses); the winner takes the street on the turf map.
+- **Endings** (`arc.endings`): a Silver Dragon, a Black Tiger, backed the losing side, out on Ho's boat with Ah Fai,
+  the street stands together, everybody's friend, still nobody, back on the ferry broke — with an epilogue.
+- **Because of you**: every choice, payment, join, meal and night is logged with who it affected.
+
+API: `GET /api/arc`, `POST /api/arc/choose {scene, option}`, `POST /api/arc/act {action}`; the play state carries
+`arc`. The Bevy client shows a Today panel (J opens the journal), choice cards and the ending screen; the web page
+shows the same in the Actions tab.
 
 ## Project layout
 
@@ -364,6 +392,7 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 | `AITOWN3_PLAN_WORKERS` | `4` | NPCs that decide/plan in parallel per tick (`1` = serial) |
 | `AITOWN3_UP_TIMEOUT` | `20` | Seconds before a unified-planning solve falls back |
 | `AITOWN3_STORYTELLER` | `1` | `0` turns the Storyteller off |
+| `AITOWN3_CHAT_PAUSE_SECONDS` | `60` | While an NPC is talking with the player the world clock stops; it starts again when the chat is closed or the player has said nothing for this many real seconds (`0` = never stop) |
 | `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for the Director, Storyteller and object-action generation |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
 | `AITOWN3_STORY_HOURS` | `4` | Game hours between story beats |

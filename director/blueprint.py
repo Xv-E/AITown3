@@ -249,6 +249,8 @@ class ItemSpec:
     # 容器（箱子……）：别的物品可以放进去；contained_in = 一开始装在哪个容器里
     container: bool = False
     contained_in: Optional[str] = None
+    # 额外的标量属性（饱食度、水分、风险……），原样写到物品上
+    props: Dict[str, Any] = field(default_factory=dict)
 
     def normalized(self) -> "ItemSpec":
         kind = (self.item_kind or "").strip().lower()
@@ -317,6 +319,10 @@ class ItemSpec:
             archetype=(self.archetype or "").strip(),
             container=bool(self.container),
             contained_in=_clean_name(self.contained_in) if self.contained_in else None,
+            props={
+                k: v for k, v in (self.props or {}).items()
+                if isinstance(v, (str, int, float, bool))
+            },
         )
 
 
@@ -773,6 +779,8 @@ def ensure_story_consistency(bp: "EventBlueprint") -> "EventBlueprint":
         source=bp.source,
         terrain=getattr(bp, "terrain", None),
         factions=list(bp.factions),
+        arc=getattr(bp, "arc", None),
+        survival=bp.survival,
     )
 
 
@@ -811,6 +819,10 @@ class EventBlueprint:
     # 手画地形（可选）：{"rows": [...], "legend": {"V": "Village", ...}}，见 terrain_gen.from_ascii
     terrain: Optional[Dict[str, Any]] = None
     factions: List[FactionSpec] = field(default_factory=list)
+    # 可选：一局的玩法（生存、场景、对决、结局；见 agent/street_arc.py），原样写进图
+    arc: Optional[Dict[str, Any]] = None
+    # 生存数值（饱食度 / 水分 / 疾病，见 agent/survival.py）
+    survival: bool = False
 
     def normalized(self) -> "EventBlueprint":
         locs = [x.normalized() for x in self.locations]
@@ -965,6 +977,8 @@ class EventBlueprint:
             source=self.source,
             terrain=self.terrain,
             factions=factions,
+            arc=self.arc,
+            survival=bool(self.survival),
         )
         # 故事一致性：悬空 involves / 文案中的剧情物件等
         return ensure_story_consistency(bp)
@@ -983,6 +997,7 @@ class EventBlueprint:
             "title": bp.title,
             "premise": bp.premise,
             "source": bp.source,
+            "survival": bp.survival,
             "locations": [asdict(x) for x in bp.locations],
             "adjacencies": adj_out,
             "persons": [asdict(x) for x in bp.persons],
@@ -992,6 +1007,7 @@ class EventBlueprint:
             "rumors": [asdict(x) for x in bp.rumors],
             "social": [{"a": a, "rel": r, "b": b} for a, r, b in bp.social],
             **({"terrain": bp.terrain} if bp.terrain else {}),
+            **({"arc": bp.arc} if bp.arc else {}),
             "factions": [asdict(x) for x in bp.factions],
             "counts": {
                 "locations": len(bp.locations),
@@ -1091,6 +1107,7 @@ class EventBlueprint:
                 archetype=str(x.get("archetype") or ""),
                 container=bool(x.get("container", False)),
                 contained_in=x.get("in") or x.get("contained_in") or None,
+                props=dict(x["props"]) if isinstance(x.get("props"), dict) else {},
             )
             for x in raw_items
         ]
@@ -1159,6 +1176,7 @@ class EventBlueprint:
             social=social,
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
+            arc=data.get("arc") if isinstance(data.get("arc"), dict) else None,
             factions=[
                 FactionSpec(
                     name=str(x.get("name", "")),
@@ -1181,4 +1199,5 @@ class EventBlueprint:
                 for x in (data.get("factions") or [])
                 if isinstance(x, dict) and x.get("name")
             ],
+            survival=bool(data.get("survival", False)),
         ).normalized()

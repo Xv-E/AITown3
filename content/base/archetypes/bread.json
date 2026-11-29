@@ -4,5 +4,8 @@
   "item_kind": "food",
   "portable": true,
   "value": 10,
-  "description": "A loaf of bread."
+  "description": "A loaf of bread.",
+  "props": {
+    "satiety": 28
+  }
 }

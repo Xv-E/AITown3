@@ -4,20 +4,94 @@
   "description": "Attack someone at the same location: damage = your power + your best weapon - their armour; at 0 HP they die and drop everything",
   "duration": 1.5,
   "params": [
-    { "name": "attacker", "type": "Person", "source": "self" },
-    { "name": "target", "type": "Person", "source": "people_here" },
-    { "name": "l", "type": "Location", "source": "here" }
+    {
+      "name": "attacker",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "target",
+      "type": "Person",
+      "source": "people_here"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
   ],
   "requires": [
-    { "op": "neq", "a": "@attacker", "b": "@target", "message": "Cannot attack yourself" },
-    { "op": "prop_gte", "entity": "@attacker", "label": "Person", "prop": "hp", "value": 1, "message": "@attacker is dead" },
-    { "op": "prop_gte", "entity": "@target", "label": "Person", "prop": "hp", "value": 1, "message": "@target is dead" },
-    { "op": "person_at", "person": "@attacker", "location": "@l" },
-    { "op": "person_at", "person": "@target", "location": "@l" }
+    {
+      "op": "neq",
+      "a": "@attacker",
+      "b": "@target",
+      "message": "Cannot attack yourself"
+    },
+    {
+      "op": "prop_gte",
+      "entity": "@attacker",
+      "label": "Person",
+      "prop": "hp",
+      "value": 1,
+      "message": "@attacker is dead"
+    },
+    {
+      "op": "prop_gte",
+      "entity": "@target",
+      "label": "Person",
+      "prop": "hp",
+      "value": 1,
+      "message": "@target is dead"
+    },
+    {
+      "op": "person_at",
+      "person": "@attacker",
+      "location": "@l"
+    },
+    {
+      "op": "person_at",
+      "person": "@target",
+      "location": "@l"
+    }
   ],
   "effects": [
-    { "op": "strike", "attacker": "@attacker", "target": "@target" }
+    {
+      "op": "strike",
+      "attacker": "@attacker",
+      "target": "@target"
+    },
+    {
+      "op": "set_prop",
+      "entity": "@target",
+      "label": "Person",
+      "prop": "disease",
+      "value": "infection",
+      "chance": 0.15,
+      "when": [
+        {
+          "op": "prop_gte",
+          "entity": "@target",
+          "label": "Person",
+          "prop": "hp",
+          "value": 1
+        },
+        {
+          "op": "prop_lte",
+          "entity": "@target",
+          "label": "Person",
+          "prop": "disease_severity",
+          "value": 0
+        }
+      ]
+    }
   ],
-  "pddl_preconditions": ["(alive ?attacker)", "(alive ?target)", "(at ?attacker ?l)", "(at ?target ?l)"],
-  "pddl_effects": ["(decrease (hp ?target) (power_level ?attacker))"]
+  "pddl_preconditions": [
+    "(alive ?attacker)",
+    "(alive ?target)",
+    "(at ?attacker ?l)",
+    "(at ?target ?l)"
+  ],
+  "pddl_effects": [
+    "(decrease (hp ?target) (power_level ?attacker))"
+  ]
 }

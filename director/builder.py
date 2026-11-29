@@ -161,6 +161,7 @@ def build_from_blueprint(
             premise=bp.premise,
             source=bp.source,
             event_title=bp.title,
+            survival=bool(bp.survival),
         )
     except Exception:
         # Meta 标签可选；失败不阻断
@@ -291,6 +292,8 @@ def build_from_blueprint(
             props["x"], props["y"] = item.pos
         if getattr(item, "container", False):
             props["container"] = True
+        for k, v in (getattr(item, "props", None) or {}).items():
+            props.setdefault(k, v)
         world.add_entity(item.name, entity_type="Item", **props)
         # script.initial_state → 物品属性（facing/steps/solved 等）
         init = {}
@@ -326,6 +329,13 @@ def build_from_blueprint(
             world.link_entities(item.contained_in, "Item", item.name, "Item", "CONTAINS")
 
     _doors_for_locked_edges(world, bp)
+
+    # 一局的玩法（agent/street_arc.py 读它）：规则原样存进图，进度从空开始
+    if bp.arc:
+        world.run_query(
+            "MERGE (a:Arc {name: 'Run'}) SET a.config = $c, a.state = '{}'",
+            c=json.dumps(bp.arc, ensure_ascii=False),
+        )
 
     # Quests
     for quest in bp.quests:

@@ -1,5 +1,7 @@
 mod adapter;
 mod container;
+mod arc_ui;
+mod hud;
 mod icons;
 mod iso;
 mod mutter;
@@ -51,7 +53,7 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene))
+        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, arc_ui::setup_arc_ui, hud::setup_hud))
         .add_systems(Startup, (skin::setup_skin, ui::setup_ui, container::setup_item_windows).chain())
         .add_systems(
             Update,
@@ -115,6 +117,12 @@ fn main() {
                 scene::player_look,
                 ui::mind_search_typing,
                 container::update_item_windows,
+                arc_ui::update_arc_panel,
+                arc_ui::update_choice_panel,
+                arc_ui::update_ending_panel,
+                hud::update_vitals,
+                hud::update_status_effects,
+                hud::update_danger_overlay,
             )
                 .after(container::item_windows_input),
         )

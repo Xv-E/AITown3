@@ -196,6 +196,16 @@ fn describe(item: &ItemInfo, me: &str, side: Side) -> String {
     };
     parts.push(owner);
     let mut line = parts.join("  ·  ");
+    // Food / water / medicine: what eating or drinking it does (survival worlds).
+    let effects = item.effect_summary();
+    if !effects.is_empty() {
+        line.push('\n');
+        if let (Side::Bag, Some(verb)) = (side, item.consume_verb()) {
+            line.push_str(&format!("{effects}   (right-click: {verb})"));
+        } else {
+            line.push_str(&effects);
+        }
+    }
     // Taking it: what the server's rules say (stealing? who would turn on you?), not a guess here.
     if side == Side::Other && !item.forecast.is_empty() {
         line.push('\n');

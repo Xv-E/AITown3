@@ -10,7 +10,8 @@
   "description": "A noodle stall with a steaming pot. One dollar a bowl.",
   "accepts_from": [
     "kind:cash",
-    "kind:supplies"
+    "kind:supplies",
+    "kind:dirty_water"
   ],
   "script": {
     "lore": "Pay a dollar for a bowl of noodles; the money goes straight into the owner's apron. When it runs out, its owner restocks with supplies bought at the wharf.",

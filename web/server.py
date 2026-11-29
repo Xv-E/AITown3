@@ -486,6 +486,49 @@ def api_faction_tick(ticks: int = 1):
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+class ArcChoiceRequest(BaseModel):
+    scene: str
+    option: str
+
+
+class ArcActRequest(BaseModel):
+    action: str
+
+
+@app.get("/api/arc")
+def api_arc():
+    """一局（三夜）：今天要什么、能做什么、待选的选择、因为你日志、结局。"""
+    import street_arc
+
+    view = street_arc.view(get_world(), get_world_simulator().sim_time)
+    return view or {"active": False}
+
+
+@app.post("/api/arc/choose")
+def api_arc_choose(req: ArcChoiceRequest):
+    import street_arc
+    from llm_service import get_web_memory
+
+    with _tick_lock:
+        res = street_arc.choose(get_world(), req.scene, req.option, get_world_simulator().sim_time,
+                                memory=get_web_memory())
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "can't choose that")
+    return res
+
+
+@app.post("/api/arc/act")
+def api_arc_act(req: ArcActRequest):
+    import street_arc
+    from llm_service import get_web_memory
+
+    with _tick_lock:
+        res = street_arc.act(get_world(), req.action, get_world_simulator().sim_time, memory=get_web_memory())
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "can't do that")
+    return res
+
+
 @app.get("/api/play/state")
 def api_play_state():
     """Fetch full play state (player, scene, actions, map) in one call."""
@@ -574,6 +617,13 @@ def api_actions():
     return {"actions": out}
 
 
+@app.post("/api/player/chat_start")
+def player_chat_start(req: ChatEndRequest):
+    """玩家打开了（或还开着）和 NPC 的对话框：NPC 站着等，世界停表（客户端开着框时隔一会儿再报一次）。"""
+    get_world_simulator().chat(req.npc, req.player)
+    return {"ok": True}
+
+
 @app.post("/api/player/chat_end")
 def player_chat_end(req: ChatEndRequest):
     """玩家关掉了和 NPC 的对话框：NPC 不用再等了。"""
@@ -599,9 +649,13 @@ async def api_execute(req: ExecuteActionRequest):
 
     try:
         world = get_world()
+        capability = get_content().capability_of(req.action)
+        import street_arc
+
+        # 吃掉的东西执行完就没了：先记下是什么
+        arc_kind = street_arc.before_player_action(world, capability, kwargs)
         ok, reason = reg.execute(world, req.action, **kwargs)
         dialogue = None
-        capability = get_content().capability_of(req.action)
         if ok:
             reason = _player_consequences(world, req.action, kwargs, reason)
         # 按能力签名的参数位置取值（内容包可自由命名参数）
@@ -675,6 +729,20 @@ async def api_execute(req: ExecuteActionRequest):
             except Exception:
                 pass
         faction_changes: List[str] = []  # 群体、经济的后果都是规则的 note，已由 _player_consequences 接进 message
+        if ok:
+            try:
+                # 一局（arc）：吃饱了没、送了谁什么、向谁收了数 → 因为你日志。规则的 note 已接在 reason 后面。
+                from llm_service import get_web_memory
+
+                rule_notes = reason.split(" — ")[1:]
+                arc_notes = street_arc.on_player_action(
+                    world, get_world_simulator().sim_time, req.action, capability, positional,
+                    item_kind=arc_kind, notes=rule_notes, memory=get_web_memory(),
+                )
+                if arc_notes:
+                    reason = f"{reason} ({'; '.join(arc_notes)})"
+            except Exception as e:
+                print(f"[WARN] after player action {req.action}: {e}")
         interaction = None
         if ok and req.action == "interact":
             try:

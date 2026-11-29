@@ -1,0 +1,25 @@
+{
+  "archetype": "water_tap",
+  "name": "WaterTap",
+  "item_kind": "water_tap",
+  "portable": false,
+  "value": 0,
+  "description": "A tap or well with clean drinking water.",
+  "script": {
+    "lore": "Clean water. Fill a flask here; it never really runs dry.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 6
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.1,
+        "max": 6
+      }
+    ]
+  }
+}

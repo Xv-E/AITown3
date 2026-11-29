@@ -24,6 +24,8 @@ const SAVE_SLOTS: [&str; 3] = ["slot1", "slot2", "slot3"];
 const CHAT_SHOWN: usize = 12;
 /// Longest line the player can type.
 const CHAT_MAX_CHARS: usize = 200;
+/// While a chat box is open, remind the server this often (it stops the clock while we chat).
+const CHAT_HEARTBEAT: Duration = Duration::from_secs(15);
 /// Re-plan the walk to a moving target this often.
 const APPROACH_REPATH: Duration = Duration::from_millis(700);
 
@@ -32,6 +34,8 @@ pub struct UiState {
     pub debug_visible: bool,
     pub toast: String,
     pub toast_at: Instant,
+    /// What NPCs came over to say, kept until the player talks to them (the chat never pops open by itself).
+    pub waiting_chats: HashMap<String, Vec<(String, String)>>,
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
@@ -63,6 +67,14 @@ pub struct UiState {
     pub bag_open: bool,
     /// The item windows were opened this frame (the key / click that opened them is spent).
     pub item_windows_fresh: bool,
+    /// The run: the journal (ways to get by, full "because of you") is open (J).
+    pub arc_journal: bool,
+    /// The run: the choice card the player put off ("Decide later").
+    pub arc_later: Option<String>,
+    /// The run: a choice card is on screen (the player stands still while deciding).
+    pub arc_card_open: bool,
+    /// The run: the ending screen was closed to keep watching the street.
+    pub arc_ending_hidden: bool,
 }
 
 impl Default for UiState {
@@ -71,6 +83,7 @@ impl Default for UiState {
             debug_visible: false,
             toast: String::new(),
             toast_at: Instant::now(),
+            waiting_chats: HashMap::new(),
             dialogue: None,
             menu: None,
             history: None,
@@ -90,6 +103,10 @@ impl Default for UiState {
             container: None,
             bag_open: false,
             item_windows_fresh: false,
+            arc_journal: false,
+            arc_later: None,
+            arc_card_open: false,
+            arc_ending_hidden: false,
         }
     }
 }
@@ -182,6 +199,7 @@ impl UiState {
             || self.history.is_some()
             || self.director.is_some()
             || self.world_map.is_some()
+            || self.arc_card_open
     }
 
     pub fn travelling(&self) -> bool {
@@ -231,7 +249,8 @@ impl UiState {
                 return;
             }
         }
-        self.open_menu(target_menu(world, target), anchor);
+        let menu = target_menu(world, target, &self.waiting_chats);
+        self.open_menu(menu, anchor);
     }
 
     fn open_menu(&mut self, menu: Menu, anchor: Option<Vec2>) {
@@ -557,7 +576,7 @@ fn act(action: &'static str, params: &[(&'static str, &str)]) -> Command {
     }
 }
 
-fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
+fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<String, Vec<(String, String)>>) -> Menu {
     let me = world.player.name.as_str();
     let here = world.current_location.name.as_str();
     let held = world.held_items();
@@ -576,6 +595,11 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                 if a.allies.iter().any(|x| x == me) {
                     subtitle.push_str("  ·  your ally");
                 }
+                let status = a.status_line();
+                if a.alive && !status.is_empty() {
+                    subtitle.push_str(&format!("
+{status}"));
+                }
                 if a.follows == me {
                     subtitle.push_str("  ·  in your party");
                 }
@@ -591,7 +615,8 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
             }
             let mut menu = Menu::new(name.clone(), subtitle);
             if alive {
-                menu.add("Talk", Command::Talk { person: name.clone() });
+                let label = if waiting.contains_key(name) { "Talk  (they have something to tell you)" } else { "Talk" };
+                menu.add(label, Command::Talk { person: name.clone() });
                 if actor.is_some_and(|a| a.trader) {
                     menu.add("Trade", Command::Trade { person: name.clone() });
                 }
@@ -1088,6 +1113,9 @@ fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridg
     if keys.just_pressed(KeyCode::KeyT) {
         net.advance_time(if shift { 6.0 } else { 1.0 });
     }
+    if keys.just_pressed(KeyCode::KeyJ) {
+        ui.arc_journal = !ui.arc_journal;
+    }
 }
 
 fn npc_names(world: &WorldSnapshot) -> Vec<String> {
@@ -1330,8 +1358,10 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             if !ensure_online(world, ui) {
                 return;
             }
-            // Open the chat box; nothing is said until the player types something.
-            ui.dialogue = Some(DialogueView::chat(person));
+            // Open the chat box; whatever they came over to say is waiting at the top.
+            let mut view = DialogueView::chat(person.clone());
+            view.lines = ui.waiting_chats.remove(&person).unwrap_or_default();
+            ui.dialogue = Some(view);
         }
         Command::Act { action, params } => {
             ui.menu = None;
@@ -1748,7 +1778,14 @@ pub fn update_clock(
         return;
     }
     let total_minutes = (clock.hour.rem_euclid(24.0) * 60.0).floor() as u32;
-    let state = if ui.sim_running { "" } else { "  (paused)" };
+    let held = &world.simulation.held;
+    let state = if !ui.sim_running {
+        "  (paused)".to_string()
+    } else if !held.is_empty() {
+        format!("  (time stopped: {held})")
+    } else {
+        String::new()
+    };
     // Story and quests live in the Director tab; the HUD only shows the time.
     set_text(
         &mut text,
@@ -1903,10 +1940,14 @@ pub fn update_debug_hud(
             } else {
                 format!("{}({})", a.pending_action, a.pending_args.join(", "))
             };
+            let body = world
+                .character(&a.name)
+                .map(|c| format!("  [HP {}{}]", c.hp, c.survival_debug()))
+                .unwrap_or_default();
             let mut line = if a.reason.is_empty() {
-                format!("  {}: {doing}", a.name)
+                format!("  {}: {doing}{body}", a.name)
             } else {
-                format!("  {}: {doing} — {}", a.name, trim_line(&a.reason, 60))
+                format!("  {}: {doing}{body} — {}", a.name, trim_line(&a.reason, 60))
             };
             if !a.trigger.is_empty() {
                 line.push_str(&format!("\n      because: {}", trim_line(&a.trigger, 70)));
@@ -1924,7 +1965,7 @@ pub fn update_debug_hud(
         .collect::<Vec<_>>()
         .join("\n");
     let value = format!(
-        "AITown3 [{mode}]  sim {sim}  tick {tick}  {clock}\n{player} @ {loc}  HP {hp}\n{desc}\n\nPeople: {people}\nItems: {items}\nBag: {bag}\nExits: {exits}\n\nNPC activity:\n{activity}\n\nVillage news:\n{news}\n\nClick: walk / interact | Right-click: cancel | WASD walk | E interact | I bag | P sim (Shift+P: LLM) | T +1h (Shift+T: +6h) | R refresh | ~ debug\n{message}",
+        "AITown3 [{mode}]  sim {sim}  tick {tick}  {clock}\n{player} @ {loc}  HP {hp}{body}\n{desc}\n\nPeople: {people}\nItems: {items}\nBag: {bag}\nExits: {exits}\n\nNPC activity:\n{activity}\n\nVillage news:\n{news}\n\nClick: walk / interact | Right-click: cancel | WASD walk | E interact | I bag | P sim (Shift+P: LLM) | T +1h (Shift+T: +6h) | R refresh | ~ debug\n{message}",
         mode = if world.online { "online" } else { "offline" },
         sim = if ui.sim_running { "running" } else { "paused" },
         tick = world.simulation.tick,
@@ -1932,6 +1973,7 @@ pub fn update_debug_hud(
         player = world.player.name,
         loc = world.current_location.name,
         hp = world.player.hp,
+        body = world.player.survival_debug(),
         desc = trim_line(&world.current_location.description, 100),
         bag = world.held_items().join(", "),
         exits = world.adjacent.join(", "),
@@ -1946,9 +1988,9 @@ pub fn update_debug_hud(
 // Mouse UI: buttons, toolbar, click-to-expand history
 // ---------------------------------------------------------------------------
 
-const TEXT: Color = Color::srgb(0.94, 0.95, 0.92);
-const MUTED: Color = Color::srgb(0.66, 0.72, 0.74);
-const TITLE: Color = Color::srgb(0.98, 0.88, 0.60);
+pub(crate) const TEXT: Color = Color::srgb(0.94, 0.95, 0.92);
+pub(crate) const MUTED: Color = Color::srgb(0.66, 0.72, 0.74);
+pub(crate) const TITLE: Color = Color::srgb(0.98, 0.88, 0.60);
 const SAID: Color = Color::srgb(0.98, 0.86, 0.55);
 
 #[derive(Clone, PartialEq, Debug)]
@@ -1986,6 +2028,14 @@ pub enum UiAction {
     ApplyQuestline,
     DiscardDraft,
     CloseDialogue,
+    /// The run: answer a choice card (scene, option).
+    ArcChoose(String, String),
+    /// The run: do something you can do here (haul crates, rent a bed...).
+    ArcAct(String),
+    ArcLater,
+    ArcReopen,
+    ArcRestart,
+    ArcHideEnding,
 }
 
 #[derive(Component, Clone)]
@@ -2000,7 +2050,7 @@ pub struct ButtonColors {
 #[derive(Component)]
 pub struct Toolbar;
 
-fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
+pub(crate) fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
     // Wooden buttons to match the window frames (crate::skin).
     let base = if highlighted { Color::srgb(0.40, 0.27, 0.14) } else { Color::srgb(0.20, 0.14, 0.09) };
     p.spawn((
@@ -2046,6 +2096,23 @@ pub fn ui_buttons(
 fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInteract, ui: &mut UiState, net: &mut NetBridge) {
     match action {
         UiAction::MenuOption(i) => choose_menu_option(i, world, ui, net),
+        UiAction::ArcChoose(scene, option) => {
+            ui.arc_later = None;
+            net.arc_choose(&scene, &option);
+        }
+        UiAction::ArcAct(id) => net.arc_act(&id),
+        UiAction::ArcLater => ui.arc_later = world.arc.choice.as_ref().map(|c| c.scene.clone()),
+        UiAction::ArcReopen => ui.arc_later = None,
+        UiAction::ArcHideEnding => ui.arc_ending_hidden = true,
+        UiAction::ArcRestart => {
+            ui.cancel_travel();
+            if world.arc.world.is_empty() {
+                net.fetch_worlds();
+            } else {
+                net.load_world(&world.arc.world);
+                ui.toast("Starting a new run...");
+            }
+        }
         UiAction::Bag => ui.toggle_bag(),
         UiAction::Requests => {
             if ensure_online(world, ui) {
@@ -2333,13 +2400,25 @@ pub fn update_menu_panel(
 }
 
 fn entry_key(e: &HistoryEntry) -> String {
-    format!("{}|{}|{}", e.clock, e.kind, e.text)
+    // A repeated entry keeps its first time, so its key (and whether it is open) survives the repeats.
+    let when = if e.first_clock.is_empty() { &e.clock } else { &e.first_clock };
+    format!("{}|{}|{}", when, e.kind, e.text)
+}
+
+/// Keys of the listed entries, in display order (for keeping the scroll position).
+pub fn listed_keys(data: &History) -> Vec<String> {
+    listed_entries(data).into_iter().map(entry_key).collect()
 }
 
 /// One plain sentence for the list.
 fn entry_summary(e: &HistoryEntry) -> String {
     let text = if e.line.is_empty() { e.text.as_str() } else { e.line.as_str() };
-    format!("{}   {}", short_clock(&e.clock), trim_line(text, 140))
+    let times = if e.count > 1 {
+        format!("   (x{}, since {})", e.count, short_clock(&e.first_clock))
+    } else {
+        String::new()
+    };
+    format!("{}   {}{times}", short_clock(&e.clock), trim_line(text, 140))
 }
 
 /// What opens up when the entry is clicked: what was said, why, the plan, the raw step.
@@ -2384,6 +2463,7 @@ fn listed_entries(data: &History) -> Vec<&HistoryEntry> {
 pub fn update_history_panel(
     mut commands: Commands,
     mut ui: ResMut<UiState>,
+    world: Res<WorldSnapshot>,
     mut panel: Query<(Entity, &mut Visibility), With<HistoryPanel>>,
     mut shown: Local<String>,
 ) {
@@ -2402,7 +2482,8 @@ pub fn update_history_panel(
     if view.page != NpcPage::History {
         let rows = view.mind.as_ref().map_or(0, |d| d.memories.len().max(d.knows.seen.len()));
         view.scroll = view.scroll.min(rows.saturating_sub(1));
-        let signature = mind_signature(view);
+        let body = world.character(&view.name).cloned();
+        let signature = format!("{}|{}", mind_signature(view), body.as_ref().map(body_signature).unwrap_or_default());
         if *shown == signature {
             return;
         }
@@ -2413,7 +2494,7 @@ pub fn update_history_panel(
             tab_row(p, false);
             npc_header(p, &view.name, view.page);
             match view.page {
-                NpcPage::Profile => profile_page(p, view),
+                NpcPage::Profile => profile_page(p, view, body.as_ref()),
                 NpcPage::Memories => memories_page(p, view),
                 _ => knows_page(p, view),
             }
@@ -2697,6 +2778,7 @@ pub fn npc_chat_requests(
     mut seen: Local<HashSet<String>>,
     mut synced: Local<bool>,
     mut chatting_with: Local<Option<String>>,
+    mut told_at: Local<Option<Instant>>,
 ) {
     let me = world.player.name.clone();
     // Chat box closed (or switched to someone else): release the NPC we were talking to.
@@ -2708,6 +2790,15 @@ pub fn npc_chat_requests(
             }
         }
         *chatting_with = now;
+        *told_at = None;
+    }
+    // Chat box open: the NPC waits and the world clock stops. Say so when it opens and again
+    // every few seconds (the server lets time run again if it stops hearing from us).
+    if let Some(npc) = chatting_with.as_ref() {
+        if world.online && !me.is_empty() && told_at.is_none_or(|t| t.elapsed() >= CHAT_HEARTBEAT) {
+            net.chat_start(&me, npc);
+            *told_at = Some(Instant::now());
+        }
     }
 
     if !world.is_changed() {
@@ -2731,15 +2822,13 @@ pub fn npc_chat_requests(
         }
         match ui.dialogue.as_mut() {
             Some(view) if view.chat && view.partner == convo.a => view.lines.extend(lines),
-            Some(_) => ui.toast(format!("{} wants to talk to you.", convo.a)),
-            None => {
-                ui.menu = None;
-                ui.history = None;
-                ui.world_map = None;
-                ui.cancel_travel();
-                let mut view = DialogueView::chat(convo.a.clone());
-                view.lines = lines;
-                ui.dialogue = Some(view);
+            _ => {
+                // Don't pop the chat open: the player finds out what they want by going over and talking.
+                let first = !ui.waiting_chats.contains_key(&convo.a);
+                ui.waiting_chats.entry(convo.a.clone()).or_default().extend(lines);
+                if first {
+                    ui.toast(format!("{} wants to talk to you - walk over and talk to them.", convo.a));
+                }
             }
         }
     }
@@ -2810,7 +2899,7 @@ pub fn director_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiStat
     }
 }
 
-fn section(p: &mut ChildSpawnerCommands, title: &str) {
+pub(crate) fn section(p: &mut ChildSpawnerCommands, title: &str) {
     p.spawn((
         Text::new(title.to_string()),
         TextFont { font_size: 16.0, ..default() },
@@ -2819,7 +2908,7 @@ fn section(p: &mut ChildSpawnerCommands, title: &str) {
     ));
 }
 
-fn line(p: &mut ChildSpawnerCommands, text: String, color: Color, size: f32) {
+pub(crate) fn line(p: &mut ChildSpawnerCommands, text: String, color: Color, size: f32) {
     p.spawn((Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color)));
 }
 
@@ -3353,7 +3442,59 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
 }
 
 /// Profile page: who they are (as written), how they are now, and their day.
-fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+/// Whole numbers only, so the profile redraws when a need drops a point, not every tick.
+fn body_signature(a: &crate::net::Actor) -> String {
+    match &a.survival {
+        Some(s) => format!(
+            "{}|{}|{:.0}|{:.0}|{}|{:.0}",
+            a.hp, a.max_hp(), s.satiety, s.hydration, s.disease, s.disease_severity
+        ),
+        None => format!("{}", a.hp),
+    }
+}
+
+fn stat_bar(p: &mut ChildSpawnerCommands, label: &str, cur: f32, max: f32, color: Color) {
+    let ratio = (cur / max.max(1.0)).clamp(0.0, 1.0);
+    p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::axes(px(8), px(2)), ..default() })
+        .with_children(|row| {
+            row.spawn((Text::new(label.to_string()), TextFont { font_size: 13.0, ..default() }, TextColor(MUTED), Node { width: px(56), ..default() }));
+            row.spawn((
+                Node { width: px(200), height: px(10), border: UiRect::all(px(1)), ..default() },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+            ))
+            .with_children(|track| {
+                track.spawn((Node { width: percent(ratio * 100.0), height: percent(100), ..default() }, BackgroundColor(color)));
+            });
+            row.spawn((Text::new(format!("{cur:.0}/{max:.0}")), TextFont { font_size: 13.0, ..default() }, TextColor(TEXT)));
+        });
+}
+
+/// HP, hunger, thirst and illness (survival worlds); just HP elsewhere.
+fn body_section(p: &mut ChildSpawnerCommands, a: &crate::net::Actor) {
+    section(p, "Body");
+    if !a.alive {
+        line(p, "  Dead.".into(), MUTED, 14.0);
+        return;
+    }
+    stat_bar(p, "HP", a.hp.max(0) as f32, a.max_hp() as f32, Color::srgb(0.82, 0.22, 0.20));
+    let Some(s) = &a.survival else {
+        return;
+    };
+    stat_bar(p, "Food", s.satiety, s.satiety_max, Color::srgb(0.86, 0.58, 0.20));
+    stat_bar(p, "Water", s.hydration, s.hydration_max, Color::srgb(0.25, 0.58, 0.90));
+    if !s.disease.is_empty() {
+        line(p, format!("  Ill: {} (severity {:.0}/100)", s.disease_label, s.disease_severity), Color::srgb(0.95, 0.45, 0.40), 14.0);
+    }
+    let status = a.status_line();
+    if status.is_empty() {
+        line(p, "  Healthy.".into(), MUTED, 14.0);
+    } else {
+        line(p, format!("  {status}"), Color::srgb(0.96, 0.74, 0.30), 14.0);
+    }
+}
+
+fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&crate::net::Actor>) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
         line(p, text, MUTED, 15.0);
@@ -3377,6 +3518,9 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
                 row.spawn((Text::new(what.to_string()), TextFont { font_size: 14.0, ..default() }, TextColor(TEXT)));
                 button(row, label, UiAction::SetBrain(other.to_string()), 13.0, false, false);
             });
+    }
+    if let Some(a) = body {
+        body_section(p, a);
     }
     section(p, "Character");
     if data.profile.fields.is_empty() {

@@ -358,6 +358,7 @@ def ensure_cast_quality(
         source=bp.source,
         terrain=getattr(bp, "terrain", None),
         factions=list(bp.factions),
+        survival=bp.survival,
     )
 
 
@@ -556,6 +557,7 @@ def ensure_playable_mechanics(bp: EventBlueprint) -> EventBlueprint:
                 source=bp.source,
                 terrain=getattr(bp, "terrain", None),
                 factions=list(bp.factions),
+                survival=bp.survival,
             ),
             door,
         )
@@ -650,6 +652,7 @@ def ensure_playable_mechanics(bp: EventBlueprint) -> EventBlueprint:
         source=bp.source,
         terrain=getattr(bp, "terrain", None),
         factions=list(bp.factions),
+        survival=bp.survival,
     )
 
 

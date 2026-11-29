@@ -4,5 +4,8 @@
   "item_kind": "food",
   "portable": true,
   "value": 22,
-  "description": "Fish smoked until it keeps for days. Traders pay well for it."
+  "description": "Fish smoked until it keeps for days. Traders pay well for it.",
+  "props": {
+    "satiety": 30
+  }
 }

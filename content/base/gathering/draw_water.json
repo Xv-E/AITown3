@@ -1,0 +1,12 @@
+{
+  "id": "draw_water",
+  "label": "Fill a flask",
+  "node": "water_tap",
+  "stock": "stock",
+  "yield": {
+    "archetype": "water"
+  },
+  "duration": 1,
+  "narrative": "@c fills a flask at @node.",
+  "empty_message": "@node is down to a trickle; come back later"
+}

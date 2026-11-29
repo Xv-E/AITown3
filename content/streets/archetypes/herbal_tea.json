@@ -4,5 +4,9 @@
   "item_kind": "potion",
   "portable": true,
   "value": 25,
-  "description": "A bitter herbal brew that mends bruises and cuts."
+  "description": "A bitter herbal brew that mends bruises and cuts.",
+  "props": {
+    "cure_power": 40,
+    "hydration": 10
+  }
 }

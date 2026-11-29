@@ -53,6 +53,8 @@ ENGAGE_MARGIN = 3.0
 ENGAGE_WAIT = 20.0
 # 和玩家聊天：NPC 站着等玩家回话（每说一句重新计时；玩家关掉对话框就放开）
 PLAYER_REPLY_WAIT = 45.0
+# NPC 和玩家聊着天时整个世界停表；玩家多少真实秒没再说话（走开了没关对话框）就不再停（0 = 不停表）
+CHAT_PAUSE_SECONDS = float(os.environ.get("AITOWN3_CHAT_PAUSE_SECONDS", "60"))
 # 对话台词在出发搭话时就丢到后台生成；走到了还没写好就站着等，最多等这么久（真实秒）再作罢
 TALK_PREFETCH_TIMEOUT = float(os.environ.get("AITOWN3_TALK_PREFETCH_TIMEOUT", "60"))
 TALK_PREFETCH_WORKERS = int(os.environ.get("AITOWN3_TALK_WORKERS", "4"))
@@ -91,6 +93,11 @@ def _llm_configured() -> bool:
         return is_primary_configured()
     except Exception:
         return False
+# 规则模式下多久（仿真秒）看一次自己饿不饿
+SURVIVAL_CHECK_INTERVAL = 2.0
+# 某类吃喝规划不出来：这么久（仿真秒，一个游戏小时）内不再试；一次检查最多花这么多真实秒
+SURVIVAL_RETRY_AFTER = 12.5
+SURVIVAL_BUDGET_SEC = 1.5
 
 
 @dataclass
@@ -179,6 +186,8 @@ class AgentState:
     # 被人叫住：有人正朝这边走来说话，在此之前原地等着（不开始新步骤 / 不做新决策）
     engaged_by: Optional[str] = None
     engaged_until: float = 0.0
+    # 被玩家叫住（在聊天）时的墙钟（time.monotonic）：聊着天时世界停表；不存档
+    chat_wall: float = 0.0
     # 想找谁说话但对方正忙：在等谁（给 UI 看）
     waiting_for: Optional[str] = None
     # 卡住了几次、卡在什么上；背景 NPC 临时改用大模型想事情到什么时候
@@ -187,6 +196,10 @@ class AgentState:
     escalated_until: float = 0.0
     # 上次观察（knowledge.observe）时所在地点；换地点时才更新「知道的地点」
     seen_loc: Optional[str] = None
+    # 下次检查饥渴 / 生病的时刻（规则模式打断用）
+    survival_check_at: float = 0.0
+    # 规划失败的吃喝目标 -> 到这个仿真时刻之前不再试（PDDL 一次要一两秒，别每拍重算）
+    survival_failed: Dict[str, float] = field(default_factory=dict)
     # 行为日志：决策 / 动作开始与结果 / 打断（最近 HISTORY_LIMIT 条）
     history: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -289,6 +302,12 @@ class GameLoop:
         from triggers import Trigger
 
         for ev in world_report.get("events") or []:
+            if isinstance(ev, dict) and ev.get("type") in ("fell_ill", "recovered"):
+                state = self.get_agent_state(str(ev.get("person") or ""))
+                if state is not None:
+                    verb = "fell ill with" if ev["type"] == "fell_ill" else "recovered from"
+                    self._log(state, "state", f"{verb} {ev.get('disease')}")
+                continue
             if not isinstance(ev, dict) or ev.get("type") != "announce" or not ev.get("text"):
                 continue
             clock = format_clock(self.sim_time)
@@ -487,6 +506,8 @@ class GameLoop:
             return None
         if not errand or not errand.get("to") or errand.get("to") == state.agent.name:
             return None
+        if errand.get("wait"):
+            return None  # 等对方来搭话，不专程去找
         set_at = errand.get("set_at")
         if set_at is not None and self.sim_time - float(set_at) > _hours(ERRAND_HOURS):
             return None
@@ -564,6 +585,11 @@ class GameLoop:
         include_player: bool,
         max_decisions_per_tick: Optional[int],
     ) -> Dict[str, Any]:
+        # 时间停住：玩家正在和人聊天，或钩子要停（比如一局里的对决：等玩家做选择）
+        held = self.time_held()
+        if held:
+            return {"turn": self.tick_count, "tick": self.tick_count, "sim_time": self.sim_time,
+                    "world": {}, "agents": [], "held": held}
         self.sim_time += max(0.0, float(dt))
         self.tick_count += 1
         self.turn_count = self.tick_count
@@ -1292,6 +1318,8 @@ class GameLoop:
             for ln in lines or []
             if isinstance(ln, dict) and ln.get("text")
         ]
+        if not said and action_name == act("converse") and action_result.success and len(args) >= 2:
+            said = [f"({args[0]} and {args[1]} exchanged a few words.)"]
         if action_name != act("idle") or not action_result.success:
             self._log(
                 state,
@@ -1452,7 +1480,13 @@ class GameLoop:
 
         agent = state.agent
 
-        # 0) 物品脚本告警（缺货 / 有订单 / 燃料不足…）；是否分内事由 alert.audience 决定
+        # 0) 饿 / 渴 / 生病：先顾自己的身体
+        if self.sim_time >= state.survival_check_at:
+            state.survival_check_at = self.sim_time + SURVIVAL_CHECK_INTERVAL
+            if self._adopt_survival_goal(state):
+                return True
+
+        # 1) 物品脚本告警（缺货 / 有订单 / 燃料不足…）；是否分内事由 alert.audience 决定
         fire_goal = urgent_alert_goal(self.world, agent.name, sim_time=self.sim_time)
         if fire_goal:
             same = (
@@ -1796,6 +1830,39 @@ class GameLoop:
             outcome="chosen",
         )
 
+    def _survival_candidates(self, state: AgentState) -> List[Dict[str, Any]]:
+        """生存目标候选，去掉最近规划失败过的（一个游戏小时后再试）。"""
+        from survival import survival_goal_candidates
+
+        failed = state.survival_failed
+        for k in [k for k, until in failed.items() if until <= self.sim_time]:
+            del failed[k]
+        return [g for g in survival_goal_candidates(self.world, state.agent.name) if g["target_entity"] not in failed]
+
+    def _note_survival_result(self, state: AgentState, goal: Dict[str, Any], assessed) -> None:
+        if goal.get("source") != "survival":
+            return
+        if assessed.ok and assessed.plan:
+            state.survival_failed.pop(goal["target_entity"], None)
+        else:
+            state.survival_failed[goal["target_entity"]] = self.sim_time + SURVIVAL_RETRY_AFTER
+
+    def _adopt_survival_goal(self, state: AgentState) -> bool:
+        if (state.last_goal or {}).get("source") == "survival" and state.current_plan:
+            return False
+        started = time.monotonic()
+        for goal in self._survival_candidates(state):
+            if time.monotonic() - started > SURVIVAL_BUDGET_SEC:
+                break  # 剩下的下次再试，别让一个人卡住整拍
+            assessed = assess_goal(self.world, state.agent.name, goal, engines=self.plan_engines)
+            self._note_survival_result(state, goal, assessed)
+            if assessed.ok and not assessed.already_satisfied and assessed.plan:
+                if self.verbose:
+                    print(f"[SURVIVAL] [{state.agent.name}] {goal.get('reason')}")
+                self._adopt_planned_goal(state, assessed, reason=goal.get("reason") or "Survival need")
+                return True
+        return False
+
     def _routine_candidates(self, state: AgentState) -> List[Dict[str, Any]]:
         from routine import (
             current_slot,
@@ -1806,7 +1873,7 @@ class GameLoop:
         )
         from world_systems import urgent_alert_goal
 
-        out: List[Dict[str, Any]] = []
+        out: List[Dict[str, Any]] = list(self._survival_candidates(state))
         fire_goal = urgent_alert_goal(self.world, state.agent.name, sim_time=self.sim_time)
         if fire_goal:
             out.append(fire_goal)
@@ -2154,6 +2221,13 @@ class GameLoop:
             except Exception as e:  # noqa: BLE001
                 if self.verbose:
                     print(f"[WARN] storyteller conversation: {e}")
+        for hook in list(self.hooks):
+            if hasattr(hook, "on_conversation"):
+                try:
+                    hook.on_conversation(self, a, b)
+                except Exception as e:  # noqa: BLE001
+                    if self.verbose:
+                        print(f"[WARN] conversation hook {type(hook).__name__}: {e}")
 
     def _feelings_after(self, agent: AgentProfile, action_name: str, args: List[str]) -> None:
         """送东西、做成买卖之类的事会改变别人对他的好感（见 relations.py）。"""
@@ -2288,13 +2362,48 @@ class GameLoop:
             return False
         state.engaged_by = by
         state.engaged_until = max(state.engaged_until, self.sim_time + max(0.0, seconds))
+        other = self.get_agent_state(by)
+        if self._is_player(other) if other is not None else self._name_is_player(by):
+            state.chat_wall = time.monotonic()
         return True
 
     def release(self, name: str, by: str) -> None:
         """by 不聊了：name 可以走了。"""
         state = self.get_agent_state(name)
         if state is not None and state.engaged_by == by:
-            state.engaged_by, state.engaged_until = None, 0.0
+            state.engaged_by, state.engaged_until, state.chat_wall = None, 0.0, 0.0
+
+    def _name_is_player(self, name: str) -> bool:
+        try:
+            rows = self.world.run_query(
+                "MATCH (p:Person {name: $n}) RETURN coalesce(p.is_player, false) OR p.role = 'player' AS pl", n=name
+            ) or []
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(rows and rows[0].get("pl"))
+
+    def chatting_with_player(self) -> Optional[str]:
+        """正在和玩家聊天的 NPC（玩家最近 CHAT_PAUSE_SECONDS 真实秒内还在说话）；没有返回 None。"""
+        if CHAT_PAUSE_SECONDS <= 0:
+            return None
+        now = time.monotonic()
+        for state in self.agents:
+            if not state.chat_wall or not state.engaged_by:
+                continue
+            if now - state.chat_wall > CHAT_PAUSE_SECONDS:
+                state.chat_wall = 0.0  # 玩家走开了：不再停表（NPC 照常等到 engaged_until）
+                continue
+            return state.agent.name
+        return None
+
+    def time_held(self) -> str:
+        """世界停表的原因（"" = 照常走）。"""
+        who = self.chatting_with_player()
+        if who:
+            return f"talking with {who}"
+        if any(getattr(h, "holds_time", None) and h.holds_time(self) for h in list(self.hooks)):
+            return "waiting for your choice"
+        return ""
 
     def _engaged(self, state: AgentState, *, besides: Optional[str] = None) -> bool:
         """有人叫住了 state（besides 本人叫的不算）且还没超时。"""
@@ -2356,7 +2465,7 @@ class GameLoop:
         if old is not None:
             old["future"].cancel()
         if action_name != act("converse") or len(args) < 3 or (
-            self._rule_based_name(state.agent) and not self._story_talk(args[0], args[1])
+            self.force_mock and not self._story_talk(args[0], args[1])
         ):
             return
         from dialogue_service import generate_talk_dialogue
@@ -2446,6 +2555,19 @@ class GameLoop:
             if goal.get("source"):
                 entry["goal_source"] = goal.get("source")
         entry.update({k: v for k, v in detail.items() if v not in (None, "", [], {})})
+        last = state.history[-1] if state.history else None
+        if (
+            last is not None
+            and last.get("kind") == kind
+            and last.get("text") == text
+            and last.get("message") == entry.get("message")
+            and not entry.get("dialogue")
+        ):
+            # 同一件事连着记（"没事可做，等着" × 7）：合成一条，记次数和最后一次的时间，历史不被刷屏
+            entry["count"] = int(last.get("count") or 1) + 1
+            entry["first_clock"] = last.get("first_clock") or last.get("clock")
+            state.history[-1] = entry
+            return
         state.history.append(entry)
         if len(state.history) > HISTORY_LIMIT:
             del state.history[:-HISTORY_LIMIT]
@@ -2627,6 +2749,7 @@ class GameLoop:
                     "item_script",
                     "fire_emergency",
                     "ephemeral_action",
+                    "survival",
                 ):
                     continue
                 c0 = dict(c or {})
@@ -2687,7 +2810,7 @@ class GameLoop:
 
         # 物品脚本告警 / 日程优先（规则模式，或 LLM 目标不可行时的兜底）
         for rc in ([] if picked is not None else routine_cands):
-            if rc.get("source") not in ("item_script", "fire_emergency"):
+            if rc.get("source") not in ("survival", "item_script", "fire_emergency"):
                 continue
             assessed = assess_goal(
                 self.world,
@@ -2695,6 +2818,7 @@ class GameLoop:
                 rc,
                 engines=self.plan_engines,
             )
+            self._note_survival_result(state, rc, assessed)
             key = _goal_key(assessed.goal_data)
             if key in exclude:
                 continue
@@ -3000,8 +3124,8 @@ class GameLoop:
                         args[1],
                         args[2],
                         memory=self.memory,
-                        # 背景 NPC 去找人说话（日程里的寒暄）不调用大模型：不写台词
-                        force_mock=self._rule_based_name(agent) and not self._story_talk(args[0], args[1]),
+                        # 规则模式不调用大模型：不写台词（LLM 模式下背景 NPC 也照常说话，只是不用大模型做决定）
+                        force_mock=self.force_mock and not self._story_talk(args[0], args[1]),
                         # 跟玩家说话：只说自己这句，不替玩家回答
                         listener_speaks=not to_player,
                     )

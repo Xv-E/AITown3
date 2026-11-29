@@ -1,0 +1,779 @@
+{
+  "id": "ashfall_shelter",
+  "title": "Ashfall Shelter",
+  "premise": "Years after the collapse, four survivors hold out in a bunker under a fenced yard: a nurse, a scavenger, a girl who keeps the fire, and a gardener-cook. Food comes from the ruins and a cracked greenhouse, water from a rain barrel and an oily canal that must be boiled. Hunger, thirst and sickness are always one bad day away. A drifter has just walked in out of the ash storm.",
+  "survival": true,
+  "locations": [
+    {
+      "name": "Yard",
+      "description": "The fenced yard outside the bunker hatch. A campfire, a salvaged stove, and the only place anyone talks.",
+      "tags": "hub,fire,social,meal,build",
+      "area": [
+        20,
+        13,
+        20,
+        14
+      ]
+    },
+    {
+      "name": "Bunker",
+      "description": "A concrete cellar under the yard. Bunks, a stash shelf, and air that smells of damp and smoke.",
+      "tags": "home,rest,shelter",
+      "area": [
+        20,
+        0,
+        20,
+        13
+      ],
+      "indoor": true,
+      "parent": "Yard"
+    },
+    {
+      "name": "Ruins",
+      "description": "Collapsed flats and a gutted pharmacy. Everything worth having is under the rubble.",
+      "tags": "work,scavenge,danger",
+      "area": [
+        0,
+        10,
+        20,
+        20
+      ]
+    },
+    {
+      "name": "Greenhouse",
+      "description": "A cracked greenhouse with patched panes. Berries, a vegetable bed, and bitter herbs.",
+      "tags": "work,food",
+      "area": [
+        40,
+        10,
+        20,
+        20
+      ]
+    },
+    {
+      "name": "Canal",
+      "description": "A slow, oily canal. The water must be boiled, but the fish are still alive.",
+      "tags": "work,water",
+      "area": [
+        20,
+        27,
+        20,
+        13
+      ]
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Yard",
+      "b": "Bunker"
+    },
+    {
+      "a": "Yard",
+      "b": "Ruins"
+    },
+    {
+      "a": "Yard",
+      "b": "Greenhouse"
+    },
+    {
+      "a": "Yard",
+      "b": "Canal"
+    }
+  ],
+  "persons": [
+    {
+      "name": "Drifter",
+      "located_at": "Yard",
+      "role": "player",
+      "brain": "llm",
+      "coins": 2,
+      "personality": "wary, resourceful",
+      "background": "Walked in out of the ash storm with a backpack and no story they're willing to tell.",
+      "goal": "Survive",
+      "values": "survival",
+      "mood": "tired",
+      "hp": 100,
+      "power_level": 10,
+      "speech_style": "few words",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 0
+    },
+    {
+      "name": "Mara",
+      "located_at": "Bunker",
+      "role": "npc",
+      "brain": "llm",
+      "coins": 4,
+      "desire": "To get everyone in the shelter through the winter alive.",
+      "fear": "Watching someone she loves get sick with nothing left to treat them.",
+      "secret": "You keep one strip of antibiotics hidden for yourself and have told no one.",
+      "bonds": {
+        "Dmitri": "trusts him with her life, worries he takes too many risks in the ruins",
+        "Kofi": "a gentle friend; she leans on his calm",
+        "Lin": "sees her as the daughter she lost"
+      },
+      "personality": "steady, protective, secretive",
+      "background": "Was a nurse before the collapse. Runs the shelter, rations medicine, treats the sick.",
+      "goal": "Keep everyone alive and healthy",
+      "values": "care,duty,caution",
+      "mood": "worried",
+      "hp": 100,
+      "power_level": 8,
+      "speech_style": "calm and direct",
+      "secret_policy": "guarded",
+      "trust_toward_player": 1,
+      "works_at": "Bunker",
+      "routine": [
+        {
+          "start": 6,
+          "end": 8,
+          "location": "Yard",
+          "activity": "check on everyone at the fire",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 8,
+          "end": 11,
+          "location": "Ruins",
+          "activity": "search the pharmacy for medicine",
+          "goal": "Collect item",
+          "target_entity": "kind:medicine"
+        },
+        {
+          "start": 11,
+          "end": 12,
+          "location": "Greenhouse",
+          "activity": "pick bitter herbs",
+          "goal": "Collect item",
+          "target_entity": "kind:medicine"
+        },
+        {
+          "start": 12,
+          "end": 14,
+          "location": "Yard",
+          "activity": "lunch and a word with each of them",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 14,
+          "end": 18,
+          "location": "Bunker",
+          "activity": "sort and ration the stash",
+          "goal": "Go to location"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Yard",
+          "activity": "dinner at the fire; listen for coughs",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Bunker",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "Dmitri",
+      "located_at": "Ruins",
+      "role": "npc",
+      "brain": "routine",
+      "coins": 3,
+      "desire": "To find the supermarket basement everyone says is still sealed.",
+      "fear": "Getting buried alive in a collapse, like his brother.",
+      "secret": "You eat a tin in the ruins before bringing the rest back.",
+      "bonds": {
+        "Mara": "would do anything she asked",
+        "Lin": "teases her, teaches her to climb"
+      },
+      "personality": "brave, reckless, cheerful",
+      "background": "Scavenger. Spends every daylight hour digging through the collapsed flats.",
+      "goal": "Bring back enough food for everyone",
+      "values": "courage,loyalty",
+      "mood": "restless",
+      "hp": 110,
+      "power_level": 14,
+      "speech_style": "loud jokes",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 2,
+      "works_at": "Ruins",
+      "routine": [
+        {
+          "start": 6,
+          "end": 7,
+          "location": "Yard",
+          "activity": "warm up at the fire",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 7,
+          "end": 12,
+          "location": "Ruins",
+          "activity": "dig for tinned food",
+          "goal": "Collect item",
+          "target_entity": "kind:canned"
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "Yard",
+          "activity": "lunch break",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 18,
+          "location": "Ruins",
+          "activity": "dig deeper in the flats",
+          "goal": "Collect item",
+          "target_entity": "kind:canned"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Yard",
+          "activity": "stories at the fire",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Bunker",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "Lin",
+      "located_at": "Canal",
+      "role": "npc",
+      "brain": "routine",
+      "coins": 1,
+      "desire": "To catch the big carp that lives under the canal bridge.",
+      "fear": "The fire going out at night.",
+      "secret": "You drank canal water raw once and nearly died; you never tell anyone.",
+      "bonds": {
+        "Mara": "thinks of her as a mother",
+        "Dmitri": "hero-worships him a little"
+      },
+      "personality": "quiet, careful, stubborn",
+      "background": "Youngest of the group. Keeps the fire fed, boils the water, and fishes the canal.",
+      "goal": "Keep the fire lit and the water clean",
+      "values": "care,patience",
+      "mood": "watchful",
+      "hp": 90,
+      "power_level": 7,
+      "speech_style": "short, shy",
+      "secret_policy": "guarded",
+      "trust_toward_player": 0,
+      "works_at": "Canal",
+      "routine": [
+        {
+          "start": 6,
+          "end": 8,
+          "location": "Canal",
+          "activity": "fill flasks from the canal",
+          "goal": "Collect item",
+          "target_entity": "kind:dirty_water"
+        },
+        {
+          "start": 8,
+          "end": 9,
+          "location": "Yard",
+          "activity": "boil the water on the fire",
+          "goal": "Use item on",
+          "target_entity": "Campfire",
+          "item_kind": "dirty_water"
+        },
+        {
+          "start": 9,
+          "end": 11,
+          "location": "Ruins",
+          "activity": "gather broken wood for the fire",
+          "goal": "Collect item",
+          "target_entity": "kind:wood"
+        },
+        {
+          "start": 11,
+          "end": 12,
+          "location": "Yard",
+          "activity": "feed the fire",
+          "goal": "Use item on",
+          "target_entity": "Campfire",
+          "item_kind": "wood"
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "Yard",
+          "activity": "lunch",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 17,
+          "location": "Canal",
+          "activity": "fish under the bridge",
+          "goal": "Collect item",
+          "target_entity": "kind:fish"
+        },
+        {
+          "start": 17,
+          "end": 18,
+          "location": "Yard",
+          "activity": "feed the fire before dark",
+          "goal": "Use item on",
+          "target_entity": "Campfire",
+          "item_kind": "wood"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Yard",
+          "activity": "dinner by the fire",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Bunker",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    },
+    {
+      "name": "Kofi",
+      "located_at": "Greenhouse",
+      "role": "npc",
+      "brain": "routine",
+      "coins": 2,
+      "desire": "To get the greenhouse growing enough that nobody has to dig in the ruins.",
+      "fear": "Blight in the vegetable bed.",
+      "secret": "You used to be a chef in a restaurant Mara could never afford.",
+      "bonds": {
+        "Mara": "admires her quietly",
+        "Dmitri": "worries about him every time he goes out"
+      },
+      "personality": "gentle, patient, funny",
+      "background": "Gardener and cook. Tends the greenhouse and turns whatever grows into hot meals on the stove.",
+      "goal": "Feed everyone a hot meal every day",
+      "values": "kindness,craft",
+      "mood": "content",
+      "hp": 100,
+      "power_level": 9,
+      "speech_style": "warm, dry humour",
+      "secret_policy": "share_gossip",
+      "trust_toward_player": 2,
+      "works_at": "Greenhouse",
+      "routine": [
+        {
+          "start": 6,
+          "end": 7,
+          "location": "Yard",
+          "activity": "morning tea by the fire",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 7,
+          "end": 11,
+          "location": "Greenhouse",
+          "activity": "pick vegetables",
+          "goal": "Collect item",
+          "target_entity": "kind:ingredient"
+        },
+        {
+          "start": 11,
+          "end": 12,
+          "location": "Yard",
+          "activity": "cook a stew on the stove",
+          "goal": "Use item on",
+          "target_entity": "CampStove",
+          "item_kind": "ingredient"
+        },
+        {
+          "start": 12,
+          "end": 13,
+          "location": "Yard",
+          "activity": "lunch",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 13,
+          "end": 17,
+          "location": "Greenhouse",
+          "activity": "pick berries and tend the bed",
+          "goal": "Collect item",
+          "target_entity": "kind:berry"
+        },
+        {
+          "start": 17,
+          "end": 18,
+          "location": "Yard",
+          "activity": "roast berries on the fire",
+          "goal": "Use item on",
+          "target_entity": "Campfire",
+          "item_kind": "berry"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Yard",
+          "activity": "dinner and jokes",
+          "goal": "Go to location",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Bunker",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "name": "Campfire",
+      "archetype": "campfire",
+      "located_at": "Yard",
+      "description": "The shelter's fire. Warmth, light, and the only way to make canal water safe."
+    },
+    {
+      "name": "CampStove",
+      "archetype": "stove",
+      "located_at": "Yard",
+      "description": "A salvaged iron stove. Vegetables become stew; canal water can be boiled on it too."
+    },
+    {
+      "name": "Rubble",
+      "archetype": "rubble_pile",
+      "located_at": "Ruins",
+      "description": "Collapsed flats. Tins of food are buried somewhere under it."
+    },
+    {
+      "name": "Pharmacy",
+      "archetype": "pharmacy_shelf",
+      "located_at": "Ruins",
+      "description": "A gutted pharmacy. The odd strip of pills is still hidden in the debris."
+    },
+    {
+      "name": "BrokenFurniture",
+      "value": 0,
+      "located_at": "Ruins",
+      "item_kind": "deadwood",
+      "portable": false,
+      "description": "Smashed chairs and doors. Dry wood for the fire.",
+      "script": {
+        "lore": "Gather firewood here; there is always more to break apart.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.0133,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "BerryBushes",
+      "value": 0,
+      "located_at": "Greenhouse",
+      "item_kind": "bush",
+      "portable": false,
+      "description": "Berry canes along the glass. A handful ripens every few hours.",
+      "script": {
+        "lore": "Pick berries here; they ripen again over a few hours.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.012,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "VegetableBed",
+      "value": 0,
+      "located_at": "Greenhouse",
+      "item_kind": "vegetable_patch",
+      "portable": false,
+      "description": "Kofi's vegetable bed. Cook what grows here on the stove.",
+      "script": {
+        "lore": "Pick vegetables here; cooked into stew they feed a person for half a day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 3
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "Herbs",
+      "archetype": "herb_patch",
+      "located_at": "Greenhouse",
+      "description": "Bitter medicinal herbs in a cracked pot."
+    },
+    {
+      "name": "CanalWater",
+      "archetype": "murky_water",
+      "located_at": "Canal",
+      "description": "Oily canal water. Boil it on the fire or the stove before drinking."
+    },
+    {
+      "name": "BridgePool",
+      "archetype": "fishing_spot",
+      "located_at": "Canal",
+      "description": "The deep water under the broken bridge. The fish hide here."
+    },
+    {
+      "name": "RainBarrel",
+      "archetype": "water_tap",
+      "located_at": "Yard",
+      "description": "A rain barrel. Clean water, but only a few flasks a day.",
+      "script": {
+        "lore": "Clean rainwater. Only a few flasks a day; don't waste it.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 3
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.0167,
+            "max": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "FishingRod1",
+      "archetype": "fishing_rod",
+      "held_by": "Lin"
+    },
+    {
+      "name": "Antibiotics1",
+      "archetype": "antibiotics",
+      "located_at": "Bunker"
+    },
+    {
+      "name": "CannedFood1",
+      "archetype": "canned_food",
+      "located_at": "Bunker"
+    },
+    {
+      "name": "CannedFood2",
+      "archetype": "canned_food",
+      "located_at": "Bunker"
+    },
+    {
+      "name": "CannedFood3",
+      "archetype": "canned_food",
+      "held_by": "Drifter"
+    },
+    {
+      "name": "Water1",
+      "archetype": "water",
+      "located_at": "Bunker"
+    },
+    {
+      "name": "Water2",
+      "archetype": "water",
+      "located_at": "Bunker"
+    },
+    {
+      "name": "DirtyWater1",
+      "archetype": "dirty_water",
+      "held_by": "Drifter"
+    },
+    {
+      "name": "Wood1",
+      "archetype": "firewood",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Wood2",
+      "archetype": "firewood",
+      "located_at": "Yard"
+    }
+  ],
+  "quests": [
+    {
+      "name": "OneMoreWinter",
+      "description": "The shelter has supplies for days, not weeks.",
+      "stage": "arrived",
+      "state": "active",
+      "objective": "Stay fed, watered and healthy. Scavenge the ruins, fish the canal, tend the greenhouse, and keep the fire lit so the water can be boiled.",
+      "involves": [
+        "Mara",
+        "Dmitri",
+        "Lin",
+        "Kofi",
+        "Campfire"
+      ],
+      "giver": "Mara"
+    }
+  ],
+  "facts": [
+    {
+      "name": "BoilTheCanal",
+      "text": "Canal water gives you dysentery unless it is boiled on the fire or the stove first.",
+      "known_by": [
+        "Mara",
+        "Lin",
+        "Kofi",
+        "Dmitri"
+      ],
+      "secret_level": 0
+    },
+    {
+      "name": "PharmacyAlmostEmpty",
+      "text": "The pharmacy in the ruins is nearly picked clean; antibiotics are the rarest thing in the shelter.",
+      "known_by": [
+        "Mara",
+        "Dmitri"
+      ],
+      "secret_level": 1
+    }
+  ],
+  "rumors": [
+    {
+      "name": "SealedSupermarket",
+      "text": "Somewhere under the ruins a supermarket basement is still sealed, full of tins.",
+      "believed_by": [
+        "Dmitri",
+        "Lin"
+      ]
+    }
+  ],
+  "social": [
+    {
+      "a": "Mara",
+      "rel": "FRIENDS_WITH",
+      "b": "Kofi"
+    },
+    {
+      "a": "Kofi",
+      "rel": "FRIENDS_WITH",
+      "b": "Mara"
+    },
+    {
+      "a": "Dmitri",
+      "rel": "FRIENDS_WITH",
+      "b": "Lin"
+    },
+    {
+      "a": "Lin",
+      "rel": "FRIENDS_WITH",
+      "b": "Dmitri"
+    },
+    {
+      "a": "Mara",
+      "rel": "KNOWS",
+      "b": "Dmitri"
+    },
+    {
+      "a": "Mara",
+      "rel": "KNOWS",
+      "b": "Lin"
+    },
+    {
+      "a": "Kofi",
+      "rel": "KNOWS",
+      "b": "Lin"
+    },
+    {
+      "a": "Kofi",
+      "rel": "KNOWS",
+      "b": "Dmitri"
+    }
+  ],
+  "factions": [
+    {
+      "name": "AshfallSurvivors",
+      "kind": "town",
+      "scale": "small",
+      "description": "The four who hold the bunker under the yard.",
+      "goal": "Get everyone through the winter alive",
+      "values": "care,loyalty",
+      "join_policy": "open",
+      "join_standing": 1,
+      "territory": {
+        "Yard": 6,
+        "Bunker": 6,
+        "Greenhouse": 4
+      },
+      "traits": [
+        {
+          "id": "welcoming",
+          "why": "they were all strangers once, walking in out of the ash"
+        }
+      ],
+      "members": [
+        {
+          "name": "Mara",
+          "role": "leader",
+          "loyalty": 9
+        },
+        {
+          "name": "Dmitri",
+          "role": "scavenger",
+          "loyalty": 8
+        },
+        {
+          "name": "Lin",
+          "role": "fire keeper",
+          "loyalty": 8
+        },
+        {
+          "name": "Kofi",
+          "role": "cook",
+          "loyalty": 8
+        }
+      ]
+    }
+  ]
+}

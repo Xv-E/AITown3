@@ -11,6 +11,7 @@ content/<pack>/ 下的 JSON：
   content/<pack>/planning.json      PDDL 自动编译的手动剪枝（见 planner/compiler.py）
   content/<pack>/gathering/*.json   采集点（展开成 gather_<id> 动作，见 rpg_content.py）
   content/<pack>/recipes/*.json     配方（展开成 craft_<id> 动作）
+  content/<pack>/survival.json      生存数值：饱食度 / 水分 / 疾病（见 agent/survival.py）
 
 启用的包由环境变量 AITOWN_CONTENT_PACKS（逗号分隔）决定；未设置时加载 base
 以及 content/ 下其余所有带 pack.json 的包（按名字）。后加载的包覆盖同名定义。
@@ -90,6 +91,8 @@ class ContentRegistry:
     archetypes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     # PDDL 编译的手动剪枝（planner/compiler.py）；各包 planning.json 依次深合并
     planning: Dict[str, Any] = field(default_factory=dict)
+    # 生存规则（agent/survival.py）；各包 survival.json 依次深合并
+    survival: Dict[str, Any] = field(default_factory=dict)
     errors: List[str] = field(default_factory=list)
 
     def action_for(self, capability: str) -> str:
@@ -199,6 +202,10 @@ def load_packs(packs: List[str], *, root: Path = CONTENT_ROOT) -> ContentRegistr
         if planning.is_file():
             for spec in _read_specs(planning, reg):
                 reg.planning = _deep_merge(reg.planning, spec)
+        survival = base / "survival.json"
+        if survival.is_file():
+            for spec in _read_specs(survival, reg):
+                reg.survival = _deep_merge(reg.survival, spec)
     for err in reg.errors:
         print(f"[CONTENT] {err}")
     return reg

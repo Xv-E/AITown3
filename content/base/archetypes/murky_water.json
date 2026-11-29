@@ -1,0 +1,25 @@
+{
+  "archetype": "murky_water",
+  "name": "MurkyWater",
+  "item_kind": "murky_water",
+  "portable": false,
+  "value": 0,
+  "description": "Murky water. Boil it before drinking or risk dysentery.",
+  "script": {
+    "lore": "Scoop water here, but boil it on a fire or stove first.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 6
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.1,
+        "max": 6
+      }
+    ]
+  }
+}

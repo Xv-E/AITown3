@@ -196,6 +196,10 @@ class WorldSimulator:
             from quest import QuestTracker
 
             self._game_loop.hooks.append(QuestTracker())
+            from street_arc import StreetArc
+
+            # 世界里有「一局」（arc 段）时推进它；没有就什么都不做
+            self._game_loop.hooks.append(StreetArc())
             if os.environ.get("AITOWN3_MUTTER", "1") != "0":
                 from mutter import Mutterer
 
@@ -565,10 +569,15 @@ class WorldSimulator:
 
     def advance_time(self, world, hours: float) -> float:
         """跳过一段仿真时间（测试日程用）；进行中的动作会在下一 tick 到期完成。"""
-        from routine import DAY_LENGTH_SECONDS
+        from routine import DAY_LENGTH_SECONDS, hour_of_day
+        from survival import tick_survival
 
         loop = self._ensure_loop(world)
-        loop.sim_time += max(0.0, float(hours)) * DAY_LENGTH_SECONDS / 24.0
+        skipped = max(0.0, float(hours)) * DAY_LENGTH_SECONDS / 24.0
+        loop.sim_time += skipped
+        # 跳过的时间里照样会饿、会渴
+        report = tick_survival(world, skipped, hour=hour_of_day(loop.sim_time))
+        loop._record_announcements(report)  # noqa: SLF001
         for state in loop.agents:
             state.decision_cooldown_until = 0.0
             state.replan_backoff_until = 0.0

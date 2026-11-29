@@ -4,5 +4,9 @@
   "item_kind": "food",
   "portable": true,
   "value": 10,
-  "description": "Milk tea and a warm pineapple bun."
+  "description": "Milk tea and a warm pineapple bun.",
+  "props": {
+    "satiety": 30,
+    "hydration": 25
+  }
 }

@@ -2,30 +2,51 @@
   "id": "town_daily_life",
   "title": "Campfire Camp",
   "premise": "A production-and-consumption camp: chop wood, gather berries, and keep the eternal campfire burning; lunch and dinner are roasted by the fire. Day and night pass, and the fire slowly dies down—stories emerge in the struggle to survive.",
+  "survival": true,
   "locations": [
     {
       "name": "CampfireClearing",
       "description": "The heart of the camp. The campfire burns day and night; meals, chatter, and night watch all happen here.",
       "tags": "hub,fire,social,meal,build",
-      "area": [20, 13, 20, 14]
+      "area": [
+        20,
+        13,
+        20,
+        14
+      ]
     },
     {
       "name": "Forest",
       "description": "Dense woods west of camp. Fallen logs and dry branches make good firewood.",
       "tags": "work,wood",
-      "area": [0, 10, 20, 20]
+      "area": [
+        0,
+        10,
+        20,
+        20
+      ]
     },
     {
       "name": "BerryGrove",
       "description": "Sunlit thickets. Ripe berries can be picked and roasted at the fire.",
       "tags": "work,food",
-      "area": [40, 10, 20, 20]
+      "area": [
+        40,
+        10,
+        20,
+        20
+      ]
     },
     {
       "name": "RiverBank",
       "description": "A shallow riverbank. A place to fetch water, rest, and whisper secrets.",
       "tags": "social,water,build",
-      "area": [20, 27, 20, 13]
+      "area": [
+        20,
+        27,
+        20,
+        13
+      ]
     },
     {
       "name": "Shelter",
@@ -33,7 +54,12 @@
       "tags": "home,rest",
       "indoor": true,
       "parent": "CampfireClearing",
-      "area": [20, 0, 20, 13]
+      "area": [
+        20,
+        0,
+        20,
+        13
+      ]
     }
   ],
   "adjacencies": [
@@ -385,7 +411,13 @@
       "role": "npc",
       "brain": "routine",
       "coins": 40,
-      "trader": true, "sells": ["axe", "rod", "food"], "shop_stock": 1,
+      "trader": true,
+      "sells": [
+        "axe",
+        "rod",
+        "food"
+      ],
+      "shop_stock": 1,
       "personality": "restless, friendly, discreet",
       "background": "Hauler and messenger between grove, forest, and fire. Carries gossip with the loads; knows Ash fears the dark more than they admit.",
       "goal": "Keep people and supplies moving between work sites",
@@ -458,8 +490,18 @@
     }
   ],
   "items": [
-    {"name": "RockFace", "archetype": "rock_outcrop", "located_at": "Forest", "description": "A mossy rock face at the forest edge. Loose stones lie around it."},
-    {"name": "DeepPool", "archetype": "fishing_spot", "located_at": "RiverBank", "description": "A slow, deep pool under the willows. Fish rest here."},
+    {
+      "name": "RockFace",
+      "archetype": "rock_outcrop",
+      "located_at": "Forest",
+      "description": "A mossy rock face at the forest edge. Loose stones lie around it."
+    },
+    {
+      "name": "DeepPool",
+      "archetype": "fishing_spot",
+      "located_at": "RiverBank",
+      "description": "A slow, deep pool under the willows. Fish rest here."
+    },
     {
       "name": "Campfire",
       "archetype": "campfire",
@@ -499,8 +541,56 @@
         ]
       }
     },
-    {"name": "ForestGrowth", "value": 0, "located_at": "Forest", "item_kind": "deadwood", "portable": false, "description": "Fallen branches under the trees. Dry sticks for the fire.", "script": {"lore": "Fallen branches. Gather dry sticks here; more fall with time.", "state_props": ["stock"], "initial_state": {"stock": 4}, "on_tick": [{"op": "add_prop", "prop": "stock", "delta_per_sec": 0.012, "max": 4}]}},
-    {"name": "BerryGrowth", "value": 0, "located_at": "BerryGrove", "item_kind": "bush", "portable": false, "description": "Thick berry bushes. Ripe berries can be picked; more ripen with time.", "script": {"lore": "Berry bushes. Pick berries here; they ripen again over a few hours.", "state_props": ["stock"], "initial_state": {"stock": 4}, "on_tick": [{"op": "add_prop", "prop": "stock", "delta_per_sec": 0.012, "max": 4}]}},
+    {
+      "name": "ForestGrowth",
+      "value": 0,
+      "located_at": "Forest",
+      "item_kind": "deadwood",
+      "portable": false,
+      "description": "Fallen branches under the trees. Dry sticks for the fire.",
+      "script": {
+        "lore": "Fallen branches. Gather dry sticks here; more fall with time.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.012,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "BerryGrowth",
+      "value": 0,
+      "located_at": "BerryGrove",
+      "item_kind": "bush",
+      "portable": false,
+      "description": "Thick berry bushes. Ripe berries can be picked; more ripen with time.",
+      "script": {
+        "lore": "Berry bushes. Pick berries here; they ripen again over a few hours.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.012,
+            "max": 4
+          }
+        ]
+      }
+    },
     {
       "name": "OakTree",
       "value": 0,
@@ -931,6 +1021,48 @@
       "name": "Berry3",
       "archetype": "berry",
       "located_at": "BerryGrove"
+    },
+    {
+      "name": "RiverFlow",
+      "archetype": "murky_water",
+      "located_at": "RiverBank",
+      "description": "The cold river. Its water is murky — boil it on the campfire before drinking."
+    },
+    {
+      "name": "HerbPatch",
+      "archetype": "herb_patch",
+      "located_at": "BerryGrove",
+      "description": "Bitter herbs grow between the berry bushes."
+    },
+    {
+      "name": "CannedFood1",
+      "archetype": "canned_food",
+      "located_at": "Shelter"
+    },
+    {
+      "name": "CannedFood2",
+      "archetype": "canned_food",
+      "located_at": "Shelter"
+    },
+    {
+      "name": "Antibiotics1",
+      "archetype": "antibiotics",
+      "located_at": "Shelter"
+    },
+    {
+      "name": "Water1",
+      "archetype": "water",
+      "located_at": "CampfireClearing"
+    },
+    {
+      "name": "DirtyWater1",
+      "archetype": "dirty_water",
+      "located_at": "RiverBank"
+    },
+    {
+      "name": "DirtyWater2",
+      "archetype": "dirty_water",
+      "located_at": "RiverBank"
     }
   ],
   "quests": [
@@ -1062,8 +1194,17 @@
   "factions": [
     {
       "name": "EmberCamp",
-      "territory": {"CampfireClearing": 6, "Shelter": 5, "RiverBank": 3},
-      "traits": [{"id": "zealous", "why": "the fire must never die — a vow made the night the old camp burned"}],
+      "territory": {
+        "CampfireClearing": 6,
+        "Shelter": 5,
+        "RiverBank": 3
+      },
+      "traits": [
+        {
+          "id": "zealous",
+          "why": "the fire must never die — a vow made the night the old camp burned"
+        }
+      ],
       "join_policy": "open",
       "join_standing": 1,
       "kind": "town",
@@ -1095,11 +1236,26 @@
     },
     {
       "name": "Axemen",
-      "territory": {"Forest": 6, "CampfireClearing": 2},
-      "traits": [{"id": "militant", "why": "they settle arguments with fists, the way Rowan's father did"}, {"id": "expansionist", "why": "always pushing deeper into the forest for wood"}],
+      "territory": {
+        "Forest": 6,
+        "CampfireClearing": 2
+      },
+      "traits": [
+        {
+          "id": "militant",
+          "why": "they settle arguments with fists, the way Rowan's father did"
+        },
+        {
+          "id": "expansionist",
+          "why": "always pushing deeper into the forest for wood"
+        }
+      ],
       "join_policy": "trial",
       "join_standing": 3,
-      "trial": {"item": "firewood", "text": "Nobody runs with the Axemen until they have hauled wood to the boss with their own hands."},
+      "trial": {
+        "item": "firewood",
+        "text": "Nobody runs with the Axemen until they have hauled wood to the boss with their own hands."
+      },
       "kind": "gang",
       "scale": "small",
       "parent": "EmberCamp",
@@ -1127,8 +1283,20 @@
     },
     {
       "name": "BerryCircle",
-      "territory": {"BerryGrove": 6, "CampfireClearing": 2},
-      "traits": [{"id": "pacifist", "why": "Sage believes food shared at the fire keeps the camp kind"}, {"id": "welcoming", "why": "anyone who comes hungry to the fire gets a share"}],
+      "territory": {
+        "BerryGrove": 6,
+        "CampfireClearing": 2
+      },
+      "traits": [
+        {
+          "id": "pacifist",
+          "why": "Sage believes food shared at the fire keeps the camp kind"
+        },
+        {
+          "id": "welcoming",
+          "why": "anyone who comes hungry to the fire gets a share"
+        }
+      ],
       "join_policy": "sponsor",
       "join_standing": 3,
       "kind": "crew",
@@ -1151,8 +1319,15 @@
     },
     {
       "name": "OldCampKin",
-      "territory": {"Shelter": 3},
-      "traits": [{"id": "insular", "why": "the two who survived the fire share their grief with no one else"}],
+      "territory": {
+        "Shelter": 3
+      },
+      "traits": [
+        {
+          "id": "insular",
+          "why": "the two who survived the fire share their grief with no one else"
+        }
+      ],
       "join_policy": "closed",
       "kind": "family",
       "scale": "small",

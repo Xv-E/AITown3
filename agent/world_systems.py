@@ -1,5 +1,5 @@
 """
-世界系统 — 昼夜时钟 + 通用物品脚本 tick（无玩法特判）。
+世界系统 — 昼夜时钟 + 通用物品脚本 tick + 生存数值（无玩法特判；群体演化在内容包规则里）。
 """
 
 from __future__ import annotations
@@ -24,6 +24,12 @@ def tick_world_systems(world: "Neo4jWorld", dt: float, sim_time: float, *, memor
     report["scripts"] = scripts
     report["events"].extend(scripts.get("events") or [])
     report["alerts"] = scripts.get("alerts") or []
+    try:
+        from survival import tick_survival
+
+        report["events"].extend(tick_survival(world, float(dt), hour=hour).get("events") or [])
+    except Exception as e:
+        print(f"[WARN] survival: {e}")
     report["respawned"] = scripts.get("spawned") or []
     # 群体演化、街头经济都是内容包规则的 tick（game_loop._rules_step），大事经 announce 进新闻
     report["clock"] = format_clock(sim_time)

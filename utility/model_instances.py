@@ -187,6 +187,42 @@ def chat_completion(
     **kwargs: Any,
 ) -> str:
     """OpenAI 兼容 chat.completions，返回 assistant 文本。"""
+    choice = _create_message(messages, model=model, temperature=temperature, max_tokens=max_tokens, **kwargs)
+    return _message_content_to_text(getattr(choice, "content", None))
+
+
+def chat_with_tools(
+    messages: List[Dict[str, Any]],
+    tools: List[Dict[str, Any]],
+    *,
+    model: Optional[str] = None,
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+    **kwargs: Any,
+) -> Dict[str, Any]:
+    """带 function calling 的一轮：返回 {content, tool_calls: [{id, name, arguments}]}。"""
+    if tools:
+        kwargs["tools"] = tools
+    else:
+        kwargs.pop("tool_choice", None)
+    choice = _create_message(messages, model=model, temperature=temperature, max_tokens=max_tokens, **kwargs)
+    calls = []
+    for c in getattr(choice, "tool_calls", None) or []:
+        fn = getattr(c, "function", None)
+        if fn is None:
+            continue
+        calls.append({"id": getattr(c, "id", "") or "", "name": fn.name, "arguments": fn.arguments or "{}"})
+    return {"content": _message_content_to_text(getattr(choice, "content", None)), "tool_calls": calls}
+
+
+def _create_message(
+    messages: List[Dict[str, Any]],
+    *,
+    model: Optional[str] = None,
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+    **kwargs: Any,
+) -> Any:
     client = get_openai_instance()
     params: Dict[str, Any] = {
         "model": model or primary_model_name(),
@@ -218,9 +254,7 @@ def chat_completion(
             logger.warning("chat_completion failed (%s); resetting OpenAI client", e)
             destroy_singleton()
         raise
-    choice = resp.choices[0].message
-    content = getattr(choice, "content", None)
-    return _message_content_to_text(content)
+    return resp.choices[0].message
 
 
 def destroy_singleton() -> None:
