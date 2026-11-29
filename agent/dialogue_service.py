@@ -1093,6 +1093,8 @@ def _llm_dialogue(
     player_message: str = "",
     knowledge=None,
     history: Optional[List[Dict[str, str]]] = None,
+    loop=None,
+    tool_actions: bool = True,
 ) -> Optional[Dict[str, Any]]:
     import time as _time
 
@@ -1178,10 +1180,34 @@ def _llm_dialogue(
     text = ""
     last_raw = ""
     primary_failed = False
+    # 工具模式（npc_tools）：先自己查包、查记忆，必要时把东西递过去，再说话
+    tool_run = _run_talk_tools(
+        world, speaker_a, speaker_b, prompt, memory=memory, loop=loop, can_act=tool_actions
+    )
+    done_note = ""
+    if tool_run is not None and tool_run.done:
+        done_note = "You just handed over: " + "; ".join(
+            f"{d['item']} to {d['to']}" for d in tool_run.done
+        ) + ". Mention it naturally."
+
+    def _with_tools(res: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if tool_run is not None and res is not None:
+            res["tool_calls"] = tool_run.calls
+            res["tool_mode"] = tool_run.mode
+            if tool_run.done:
+                res["given"] = tool_run.done
+            if tool_run.trace_id:
+                res["tool_trace_id"] = tool_run.trace_id
+        return res
+
     try:
-        text, gbnf_info = _invoke_dialogue_agentic(
-            prompt, world, speaker_b, speaker_a, location, memory=memory, answer_to=safe_msg
-        )
+        if tool_run is not None and tool_run.final:
+            text, gbnf_info = tool_run.final, {**gbnf_info, "provider": f"tools:{tool_run.mode}"}
+        else:
+            text, gbnf_info = _invoke_dialogue_agentic(
+                prompt + (f"\n{done_note}" if done_note else ""), world, speaker_b, speaker_a, location,
+                memory=memory, answer_to=safe_msg,
+            )
         last_raw = text or ""
         if not (text or "").strip():
             primary_failed = True
@@ -1351,7 +1377,7 @@ def _llm_dialogue(
 
     result = _finalize_from_raw(text, prompt, gbnf_info, 1) if text else None
     if result is not None:
-        return result
+        return _with_tools(result)
 
     # 首次若已超时/空响应，不再二次请求（避免再卡 30s）；直接短提示再试或软回退
     retry_prompt = _build_dialogue_prompt(
@@ -1375,6 +1401,7 @@ def _llm_dialogue(
             f"IMPORTANT: Previous answer was invalid (placeholder or bad JSON). "
             f"Write a real in-character reply for {speaker_b} about the player's question. "
             f"Do not output angle brackets or template words."
+            + (f" {done_note}" if done_note else "")
         ),
         heart_block=heart_block,
         favor_block=favor_block,
@@ -1399,7 +1426,7 @@ def _llm_dialogue(
     if text2:
         result = _finalize_from_raw(text2, retry_prompt, gbnf_info2, 2)
         if result is not None:
-            return result
+            return _with_tools(result)
 
     # 本地 GBNF（仅当模型已加载或显式开启，避免首次加载卡死对话）
     use_local = os.getenv("DIALOGUE_LOCAL_FALLBACK", "0").strip() in ("1", "true", "yes")
@@ -1422,7 +1449,7 @@ def _llm_dialogue(
             )
             result = _finalize_from_raw(text3, retry_prompt, gbnf_info3, 3)
             if result is not None:
-                return result
+                return _with_tools(result)
     except Exception as e:
         logger.warning("dialogue GBNF fallback failed: %s", e)
 
@@ -1445,7 +1472,40 @@ def _llm_dialogue(
         gbnf={"used": False, "provider": "soft_fallback", "fallback_used": True},
         elapsed_ms=(_time.perf_counter() - t0) * 1000,
     )
-    return soft
+    return _with_tools(soft)
+
+
+def _run_talk_tools(
+    world,
+    speaker_a: str,
+    speaker_b: str,
+    prompt: str,
+    *,
+    memory=None,
+    loop=None,
+    can_act: bool = True,
+):
+    """speaker_b 开了工具（npc_tools.tools_wanted）就跑一轮工具循环；没开 / 出错返回 None，走原路径。"""
+    if world is None:
+        return None
+    try:
+        from npc_toolbox import NpcToolbox, run_tool_loop, tools_wanted
+
+        if not tools_wanted(world, speaker_b, "talk"):
+            return None
+        box = NpcToolbox(
+            world, speaker_b, phase="talk", memory=memory, loop=loop, partner=speaker_a, can_act=can_act
+        )
+        return run_tool_loop(
+            prompt,
+            box,
+            meta={"speaker_a": speaker_a, "speaker_b": speaker_b, "step": "reply"},
+            max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
+            timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("talk tools failed for %s: %s", speaker_b, e)
+        return None
 
 
 def _llm_unavailable_result(
@@ -1482,6 +1542,8 @@ def generate_talk_dialogue(
     history: Optional[List[Dict[str, str]]] = None,
     listener_speaks: bool = True,
     apply_trust: bool = True,
+    loop=None,
+    tool_actions: bool = True,
 ) -> Dict[str, Any]:
     """
     返回:
@@ -1490,6 +1552,7 @@ def generate_talk_dialogue(
     NPC 台词仅来自 LLM；force_mock / 模型不可用时 source=error 且无 NPC 行。
     无 player_message 时先 LLM 生成发起方发言，再 LLM 生成对方回复。
     apply_trust=False：只生成不写图（后台预生成用），好感留到 apply_talk_dialogue 再记。
+    loop / tool_actions：开了工具的 NPC 回话时能查自己的日志、动手递东西（预生成时 tool_actions=False，只查不做）。
     """
     msg = (player_message or "").strip()
     utterance_source = "provided" if msg else "empty"
@@ -1583,6 +1646,8 @@ def generate_talk_dialogue(
         player_message=msg,
         knowledge=knowledge,
         history=history,
+        loop=loop,
+        tool_actions=tool_actions,
     )
     if result is None:
         result = _llm_unavailable_result(
@@ -1783,6 +1848,7 @@ def handle_talk_dialogue(
     player_message: str = "",
     history: Optional[List[Dict[str, str]]] = None,
     listener_speaks: bool = True,
+    loop=None,
 ) -> Dict[str, Any]:
     """生成对话、更新信任、写入记忆，并转移可分享事实。"""
     dialogue = generate_talk_dialogue(
@@ -1796,6 +1862,7 @@ def handle_talk_dialogue(
         history=history,
         listener_speaks=listener_speaks,
         apply_trust=False,
+        loop=loop,
     )
     return apply_talk_dialogue(
         world, dialogue, speaker_a, speaker_b, location, memory=memory, player_message=player_message
