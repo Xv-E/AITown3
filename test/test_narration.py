@@ -55,7 +55,7 @@ def test_a_conversation_shows_up_in_both_histories(world):
     theirs = sim.history(b, world=world)["entries"][0]
     assert mine["line"] == f"Talked with {b}." and theirs["line"] == f"{a} came over to talk."
     # Rule mode writes no words; the panel says so instead of showing nothing.
-    assert "LLM mode" in mine["note"] and "LLM mode" in theirs["note"]
+    assert "Run NPCs (LLM)" in mine["note"] and "Run NPCs (LLM)" in theirs["note"]
     sim.reset()
 
 

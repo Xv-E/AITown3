@@ -553,7 +553,10 @@ class WorldSimulator:
         entries = []
         for e in reversed(state.history[-max(1, int(limit)):]):
             e = dict(e, line=entry_line(e, name, world), **entry_reason(e, world))
-            if e.get("kind") == "done" and e.get("action") == talk and not e.get("dialogue"):
+            # Rule mode writes no words (at most a "(... exchanged a few words.)" placeholder): say so.
+            said = [str(x).strip() for x in e.get("dialogue") or []]
+            placeholder_only = all(s.startswith("(") and s.endswith(")") for s in said)
+            if e.get("kind") == "done" and e.get("action") == talk and placeholder_only:
                 e["note"] = NO_WORDS
             entries.append(e)
         return {
