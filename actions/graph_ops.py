@@ -81,6 +81,20 @@ def _ctx(
     }
 
 
+_LABELS = ("Location", "Person", "Item", "Faction", "Quest")
+
+
+def node_label(world, name: str, default: str = "Location") -> str:
+    """A condition that names no label (a quest's has_rel between two people, say): use what the node
+    actually is. Unknown names fall back to `default` (the old behaviour: places)."""
+    try:
+        rows = world.run_query("MATCH (n {name: $n}) RETURN labels(n) AS ls LIMIT 4", n=name) or []
+    except Exception:  # noqa: BLE001
+        return default
+    found = {label for r in rows for label in (r.get("ls") or [])}
+    return next((label for label in _LABELS if label in found), default)
+
+
 def check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[bool, str]:
     """条件可带 "message"（失败时的说明，支持 @占位符）。"""
     ctx = _with_world(world, ctx)
@@ -173,8 +187,8 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
         if op == "has_rel":
             a = resolve_token(cond["a"], ctx)
             b = resolve_token(cond["b"], ctx)
-            a_label = cond.get("a_label") or "Location"
-            b_label = cond.get("b_label") or "Location"
+            a_label = cond.get("a_label") or node_label(world, a)
+            b_label = cond.get("b_label") or node_label(world, b)
             rel = cond.get("rel") or "ADJACENT_TO"
             has = world.has_directed_relationship if cond.get("directed") else world.has_relationship
             if not has(a, a_label, b, b_label, rel):
@@ -260,8 +274,8 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
         if op == "not_has_rel":
             a = resolve_token(cond["a"], ctx)
             b = resolve_token(cond["b"], ctx)
-            a_label = cond.get("a_label") or "Location"
-            b_label = cond.get("b_label") or "Location"
+            a_label = cond.get("a_label") or node_label(world, a)
+            b_label = cond.get("b_label") or node_label(world, b)
             rel = cond.get("rel") or "ADJACENT_TO"
             if world.has_relationship(a, a_label, b, b_label, rel):
                 return False, f"Relationship should not exist {a}-[{rel}]->{b}"
