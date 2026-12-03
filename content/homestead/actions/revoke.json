@@ -1,0 +1,42 @@
+{
+  "name": "revoke",
+  "description": "Take down an edict: the house rule no longer holds",
+  "duration": 1.0,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "e",
+      "type": "Item",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "prop_gte",
+      "entity": "@c",
+      "label": "Person",
+      "prop": "hp",
+      "value": 1,
+      "message": "@c is dead"
+    },
+    {
+      "op": "prop_eq",
+      "entity": "@e",
+      "prop": "item_kind",
+      "value": "edict",
+      "message": "@e is not an edict"
+    }
+  ],
+  "effects": [
+    {
+      "op": "delete_entity",
+      "entity": "@e",
+      "label": "Item"
+    }
+  ],
+  "narrative": "@c takes down the notice."
+}

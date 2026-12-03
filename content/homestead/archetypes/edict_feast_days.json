@@ -1,0 +1,26 @@
+{
+  "archetype": "edict_feast_days",
+  "name": "FeastDaysEdict",
+  "item_kind": "edict",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "A notice nailed to a post: The last day of every season ends with a feast.",
+  "blueprint": {
+    "label": "Edict: Feast Days",
+    "description": "The last day of every season ends with a feast. (Only so many edicts hold at once: 2, plus 1 for every 5 renown.)",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 60
+  },
+  "script": {
+    "initial_state": {
+      "policy": "feast_days"
+    },
+    "lore": "A house rule. While it stands on the homestead, it is in force; revoke it to take it down."
+  }
+}

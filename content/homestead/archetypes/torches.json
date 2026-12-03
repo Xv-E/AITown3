@@ -1,0 +1,8 @@
+{
+  "archetype": "torches",
+  "name": "Torches",
+  "item_kind": "torches",
+  "portable": true,
+  "value": 2,
+  "description": "A bundle of pitch torches for the night watch."
+}

@@ -35,7 +35,7 @@ def wants(facts, who, now):
 
 
 def home(**wren):
-    """Hollowbrook 的缩小版：院子（储物处、劈柴墩），屋里一张 Wren 的床，地里一块田。"""
+    """Hollowbrook 的缩小版：院子（储物处），屋里一张 Wren 的床，地里一块地。"""
     w = dict(hunger=20, fatigue=10, work="farmer", hobby="gardening", skills='{"farming": 3}')
     w.update(wren)
     return (person("Keeper", is_player=True) + person("Wren", **w)
@@ -44,7 +44,7 @@ def home(**wren):
             + node("Location", "Yard", controlled_by="Hollowbrook") + node("Location", "Fields", controlled_by="Hollowbrook")
             + node("Location", "House", indoor=True, parent="Yard")
             + node("Item", "Stockpile", item_kind="stockpile") + at("Stockpile", "Yard")
-            + node("Item", "Field", item_kind="field") + at("Field", "Fields")
+            + node("Item", "Plot1", item_kind="plot") + at("Plot1", "Fields")
             + node("Item", "WrenBed", item_kind="bed", owner="Wren", quality=3) + at("WrenBed", "House")
             + at("Wren", "Fields"))
 
@@ -121,8 +121,8 @@ def test_residents_work_once_they_have_a_bed_a_workplace_and_a_stockpile():
     assert blockers(no_bed) == ["has no bed of their own under a roof"]
     outdoor_bed = [f for f in home() if f != at("WrenBed", "House")[0]] + at("WrenBed", "Yard")
     assert blockers(outdoor_bed) == ["has no bed of their own under a roof"], "the bed must be under a roof"
-    no_field = [f for f in home() if "'Field'" not in f]
-    assert blockers(no_field) == ["no field on the homestead"]
+    no_plot = [f for f in home() if "'Plot1'" not in f]
+    assert blockers(no_plot) == ["no plot on the homestead"]
     no_store = [f for f in home() if "'Stockpile'" not in f]
     assert blockers(no_store) == ["no stockpile to put things in"]
     cook = home(work="cook") + node("Item", "Hearth", item_kind="kitchen_hearth") + at("Hearth", "House")
@@ -148,12 +148,13 @@ def test_residents_keep_hours_on_their_own():
 
 
 def test_work_builds_up_into_things_in_the_stockpile_and_skill():
-    working = home(state="working", work_progress=0.8)
+    working = (home(state="working", work_progress=0.8, work="woodcutter", skills='{"woodcutting": 3}')
+               + node("Item", "Block", item_kind="chopping_block") + at("Block", "Fields"))
     effs = phase(working, "jobs", 45.0, 55.0)
-    assert {"op": "spawn_item", "archetype": "turnip", "located_at": "Yard", "near": "Stockpile"} in effs
-    assert ("set_prop", "work_progress", 0.268) in ops(effs, "Wren"), "0.8 + 0.4 × 1.17 = 1.268: one turnip, 0.268 left"
+    assert {"op": "spawn_item", "archetype": "firewood", "located_at": "Yard", "near": "Stockpile"} in effs
+    assert ("set_prop", "work_progress", 0.151) in ops(effs, "Wren"), "0.8 + 0.3 × 1.17 = 1.151: one log, 0.151 left"
     skills = next(e["value"] for e in effs if e.get("prop") == "skills")
-    assert json.loads(skills) == {"farming": 3.05}
+    assert json.loads(skills) == {"woodcutting": 3.05}
     away = [f for f in working if f != at("Wren", "Fields")[0]] + at("Wren", "Yard")
     assert phase(away, "jobs", 45.0, 55.0) == [], "you have to be at the field"
 

@@ -105,6 +105,7 @@
     renderFactions(data.factions || []);
     renderChronicle(data.faction_chronicle || []);
     renderStreets(data.economy || {});
+    renderPanels(data.panels || {});
     renderClues(data.known_clues || []);
     renderSimulation(data.simulation || {});
     renderNpcRoster(data.characters || []);
@@ -755,6 +756,38 @@
     });
     $("streets-text").textContent =
       `You: $${econ.cash} · Money on the streets: $${econ.money_supply} · ` + (shops.join(" · ") || "no businesses");
+  }
+
+  // 内容包规则给的其他面板（据点、地块、委托板、政令……）：不认识内容，按数据原样列出
+  function panelText(v) {
+    if (Array.isArray(v)) return v.map(panelText).join("\n");
+    if (v && typeof v === "object") {
+      return Object.entries(v).map(([k, x]) =>
+        (x && typeof x === "object") ? `${k}:\n  ${panelText(x).split("\n").join("\n  ")}` : `${k}: ${x}`
+      ).join(" · ");
+    }
+    return String(v);
+  }
+
+  function renderPanels(panels) {
+    const row = $("panels-row");
+    if (!row) return;
+    const names = Object.keys(panels).filter((n) => n !== "economy");
+    row.hidden = names.length === 0;
+    const open = new Set([...row.querySelectorAll("details[open]")].map((d) => d.dataset.name));
+    row.innerHTML = "";
+    for (const n of names) {
+      const d = document.createElement("details");
+      d.dataset.name = n;
+      d.open = open.has(n);
+      const sum = document.createElement("summary");
+      sum.textContent = n.charAt(0).toUpperCase() + n.slice(1);
+      const pre = document.createElement("pre");
+      pre.className = "panel-text";
+      pre.textContent = panelText(panels[n]) || "(empty)";
+      d.append(sum, pre);
+      row.append(d);
+    }
   }
 
   function renderChronicle(events) {

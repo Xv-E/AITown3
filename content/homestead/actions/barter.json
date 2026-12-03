@@ -1,0 +1,35 @@
+{
+  "name": "barter",
+  "description": "Buy the peddler's current offer with coins you hold",
+  "duration": 1.0,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "cart",
+      "type": "Item",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "prop_gte",
+      "entity": "@c",
+      "label": "Person",
+      "prop": "hp",
+      "value": 1,
+      "message": "@c is dead"
+    },
+    {
+      "op": "prop_eq",
+      "entity": "@cart",
+      "prop": "item_kind",
+      "value": "peddler_cart",
+      "message": "@cart is not a peddler's cart"
+    }
+  ],
+  "effects": []
+}

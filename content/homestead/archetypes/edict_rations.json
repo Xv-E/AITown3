@@ -1,0 +1,26 @@
+{
+  "archetype": "edict_rations",
+  "name": "RationingEdict",
+  "item_kind": "edict",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "A notice nailed to a post: Food is rationed: hunger grows more slowly, but people grumble.",
+  "blueprint": {
+    "label": "Edict: Rationing",
+    "description": "Food is rationed: hunger grows more slowly, but people grumble. (Only so many edicts hold at once: 2, plus 1 for every 5 renown.)",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 60
+  },
+  "script": {
+    "initial_state": {
+      "policy": "rations"
+    },
+    "lore": "A house rule. While it stands on the homestead, it is in force; revoke it to take it down."
+  }
+}

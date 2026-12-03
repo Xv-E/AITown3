@@ -1,0 +1,35 @@
+{
+  "name": "tend",
+  "description": "Tend a plot: clear dead plants, harvest, till, sow a seed you hold, water or weed — whatever it needs most",
+  "duration": 1.0,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "p",
+      "type": "Item",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "prop_gte",
+      "entity": "@c",
+      "label": "Person",
+      "prop": "hp",
+      "value": 1,
+      "message": "@c is dead"
+    },
+    {
+      "op": "prop_eq",
+      "entity": "@p",
+      "prop": "item_kind",
+      "value": "plot",
+      "message": "@p is not a plot"
+    }
+  ],
+  "effects": []
+}

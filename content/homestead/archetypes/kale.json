@@ -1,0 +1,8 @@
+{
+  "archetype": "kale",
+  "name": "Kale",
+  "item_kind": "food",
+  "portable": true,
+  "value": 4,
+  "description": "A bunch of tough winter kale."
+}

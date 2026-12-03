@@ -1,0 +1,15 @@
+{
+  "archetype": "peddler_cart",
+  "name": "PeddlerCart",
+  "item_kind": "peddler_cart",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    2,
+    1
+  ],
+  "description": "A travelling peddler's cart, piled with odds and ends. Barter with it.",
+  "script": {
+    "lore": "Here for a day. Sells three things, one after another, for coins."
+  }
+}

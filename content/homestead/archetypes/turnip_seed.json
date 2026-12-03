@@ -1,0 +1,13 @@
+{
+  "archetype": "turnip_seed",
+  "name": "TurnipSeeds",
+  "item_kind": "seed",
+  "portable": true,
+  "value": 1,
+  "description": "A twist of turnip seed. Grows in spring, summer and autumn; 3 days.",
+  "script": {
+    "initial_state": {
+      "crop": "turnip"
+    }
+  }
+}

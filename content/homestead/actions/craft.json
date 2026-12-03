@@ -1,0 +1,39 @@
+{
+  "name": "craft",
+  "description": "Make something at a workstation (hearth, bench, block) from what you hold and what lies here; the first recipe you have everything for",
+  "duration": 1.0,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "s",
+      "type": "Item",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "prop_gte",
+      "entity": "@c",
+      "label": "Person",
+      "prop": "hp",
+      "value": 1,
+      "message": "@c is dead"
+    },
+    {
+      "op": "prop_in",
+      "entity": "@s",
+      "prop": "item_kind",
+      "values": [
+        "kitchen_hearth",
+        "whittling_bench",
+        "chopping_block"
+      ],
+      "message": "Nothing can be made at @s"
+    }
+  ],
+  "effects": []
+}

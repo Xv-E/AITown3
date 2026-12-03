@@ -1,0 +1,23 @@
+{
+  "archetype": "plot",
+  "name": "Plot",
+  "item_kind": "plot",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    2,
+    2
+  ],
+  "description": "A patch of ground for one crop.",
+  "blueprint": {
+    "label": "Plot",
+    "description": "A patch of ground to till, sow, water and harvest (tend it).",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 20
+  },
+  "script": {
+    "lore": "Farmland. Tend it: clear, harvest, till, sow (with a seed in hand), water, weed. It grows a day at a time when watered or rained on."
+  }
+}

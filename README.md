@@ -92,7 +92,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 | `town_daily_life` | Campfire Camp — wood, berries, keep the fire |
 | `two_npc_talk` | Two-NPC Dialogue Template |
 | `triad_streets` | Neon Streets of Sam Shui — two triads fight street by street over protection money (16 places, 15 NPCs, street economy) |
-| `homestead` | Hollowbrook Homestead — residents with jobs and hobbies who eat from the stockpile and sleep in their own beds |
+| `homestead` | Hollowbrook Homestead — residents with needs, jobs, hobbies, ambitions and sweethearts; seasons, farming, requests, house rules, pests and a peddler |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id).
 
@@ -221,6 +221,15 @@ Residents of a homestead (a group of kind `homestead`) live by their needs, jobs
 - **Needs**: people with a `hunger` property get hungry and tired. They eat what is at hand or in the stockpile, sleep in their own bed (better beds, and beds under a roof, rest them faster) and wake when rested and it is day. Bedless residents claim a free bed at home.
 - **Jobs and hobbies**: each resident has a `work` and a `hobby`. A job runs once the resident has a bed under a roof, the homestead has the workplace (a field, a chopping block, a kitchen hearth…) and a stockpile. Output goes to the stockpile; efficiency comes from skill, bed quality and how they feel about the keeper. Without a written routine they work 8–17, take up their hobby 17–21 and sleep at night.
 - Jobs and hobbies are data (`job/2`, `hobby/2` in `content/homestead/rules/jobs.pl`); world files set resident properties under `"props"`.
+- **Seasons and weather** (`seasons.pl`): four 7-day seasons; daily weather from per-season odds. Rain waters the fields, storms halt outdoor work, cold nights burn firewood.
+- **Farming** (`farming.pl`): plots go fallow → tilled → sown → ripe; they grow a day at a time when watered or rained on, and wither when dry, out of season or left to rot. The player `tend`s a plot; farmers tend the neediest plots on their own. Crops are data (`crop/2`).
+- **Crafting** (`crafting.pl`): `craft` at a hearth, bench or block makes the first recipe you have everything for. Recipes are data (`recipe/2`).
+- **Requests** (`requests.pl`): residents post what the household or they themselves lack on a board. Bringing it earns gratitude, loyalty and renown; ignoring it costs goodwill.
+- **House rules** (`policies.pl`): edicts placed from the build menu (rest day, rationing, market day, night watch, feast days, work songs). Renown buys more slots, and morale feeds into efficiency.
+- **Events** (`events.pl`): pests (kept off by scarecrows or a night watch), winter wolves, storms, and a peddler's cart you can `barter` with.
+- **Romance** (`romance.pl`): fondness grows between compatible residents who spend time together. It can lead to sweethearts, jealousy, weddings (a new family group inside the homestead) and break-ups.
+- **Ambitions** (`ambitions.pl`): each resident wants something long-term. Achieving it brings pride and loyalty; failing for too long makes them restless, and they may leave.
+- All rule panels reach the client in the player state as `panels` (name → content).
 
 ## Project layout
 

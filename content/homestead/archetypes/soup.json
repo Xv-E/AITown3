@@ -1,0 +1,8 @@
+{
+  "archetype": "soup",
+  "name": "CabbageSoup",
+  "item_kind": "meal",
+  "portable": true,
+  "value": 20,
+  "description": "Cabbage and turnip soup."
+}

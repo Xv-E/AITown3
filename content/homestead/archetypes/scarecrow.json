@@ -1,0 +1,8 @@
+{
+  "archetype": "scarecrow",
+  "name": "Scarecrow",
+  "item_kind": "scarecrow",
+  "portable": true,
+  "value": 4,
+  "description": "A straw man on a pole. Put it down in a field and pests stay away from the plots there."
+}

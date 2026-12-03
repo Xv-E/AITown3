@@ -12,16 +12,18 @@
 %   uses      要用掉储物处的什么（原型），没有就干不了
 %   rate      效率为 1 时每小时产出多少（攒够 1 件出 1 件）
 % 要开始干活：自己有一张屋檐下的床；家里有对应设施；要产出东西的还得有储物处；不能饿坏、累垮。
-% 效率 = (1 + 技能/10) × 床（0.7 + 0.1 × 品质）× 对当家人的好感（0.9 + 0.04 × 好感，夹在 0.5..1.3）
+% 效率 = (1 + 技能/10) × 床（0.7 + 0.1 × 品质）× 对当家人的好感（0.9 + 0.04 × 好感，夹在 0.5..1.3）× 士气（morale/2，默认 1）
+% 别的规则可以加：day_off(P)（今天放假：不上工，白天也做爱好）、morale(P, M)（士气系数）
 % 作息（没有写日程的居民）：8–17 点干活，17–21 点做爱好，夜里睡觉（needs.pl）。
 % =====================================================================
 
 :- discontiguous tick/2, want/2, context/2, panel/3, job/2, hobby/2.
-:- multifile job/2, hobby/2.
+:- multifile job/2, hobby/2, day_off/1, morale/2.
+:- dynamic day_off/1, morale/2.
 
 kind_traits(homestead, [household, landed, homebound, enduring, close_knit, entry(sponsor, 2)]).
 
-job(farmer,     _{skill: farming,     facility: field,          product: turnip,   rate: 0.4,  text: "tend the fields"}).
+job(farmer,     _{skill: farming,     facility: plot,           tends: true,                    text: "work the plots"}).   % 见 farming.pl
 job(woodcutter, _{skill: woodcutting, facility: chopping_block, product: firewood, rate: 0.3,  text: "split firewood"}).
 job(cook,       _{skill: cooking,     facility: kitchen_hearth, product: stew, uses: turnip, rate: 0.4, text: "cook for the household"}).
 hobby(gardening, _{skill: gardening, facility: herb_bed,        product: herb,    rate: 0.12, text: "potter about the herb bed"}).
@@ -67,7 +69,8 @@ leader_feeling(_, 0).
 blocker(P, _, _, B) :- \+ household(P, _), B = "does not live on a homestead".
 blocker(P, _, _, "has no bed of their own under a roof") :- \+ proper_bed(P).
 blocker(P, _, D, B) :- get_dict(facility, D, Fac), \+ facility_at(P, Fac, _, _), format(atom(B), "no ~w on the homestead", [Fac]).
-blocker(P, _, D, "no stockpile to put things in") :- get_dict(product, D, _), \+ stockpile(P, _, _).
+blocker(P, _, D, "no stockpile to put things in") :-
+    once(( get_dict(product, D, _) ; get_dict(tends, D, true) )), \+ stockpile(P, _, _).
 blocker(P, _, D, B) :-
     get_dict(uses, D, U), ( stockpile(P, _, L) -> \+ input_at(U, L, _) ; true ),
     format(atom(B), "no ~w in the stockpile", [U]).
@@ -81,7 +84,8 @@ efficiency(P, Kind, E) :-
     task(P, Kind, _, D), skill(P, D.skill, Sk),
     ( bed_of(P, B) -> bed_quality(B, Q) ; Q = 0 ),
     leader_feeling(P, F), A is max(0.5, min(1.3, 0.9 + 0.04 * F)),
-    E0 is (1 + Sk / 10) * (0.7 + 0.1 * Q) * A, E is round(E0 * 100) / 100.
+    ( morale(P, M0) -> M = M0 ; M = 1.0 ),
+    E0 is (1 + Sk / 10) * (0.7 + 0.1 * Q) * A * M, E is round(E0 * 100) / 100.
 
 % 在哪儿干：有设施就去设施那儿；没有设施的（如奏乐）就在家里储物处那块地
 workplace(P, Kind, L) :-
@@ -93,8 +97,9 @@ workplace(P, Kind, L) :-
 
 work_hours :- hour(H), const(work_from, A), const(work_until, B), H >= A, H < B.
 hobby_hours :- hour(H), const(work_until, A), const(hobby_until, B), H >= A, H < B.
-hours(work) :- work_hours.
-hours(hobby) :- hobby_hours.
+hours(P, work) :- work_hours, \+ day_off(P).
+hours(_, hobby) :- hobby_hours.
+hours(P, hobby) :- work_hours, day_off(P).          % 放假：白天也做爱好
 
 scheduled(P) :- \+ ( prop(P, routine, R), R \== '', R \== '[]' ).
 
@@ -104,7 +109,7 @@ scheduled(P) :- \+ ( prop(P, routine, R), R \== '', R \== '[]' ).
 
 want(P, _{goal: 'Perform action', target: Act, at_location: L, reason: R, priority: Pr, source: Kind}) :-
     member(Kind-Act-Pr, [work-work-0.74, hobby-pastime-0.6]),
-    has_needs(P), scheduled(P), hours(Kind), task_state(Kind, St), \+ in_state(P, St), \+ asleep(P),
+    has_needs(P), scheduled(P), hours(P, Kind), task_state(Kind, St), \+ in_state(P, St), \+ asleep(P),
     task(P, Kind, Id, D), active(P, Kind), workplace(P, Kind, L),
     format(atom(R), "~w: ~w (~w) at ~w", [Kind, Id, D.text, L]).
 
@@ -120,7 +125,7 @@ want(P, _{goal: 'Perform action', target: wait, at_location: L, reason: "Nothing
 
 tick(jobs, _{op: set_state, entity: P, state: null}) :-        % 到点收工 / 爱好时间过了
     every_hour, has_needs(P), scheduled(P),
-    member(Kind-St, [work-working, hobby-at_leisure]), in_state(P, St), \+ hours(Kind).
+    member(Kind-St, [work-working, hobby-at_leisure]), in_state(P, St), \+ hours(P, Kind).
 tick(jobs, E) :-
     every_hour, has_needs(P), member(Kind, [work, hobby]),
     task_state(Kind, St), in_state(P, St), task(P, Kind, _, D), active(P, Kind),

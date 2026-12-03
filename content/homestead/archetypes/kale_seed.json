@@ -1,0 +1,13 @@
+{
+  "archetype": "kale_seed",
+  "name": "KaleSeeds",
+  "item_kind": "seed",
+  "portable": true,
+  "value": 1,
+  "description": "A twist of kale seed. Hardy: grows in autumn and winter, even through frost; 4 days.",
+  "script": {
+    "initial_state": {
+      "crop": "kale"
+    }
+  }
+}

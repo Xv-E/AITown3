@@ -1,0 +1,8 @@
+{
+  "archetype": "pumpkin",
+  "name": "Pumpkin",
+  "item_kind": "food",
+  "portable": true,
+  "value": 9,
+  "description": "A big orange pumpkin."
+}

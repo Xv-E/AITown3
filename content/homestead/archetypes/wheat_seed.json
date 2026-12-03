@@ -1,0 +1,13 @@
+{
+  "archetype": "wheat_seed",
+  "name": "WheatSeeds",
+  "item_kind": "seed",
+  "portable": true,
+  "value": 1,
+  "description": "A twist of wheat seed. Grows in spring and summer; 5 days.",
+  "script": {
+    "initial_state": {
+      "crop": "wheat"
+    }
+  }
+}

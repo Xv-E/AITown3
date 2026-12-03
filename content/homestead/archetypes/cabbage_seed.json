@@ -1,0 +1,13 @@
+{
+  "archetype": "cabbage_seed",
+  "name": "CabbageSeeds",
+  "item_kind": "seed",
+  "portable": true,
+  "value": 1,
+  "description": "A twist of cabbage seed. Grows in spring and autumn; 4 days.",
+  "script": {
+    "initial_state": {
+      "crop": "cabbage"
+    }
+  }
+}

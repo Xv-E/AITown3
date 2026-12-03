@@ -1,0 +1,8 @@
+{
+  "archetype": "toy",
+  "name": "WoodenToy",
+  "item_kind": "trinket",
+  "portable": true,
+  "value": 8,
+  "description": "A little carved animal. Cheers people up."
+}

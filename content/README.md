@@ -562,7 +562,7 @@ tick(_{op: add_prop, entity: F, label: 'Item', prop: fuel, delta: -5, min: 0}) :
 **职业和爱好**（`rules/jobs.pl`）是数据：
 
 ```prolog
-job(farmer, _{skill: farming, facility: field, product: turnip, rate: 0.4, text: "tend the fields"}).
+job(farmer, _{skill: farming, facility: plot, tends: true, text: "work the plots"}).   % 照料地块，见下面「种地」
 job(cook,   _{skill: cooking, facility: kitchen_hearth, product: stew, uses: turnip, rate: 0.4, text: "cook for the household"}).
 hobby(music, _{skill: music, cheer: true, text: "play music for whoever is around"}).
 ```
@@ -572,4 +572,26 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 - 作息（没写日程的居民）：8–17 点去设施那儿 `work`，17–21 点做爱好（`pastime`），夜里睡觉；其余时间在家附近歇着。写了日程的照日程。
 - 面板：`panel(_, home, Card)`，居民的职业、爱好、能不能干、为什么、效率、饥饿、疲劳、床，以及储物处的存货。
 
-示例世界：`worlds/homestead.json`（Hollowbrook：农夫、樵夫、厨子和一个刚来、还没有床的学徒）。
+示例世界：`worlds/homestead.json`（Hollowbrook：农夫、樵夫、厨子和一个刚来、还没有床的学徒；六块地、种子、一点存粮和柴、玩家手上 5 个铜板）。
+
+### 玩法规则（都只是规则和数据，一个文件一套）
+
+| 文件 | 内容 | 数据（加一种写一行） |
+|---|---|---|
+| `seasons.pl` | 一年四季，每季 7 天；每天的天气按季节的概率表（可复现）；天气特性：`waters` 地自己湿、`storm` 户外的活停下、`harsh` / `heat` 户外更累、`cold` 夜里要烧柴（没柴睡不好）、`frost` 庄稼不长；每天早上进新闻；`panel(_, calendar, …)` 含后三天的天气 | `weather_odds/2`、`weather_trait/2` |
+| `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事；农夫（职业 `tends: true`）在地里每小时照料最要紧的地块，用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
+| `crafting.pl` | `craft` 动作：在设施上用手上的和地上的料，做这台设施上第一个凑得齐的配方；做不了时说还差什么 | `recipe/2`（设施、料、产物、技能） |
+| `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：好感 +3、忠诚 +1、领功的人 `renown` +1；过期：对当家人好感 −2、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |
+| `policies.pl` | 政令：家里立着的告示（`item_kind: edict`，`policy` = 名字，建造菜单放、`revoke` 动作撤）；同时生效 2 + renown / 5 条；休息日、配给、集市日（多出来的卖成铜板）、守夜（烧火把）、节庆、劳动号子；士气（政令系数 × 心情）乘进效率；秋天最后一天总有丰收宴 | `policy/2`、`mood_morale/2` |
+| `events.pl` | 夜里害虫糟蹋庄稼（稻草人、守夜挡得住）、冬夜狼叼走存粮、风暴打坏庄稼；晴天可能来货郎车，待一天、按顺序卖三样，`barter` 动作用手上的铜板买 | `pest/2`、`peddler_offer/2` |
+| `romance.pl` | 亲近（`FOND`，不像好感那样很快回落）：合得来、不讨厌的居民待在一起就涨；够了就在晚上表白成恋人（`PARTNER`），有人吃醋；再够了、在一起够久就成家（新的 `family` 群体，`PART_OF` 据点）；好感太差就分手；恋人隔天晚上想待在一起 | 常量；`props.compat` 覆盖合不合得来 |
+| `ambitions.pl` | 志向：每个居民心里一件长远的事（成为行家、睡上好床、找到心上人、成家、人缘好、粮仓满、有个位置、攒点钱）；达成：新闻、自豪、忠诚、对当家人好感；十天达不成就不安分、忠诚往下掉，掉光了就离开据点；想要好床的会在委托板上求 `bed_slats`，收到就装到床上 | `ambition/2` + `ambition_fits/2` + `ambition_done/2` |
+
+`jobs.pl` 留了两个钩子给别的规则：`day_off(P)`（今天放假）和 `morale(P, M)`（士气系数）。
+界面：玩家状态里的 `panels` 是规则给的全部面板（名字 → 内容），客户端原样列出。
+
+例：加一种作物只要一行规则加两个原型（种子带 `script.initial_state.crop`）：
+
+```prolog
+crop(carrot, _{seed: carrot_seed, seasons: [spring, autumn], days: 3, yield: 4, product: carrot}).
+```

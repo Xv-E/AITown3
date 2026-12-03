@@ -1220,3 +1220,8 @@ a.btn {
   .game-viewport { min-height: 240px; }
   .banner-hint { display: none; }
 }
+
+/* 内容包规则给的面板（据点、地块、委托板……） */
+.panels-row details { margin: 2px 0; }
+.panels-row summary { cursor: pointer; font-weight: 600; }
+.panels-row .panel-text { white-space: pre-wrap; font-size: 11px; max-height: 180px; overflow-y: auto; margin: 2px 0 4px 8px; }

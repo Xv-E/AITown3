@@ -1,7 +1,7 @@
 {
   "id": "homestead",
   "title": "Hollowbrook Homestead",
-  "premise": "A small homestead in a river valley. Its residents each have a job and a hobby; they eat from the stockpile, sleep in their own beds and get on with their days. You are the one who keeps the place.",
+  "premise": "A small homestead in a river valley. Its residents each have a job and a hobby; they eat from the stockpile, sleep in their own beds and get on with their days. Seasons turn every week: sow and harvest, lay in firewood before winter, answer the residents' requests, set the house rules, and help them toward what they want from life. You are the one who keeps the place.",
   "locations": [
     {
       "name": "Yard",
@@ -24,7 +24,7 @@
     },
     {
       "name": "Fields",
-      "description": "Turnip fields running down to the brook.",
+      "description": "Six plots running down to the brook: turnips, cabbages, and room for more.",
       "tags": "work,homestead"
     },
     {
@@ -166,11 +166,6 @@
       "located_at": "Yard"
     },
     {
-      "name": "TurnipField",
-      "archetype": "field",
-      "located_at": "Fields"
-    },
-    {
       "name": "KitchenHearth",
       "archetype": "kitchen_hearth",
       "located_at": "Farmhouse"
@@ -231,6 +226,188 @@
     {
       "name": "Turnip4",
       "archetype": "turnip",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Plot1",
+      "archetype": "plot",
+      "located_at": "Fields",
+      "script": {
+        "initial_state": {
+          "stage": "ripe",
+          "crop": "turnip",
+          "growth": 3,
+          "ripe_day": 0,
+          "sown_skill": 3
+        }
+      }
+    },
+    {
+      "name": "Plot2",
+      "archetype": "plot",
+      "located_at": "Fields",
+      "script": {
+        "initial_state": {
+          "stage": "sown",
+          "crop": "turnip",
+          "growth": 2,
+          "watered_day": -1,
+          "sown_skill": 3
+        }
+      }
+    },
+    {
+      "name": "Plot3",
+      "archetype": "plot",
+      "located_at": "Fields",
+      "script": {
+        "initial_state": {
+          "stage": "sown",
+          "crop": "cabbage",
+          "growth": 2,
+          "watered_day": -1,
+          "sown_skill": 3
+        }
+      }
+    },
+    {
+      "name": "Plot4",
+      "archetype": "plot",
+      "located_at": "Fields",
+      "script": {
+        "initial_state": {
+          "stage": "tilled"
+        }
+      }
+    },
+    {
+      "name": "Plot5",
+      "archetype": "plot",
+      "located_at": "Fields",
+      "script": {
+        "initial_state": {
+          "stage": "tilled"
+        }
+      }
+    },
+    {
+      "name": "Plot6",
+      "archetype": "plot",
+      "located_at": "Fields",
+      "script": {
+        "initial_state": {
+          "stage": "fallow"
+        }
+      }
+    },
+    {
+      "name": "TurnipSeed1",
+      "archetype": "turnip_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "TurnipSeed2",
+      "archetype": "turnip_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "TurnipSeed3",
+      "archetype": "turnip_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "TurnipSeed4",
+      "archetype": "turnip_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "WheatSeed1",
+      "archetype": "wheat_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "WheatSeed2",
+      "archetype": "wheat_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "CabbageSeed1",
+      "archetype": "cabbage_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Log1",
+      "archetype": "firewood",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Log2",
+      "archetype": "firewood",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Log3",
+      "archetype": "firewood",
+      "located_at": "Yard"
+    },
+    {
+      "name": "KeeperCoin1",
+      "archetype": "coin",
+      "held_by": "Keeper"
+    },
+    {
+      "name": "KeeperCoin2",
+      "archetype": "coin",
+      "held_by": "Keeper"
+    },
+    {
+      "name": "KeeperCoin3",
+      "archetype": "coin",
+      "held_by": "Keeper"
+    },
+    {
+      "name": "KeeperCoin4",
+      "archetype": "coin",
+      "held_by": "Keeper"
+    },
+    {
+      "name": "KeeperCoin5",
+      "archetype": "coin",
+      "held_by": "Keeper"
+    },
+    {
+      "name": "Turnip5",
+      "archetype": "turnip",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Turnip6",
+      "archetype": "turnip",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Stew1",
+      "archetype": "stew",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Stew2",
+      "archetype": "stew",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Stew3",
+      "archetype": "stew",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Cabbage1",
+      "archetype": "cabbage",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Cabbage2",
+      "archetype": "cabbage",
       "located_at": "Yard"
     }
   ],

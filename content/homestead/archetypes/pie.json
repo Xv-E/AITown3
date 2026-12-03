@@ -1,0 +1,8 @@
+{
+  "archetype": "pie",
+  "name": "PumpkinPie",
+  "item_kind": "meal",
+  "portable": true,
+  "value": 30,
+  "description": "A pumpkin pie with a wheat crust."
+}

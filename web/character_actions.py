@@ -865,10 +865,13 @@ def get_play_state(world) -> Dict[str, Any]:
         from prolog_engine import atom
         from rulebook import ask
 
-        panels = ask(world, "C", f"panel({atom(name)}, economy, C)")  # 内容包规则给的面板（如 streets 包）
-        economy = panels[0] if panels else {}
+        # 内容包规则给的面板（streets 的 economy、homestead 的 home / fields / board……），名字 → 内容
+        panels = {}
+        for n, card in ask(world, "[N, C]", f"panel({atom(name)}, N, C)"):
+            panels.setdefault(str(n), card)
+        economy = panels.get("economy") or {}
     except Exception:
-        economy = {}
+        panels, economy = {}, {}
 
     return {
         "found": True,
@@ -893,6 +896,7 @@ def get_play_state(world) -> Dict[str, Any]:
         "factions": faction_rows,
         "faction_chronicle": faction_chronicle,
         "economy": economy,
+        "panels": panels,
         "map": list_locations_graph(world),
         "world": world_view(world, name),
         "simulation": _play_simulation_snapshot(world),

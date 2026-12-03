@@ -1,0 +1,13 @@
+{
+  "archetype": "pumpkin_seed",
+  "name": "PumpkinSeeds",
+  "item_kind": "seed",
+  "portable": true,
+  "value": 1,
+  "description": "A twist of pumpkin seed. Grows in summer and autumn; 6 days.",
+  "script": {
+    "initial_state": {
+      "crop": "pumpkin"
+    }
+  }
+}

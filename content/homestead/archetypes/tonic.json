@@ -1,0 +1,8 @@
+{
+  "archetype": "tonic",
+  "name": "Tonic",
+  "item_kind": "potion",
+  "portable": true,
+  "value": 30,
+  "description": "A bitter herbal tonic. Restores health."
+}
