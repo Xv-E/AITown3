@@ -94,7 +94,30 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 | `triad_streets` | Neon Streets of Sam Shui — two triads fight street by street over protection money (16 places, 15 NPCs, street economy) |
 | `homestead` | Hollowbrook Homestead — residents with needs, jobs, hobbies, ambitions and sweethearts; seasons, farming, requests, house rules, pests and a peddler |
 
-Add a new world by placing a JSON file in `worlds/` (filename stem = world id).
+| `lab` | NPC Lab — one NPC (`worlds/lab/npc.json`) on a tiny homestead, for trying out characters |
+
+Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
+(a person, an item, a place…) can instead be a path to a JSON file, relative to the world file:
+`"persons": [{"name": "Keeper", ...}, "lab/npc.json"]`. The file holds one object or a list of them.
+
+### NPC lab: debug a character by editing its file
+
+An NPC is just text. `worlds/lab.json` has one NPC whose whole definition is `worlds/lab/npc.json`
+(personality, background, goal, desire, fear, secret, speech style, and rule properties such as `work`, `hobby`,
+`skills`, `hunger`). Edit the file and run:
+
+```bash
+python scripts/npc_lab.py                  # 4 game hours from 6:00: every decision (why, the candidates, the plan),
+                                           # every action, how her needs move, and what changes in the world
+python scripts/npc_lab.py --prompt         # also: the rule lines she gets, what she wants, the full LLM prompt
+python scripts/npc_lab.py --watch          # re-run whenever the NPC, world or content rules change
+python scripts/npc_lab.py --npc other.json --hours 24 --at 18
+python scripts/npc_lab.py --say "How's the field?" --llm   # talk to her / LLM decisions (needs a configured LLM)
+python scripts/npc_lab.py --world homestead --who Wren     # any world, any NPC
+```
+
+Without an LLM the decisions are the rule-based ones (reproducible, free); the prompt an LLM would get is still printed.
+The script rebuilds the Neo4j database.
 
 ### Character inner life
 

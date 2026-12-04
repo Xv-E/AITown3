@@ -1,6 +1,7 @@
 """内心 / 关系 / 人情任务：不依赖 Neo4j 的单元测试。"""
 
 import json
+from pathlib import Path
 import os
 import sys
 import unittest
@@ -205,8 +206,10 @@ class TestBlueprintHearts(unittest.TestCase):
         for fn in os.listdir(root):
             if not fn.endswith(".json"):
                 continue
+            from director.world_loader import expand_includes
+
             with open(os.path.join(root, fn), encoding="utf-8") as f:
-                data = json.load(f)
+                data = expand_includes(json.load(f), Path(root))  # 人物可以写在单独的文件里
             names = {p["name"] for p in data.get("persons", [])}
             for p in data.get("persons", []):
                 for who in (p.get("bonds") or {}):

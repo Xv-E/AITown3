@@ -72,3 +72,26 @@ def test_world_without_packs_loads_everything(world, no_env):
     build_from_blueprint(world, bp, clear=True)
     assert content.get_content().packs == content.active_packs()
     assert content.world_packs(world) is None
+
+
+def test_a_person_can_live_in_their_own_file(tmp_path):
+    import json
+
+    from director.world_loader import expand_includes
+
+    (tmp_path / "npcs").mkdir()
+    (tmp_path / "npcs" / "ada.json").write_text(json.dumps({"name": "Ada", "located_at": "Yard"}))
+    (tmp_path / "npcs" / "pair.json").write_text(json.dumps([{"name": "Bo"}, {"name": "Cy"}]))
+    data = {"persons": [{"name": "Keeper"}, "npcs/ada.json", "npcs/pair.json"], "social": [], "title": "x"}
+    out = expand_includes(data, tmp_path)
+    assert [p["name"] for p in out["persons"]] == ["Keeper", "Ada", "Bo", "Cy"]
+    assert out["title"] == "x" and data["persons"][1] == "npcs/ada.json", "the original is left alone"
+
+
+def test_the_lab_world_reads_its_npc_file():
+    from director import load_world
+
+    bp = load_world("lab")
+    ada = next(p for p in bp.persons if p.name == "Ada")
+    assert ada.props.get("work") == "farmer" and ada.desire
+    assert bp.packs == ["homestead"]

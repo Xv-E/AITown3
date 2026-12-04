@@ -1,0 +1,21 @@
+{
+  "name": "Ada",
+  "located_at": "Yard",
+  "personality": "curious, a little stubborn, kind once she trusts you",
+  "background": "Came to the lab homestead last spring after her own farm flooded. Talks to the turnips when she thinks nobody is listening.",
+  "goal": "Get the field planted before the weather turns",
+  "values": "hard work, honesty",
+  "mood": "content",
+  "speech_style": "short sentences, dry humour",
+  "desire": "a place that is really hers",
+  "fear": "losing everything to the river again",
+  "secret": "She kept her old farm's deed, though the land is under water.",
+  "trust_toward_player": 3,
+  "props": {
+    "work": "farmer",
+    "hobby": "gardening",
+    "skills": {"farming": 2, "gardening": 1},
+    "hunger": 30,
+    "fatigue": 20
+  }
+}

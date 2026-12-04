@@ -64,9 +64,27 @@ def load_world(world_id: str) -> EventBlueprint:
     if path is None:
         known = ", ".join(w["id"] for w in list_worlds()) or "(none)"
         raise ValueError(f"Unknown world_id: {wid}. Available: {known}")
-    data = _read_json(path)
+    data = expand_includes(_read_json(path), path.parent)
     bp = EventBlueprint.from_dict(data, source="world")
     return bp
+
+
+def expand_includes(data: Dict[str, Any], base: Path) -> Dict[str, Any]:
+    """世界文件里列表的某一项写成文件路径（"lab/npc.json"，相对世界文件所在目录），就读那个文件放进来：
+    一个人物 / 物品 / 地点可以单独成一个文本文件，改它就是改这个角色。文件里是一个对象，或一组对象。"""
+    out = dict(data)
+    for key, value in data.items():
+        if not isinstance(value, list) or not any(isinstance(v, str) and v.endswith(".json") for v in value):
+            continue
+        items: List[Any] = []
+        for v in value:
+            if isinstance(v, str) and v.endswith(".json"):
+                part = json.loads((base / v).read_text(encoding="utf-8"))
+                items.extend(part if isinstance(part, list) else [part])
+            else:
+                items.append(v)
+        out[key] = items
+    return out
 
 
 def pick_world(prompt: str = "") -> EventBlueprint:
