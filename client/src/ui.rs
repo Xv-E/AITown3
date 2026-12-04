@@ -7,6 +7,7 @@ use std::{
 };
 
 use crate::adapter::thought_line;
+use crate::icons::{icon_for_text, IconAtlas};
 use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
@@ -56,6 +57,8 @@ pub struct UiState {
     pub trading_with: Option<String>,
     /// The Craft panel is open (refreshed after each craft).
     pub crafting_open: bool,
+    /// The bag grid is open; the number is the selected slot.
+    pub bag: Option<usize>,
 }
 
 impl Default for UiState {
@@ -80,6 +83,7 @@ impl Default for UiState {
             menu_anchor: None,
             trading_with: None,
             crafting_open: false,
+            bag: None,
         }
     }
 }
@@ -171,6 +175,7 @@ impl UiState {
             || self.history.is_some()
             || self.director.is_some()
             || self.world_map.is_some()
+            || self.bag.is_some()
     }
 
     pub fn travelling(&self) -> bool {
@@ -721,23 +726,83 @@ fn use_on(me: &str, tool: &str, target: &str, here: &str) -> Command {
     )
 }
 
-fn inventory_menu(world: &WorldSnapshot) -> Menu {
-    let held = world.held_items();
-    let mut menu = Menu::new("Inventory", format!("{} item(s)", held.len()));
+/// Bag grid: columns per row, and the fewest slots shown (more appear as the bag fills).
+const BAG_COLUMNS: usize = 6;
+const BAG_MIN_SLOTS: usize = 24;
+
+/// What fills the bag's slots: one slot per kind of thing ("Berry x3").
+fn bag_groups(world: &WorldSnapshot) -> Vec<ItemGroup> {
+    group_items(&world.held_items())
+}
+
+fn bag_slots(groups: usize) -> usize {
+    groups.max(BAG_MIN_SLOTS).div_ceil(BAG_COLUMNS) * BAG_COLUMNS
+}
+
+/// Words that pick a bag slot's icon and its tooltip line: (icon text, "kind - description").
+fn bag_item_info(world: &WorldSnapshot, name: &str) -> (String, String) {
+    let Some(d) = world.inventory_detail.iter().find(|d| d.name == name) else {
+        return (name.to_string(), String::new());
+    };
+    let mut kind = if d.archetype.is_empty() { d.item_kind.replace('_', " ") } else { d.archetype.replace('_', " ") };
+    if kind.replace(' ', "").eq_ignore_ascii_case(item_base(name)) {
+        kind.clear(); // "Stew" is a stew: say so once
+    }
+    let about = match (kind.is_empty(), d.description.is_empty()) {
+        (false, false) => format!("{kind} - {}", d.description),
+        (false, true) => kind,
+        (true, _) => d.description.clone(),
+    };
+    (format!("{} {} {}", d.name, d.item_kind, d.archetype), about)
+}
+
+/// What you can do with the thing in a bag slot.
+fn bag_slot_menu(world: &WorldSnapshot, slot: usize) -> Option<Menu> {
+    let groups = bag_groups(world);
+    let group = groups.get(slot)?;
     let me = world.player.name.as_str();
     let here = world.current_location.name.as_str();
-    for group in group_items(&held) {
-        let mut sub = Menu::new(group.label(), "In your bag");
-        sub.add("Use one", act("use_item", &[("c", me), ("i", &group.first)]));
-        sub.add("Drop one", act("drop", &[("c", me), ("i", &group.first), ("l", here)]));
-        sub.add("Back", Command::Back);
-        menu.add(group.label(), Command::Submenu(Box::new(sub)));
-    }
-    if held.is_empty() {
-        menu.add("(empty)", Command::Close);
-    }
+    let (_, about) = bag_item_info(world, &group.first);
+    let mut menu = Menu::new(group.label(), if about.is_empty() { "In your bag".to_string() } else { about });
+    menu.add("Use one", act("use_item", &[("c", me), ("i", &group.first)]));
+    menu.add("Drop one", act("drop", &[("c", me), ("i", &group.first), ("l", here)]));
     menu.add("Close", Command::Close);
-    menu
+    Some(menu)
+}
+
+fn open_bag_slot(world: &WorldSnapshot, slot: usize, ui: &mut UiState) {
+    ui.bag = Some(slot);
+    match bag_slot_menu(world, slot) {
+        Some(menu) => ui.open_menu(menu, None),
+        None => ui.menu = None,
+    }
+}
+
+/// Keys while the bag is open: arrows / WASD pick a slot, E / Enter acts on it, I / Tab / Esc close it.
+fn bag_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiState) {
+    let Some(selected) = ui.bag else { return };
+    if [KeyCode::Escape, KeyCode::KeyI, KeyCode::Tab].iter().any(|k| keys.just_pressed(*k)) {
+        ui.bag = None;
+        return;
+    }
+    let slots = bag_slots(bag_groups(world).len());
+    let step: isize = if keys.just_pressed(KeyCode::KeyA) || keys.just_pressed(KeyCode::ArrowLeft) {
+        -1
+    } else if keys.just_pressed(KeyCode::KeyD) || keys.just_pressed(KeyCode::ArrowRight) {
+        1
+    } else if keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::ArrowUp) {
+        -(BAG_COLUMNS as isize)
+    } else if keys.just_pressed(KeyCode::KeyS) || keys.just_pressed(KeyCode::ArrowDown) {
+        BAG_COLUMNS as isize
+    } else {
+        0
+    };
+    if step != 0 {
+        ui.bag = Some((selected as isize + step).rem_euclid(slots as isize) as usize);
+    }
+    if [KeyCode::KeyE, KeyCode::Enter, KeyCode::Space].iter().any(|k| keys.just_pressed(*k)) {
+        open_bag_slot(world, selected, ui);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -820,6 +885,15 @@ pub fn interaction_input(
         }
         // Clicked somewhere else: close the menu and handle the click below.
         ui.menu = None;
+    }
+
+    if ui.bag.is_some() {
+        if left || right {
+            ui.bag = None; // clicked outside the bag (clicks on its slots are buttons)
+            return;
+        }
+        bag_input(&keys, &world, &mut ui);
+        return;
     }
 
     if ui.director.is_some() {
@@ -1392,6 +1466,9 @@ pub struct ToastText;
 pub struct MenuPanel;
 
 #[derive(Component)]
+pub struct BagPanel;
+
+#[derive(Component)]
 pub struct DialoguePanel;
 
 #[derive(Component)]
@@ -1521,6 +1598,24 @@ pub fn setup_ui(mut commands: Commands) {
         GlobalZIndex(10),
         Visibility::Hidden,
         MenuPanel,
+    ));
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: percent(16),
+            left: percent(18),
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(12)),
+            border: UiRect::all(px(2)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.07, 0.06, 0.05, 0.96)),
+        BorderColor::all(Color::srgb(0.70, 0.56, 0.34)),
+        Interaction::default(),
+        FocusPolicy::Block,
+        GlobalZIndex(9),
+        Visibility::Hidden,
+        BagPanel,
     ));
     commands.spawn((
         Text::new(""),
@@ -1904,6 +1999,8 @@ const SAID: Color = Color::srgb(0.98, 0.86, 0.55);
 pub enum UiAction {
     MenuOption(usize),
     Bag,
+    /// A slot in the bag grid was clicked.
+    BagSlot(usize),
     Craft,
     Requests,
     SaveMenu,
@@ -1995,13 +2092,10 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
     match action {
         UiAction::MenuOption(i) => choose_menu_option(i, world, ui, net),
         UiAction::Bag => {
-            if ui.menu.as_ref().is_some_and(|m| m.title == "Inventory") {
-                ui.menu = None;
-            } else {
-                let menu = inventory_menu(world);
-                ui.open_menu(menu, None);
-            }
+            ui.menu = None;
+            ui.bag = if ui.bag.is_some() { None } else { Some(0) };
         }
+        UiAction::BagSlot(slot) => open_bag_slot(world, slot, ui),
         UiAction::Requests => {
             if ensure_online(world, ui) {
                 net.fetch_requests();
@@ -2227,6 +2321,107 @@ pub fn update_toolbar(
         button(p, "+1 hour", UiAction::AdvanceTime, 15.0, false, false);
         button(p, "Save / Load", UiAction::SaveMenu, 15.0, false, false);
         button(p, "Worlds", UiAction::Worlds, 15.0, false, false);
+    });
+}
+
+const BAG_SLOT: f32 = 56.0;
+
+/// The bag as a grid of slots, an icon each (several of a kind stack with a count).
+pub fn update_bag_panel(
+    mut commands: Commands,
+    ui: Res<UiState>,
+    world: Res<WorldSnapshot>,
+    atlas: Res<IconAtlas>,
+    mut panel: Query<(Entity, &mut Visibility), With<BagPanel>>,
+    mut shown: Local<String>,
+) {
+    let Ok((entity, mut vis)) = panel.single_mut() else {
+        return;
+    };
+    let Some(selected) = ui.bag else {
+        set_visible(&mut vis, false);
+        if !shown.is_empty() {
+            shown.clear();
+            commands.entity(entity).despawn_related::<Children>();
+        }
+        return;
+    };
+    set_visible(&mut vis, true);
+    let groups = bag_groups(&world);
+    let labels: Vec<String> = groups.iter().map(|g| g.label()).collect();
+    let signature = format!("{selected}|{}|{}", labels.join("|"), world.inventory_detail.len());
+    if *shown == signature {
+        return;
+    }
+    *shown = signature;
+
+    let slots = bag_slots(groups.len());
+    let total: usize = groups.iter().map(|g| g.count).sum();
+    commands.entity(entity).despawn_related::<Children>();
+    commands.entity(entity).with_children(|p| {
+        p.spawn((Text::new("Bag"), TextFont { font_size: 19.0, ..default() }, TextColor(TITLE)));
+        p.spawn((
+            Text::new(format!("{total} item(s), {} kind(s)", groups.len())),
+            TextFont { font_size: 13.0, ..default() },
+            TextColor(MUTED),
+        ));
+        p.spawn(Node {
+            display: Display::Grid,
+            grid_template_columns: RepeatedGridTrack::px(BAG_COLUMNS as u16, BAG_SLOT),
+            row_gap: px(4),
+            column_gap: px(4),
+            margin: UiRect::vertical(px(8)),
+            ..default()
+        })
+        .with_children(|grid| {
+            for slot in 0..slots {
+                let group = groups.get(slot);
+                let base = if group.is_some() { Color::srgb(0.17, 0.14, 0.11) } else { Color::srgb(0.10, 0.09, 0.08) };
+                let border = if slot == selected { Color::srgb(0.98, 0.84, 0.45) } else { Color::srgb(0.30, 0.25, 0.19) };
+                grid.spawn((
+                    Button,
+                    UiButton(UiAction::BagSlot(slot)),
+                    ButtonColors { base, hover: Color::srgb(0.30, 0.24, 0.16) },
+                    Node {
+                        width: px(BAG_SLOT),
+                        height: px(BAG_SLOT),
+                        border: UiRect::all(px(2)),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    BackgroundColor(base),
+                    BorderColor::all(border),
+                ))
+                .with_children(|cell| {
+                    let Some(group) = group else { return };
+                    let (words, _) = bag_item_info(&world, &group.first);
+                    cell.spawn((ImageNode::new(atlas.get(icon_for_text(&words))), Node { width: px(36), height: px(36), ..default() }));
+                    if group.count > 1 {
+                        cell.spawn((
+                            Text::new(group.count.to_string()),
+                            TextFont { font_size: 13.0, ..default() },
+                            TextColor(TEXT),
+                            Node { position_type: PositionType::Absolute, right: px(3), bottom: px(1), ..default() },
+                        ));
+                    }
+                });
+            }
+        });
+        let detail = match groups.get(selected) {
+            Some(group) => {
+                let (_, about) = bag_item_info(&world, &group.first);
+                if about.is_empty() { group.label() } else { format!("{}\n{about}", group.label()) }
+            }
+            None => "(empty slot)".to_string(),
+        };
+        p.spawn((Text::new(detail), TextFont { font_size: 15.0, ..default() }, TextColor(TEXT), Node { max_width: px(BAG_COLUMNS as f32 * (BAG_SLOT + 4.0)), ..default() }));
+        p.spawn((
+            Text::new("Click a slot / E: use or drop   Arrows: move   I / Esc: close"),
+            TextFont { font_size: 12.0, ..default() },
+            TextColor(MUTED),
+            Node { margin: UiRect::top(px(6)), ..default() },
+        ));
     });
 }
 
@@ -3386,6 +3581,13 @@ mod menu_tests {
         let labels: Vec<String> = groups.iter().map(ItemGroup::label).collect();
         assert_eq!(labels, vec!["Berry x3", "Wood", "Key"]);
         assert_eq!(groups[0].first, "Berry1", "the first one stands in for the group");
+    }
+
+    #[test]
+    fn the_bag_grid_has_whole_rows_and_grows_when_full() {
+        assert_eq!(bag_slots(0), BAG_MIN_SLOTS);
+        assert_eq!(bag_slots(BAG_MIN_SLOTS + 1), BAG_MIN_SLOTS + BAG_COLUMNS);
+        assert_eq!(bag_slots(BAG_MIN_SLOTS + 1) % BAG_COLUMNS, 0);
     }
 
     #[test]

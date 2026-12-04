@@ -806,6 +806,26 @@ def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
             "tiles": tiles, "decor": decor}
 
 
+def _inventory_detail(world, name: str) -> List[Dict[str, Any]]:
+    """背包格子用：手上每件东西的种类和说明（客户端按它挑图标）。"""
+    try:
+        rows = world.run_query(
+            """
+            MATCH (p:Person {name: $name})-[:HAS_ITEM]->(i:Item)
+            RETURN i.name AS name,
+                   coalesce(toString(i.item_kind), '') AS item_kind,
+                   coalesce(toString(i.archetype), '') AS archetype,
+                   coalesce(toString(i.description), '') AS description
+            ORDER BY name
+            """,
+            name=name,
+        )
+        return [dict(r) for r in rows or []]
+    except Exception as e:  # noqa: BLE001
+        print(f"[INVENTORY] {e}")
+        return []
+
+
 def get_play_state(world) -> Dict[str, Any]:
     """Fetch full play state in one call."""
     player = get_player(world)
@@ -895,6 +915,7 @@ def get_play_state(world) -> Dict[str, Any]:
             "interactables": context.get("interactables_here") or [],
         },
         "inventory": player.get("held_items") or [],
+        "inventory_detail": _inventory_detail(world, name),
         "use_on_by_target": _use_on_catalog_safe(),
         "known_clues": known_clues,
         "available_actions": [
