@@ -297,7 +297,8 @@ def dialogue_limits_prompt_block() -> str:
     return (
         "Field length limits (must obey; grammar-enforced):\n"
         f"- lines: only NPC replies, {L['npc_lines_min']}..{L['npc_lines_max']} objects\n"
-        f"- lines[].text: {1}..{L['npc_text']} chars each\n"
+        f"- lines[].text: 1..{L['npc_text']} chars each (aim for under 160 and end the sentence; "
+        "text past the limit is cut off)\n"
         "- Do NOT echo the player's utterance in lines\n"
         "- trust_delta: -1 | 0 | 1 | 2"
     )

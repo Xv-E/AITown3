@@ -121,6 +121,30 @@ def _repair_truncated_json(text: str) -> Optional[dict]:
     return {"lines": lines, "trust_delta": trust_delta}
 
 
+# NPC 一句台词的硬上限（和 GBNF 的 npc_text 一致）；提示词里要求得更短，给模型留余量
+NPC_LINE_MAX = 220
+NPC_LINE_ASK = 160
+
+_SENTENCE_END_RE =re.compile(r"[.!?…。！？][\"'”’)]*(?=\s|$)")
+
+
+def clip_line(text: str, max_chars: int) -> str:
+    """把台词收到 max_chars 以内，但不从单词中间切：先找最后一个句末，找不到就退到词边界加省略号。"""
+    t = (text or "").strip()
+    if len(t) <= max_chars:
+        return t
+    head = t[:max_chars]
+    ends = [m.end() for m in _SENTENCE_END_RE.finditer(head)]
+    # 句末太靠前（不到一半）就宁可退到词边界，免得把一大半话都丢了
+    if ends and ends[-1] >= max_chars // 2:
+        return head[: ends[-1]].rstrip()
+    cut = head[: max_chars - 1]
+    space = cut.rfind(" ")
+    if space >= max_chars // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:—–-") + "…"
+
+
 def _unescape_text(line_text: str) -> str:
     return (
         line_text.replace("\\n", "\n")
@@ -174,7 +198,7 @@ def _parse_dialogue_payload(
         line_text = str(item.get("text", "")).strip()
         if not line_text:
             continue
-        line_text = _unescape_text(line_text)
+        line_text = clip_line(_unescape_text(line_text), NPC_LINE_MAX)
         # 模型只应输出 NPC；若误带玩家行则丢掉，未知 speaker 归为 NPC
         if speaker == speaker_a:
             continue
@@ -497,7 +521,7 @@ What you know (do not invent beyond this):
 {facts_block}
 Memory hints: {hints}
 {DIALOGUE_CRAFT}
-Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in English only. Max {max_chars} chars.
+Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in English only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
 {favor}Return ONLY JSON: {fmt}
 JSON:"""
 
@@ -516,9 +540,7 @@ def _llm_speaker_utterance(
     """
     import time as _time
 
-    from gbnf import DIALOGUE_FIELD_LIMITS
-
-    max_chars = int(DIALOGUE_FIELD_LIMITS.get("player_text", 200))
+    max_chars = NPC_LINE_ASK
     meta: Dict[str, Any] = {
         "phase": "utterance",
         "speaker_a": speaker_a,
@@ -560,7 +582,8 @@ def _llm_speaker_utterance(
     mem_hints = _shared_history(memory, speaker_a, speaker_b) + mem_hints
     heart_block, favor_block = _heart_blocks(world, speaker_a, speaker_b, knowledge_a)
 
-    situation_a = situation_brief(world, speaker_a)
+    # 开口那句也要知道之前已经跟对方说过什么，不然每次都把同一件事重新求一遍
+    situation_a = situation_brief(world, speaker_a) + earlier_block(speaker_a, speaker_b)
     prompt = _build_speaker_utterance_prompt(
         speaker_a=speaker_a,
         speaker_b=speaker_b,
@@ -626,8 +649,7 @@ def _llm_speaker_utterance(
             logger.warning("speaker utterance retry failed: %s", e)
 
     if text:
-        if len(text) > max_chars:
-            text = text[:max_chars]
+        text = clip_line(text, NPC_LINE_MAX)
         extras = _parse_utterance_extras(raw)
         if not favor_block:
             extras.pop("favor", None)
