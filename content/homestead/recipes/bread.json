@@ -1,0 +1,17 @@
+{
+  "id": "bread",
+  "label": "Bread",
+  "inputs": [
+    {
+      "kind": "wheat",
+      "count": 2
+    }
+  ],
+  "station": "kitchen_hearth",
+  "output": {
+    "archetype": "bread"
+  },
+  "duration": 1,
+  "skill": "cooking",
+  "description": "Bake a loaf of bread at the kitchen hearth."
+}

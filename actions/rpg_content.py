@@ -38,7 +38,9 @@ def _here(person: str, location: str) -> Dict[str, Any]:
 
 
 def _kind_is(entity: str, kind: str, message: str = "") -> Dict[str, Any]:
-    cond = {"op": "prop_eq", "entity": entity, "prop": "item_kind", "value": kind}
+    """是这类东西：item_kind（大类，如 food）或 archetype（具体是什么，如 kale）对得上。"""
+    cond = {"op": "any", "of": [{"op": "prop_eq", "entity": entity, "prop": p, "value": kind}
+                                for p in ("item_kind", "archetype")]}
     if message:
         cond["message"] = message
     return cond
@@ -153,7 +155,7 @@ def expand_recipe(spec: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
         "effects": effects,
         "narrative": str(spec.get("narrative") or f"@c makes {label.lower()}."),
         "rpg": {"system": "craft", "id": rid, "inputs": kinds, "station": station, "output": dict(out),
-                "label": label},
+                "label": label, "skill": str(spec.get("skill") or "")},
     }, ""
 
 
@@ -165,7 +167,7 @@ def _held(world, person: str) -> List[Dict[str, Any]]:
     return world.run_query(
         """
         MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item)
-        RETURN i.name AS name, toLower(coalesce(i.item_kind, '')) AS kind
+        RETURN i.name AS name, toLower(coalesce(i.item_kind, '')) AS kind, toLower(coalesce(i.archetype, '')) AS arch
         ORDER BY i.name
         """,
         p=person,
@@ -176,11 +178,15 @@ def _ground(world, location: str) -> List[Dict[str, Any]]:
     return world.run_query(
         """
         MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: $l})
-        RETURN i.name AS name, toLower(coalesce(i.item_kind, '')) AS kind
+        RETURN i.name AS name, toLower(coalesce(i.item_kind, '')) AS kind, toLower(coalesce(i.archetype, '')) AS arch
         ORDER BY i.name
         """,
         l=location,
     ) or []
+
+
+def _is(row: Dict[str, Any], kind: str) -> bool:
+    return bool(kind) and kind in (row.get("kind"), row.get("arch"))
 
 
 def _location_of(world, person: str) -> str:
@@ -198,12 +204,12 @@ def bind_params(world, actor: str, action: Dict[str, Any], target: str = "") -> 
     ground = _ground(world, here) if here else []
     params: Dict[str, str] = {"c": actor, "l": here}
     if rpg.get("system") == "gather":
-        nodes = [g["name"] for g in ground if g["kind"] == rpg["node"] and (not target or g["name"] == target)]
+        nodes = [g["name"] for g in ground if _is(g, rpg["node"]) and (not target or g["name"] == target)]
         if not nodes:
             return None, f"There is no {rpg['node']} here"
         params["node"] = nodes[0]
         if rpg.get("tool"):
-            tools = [h["name"] for h in held if h["kind"] == rpg["tool"]]
+            tools = [h["name"] for h in held if _is(h, rpg["tool"])]
             if not tools:
                 return None, f"You need {_a(rpg['tool'])}"
             params["tool"] = tools[0]
@@ -212,14 +218,14 @@ def bind_params(world, actor: str, action: Dict[str, Any], target: str = "") -> 
         free = list(held)
         missing: List[str] = []
         for i, kind in enumerate(rpg["inputs"]):
-            pick = next((h for h in free if h["kind"] == kind), None)
+            pick = next((h for h in free if _is(h, kind)), None)
             if pick is None:
                 missing.append(kind)
                 continue
             free.remove(pick)
             params[f"in{i + 1}"] = pick["name"]
         if rpg.get("station"):
-            stations = [g["name"] for g in ground if g["kind"] == rpg["station"]]
+            stations = [g["name"] for g in ground if _is(g, rpg["station"])]
             if not stations:
                 missing.append(f"{_a(rpg['station'])} nearby")
             else:
@@ -236,7 +242,7 @@ def crafting_view(world, actor: str) -> List[Dict[str, Any]]:
 
     held = _held(world, actor)
     here = _location_of(world, actor)
-    ground_kinds = {g["kind"] for g in _ground(world, here)} if here else set()
+    ground_kinds = {k for g in _ground(world, here) for k in (g["kind"], g["arch"]) if k} if here else set()
     out = []
     for name, spec in sorted(get_content().actions.items()):
         rpg = spec.get("rpg") or {}
@@ -245,7 +251,7 @@ def crafting_view(world, actor: str) -> List[Dict[str, Any]]:
         need: Dict[str, int] = {}
         for kind in rpg["inputs"]:
             need[kind] = need.get(kind, 0) + 1
-        have = {k: sum(1 for h in held if h["kind"] == k) for k in need}
+        have = {k: sum(1 for h in held if _is(h, k)) for k in need}
         inputs = [{"kind": k, "need": n, "have": min(have[k], n)} for k, n in need.items()]
         station = rpg.get("station") or ""
         at_station = not station or station in ground_kinds

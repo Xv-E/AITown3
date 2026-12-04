@@ -28,10 +28,41 @@ CORE = Path(__file__).resolve().with_name("rules_core.pl")
 def rule_files() -> Tuple[str, ...]:
     from content import CONTENT_ROOT, get_content
 
+    content = get_content()
     files = [CORE.as_posix()]
-    for pack in get_content().packs:
+    for pack in content.packs:
         files += [p.as_posix() for p in sorted((CONTENT_ROOT / pack / "rules").glob("*.pl"))]
-    return tuple(files)
+    data = _data_facts_file(content)
+    return tuple(files + ([data] if data else []))
+
+
+def _data_facts_file(content) -> str:
+    """内容数据给规则看的事实（现在是配方：recipe(Id, _{at, needs, makes, skill})），写成一个规则文件。
+    配方只写在 recipes/*.json 一处：规划器从那里展开 craft_<id> 动作，规则从这里读。"""
+    import hashlib
+    import tempfile
+
+    lines = [":- multifile recipe/2."]
+    for name in sorted(content.actions):
+        rpg = content.actions[name].get("rpg") or {}
+        if rpg.get("system") != "craft":
+            continue
+        needs: Dict[str, int] = {}
+        for kind in rpg.get("inputs") or []:
+            needs[kind] = needs.get(kind, 0) + 1
+        out = rpg.get("output") or {}
+        d = {"at": rpg.get("station") or "", "makes": out.get("archetype") or out.get("item_kind") or ""}
+        if rpg.get("skill"):
+            d["skill"] = rpg["skill"]
+        body = ", ".join(f"{k}: {atom(v)}" for k, v in d.items())
+        need_list = ", ".join(f"{atom(k)}-{n}" for k, n in needs.items())
+        lines.append(f"recipe({atom(rpg['id'])}, _{{{body}, needs: [{need_list}]}}).")
+    text = "\n".join(lines) + "\n"
+    path = Path(tempfile.gettempdir()) / "aitown3_rules" / f"data_{hashlib.sha1(text.encode()).hexdigest()[:12]}.pl"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return path.as_posix()
 
 
 _reads_cache: Dict[Tuple[str, ...], Tuple[List[str], List[str]]] = {}
@@ -313,16 +344,6 @@ def context(world, me: str, other: Optional[str] = None) -> List[str]:
         if str(t) not in seen:
             seen.append(str(t))
     return seen
-
-
-def offers(world, me: str, other: str) -> List[Tuple[str, str]]:
-    """对话里 me 现在能答应 other 的事（规则 talk_offer(Me, Other, Id, Text)）：[(id, 说明), ...]。
-    me 嘴上答应了就 happen(agreed(me, other, id))，效果由规则 after(agreed(...), E) 给。"""
-    out: List[Tuple[str, str]] = []
-    for row in ask(world, "I-T", f"talk_offer({atom(me)}, {atom(other)}, I, T)"):
-        if isinstance(row, list) and len(row) == 2 and all(row) and str(row[0]) not in [i for i, _ in out]:
-            out.append((str(row[0]), str(row[1])))
-    return out
 
 
 def holds(world, goal: str) -> bool:

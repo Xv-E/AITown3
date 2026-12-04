@@ -1,0 +1,20 @@
+{
+  "id": "scarecrow",
+  "label": "Scarecrow",
+  "inputs": [
+    {
+      "kind": "firewood",
+      "count": 2
+    },
+    {
+      "kind": "wheat"
+    }
+  ],
+  "station": "whittling_bench",
+  "output": {
+    "archetype": "scarecrow"
+  },
+  "duration": 1,
+  "skill": "crafting",
+  "description": "Put a scarecrow together at the whittling bench."
+}

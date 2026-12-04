@@ -205,35 +205,17 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     favor = parse_favor(data.get("favor"))
     if favor:
         extras["favor"] = favor
-    agree = str(data.get("agree") or "").strip()
-    if agree:
-        extras["agree"] = agree[:64]
+    promise = str(data.get("promise") or "").strip().lower().replace(" ", "_")
+    if promise and re.fullmatch(r"[a-z][a-z0-9_]{0,40}", promise):
+        extras["promise"] = promise
     return extras
 
 
-def offers_block(offers: List[tuple]) -> str:
-    """对话里能答应的事（规则 talk_offer）：答应了就把 id 写进 agree。"""
-    if not offers:
-        return ""
-    rows = "\n".join(f"- {i}: {t}" for i, t in offers)
-    return (
-        "Things you could agree to do for them right now (only if they ask for it and you are willing):\n"
-        f"{rows}\n"
-        'If you say yes to one of these in your lines, put its id in "agree"; otherwise leave "agree" empty. '
-        "Don't promise anything that is not on this list."
-    )
-
-
-def _offers(world, me: str, other: str) -> List[tuple]:
-    if world is None:
-        return []
-    try:
-        from rulebook import offers
-
-        return offers(world, me, other)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("talk offers failed: %s", e)
-        return []
+# 回话里答应给对方弄一样东西：只说是什么，怎么弄到由她自己规划（base 包 promises.pl + 规划器）
+PROMISE_NOTE = (
+    'If you agree to get or make something for them, put what it is in "promise" as one word '
+    '(e.g. "stew", "axe", "fish"); otherwise leave it "". Only promise what you mean to deliver yourself.'
+)
 
 
 def _invoke_dialogue_primary(prompt: str) -> tuple[str, Dict[str, Any]]:
@@ -783,7 +765,6 @@ def _build_dialogue_prompt(
     situation: str = "",
     heart_block: str = "",
     favor_block: str = "",
-    offer_block: str = "",
 ) -> str:
     """尽量短的对话 prompt，降低 DashScope 超时概率。"""
     retry = f"{retry_note}\n" if retry_note else ""
@@ -795,8 +776,6 @@ def _build_dialogue_prompt(
         clue = clue[:600] + "…"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
-    offer = f"{offer_block}\n" if offer_block else ""
-    agree = ',"agree":""' if offer_block else ""
     return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in (English if unsure).
 {so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
 Profile: {agent_b.personality}; {agent_b.background}; mood={agent_b.mood}; style={style}
@@ -809,7 +788,8 @@ found or how it is made, and what you'll give for it. Don't make up needs you do
 Memory hints: {hints}
 {DIALOGUE_CRAFT}
 {limits_block}
-{favor}{offer}Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word"{agree}}}
+{favor}{PROMISE_NOTE}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word","promise":""}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo. trust_delta in -1..2.
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
 JSON:"""
@@ -906,9 +886,6 @@ def _llm_dialogue(
     mem = (knowledge.memory_snippets if knowledge else []) or []
     mem_hints = _shared_history(memory, speaker_b, speaker_a) + [m[:160] for m in mem[:3] if m]
     heart_block, favor_block = _heart_blocks(world, speaker_b, speaker_a, knowledge)
-    offers = _offers(world, speaker_b, speaker_a)  # 规则说她现在能答应对方的事
-    offer_ids = {i for i, _ in offers}
-    offer_block = offers_block(offers)
     style = ""
     if knowledge:
         style = knowledge.speech_style or knowledge.personality
@@ -940,7 +917,6 @@ def _llm_dialogue(
         situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a),
         heart_block=heart_block,
         favor_block=favor_block,
-        offer_block=offer_block,
     )
 
     t0 = _time.perf_counter()
@@ -1072,8 +1048,6 @@ def _llm_dialogue(
         parts = [f'{ln["speaker"]}: "{ln["text"]}"' for ln in parsed["lines"]]
         parsed["summary"] = f"At {location}, " + " | ".join(parts)
         parsed["source"] = "llm"
-        if parsed.get("agree") not in offer_ids:
-            parsed.pop("agree", None)  # 只认规则给过的那几件事
         tid = _record_dialogue_trace(
             prompt=used_prompt,
             raw=raw_text,
@@ -1085,7 +1059,7 @@ def _llm_dialogue(
                 "trust_delta": parsed.get("trust_delta"),
                 "mood": parsed.get("mood"),
                 "favor": parsed.get("favor"),
-                "agree": parsed.get("agree"),
+                "promise": parsed.get("promise"),
             },
             gbnf=ginfo,
             elapsed_ms=elapsed,
@@ -1119,7 +1093,6 @@ def _llm_dialogue(
         ),
         heart_block=heart_block,
         favor_block=favor_block,
-        offer_block=offer_block,
     )
     text2 = ""
     gbnf_info2: Dict[str, Any] = {
@@ -1357,7 +1330,7 @@ def generate_talk_dialogue(
     if result.get("source") != "llm":
         result.pop("favor", None)
         result.pop("mood", None)
-        result.pop("agree", None)
+        result.pop("promise", None)
     for key in ("favor", "mood"):
         if utterance_meta.get(key):
             result[f"speaker_{key}"] = utterance_meta[key]
@@ -1457,6 +1430,30 @@ def write_dialogue_memories(
             )
 
 
+def _keep_promise(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
+    """回话的人答应给对方弄一样东西：挂一张由她接手的委托（没有酬劳）。怎么弄到她自己规划。"""
+    from combat import now
+    from job_board import known_kind, post
+
+    what = dialogue["promise"]
+    try:
+        if not known_kind(world, what):
+            logger.info("promise of unknown thing %r ignored", what)
+            return
+        req = post(world, speaker_a, what, at=now(world), reason=f"{speaker_b} promised to get it", taker=speaker_b)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("promise failed: %s", e)
+        return
+    if not req:
+        return
+    dialogue["promised"] = what
+    if memory is not None:
+        memory.add(speaker_b, f"I promised {speaker_a} at {location} to get them {what}.", type="promise",
+                   location=location, actor=speaker_a)
+        memory.add(speaker_a, f"{speaker_b} promised at {location} to get me {what}.", type="promise",
+                   location=location, actor=speaker_b)
+
+
 def _apply_heart_outcomes(
     world,
     memory,
@@ -1471,17 +1468,8 @@ def _apply_heart_outcomes(
     for who, key in ((speaker_b, "mood"), (speaker_a, "speaker_mood")):
         if dialogue.get(key):
             apply_mood(world, who, dialogue[key])
-    if dialogue.get("agree"):
-        # 回话的人答应了规则列出的某件事：效果由规则 after(agreed(她, 对方, id), E) 给
-        try:
-            from rulebook import happen
-
-            out = happen(world, "agreed", speaker_b, speaker_a, dialogue["agree"])
-            dialogue["agreed"] = dialogue["agree"]
-            if out.get("notes"):
-                dialogue.setdefault("notes", []).extend(out["notes"])
-        except Exception as e:  # noqa: BLE001
-            logger.debug("agreement rules failed: %s", e)
+    if dialogue.get("promise"):
+        _keep_promise(world, memory, dialogue, speaker_a, speaker_b, location)
     for giver, helper, key in (
         (speaker_b, speaker_a, "favor"),
         (speaker_a, speaker_b, "speaker_favor"),

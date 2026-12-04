@@ -15,7 +15,7 @@
 
 :- discontiguous tick/2, want/2, react/2, context/2.
 :- multifile reserved/1.
-:- dynamic reserved/1.      % 留着做别的用、饿了也不吃的东西（orders.pl：准备做菜的料和做好的菜）
+:- dynamic reserved/1.      % 留着做别的用、饿了也不吃的东西（别的规则可以加）
 
 reads(label('Item', [quality, owner, item_kind, value])).
 reads(label('Location', [indoor, parent])).

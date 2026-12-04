@@ -4,7 +4,7 @@
     "homestead"
   ],
   "title": "NPC Lab",
-  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to cook something for you, say a cabbage soup (a cabbage and a turnip) or a kale stew (two kale). The ingredients are in the yard and the kitchen hearth is in the cottage. If she agrees, the order shows on the Orders panel; start the simulation and see whether the dish reaches you.",
+  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to make you something, say a cabbage soup or a kale stew. If she promises, she works out for herself how to get it to you: the ingredients are in the yard, and the kitchen hearth is in the cottage. Start the simulation and see whether the dish reaches you.",
   "locations": [
     {
       "name": "Yard",
@@ -104,16 +104,6 @@
     {
       "name": "TurnipSeed2",
       "archetype": "turnip_seed",
-      "located_at": "Yard"
-    },
-    {
-      "name": "Stew1",
-      "archetype": "stew",
-      "located_at": "Yard"
-    },
-    {
-      "name": "Stew2",
-      "archetype": "stew",
       "located_at": "Yard"
     },
     {

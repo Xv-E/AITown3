@@ -16,6 +16,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 EXPIRE_AFTER = 300.0      # 模拟秒（= 一天）
+# 物品是不是这类：item_kind（大类，如 meal）或 archetype（具体是什么，如 stew）
+IS_KIND = "(toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)"
 REWARD_MARKUP = 1.2
 
 
@@ -24,7 +26,7 @@ def _price(world, kind: str) -> int:
     if got and got[0].get("p"):
         return int(got[0]["p"])
     rows = world.run_query(
-        "MATCH (i:Item) WHERE toLower(coalesce(i.item_kind, '')) = $k RETURN avg(toFloat(coalesce(i.value, 1))) AS v",
+        f"MATCH (i:Item) WHERE {IS_KIND} RETURN avg(toFloat(coalesce(i.value, 1))) AS v",
         k=kind,
     ) or []
     return max(1, round(float((rows[0] or {}).get("v") or 3))) if rows else 3
@@ -43,22 +45,41 @@ def open_request(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
     return dict(rows[0]["r"]) if rows else None
 
 
-def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "") -> Optional[Dict[str, Any]]:
-    """挂一张委托（同一人同一类已经有就不再挂）。返回新挂的（或 None）。"""
+def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "",
+         taker: str = "") -> Optional[Dict[str, Any]]:
+    """挂一张委托（同一人同一类已经有就不再挂）。返回新挂的（或 None）。
+    taker：已经有人答应办了（对话里的承诺）——那是人情，没有酬劳。"""
     kind = (kind or "").strip().lower()
     if not kind or open_request(world, poster, kind):
         return None
     reward = max(1, min(_coins(world, poster), round(_price(world, kind) * REWARD_MARKUP)))
-    if _coins(world, poster) <= 0:
+    if _coins(world, poster) <= 0 or taker:
         reward = 0  # 没钱也能求人帮忙，只是没有酬劳
     rid = f"{poster}-{kind}-{int(at)}"
     world.run_query(
         """
-        CREATE (:Request {id: $id, poster: $p, kind: $k, reward: $r, status: 'open', reason: $why, created: $at})
+        CREATE (:Request {id: $id, name: $id, poster: $p, kind: $k, reward: $r, status: 'open', reason: $why, created: $at,
+                          taker: $t})
         """,
-        id=rid, p=poster, k=kind, r=int(reward), why=reason[:200], at=float(at),
+        id=rid, p=poster, k=kind, r=int(reward), why=reason[:200], at=float(at), t=taker,
     )
     return {"id": rid, "poster": poster, "kind": kind, "reward": reward, "reason": reason}
+
+
+def known_kind(world, kind: str) -> bool:
+    """世界里有这类东西（现有的物品，或内容里的原型 / 配方产物）：承诺得是能指认的东西。"""
+    kind = (kind or "").strip().lower()
+    if not kind:
+        return False
+    from content import get_content
+
+    content = get_content()
+    if kind in content.archetypes or any(
+        kind in ((s.get("rpg") or {}).get("output") or {}).values() for s in content.actions.values()
+    ):
+        return True
+    rows = world.run_query(f"MATCH (i:Item) WHERE {IS_KIND} RETURN count(i) AS n", k=kind) or []
+    return bool(rows and int(rows[0]["n"] or 0) > 0)
 
 
 def open_requests(world, *, exclude: str = "") -> List[Dict[str, Any]]:
@@ -79,9 +100,15 @@ def on_give(world, giver: str, receiver: str, item: str, *, at: float = 0.0) -> 
     """有人把东西交给发委托的人：是他要的那类就完成委托、付酬劳。返回一句话（没完成就是 ""）。"""
     if not giver or giver == receiver:
         return ""
-    got = world.run_query("MATCH (i:Item {name: $n}) RETURN toLower(coalesce(i.item_kind, '')) AS k", n=item) or []
-    kind = got[0]["k"] if got else ""
-    req = open_request(world, receiver, kind)
+    got = world.run_query(
+        "MATCH (i:Item {name: $n}) RETURN toLower(coalesce(i.item_kind, '')) AS k, toLower(coalesce(i.archetype, '')) AS a",
+        n=item,
+    ) or []
+    req, kind = None, ""
+    for k in ((got[0]["a"], got[0]["k"]) if got else ()):
+        req, kind = (open_request(world, receiver, k), k) if k else (None, "")
+        if req:
+            break
     if not req:
         return ""
     pay = max(0, min(int(req.get("reward") or 0), _coins(world, receiver)))
@@ -112,9 +139,9 @@ def tidy(world, *, now: float) -> List[str]:
     for req in open_requests(world):
         have = world.run_query(
             """
-            MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item) WHERE toLower(coalesce(i.item_kind, '')) = $k
+            MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item) WHERE %s
             RETURN count(i) AS n
-            """,
+            """ % IS_KIND,
             p=req["poster"], k=req["kind"],
         ) or []
         got = bool(have and int(have[0]["n"] or 0) > 0)
@@ -136,7 +163,9 @@ def requests_view(world, viewer: str = "") -> List[Dict[str, Any]]:
         for r in world.run_query(
             """
             MATCH (:Person {name: $v})-[:HAS_ITEM]->(i:Item)
-            RETURN toLower(coalesce(i.item_kind, '')) AS k, collect(i.name) AS items
+            UNWIND [toLower(coalesce(i.item_kind, '')), toLower(coalesce(i.archetype, ''))] AS k
+            WITH k, i WHERE k <> ''
+            RETURN k, collect(i.name) AS items
             """,
             v=viewer,
         ) or []:
@@ -167,5 +196,8 @@ def prompt_text(world, me: str) -> str:
     lines = []
     for r in reqs[:6]:
         pay = f"pays {r.get('reward')} coins" if r.get("reward") else "no pay"
-        lines.append(f"- {r['poster']} needs {r['kind']} ({pay}). Help with goal Fulfil request, target {r['poster']}.")
+        if r.get("taker") == me:
+            lines.append(f"- You promised {r['poster']} {r['kind']}. Keep it with goal Fulfil request, target {r['poster']}.")
+        else:
+            lines.append(f"- {r['poster']} needs {r['kind']} ({pay}). Help with goal Fulfil request, target {r['poster']}.")
     return "\n".join(lines)

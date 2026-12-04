@@ -922,6 +922,7 @@ def _plan_for_goal_impl(
         from job_board import open_requests
 
         reqs = [r for r in open_requests(world, exclude=character) if not target or r["poster"] == target]
+        reqs.sort(key=lambda r: r.get("taker") != character)  # 自己答应过的先办
         if not reqs:
             return PlanResult(success=False, error=f"{target or 'Nobody'} has no open request")
         req = reqs[0]

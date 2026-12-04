@@ -143,19 +143,15 @@ def test_farmers_at_work_tend_the_neediest_plots_from_the_stockpile():
 # 配方
 # ---------------------------------------------------------------------
 
-def test_crafting_makes_the_first_recipe_you_have_everything_for():
-    facts = (home() + node("Item", "Hearth", item_kind="kitchen_hearth") + at("Hearth", "House")
-             + node("Item", "W1", archetype="wheat") + node("Item", "W2", archetype="wheat")
-             + rel("HAS_ITEM", "Keeper", "W1") + at("W2", "House"))
-    effs = answers(facts, "E", "after(craft('Keeper', 'Hearth'), E)")
-    assert {"op": "spawn_item", "archetype": "bread", "held_by": "Keeper"} in effs
-    assert len(find(effs, op="delete_entity")) == 2
-    pie = facts + node("Item", "P1", archetype="pumpkin") + rel("HAS_ITEM", "Keeper", "P1")
-    effs = answers(pie, "E", "after(craft('Keeper', 'Hearth'), E)")
-    assert {"op": "spawn_item", "archetype": "pie", "held_by": "Keeper"} in effs, "pie comes before bread"
-    nothing = without(facts, "'W1'", "'W2'")
-    (note,) = answers(nothing, "E", "after(craft('Keeper', 'Hearth'), E)")
-    assert "bread (missing [wheat-2])" in note["text"]
+def test_recipes_come_from_data_and_cooking_trains_the_cook():
+    import json
+
+    (r,) = answers([], "D", "recipe(kale_stew, D)")
+    assert r == {"at": "kitchen_hearth", "makes": "stew", "needs": [["kale", 2]], "skill": "cooking"}
+    facts = home(skills='{"cooking": 1}')
+    effs = answers(facts, "E", "after(craft_kale_stew('Wren', 'K1', 'K2', 'Hearth', 'House'), E)")
+    (e,) = find(effs, op="set_prop", entity="Wren", prop="skills")
+    assert json.loads(e["value"])["cooking"] > 1
 
 
 # ---------------------------------------------------------------------
@@ -338,73 +334,3 @@ def test_a_better_bed_for_someone_who_dreams_of_one():
 # ---------------------------------------------------------------------
 # 点菜：找料、做、端过去
 # ---------------------------------------------------------------------
-
-def kitchen(where_food="Yard"):
-    return (home(skills='{"cooking": 2}') + node("Person", "Keeper", order="cabbage_soup") + at("Keeper", "Yard")
-            + node("Item", "Hearth", item_kind="kitchen_hearth") + at("Hearth", "House")
-            + node("Item", "Cab", archetype="cabbage", item_kind="food", value=3) + at("Cab", where_food)
-            + node("Item", "Tur", archetype="turnip", item_kind="food", value=2) + at("Tur", where_food))
-
-
-def order_wants(facts, now=t(1, 7)):
-    return [g for g in wants(facts, "Wren", now) if g.get("source") == "order"]
-
-
-def test_an_order_is_fetched_cooked_and_brought_over():
-    (g,) = order_wants(kitchen())
-    assert (g["target"], g["args"], g["at_location"]) == ("pick_up", ["Cab", "Yard"], "Yard")
-    holding = [f for f in kitchen() if "'Cab'" not in f and "'Tur'" not in f] \
-        + node("Item", "Cab", archetype="cabbage", item_kind="food") + rel("HAS_ITEM", "Wren", "Cab") \
-        + node("Item", "Tur", archetype="turnip", item_kind="food") + rel("HAS_ITEM", "Wren", "Tur")
-    (g,) = order_wants(holding)
-    assert (g["target"], g["args"], g["at_location"]) == ("craft", ["Hearth"], "House")
-    cooked = kitchen() + node("Item", "Soup1", archetype="soup", item_kind="meal") + rel("HAS_ITEM", "Wren", "Soup1")
-    (g,) = order_wants(cooked)
-    assert (g["target"], g["args"], g["at_location"]) == ("give", ["Soup1", "Keeper", "Yard"], "Yard")
-    assert g["priority"] > max(w["priority"] for w in wants(cooked, "Wren", t(1, 9)) if w.get("source") == "work")
-
-
-def test_ingredients_by_the_hearth_need_no_fetching_and_missing_ones_are_explained():
-    (g,) = order_wants(kitchen(where_food="House"))
-    assert g["target"] == "craft"
-    none = [f for f in kitchen() if "'Tur'" not in f]
-    assert order_wants(none) == []
-    lines = answers(none, "T", "context('Wren', T)")
-    assert any("missing [turnip-1]" in x for x in lines)
-
-
-def test_the_cook_does_not_eat_what_is_meant_for_the_order():
-    facts = [f for f in kitchen() if "'Cab'" not in f] \
-        + node("Item", "Cab", archetype="cabbage", item_kind="food") + rel("HAS_ITEM", "Wren", "Cab")
-    hungry = [f for f in facts if "hunger" not in f] + node("Person", "Wren", hunger=70)
-    eats = [g for g in wants(hungry, "Wren", t(1, 7)) if g["goal"] == "Use item"]
-    assert all(g["target"] != "Cab" for g in eats)
-
-
-def test_handing_over_the_dish_closes_the_order():
-    facts = kitchen() + node("Item", "Soup1", archetype="soup", item_kind="meal")
-    effs = answers(facts, "E", "after(give('Wren', 'Soup1', 'Keeper', 'Yard'), E)")
-    assert find(effs, op="set_prop", entity="Keeper", prop="order", value="")
-    assert find(effs, op="feel", a="Wren", b="Keeper", delta=1)
-    assert find(effs, op="announce")
-    other = answers(facts + node("Item", "Stew9", archetype="stew", item_kind="meal"),
-                    "E", "after(give('Wren', 'Stew9', 'Keeper', 'Yard'), E)")
-    assert not find(other, op="set_prop", prop="order"), "the wrong dish does not count"
-
-
-def test_in_a_talk_the_cook_can_agree_to_what_she_can_make():
-    no_order = [f for f in kitchen() if "order" not in f] + node("Person", "Keeper")
-    offers = dict(answers(no_order, "I-T", "talk_offer('Wren', 'Keeper', I, T)"))
-    assert set(offers) == {"cabbage_soup"}, "only what the hearth and the yard allow"
-    assert "1 cabbage, 1 turnip" in offers["cabbage_soup"]
-    lines = answers(no_order, "T", "context('Wren', 'Keeper', T)")
-    assert any("can't make now" in x and "kale_stew (no 2 kale" in x for x in lines)
-    assert answers(kitchen(), "I", "talk_offer('Wren', 'Keeper', I, _)") == [], "one order at a time"
-
-
-def test_agreeing_in_a_talk_places_the_order():
-    no_order = [f for f in kitchen() if "order" not in f] + node("Person", "Keeper")
-    effs = answers(no_order, "E", "after(agreed('Wren', 'Keeper', cabbage_soup), E)")
-    assert find(effs, op="set_prop", entity="Keeper", prop="order", value="cabbage_soup")
-    assert find(effs, op="set_prop", entity="Keeper", prop="order_from", value="Wren")
-    assert answers(no_order, "E", "after(agreed('Wren', 'Keeper', no_such_dish), E)") == []

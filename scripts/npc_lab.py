@@ -134,11 +134,9 @@ def show_mind(world, name: str, at: float, agent=None, memory=None, player: str 
     for line in rulebook.context(world, name) or ["(nothing)"]:
         print(f"  {line}")
     if player:
-        print(f"--- talking to {player}: extra lines (context/3) and what {name} could agree to (talk_offer/4) ---")
-        for line in rulebook.context(world, name, player):
+        print(f"--- talking to {player}: extra lines (context/3) ---")
+        for line in rulebook.context(world, name, player) or ["(nothing)"]:
             print(f"  {line}")
-        for oid, text in rulebook.offers(world, name, player) or [("(nothing)", "")]:
-            print(f"  agree: {oid}  {text}")
     print(f"--- what {name} wants (want/2), highest first ---")
     wants = sorted(rulebook.want(world, name, at=at), key=lambda g: -float(g.get("priority") or 0))
     for g in wants or [{"goal": "(nothing)"}]:
@@ -233,8 +231,8 @@ def run(args) -> None:
             print(f"          ({name} says nothing: {out.get('error') or out.get('summary') or out.get('source')})")
         else:
             apply_talk_dialogue(world, out, player, name, here, player_message=args.say)  # 好感、记忆、答应的事
-            if out.get("agreed"):
-                print(f"          ({name} agreed: {out['agreed']})")
+            if out.get("promised"):
+                print(f"          ({name} promised to get {player} {out['promised']})")
         print()
 
     # 每次决策时记下候选（引擎的日志里只有选中的那个）
