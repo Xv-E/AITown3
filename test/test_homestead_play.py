@@ -390,3 +390,21 @@ def test_handing_over_the_dish_closes_the_order():
     other = answers(facts + node("Item", "Stew9", archetype="stew", item_kind="meal"),
                     "E", "after(give('Wren', 'Stew9', 'Keeper', 'Yard'), E)")
     assert not find(other, op="set_prop", prop="order"), "the wrong dish does not count"
+
+
+def test_in_a_talk_the_cook_can_agree_to_what_she_can_make():
+    no_order = [f for f in kitchen() if "order" not in f] + node("Person", "Keeper")
+    offers = dict(answers(no_order, "I-T", "talk_offer('Wren', 'Keeper', I, T)"))
+    assert set(offers) == {"cabbage_soup"}, "only what the hearth and the yard allow"
+    assert "1 cabbage, 1 turnip" in offers["cabbage_soup"]
+    lines = answers(no_order, "T", "context('Wren', 'Keeper', T)")
+    assert any("can't make now" in x and "kale_stew (no 2 kale" in x for x in lines)
+    assert answers(kitchen(), "I", "talk_offer('Wren', 'Keeper', I, _)") == [], "one order at a time"
+
+
+def test_agreeing_in_a_talk_places_the_order():
+    no_order = [f for f in kitchen() if "order" not in f] + node("Person", "Keeper")
+    effs = answers(no_order, "E", "after(agreed('Wren', 'Keeper', cabbage_soup), E)")
+    assert find(effs, op="set_prop", entity="Keeper", prop="order", value="cabbage_soup")
+    assert find(effs, op="set_prop", entity="Keeper", prop="order_from", value="Wren")
+    assert answers(no_order, "E", "after(agreed('Wren', 'Keeper', no_such_dish), E)") == []

@@ -116,11 +116,15 @@ python scripts/npc_lab.py --say "How's the field?" --llm   # talk to her / LLM d
 python scripts/npc_lab.py --world homestead --who Wren     # any world, any NPC
 ```
 
-The lab starts with a task: Keeper has ordered a cabbage soup (`"order": "cabbage_soup"` in Keeper's props). Ada fetches
-the cabbage and the turnip from the yard, cooks at the kitchen hearth in the cottage and brings the soup over
-(`content/homestead/rules/orders.pl`; the Orders panel shows the next step). Things to try: remove the turnip (she
-says what is missing and waits), order `bread` or `pumpkin_pie` instead, make her very hungry (she still won't eat
-the ingredients), or set `"order_from"` to pick the cook.
+In the lab you order food by talking to Ada: ask her for a cabbage soup (a cabbage and a turnip) or a kale stew (two
+kale); everything is in the yard and the kitchen hearth is in the cottage. The rules tell her, in the talk prompt, which
+dishes she can make right now (`talk_offer/4` in `content/homestead/rules/orders.pl`) and what she lacks for the rest;
+when she says yes, the reply's `agree` field places the order (`"order"` / `"order_from"` on Keeper). Then she fetches
+the ingredients, cooks at the hearth and brings the dish over; the Orders panel shows the next step. From the lab
+script: `python scripts/npc_lab.py --say "Could you make me a kale stew?" --hours 6` (needs an LLM; `--prompt` lists
+what she could agree to). An order can also be written straight into the world file (`"props": {"order": "kale_stew"}`
+on Keeper). Things to try: remove the turnip (she says what is missing), make her very hungry (she still won't eat the
+ingredients), or ask for bread (there is no wheat).
 
 Without an LLM the decisions are the rule-based ones (reproducible, free); the prompt an LLM would get is still printed.
 The script rebuilds the Neo4j database.

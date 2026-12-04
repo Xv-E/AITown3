@@ -4,7 +4,7 @@
     "homestead"
   ],
   "title": "NPC Lab",
-  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: you (Keeper) have asked Ada for a cabbage soup. The recipe needs a cabbage and a turnip, cooked at the kitchen hearth in the cottage; both are in the yard. Watch the Orders panel, start the simulation, and see whether the soup reaches you.",
+  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to cook something for you, say a cabbage soup (a cabbage and a turnip) or a kale stew (two kale). The ingredients are in the yard and the kitchen hearth is in the cottage. If she agrees, the order shows on the Orders panel; start the simulation and see whether the dish reaches you.",
   "locations": [
     {
       "name": "Yard",
@@ -41,10 +41,7 @@
       "role": "player",
       "personality": "patient",
       "background": "You run the lab.",
-      "mood": "calm",
-      "props": {
-        "order": "cabbage_soup"
-      }
+      "mood": "calm"
     },
     "lab/npc.json"
   ],
@@ -127,6 +124,16 @@
     {
       "name": "Turnip1",
       "archetype": "turnip",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Kale1",
+      "archetype": "kale",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Kale2",
+      "archetype": "kale",
       "located_at": "Yard"
     }
   ],

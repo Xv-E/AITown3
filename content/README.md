@@ -482,6 +482,7 @@ sees(W, P)                         % W 看得见 P（引擎的感知；规则问
 | `tick_phase(Order, Phase)` + `tick(Phase, Effect)` | 同上，在 `tick/1` 之后按 Order 逐步问，每步之前重读世界 | 后一步要看到前一步的结果时用（先算地盘、再算谁控制哪里） |
 | `want(Me, Goal)` | 排 NPC 的目标时（和日程一起） | 想做的事：`goal`、`target`、`reason`、`priority`、`source`，如商店缺货去补货 |
 | `context(Me, Text)` / `context(Me, Other, Text)` | 写 NPC 的决策提示词 / 和 Other 对话的提示词时 | 加几行处境、关系，如属于哪些群体、欠了多少保护费 |
+| `talk_offer(Me, Other, Id, Text)` | 写 Me 回 Other 话的对话提示词时 | Me 现在能嘴上答应 Other 的事（`Id` + 一句说明）；模型在回话 JSON 的 `agree` 里写了某个 `Id`（只认列出来的），引擎就问 `after(agreed(Me, Other, Id), E)`，效果照常生效。比如 homestead 的点菜 |
 | `panel(Viewer, Name, Card)` | 界面要一块面板时（如 `economy`、`market`） | 一个 dict，原样交给客户端 |
 | `plea(Dict)` | Storyteller 找剧情素材时 | 谁有难处、要什么：`who`、`need`（物品类别）、`severity`、`title`、`why`、`arc`、`stakes`、`note`、`people`、`reward` |
 | `forecast(Event, Text)` | NPC 决策前，对眼前的东西 | 给 NPC 的提示，原样放进提示词 |
@@ -595,7 +596,7 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 | `seasons.pl` | 一年四季，每季 7 天；每天的天气按季节的概率表（可复现）；天气特性：`waters` 地自己湿、`storm` 户外的活停下、`harsh` / `heat` 户外更累、`cold` 夜里要烧柴（没柴睡不好）、`frost` 庄稼不长；每天早上进新闻；`panel(_, calendar, …)` 含后三天的天气 | `weather_odds/2`、`weather_trait/2` |
 | `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事；农夫（职业 `tends: true`）在地里每小时照料最要紧的地块，用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
 | `crafting.pl` | `craft` 动作：在设施上用手上的和地上的料，做这台设施上第一个凑得齐的配方；做不了时说还差什么 | `recipe/2`（设施、料、产物、技能） |
-| `orders.pl` | 点菜：某人身上 `order = 配方名`（可选 `order_from = 谁来做`），家里这门手艺最好的居民一步步去做——缺的料都找得到就去拿、料齐了去灶台 `craft`、做好了端过去 `give`（`want` 带 `args`，见下）；准备做菜的料和做好的菜 `reserved/1`，饿了也不吃；交到手上：单子划掉、好感、手艺、记忆、新闻；`panel(_, orders, …)` | 用 `recipe/2` |
+| `orders.pl` | 点菜：某人身上 `order = 配方名`（可选 `order_from = 谁来做`），家里这门手艺最好的居民一步步去做——缺的料都找得到就去拿、料齐了去灶台 `craft`、做好了端过去 `give`（`want` 带 `args`，见下）；准备做菜的料和做好的菜 `reserved/1`，饿了也不吃；交到手上：单子划掉、好感、手艺、记忆、新闻；`panel(_, orders, …)`；对话里点菜：`talk_offer` 列出她现在做得出来的菜，答应了 `after(agreed(…))` 写上单（做不出来的菜在 `context/3` 里说缺什么） | 用 `recipe/2` |
 | `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：好感 +3、忠诚 +1、领功的人 `renown` +1；过期：对当家人好感 −2、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |
 | `policies.pl` | 政令：家里立着的告示（`item_kind: edict`，`policy` = 名字，建造菜单放、`revoke` 动作撤）；同时生效 2 + renown / 5 条；休息日、配给、集市日（多出来的卖成铜板）、守夜（烧火把）、节庆、劳动号子；士气（政令系数 × 心情）乘进效率；秋天最后一天总有丰收宴 | `policy/2`、`mood_morale/2` |
 | `events.pl` | 夜里害虫糟蹋庄稼（稻草人、守夜挡得住）、冬夜狼叼走存粮、风暴打坏庄稼；晴天可能来货郎车，待一天、按顺序卖三样，`barter` 动作用手上的铜板买 | `pest/2`、`peddler_offer/2` |

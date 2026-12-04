@@ -4,7 +4,9 @@
 %
 % 点菜 = 点菜的人身上 order = 配方名（crafting.pl 的 recipe/2，比如 cabbage_soup）；
 %   可选 order_from = 指定谁来做。没指定就由同一个家里这门手艺（配方的 skill）最好的居民来做。
-%   世界文件里可以直接写在人物的 props 里（开局就有一张单），以后也可以由动作 / 对话写上去。
+%   世界文件里可以直接写在人物的 props 里（开局就有一张单），也可以在对话里点：
+%   talk_offer/4 告诉对话里的 NPC 她现在能答应做哪些菜；她嘴上答应了（对话 JSON 的 agree），
+%   引擎问 after(agreed(她, 你, 配方), E)，这里把单写上（order = 配方，order_from = 她）。
 % 做的人每一步想做什么（want，优先级 order_priority：比干活高，比吃饭睡觉低）：
 %   1. 手上已经有这道菜          → 走到点菜的人那里，give 给他
 %   2. 灶台那里凑得齐料（手上的 + 灶台边地上没人要的）→ 走到灶台，craft
@@ -15,7 +17,7 @@
 %   两人都记下这件事，全家都听说。
 % =====================================================================
 
-:- discontiguous want/2, after/2, context/2, context/3, panel/3.
+:- discontiguous want/2, after/2, context/2, context/3, panel/3, talk_offer/4.
 :- multifile reserved/1.
 
 const(order_priority, 0.79).
@@ -95,6 +97,41 @@ order_goal(craft(S, L), C, R, Pri, _{goal: 'Perform action', target: craft, args
 order_goal(fetch(I, Where), C, R, Pri, _{goal: 'Perform action', target: pick_up, args: [I, Where], at_location: Where,
                                          reason: Why, priority: Pri, source: order}) :-
     format(atom(Why), "~w asked for ~w: fetch ~w first", [C, R, I]).
+
+% ---------------------------------------------------------------------
+% 在对话里点菜
+% ---------------------------------------------------------------------
+
+% P 会做、现在也做得出来的菜（灶台在，这门手艺会一点，料在手边或拿得到）；对方手上还没有单
+talk_offer(P, C, R, T) :-
+    villager(P), C \== P, once(node('Person', C)), \+ open_order(C),
+    can_cook(P, R, D, L), \+ cant_get(P, D, L),
+    get_dict(makes, D, A), get_dict(needs, D, Needs), needs_text(Needs, NT),
+    format(atom(T), "make ~w (~w) for ~w at ~w, from ~w", [R, A, C, L, NT]).
+
+open_order(C) :- prop(C, order, O), O \== ''.
+can_cook(P, R, D, L) :- recipe(R, D), get_dict(skill, D, Sk), skill(P, Sk, V), V > 0, station(P, D, _, L).
+cant_get(P, D, L) :- missing(P, D, L, Miss), member(A-_, Miss), \+ fetchable(P, A, L, _, _).
+
+needs_text(Needs, T) :- findall(X, ( member(A-N, Needs), format(atom(X), "~w ~w", [N, A]) ), Xs), atomic_list_concat(Xs, ', ', T).
+
+% 会做但现在缺料的菜：让她能说清为什么做不了
+context(P, C, T) :-
+    villager(P), C \== P, \+ open_order(C),
+    findall(X, ( can_cook(P, R, D, L), cant_get(P, D, L), missing(P, D, L, Miss),
+                 exclude(can_fetch(P, L), Miss, Gone), needs_text(Gone, G), format(atom(X), "~w (no ~w to be had)", [R, G]) ), Xs0),
+    sort(Xs0, Xs), Xs \== [], atomic_list_concat(Xs, '; ', S),
+    format(atom(T), "Dishes you know but can't make now: ~w.", [S]).
+
+after(agreed(P, C, R), E) :-
+    recipe(R, _),
+    format(atom(M1), "I promised ~w I would make ~w.", [C, R]),
+    format(atom(M2), "~w agreed to make me ~w.", [P, R]),
+    (   E = _{op: set_prop, entity: C, label: 'Person', prop: order, value: R}
+    ;   E = _{op: set_prop, entity: C, label: 'Person', prop: order_from, value: P}
+    ;   E = _{op: remember, who: P, text: M1, type: order}
+    ;   E = _{op: remember, who: C, text: M2, type: order}
+    ).
 
 % ---------------------------------------------------------------------
 % 交到点菜的人手上

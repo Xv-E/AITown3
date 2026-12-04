@@ -315,6 +315,16 @@ def context(world, me: str, other: Optional[str] = None) -> List[str]:
     return seen
 
 
+def offers(world, me: str, other: str) -> List[Tuple[str, str]]:
+    """对话里 me 现在能答应 other 的事（规则 talk_offer(Me, Other, Id, Text)）：[(id, 说明), ...]。
+    me 嘴上答应了就 happen(agreed(me, other, id))，效果由规则 after(agreed(...), E) 给。"""
+    out: List[Tuple[str, str]] = []
+    for row in ask(world, "I-T", f"talk_offer({atom(me)}, {atom(other)}, I, T)"):
+        if isinstance(row, list) and len(row) == 2 and all(row) and str(row[0]) not in [i for i, _ in out]:
+            out.append((str(row[0]), str(row[1])))
+    return out
+
+
 def holds(world, goal: str) -> bool:
     """规则里的 goal 现在成立吗（动作条件的 holds op 用）。"""
     return bool(ask(world, "x", goal))
