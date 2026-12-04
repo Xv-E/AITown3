@@ -123,7 +123,7 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
     ),
     GoalTerm.PERFORM_ACTION: GoalDefinition(
         term=GoalTerm.PERFORM_ACTION,
-        description="执行一个只需自己参与的内容动作（target_entity=动作名，如 sleep；可选 at_location 先走过去）",
+        description="执行一个内容动作（target_entity=动作名，如 sleep；可选 at_location 先走过去；可选 args 给自己以外的参数，如 craft 的 [灶台]）",
         pddl_predicates=[],
         example="Perform action sleep at Cottages",
     ),

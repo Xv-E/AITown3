@@ -333,3 +333,60 @@ def test_a_better_bed_for_someone_who_dreams_of_one():
     facts = home(ambition="fine_bed") + node("Item", "Slats", item_kind="furnishing") + rel("HAS_ITEM", "Wren", "Slats")
     effs = answers(facts, "E", "after(give('Keeper', 'Slats', 'Wren', 'Fields'), E)")
     assert {"op": "set_prop", "entity": "WrenBed", "label": "Item", "prop": "quality", "value": 4} in effs
+
+
+# ---------------------------------------------------------------------
+# 点菜：找料、做、端过去
+# ---------------------------------------------------------------------
+
+def kitchen(where_food="Yard"):
+    return (home(skills='{"cooking": 2}') + node("Person", "Keeper", order="cabbage_soup") + at("Keeper", "Yard")
+            + node("Item", "Hearth", item_kind="kitchen_hearth") + at("Hearth", "House")
+            + node("Item", "Cab", archetype="cabbage", item_kind="food", value=3) + at("Cab", where_food)
+            + node("Item", "Tur", archetype="turnip", item_kind="food", value=2) + at("Tur", where_food))
+
+
+def order_wants(facts, now=t(1, 7)):
+    return [g for g in wants(facts, "Wren", now) if g.get("source") == "order"]
+
+
+def test_an_order_is_fetched_cooked_and_brought_over():
+    (g,) = order_wants(kitchen())
+    assert (g["target"], g["args"], g["at_location"]) == ("pick_up", ["Cab", "Yard"], "Yard")
+    holding = [f for f in kitchen() if "'Cab'" not in f and "'Tur'" not in f] \
+        + node("Item", "Cab", archetype="cabbage", item_kind="food") + rel("HAS_ITEM", "Wren", "Cab") \
+        + node("Item", "Tur", archetype="turnip", item_kind="food") + rel("HAS_ITEM", "Wren", "Tur")
+    (g,) = order_wants(holding)
+    assert (g["target"], g["args"], g["at_location"]) == ("craft", ["Hearth"], "House")
+    cooked = kitchen() + node("Item", "Soup1", archetype="soup", item_kind="meal") + rel("HAS_ITEM", "Wren", "Soup1")
+    (g,) = order_wants(cooked)
+    assert (g["target"], g["args"], g["at_location"]) == ("give", ["Soup1", "Keeper", "Yard"], "Yard")
+    assert g["priority"] > max(w["priority"] for w in wants(cooked, "Wren", t(1, 9)) if w.get("source") == "work")
+
+
+def test_ingredients_by_the_hearth_need_no_fetching_and_missing_ones_are_explained():
+    (g,) = order_wants(kitchen(where_food="House"))
+    assert g["target"] == "craft"
+    none = [f for f in kitchen() if "'Tur'" not in f]
+    assert order_wants(none) == []
+    lines = answers(none, "T", "context('Wren', T)")
+    assert any("missing [turnip-1]" in x for x in lines)
+
+
+def test_the_cook_does_not_eat_what_is_meant_for_the_order():
+    facts = [f for f in kitchen() if "'Cab'" not in f] \
+        + node("Item", "Cab", archetype="cabbage", item_kind="food") + rel("HAS_ITEM", "Wren", "Cab")
+    hungry = [f for f in facts if "hunger" not in f] + node("Person", "Wren", hunger=70)
+    eats = [g for g in wants(hungry, "Wren", t(1, 7)) if g["goal"] == "Use item"]
+    assert all(g["target"] != "Cab" for g in eats)
+
+
+def test_handing_over_the_dish_closes_the_order():
+    facts = kitchen() + node("Item", "Soup1", archetype="soup", item_kind="meal")
+    effs = answers(facts, "E", "after(give('Wren', 'Soup1', 'Keeper', 'Yard'), E)")
+    assert find(effs, op="set_prop", entity="Keeper", prop="order", value="")
+    assert find(effs, op="feel", a="Wren", b="Keeper", delta=1)
+    assert find(effs, op="announce")
+    other = answers(facts + node("Item", "Stew9", archetype="stew", item_kind="meal"),
+                    "E", "after(give('Wren', 'Stew9', 'Keeper', 'Yard'), E)")
+    assert not find(other, op="set_prop", prop="order"), "the wrong dish does not count"

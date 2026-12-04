@@ -14,6 +14,8 @@
 % =====================================================================
 
 :- discontiguous tick/2, want/2, react/2, context/2.
+:- multifile reserved/1.
+:- dynamic reserved/1.      % 留着做别的用、饿了也不吃的东西（orders.pl：准备做菜的料和做好的菜）
 
 reads(label('Item', [quality, owner, item_kind, value])).
 reads(label('Location', [indoor, parent])).
@@ -61,12 +63,12 @@ rest(P, R) :-
     ).
 
 food(I) :- node('Item', I), prop(I, item_kind, K), memberchk(K, [food, meal, cooked]).
-holds_food(P, I) :- rel('HAS_ITEM', P, I), food(I), !.
+holds_food(P, I) :- rel('HAS_ITEM', P, I), food(I), \+ reserved(I), !.
 
 % 能去吃的东西：手上的，然后是同一处的，然后是自己群体地盘上的（家里的存货），值钱的（顶饱的）先吃
 food_for(P, I) :- holds_food(P, I), !.
 food_for(P, I) :-
-    findall(NV-X, ( food(X), \+ rel('HAS_ITEM', _, X), \+ ( owner(X, O), O \== P ),
+    findall(NV-X, ( food(X), \+ rel('HAS_ITEM', _, X), \+ reserved(X), \+ ( owner(X, O), O \== P ),
                     rel('LOCATED_AT', X, L), ( location(P, L) ; home_place(P, L) ),
                     prop(X, value, V), NV is -V ), Ks),
     keysort(Ks, [_-I|_]).

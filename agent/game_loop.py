@@ -201,6 +201,8 @@ def _goal_text(goal_data: Optional[Dict[str, Any]]) -> str:
     target = goal_data.get("target_entity")
     ia = goal_data.get("interact_action") or (goal_data.get("metadata") or {}).get("interact_action")
     text = f"{goal} -> {target}" if target else str(goal)
+    if goal_data.get("args"):
+        text += f"({', '.join(str(a) for a in goal_data['args'])})"
     return f"{text} [{ia}]" if ia else text
 
 
@@ -220,7 +222,8 @@ def _goal_key(goal_data: Optional[Dict[str, Any]]) -> str:
         or (goal_data.get("metadata") or {}).get("interact_action")
         or ""
     )
-    return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}"
+    args = ",".join(str(a) for a in goal_data.get("args") or [])
+    return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}|{args}"
 
 
 class GameLoop:
@@ -2170,6 +2173,7 @@ class GameLoop:
             for note in out.get("notes") or []:  # 规则要告诉做的人的话（收了多少数、上架了什么……）
                 if state is not None and note:
                     self._log(state, "event", note)
+            self._record_announcements(out)  # 规则发的新闻（announce）：进大事记，大家都听说
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] feelings after {action_name}: {e}")

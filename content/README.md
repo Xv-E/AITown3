@@ -595,6 +595,7 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 | `seasons.pl` | 一年四季，每季 7 天；每天的天气按季节的概率表（可复现）；天气特性：`waters` 地自己湿、`storm` 户外的活停下、`harsh` / `heat` 户外更累、`cold` 夜里要烧柴（没柴睡不好）、`frost` 庄稼不长；每天早上进新闻；`panel(_, calendar, …)` 含后三天的天气 | `weather_odds/2`、`weather_trait/2` |
 | `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事；农夫（职业 `tends: true`）在地里每小时照料最要紧的地块，用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
 | `crafting.pl` | `craft` 动作：在设施上用手上的和地上的料，做这台设施上第一个凑得齐的配方；做不了时说还差什么 | `recipe/2`（设施、料、产物、技能） |
+| `orders.pl` | 点菜：某人身上 `order = 配方名`（可选 `order_from = 谁来做`），家里这门手艺最好的居民一步步去做——缺的料都找得到就去拿、料齐了去灶台 `craft`、做好了端过去 `give`（`want` 带 `args`，见下）；准备做菜的料和做好的菜 `reserved/1`，饿了也不吃；交到手上：单子划掉、好感、手艺、记忆、新闻；`panel(_, orders, …)` | 用 `recipe/2` |
 | `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：好感 +3、忠诚 +1、领功的人 `renown` +1；过期：对当家人好感 −2、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |
 | `policies.pl` | 政令：家里立着的告示（`item_kind: edict`，`policy` = 名字，建造菜单放、`revoke` 动作撤）；同时生效 2 + renown / 5 条；休息日、配给、集市日（多出来的卖成铜板）、守夜（烧火把）、节庆、劳动号子；士气（政令系数 × 心情）乘进效率；秋天最后一天总有丰收宴 | `policy/2`、`mood_morale/2` |
 | `events.pl` | 夜里害虫糟蹋庄稼（稻草人、守夜挡得住）、冬夜狼叼走存粮、风暴打坏庄稼；晴天可能来货郎车，待一天、按顺序卖三样，`barter` 动作用手上的铜板买 | `pest/2`、`peddler_offer/2` |
@@ -609,3 +610,15 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 ```prolog
 crop(carrot, _{seed: carrot_seed, seasons: [spring, autumn], days: 3, yield: 4, product: carrot}).
 ```
+
+### `want` 指定动作参数（`args`）
+
+`want/2` 给的目标 `'Perform action'` 除了动作名（`target`）和先走去哪（`at_location`），还可以带 `args`：
+执行者之外的参数，按动作声明的顺序。规则因此能一步一步点名要做什么，不需要规划器去猜：
+
+```prolog
+want(P, _{goal: 'Perform action', target: craft,   args: ['KitchenHearth'],            at_location: 'Cottage', ...}).
+want(P, _{goal: 'Perform action', target: give,    args: ['CabbageSoup', 'Keeper', 'Yard'], at_location: 'Yard', ...}).
+want(P, _{goal: 'Perform action', target: pick_up, args: ['Cabbage1', 'Yard'],          at_location: 'Yard', ...}).
+```
+

@@ -116,6 +116,12 @@ python scripts/npc_lab.py --say "How's the field?" --llm   # talk to her / LLM d
 python scripts/npc_lab.py --world homestead --who Wren     # any world, any NPC
 ```
 
+The lab starts with a task: Keeper has ordered a cabbage soup (`"order": "cabbage_soup"` in Keeper's props). Ada fetches
+the cabbage and the turnip from the yard, cooks at the kitchen hearth in the cottage and brings the soup over
+(`content/homestead/rules/orders.pl`; the Orders panel shows the next step). Things to try: remove the turnip (she
+says what is missing and waits), order `bread` or `pumpkin_pie` instead, make her very hungry (she still won't eat
+the ingredients), or set `"order_from"` to pick the cook.
+
 Without an LLM the decisions are the rule-based ones (reproducible, free); the prompt an LLM would get is still printed.
 The script rebuilds the Neo4j database.
 

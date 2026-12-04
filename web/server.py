@@ -254,6 +254,9 @@ def _player_consequences(world, action: str, params: Dict[str, str], message: st
         use_memory(get_web_memory())  # 规则的 remember 效果写进 NPC 的记忆
         actor = next(iter(params.values()), "")
         out = consequences(world, actor, action, params, at=get_world_simulator().sim_time) or {}
+        loop = getattr(get_world_simulator(), "_game_loop", None)
+        if loop is not None:
+            loop._record_announcements(out)  # noqa: SLF001  规则发的新闻
         for note in out.get("notes") or []:
             message = f"{message} — {note}"
     except Exception as e:  # noqa: BLE001
