@@ -865,12 +865,21 @@ def get_play_state(world) -> Dict[str, Any]:
         from prolog_engine import atom
         from rulebook import ask
 
-        # 内容包规则给的面板（streets 的 economy、homestead 的 home / fields / board……），名字 → 内容
+        # 内容包规则给的面板（streets 的 economy、homestead 的 home / fields / board……），名字 → 内容。
+        # 一张一张问：某张面板的规则出错只丢那一张（错误打到服务器终端），不会让整行面板消失
         panels = {}
-        for n, card in ask(world, "[N, C]", f"panel({atom(name)}, N, C)"):
-            panels.setdefault(str(n), card)
+        names = ask(world, "Ns", "findall(N, clause(panel(_, N, _), _), Ns0), sort(Ns0, Ns)")
+        for n in (names[0] if names else []):
+            if not isinstance(n, str):
+                continue
+            try:
+                for card in ask(world, "C", f"once(panel({atom(name)}, {atom(n)}, C))"):
+                    panels.setdefault(n, card)
+            except Exception as e:  # noqa: BLE001
+                print(f"[PANEL] {n}: {e}")
         economy = panels.get("economy") or {}
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        print(f"[PANEL] {e}")
         panels, economy = {}, {}
 
     return {
