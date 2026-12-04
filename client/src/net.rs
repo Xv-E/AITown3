@@ -970,6 +970,8 @@ pub struct WorldSnapshot {
     pub current_location: Location,
     pub adjacent: Vec<String>,
     pub inventory: Vec<String>,
+    /// Kind / archetype / description of each thing in the bag (picks its icon in the bag grid).
+    pub inventory_detail: Vec<BagItem>,
     pub people_here: Vec<Actor>,
     pub items_here: Vec<Thing>,
     pub use_on_by_target: HashMap<String, Vec<String>>,
@@ -1001,6 +1003,7 @@ impl WorldSnapshot {
             },
             adjacent: vec!["Clinic".to_string(), "Forest Path".to_string()],
             inventory: Vec::new(),
+            inventory_detail: Vec::new(),
             people_here: vec![Actor {
                 name: "Mira".to_string(),
                 location: Some("Town Square".to_string()),
@@ -1113,6 +1116,7 @@ impl From<PlayState> for WorldSnapshot {
             current_location,
             adjacent: state.adjacent.unwrap_or_default(),
             inventory: state.inventory.unwrap_or_default(),
+            inventory_detail: state.inventory_detail.unwrap_or_default(),
             people_here: here
                 .persons
                 .into_iter()
@@ -1149,6 +1153,8 @@ struct PlayState {
     here: Option<Here>,
     #[serde(default)]
     inventory: Option<Vec<String>>,
+    #[serde(default)]
+    inventory_detail: Option<Vec<BagItem>>,
     #[serde(default)]
     use_on_by_target: Value,
     #[serde(default)]
@@ -1282,6 +1288,19 @@ impl Actor {
     pub fn cell(&self) -> Option<IVec2> {
         Some(IVec2::new(self.x?, self.y?))
     }
+}
+
+/// One thing in the player's bag, as the server describes it.
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct BagItem {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub item_kind: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub archetype: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub description: String,
 }
 
 #[derive(Deserialize, Clone, Default)]

@@ -89,6 +89,7 @@ fn main() {
                 ui::update_prompt,
                 ui::update_toast,
                 ui::update_menu_panel,
+                ui::update_bag_panel,
                 ui::update_toolbar,
                 ui::button_hover,
                 ui::update_dialogue_panel,

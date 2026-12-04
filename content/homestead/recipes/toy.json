@@ -1,0 +1,17 @@
+{
+  "id": "toy",
+  "label": "Toy",
+  "inputs": [
+    {
+      "kind": "carving",
+      "count": 2
+    }
+  ],
+  "station": "whittling_bench",
+  "output": {
+    "archetype": "toy"
+  },
+  "duration": 1,
+  "skill": "crafting",
+  "description": "Make a toy at the whittling bench."
+}

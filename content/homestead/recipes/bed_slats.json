@@ -1,0 +1,20 @@
+{
+  "id": "bed_slats",
+  "label": "Bed slats",
+  "inputs": [
+    {
+      "kind": "firewood",
+      "count": 3
+    },
+    {
+      "kind": "carving"
+    }
+  ],
+  "station": "whittling_bench",
+  "output": {
+    "archetype": "bed_slats"
+  },
+  "duration": 1,
+  "skill": "crafting",
+  "description": "Make bed slats at the whittling bench."
+}

@@ -680,15 +680,17 @@ def _plan_perform_action(
     character: str,
     goal_data: Dict[str, Any],
 ) -> PlanResult:
-    """先走到 at_location（可选），再执行一个只需本人参与的内容动作。"""
+    """先走到 at_location（可选），再执行一个内容动作：执行者自己是第一个参数，其余参数由 args 给
+    （规则的 want 用它点名做什么：craft 哪台灶、give 哪件东西给谁……）。"""
     from registry import get_registry
 
     name = str(goal_data.get("target_entity") or "").strip()
     action = get_registry().get(name)
     if action is None:
         return PlanResult(success=False, error=f"Unknown action: {name}")
-    if len(action.parameters) != 1:
-        return PlanResult(success=False, error=f"{name} is not a self action")
+    args = [str(a) for a in (goal_data.get("args") or [])]
+    if len(action.parameters) != 1 + len(args):
+        return PlanResult(success=False, error=f"{name} takes {len(action.parameters) - 1} argument(s) besides the actor, got {len(args)}")
     plan: List[PlanStep] = []
     where = str(goal_data.get("at_location") or "").strip()
     if where and _get_person_location(world, character) != where:
@@ -696,7 +698,7 @@ def _plan_perform_action(
         if not route.success:
             return route
         plan.extend(route.plan)
-    plan.append((name, [character]))
+    plan.append((name, [character] + args))
     return PlanResult(success=True, plan=plan, engine="rule:perform", used_rule_based=True)
 
 
@@ -920,6 +922,7 @@ def _plan_for_goal_impl(
         from job_board import open_requests
 
         reqs = [r for r in open_requests(world, exclude=character) if not target or r["poster"] == target]
+        reqs.sort(key=lambda r: r.get("taker") != character)  # 自己答应过的先办
         if not reqs:
             return PlanResult(success=False, error=f"{target or 'Nobody'} has no open request")
         req = reqs[0]

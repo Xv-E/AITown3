@@ -1,0 +1,19 @@
+{
+  "id": "cabbage_soup",
+  "label": "Cabbage soup",
+  "inputs": [
+    {
+      "kind": "cabbage"
+    },
+    {
+      "kind": "turnip"
+    }
+  ],
+  "station": "kitchen_hearth",
+  "output": {
+    "archetype": "soup"
+  },
+  "duration": 1,
+  "skill": "cooking",
+  "description": "Cook a cabbage soup at the kitchen hearth."
+}

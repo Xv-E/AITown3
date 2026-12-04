@@ -1,32 +1,131 @@
 {
   "id": "lab",
-  "packs": ["homestead"],
+  "packs": [
+    "homestead"
+  ],
   "title": "NPC Lab",
-  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts.",
+  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to make you something, say a cabbage soup or a kale stew. If she promises, she works out for herself how to get it to you: the ingredients are in the yard, and the kitchen hearth is in the cottage. Start the simulation and see whether the dish reaches you.",
   "locations": [
-    {"name": "Yard", "description": "A small yard with a stockpile and an herb bed.", "tags": "hub,home,homestead,social"},
-    {"name": "Cottage", "description": "A one-room cottage with a bed.", "tags": "home,rest,homestead", "indoor": true, "parent": "Yard"},
-    {"name": "Field", "description": "Two plots of dark soil.", "tags": "work,homestead"}
+    {
+      "name": "Yard",
+      "description": "A small yard with a stockpile and an herb bed.",
+      "tags": "hub,home,homestead,social"
+    },
+    {
+      "name": "Cottage",
+      "description": "A one-room cottage with a bed and a kitchen hearth.",
+      "tags": "home,rest,homestead",
+      "indoor": true,
+      "parent": "Yard"
+    },
+    {
+      "name": "Field",
+      "description": "Two plots of dark soil.",
+      "tags": "work,homestead"
+    }
   ],
   "adjacencies": [
-    {"a": "Yard", "b": "Cottage"},
-    {"a": "Yard", "b": "Field"}
+    {
+      "a": "Yard",
+      "b": "Cottage"
+    },
+    {
+      "a": "Yard",
+      "b": "Field"
+    }
   ],
   "persons": [
-    {"name": "Keeper", "located_at": "Yard", "role": "player", "personality": "patient", "background": "You run the lab.", "mood": "calm"},
+    {
+      "name": "Keeper",
+      "located_at": "Yard",
+      "role": "player",
+      "personality": "patient",
+      "background": "You run the lab.",
+      "mood": "calm"
+    },
     "lab/npc.json"
   ],
   "items": [
-    {"name": "Stockpile", "archetype": "stockpile", "located_at": "Yard"},
-    {"name": "HerbBed", "archetype": "herb_bed", "located_at": "Yard"},
-    {"name": "AdaBed", "archetype": "bed", "located_at": "Cottage", "script": {"initial_state": {"owner": "Ada", "quality": 2}}},
-    {"name": "Plot1", "archetype": "plot", "located_at": "Field", "script": {"initial_state": {"stage": "ripe", "crop": "turnip", "growth": 3, "ripe_day": 0, "sown_skill": 2}}},
-    {"name": "Plot2", "archetype": "plot", "located_at": "Field", "script": {"initial_state": {"stage": "tilled"}}},
-    {"name": "TurnipSeed1", "archetype": "turnip_seed", "located_at": "Yard"},
-    {"name": "TurnipSeed2", "archetype": "turnip_seed", "located_at": "Yard"},
-    {"name": "Stew1", "archetype": "stew", "located_at": "Yard"},
-    {"name": "Stew2", "archetype": "stew", "located_at": "Yard"},
-    {"name": "Turnip1", "archetype": "turnip", "located_at": "Yard"}
+    {
+      "name": "Stockpile",
+      "archetype": "stockpile",
+      "located_at": "Yard"
+    },
+    {
+      "name": "HerbBed",
+      "archetype": "herb_bed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "AdaBed",
+      "archetype": "bed",
+      "located_at": "Cottage",
+      "script": {
+        "initial_state": {
+          "owner": "Ada",
+          "quality": 2
+        }
+      }
+    },
+    {
+      "name": "KitchenHearth",
+      "archetype": "kitchen_hearth",
+      "located_at": "Cottage"
+    },
+    {
+      "name": "Plot1",
+      "archetype": "plot",
+      "located_at": "Field",
+      "script": {
+        "initial_state": {
+          "stage": "ripe",
+          "crop": "turnip",
+          "growth": 3,
+          "ripe_day": 0,
+          "sown_skill": 2
+        }
+      }
+    },
+    {
+      "name": "Plot2",
+      "archetype": "plot",
+      "located_at": "Field",
+      "script": {
+        "initial_state": {
+          "stage": "tilled"
+        }
+      }
+    },
+    {
+      "name": "TurnipSeed1",
+      "archetype": "turnip_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "TurnipSeed2",
+      "archetype": "turnip_seed",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Cabbage1",
+      "archetype": "cabbage",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Turnip1",
+      "archetype": "turnip",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Kale1",
+      "archetype": "kale",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Kale2",
+      "archetype": "kale",
+      "located_at": "Yard"
+    }
   ],
   "quests": [],
   "facts": [],
@@ -39,10 +138,21 @@
       "scale": "small",
       "description": "The lab homestead.",
       "members": [
-        {"name": "Keeper", "role": "keeper", "loyalty": 9},
-        {"name": "Ada", "role": "resident", "loyalty": 6}
+        {
+          "name": "Keeper",
+          "role": "keeper",
+          "loyalty": 9
+        },
+        {
+          "name": "Ada",
+          "role": "resident",
+          "loyalty": 6
+        }
       ],
-      "territory": {"Yard": 6, "Field": 6}
+      "territory": {
+        "Yard": 6,
+        "Field": 6
+      }
     }
   ]
 }

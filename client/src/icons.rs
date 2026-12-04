@@ -36,18 +36,25 @@ pub enum Icon {
     Fish,
     Water,
     Site,
+    Bowl,
+    Veg,
+    Bread,
 }
 
-const ALL: [Icon; 23] = [
+const ALL: [Icon; 26] = [
     Icon::Tree, Icon::Berry, Icon::Fire, Icon::Wood, Icon::Coin, Icon::Stone, Icon::Door,
     Icon::Key, Icon::Herb, Icon::Potion, Icon::Document, Icon::Tool, Icon::Lantern, Icon::Tent,
     Icon::Stall, Icon::Board, Icon::Stove, Icon::Field, Icon::Dial, Icon::Crate, Icon::Fish, Icon::Water,
-    Icon::Site,
+    Icon::Site, Icon::Bowl, Icon::Veg, Icon::Bread,
 ];
 
 /// Keyword → icon, checked in order (so "DoorKey" is a key and "StoneDial" a dial).
 const RULES: &[(&[&str], Icon)] = &[
     (&["key"], Icon::Key),
+    (&["soup", "stew", "porridge", "broth", "meal"], Icon::Bowl),
+    (&["bread", "loaf", "pie", "cake", "bun"], Icon::Bread),
+    (&["seed"], Icon::Herb),
+    (&["cabbage", "turnip", "carrot", "pumpkin", "potato", "onion", "vegetable", "veg"], Icon::Veg),
     (&["site"], Icon::Site),
     (&["fishing_spot", "pool", "pond", "well"], Icon::Water),
     (&["fish"], Icon::Fish),
@@ -74,7 +81,12 @@ const RULES: &[(&[&str], Icon)] = &[
 ];
 
 pub fn icon_for(thing: &Thing) -> Icon {
-    let text = format!("{} {}", thing.name, thing.item_kind).to_lowercase();
+    icon_for_text(&format!("{} {}", thing.name, thing.item_kind))
+}
+
+/// Icon from any words about a thing (name, kind, archetype).
+pub fn icon_for_text(text: &str) -> Icon {
+    let text = text.to_lowercase();
     RULES
         .iter()
         .find(|(words, _)| words.iter().any(|w| text.contains(w)))
@@ -84,6 +96,48 @@ pub fn icon_for(thing: &Thing) -> Icon {
 
 fn pixels(icon: Icon) -> [&'static str; SIZE] {
     match icon {
+        Icon::Bowl => [
+            "............",
+            "...w..w.....",
+            "....w..w....",
+            "...w..w.....",
+            "............",
+            "oyyyyyyyyyyo",
+            "BbbbbbbbbbbB",
+            ".BbbbbbbbbB.",
+            "..BbbbbbbB..",
+            "...BBBBBB...",
+            "....BBBB....",
+            "............",
+        ],
+        Icon::Veg => [
+            "............",
+            "....gGgg....",
+            "..gggGgggg..",
+            ".ggGggggGgg.",
+            ".gGggwgggGg.",
+            "gggggwGgggGg",
+            "gGgggwgggggg",
+            ".ggGgwggGgg.",
+            ".gggggggggg.",
+            "..GgggggGG..",
+            "....GGGG....",
+            "............",
+        ],
+        Icon::Bread => [
+            "............",
+            "............",
+            "...tttttt...",
+            "..ttTttTtt..",
+            ".tttTttTttt.",
+            ".tTttTttTtt.",
+            "TttttttttttT",
+            "TTtttttttTTT",
+            "BTTTTTTTTTTB",
+            ".BBBBBBBBBB.",
+            "............",
+            "............",
+        ],
         Icon::Tree => [
             "....GGGG....",
             "..GGggggGG..",
@@ -591,6 +645,15 @@ mod tests {
         assert_ne!(a.data, b.data, "different people look different");
         assert_ne!(a.data, person_image("Ash", true, false).data, "traders carry a satchel");
         assert!(PERSON.iter().all(|r| r.chars().count() == SIZE));
+    }
+
+    #[test]
+    fn bag_food_gets_food_icons() {
+        assert_eq!(icon_for_text("CabbageSoup1 food cabbage_soup"), Icon::Bowl);
+        assert_eq!(icon_for_text("Cabbage1 produce cabbage"), Icon::Veg);
+        assert_eq!(icon_for_text("Pie2 food pumpkin_pie"), Icon::Bread);
+        assert_eq!(icon_for_text("TurnipSeed1 seed turnip_seed"), Icon::Herb);
+        assert_eq!(icon_for_text("DoorKey"), Icon::Key);
     }
 
     #[test]

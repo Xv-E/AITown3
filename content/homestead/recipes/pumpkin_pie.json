@@ -1,0 +1,19 @@
+{
+  "id": "pumpkin_pie",
+  "label": "Pumpkin pie",
+  "inputs": [
+    {
+      "kind": "pumpkin"
+    },
+    {
+      "kind": "wheat"
+    }
+  ],
+  "station": "kitchen_hearth",
+  "output": {
+    "archetype": "pie"
+  },
+  "duration": 1,
+  "skill": "cooking",
+  "description": "Bake a pumpkin pie at the kitchen hearth."
+}

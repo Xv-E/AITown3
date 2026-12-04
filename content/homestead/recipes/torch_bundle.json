@@ -1,0 +1,17 @@
+{
+  "id": "torch_bundle",
+  "label": "Torch bundle",
+  "inputs": [
+    {
+      "kind": "firewood",
+      "count": 2
+    }
+  ],
+  "station": "chopping_block",
+  "output": {
+    "archetype": "torches"
+  },
+  "duration": 1,
+  "skill": "woodcutting",
+  "description": "Bind a bundle of torches at the chopping block."
+}

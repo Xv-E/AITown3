@@ -143,19 +143,15 @@ def test_farmers_at_work_tend_the_neediest_plots_from_the_stockpile():
 # 配方
 # ---------------------------------------------------------------------
 
-def test_crafting_makes_the_first_recipe_you_have_everything_for():
-    facts = (home() + node("Item", "Hearth", item_kind="kitchen_hearth") + at("Hearth", "House")
-             + node("Item", "W1", archetype="wheat") + node("Item", "W2", archetype="wheat")
-             + rel("HAS_ITEM", "Keeper", "W1") + at("W2", "House"))
-    effs = answers(facts, "E", "after(craft('Keeper', 'Hearth'), E)")
-    assert {"op": "spawn_item", "archetype": "bread", "held_by": "Keeper"} in effs
-    assert len(find(effs, op="delete_entity")) == 2
-    pie = facts + node("Item", "P1", archetype="pumpkin") + rel("HAS_ITEM", "Keeper", "P1")
-    effs = answers(pie, "E", "after(craft('Keeper', 'Hearth'), E)")
-    assert {"op": "spawn_item", "archetype": "pie", "held_by": "Keeper"} in effs, "pie comes before bread"
-    nothing = without(facts, "'W1'", "'W2'")
-    (note,) = answers(nothing, "E", "after(craft('Keeper', 'Hearth'), E)")
-    assert "bread (missing [wheat-2])" in note["text"]
+def test_recipes_come_from_data_and_cooking_trains_the_cook():
+    import json
+
+    (r,) = answers([], "D", "recipe(kale_stew, D)")
+    assert r == {"at": "kitchen_hearth", "makes": "stew", "needs": [["kale", 2]], "skill": "cooking"}
+    facts = home(skills='{"cooking": 1}')
+    effs = answers(facts, "E", "after(craft_kale_stew('Wren', 'K1', 'K2', 'Hearth', 'House'), E)")
+    (e,) = find(effs, op="set_prop", entity="Wren", prop="skills")
+    assert json.loads(e["value"])["cooking"] > 1
 
 
 # ---------------------------------------------------------------------
@@ -333,3 +329,8 @@ def test_a_better_bed_for_someone_who_dreams_of_one():
     facts = home(ambition="fine_bed") + node("Item", "Slats", item_kind="furnishing") + rel("HAS_ITEM", "Wren", "Slats")
     effs = answers(facts, "E", "after(give('Keeper', 'Slats', 'Wren', 'Fields'), E)")
     assert {"op": "set_prop", "entity": "WrenBed", "label": "Item", "prop": "quality", "value": 4} in effs
+
+
+# ---------------------------------------------------------------------
+# 点菜：找料、做、端过去
+# ---------------------------------------------------------------------

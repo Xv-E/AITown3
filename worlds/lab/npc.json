@@ -14,7 +14,11 @@
   "props": {
     "work": "farmer",
     "hobby": "gardening",
-    "skills": {"farming": 2, "gardening": 1},
+    "skills": {
+      "farming": 2,
+      "gardening": 1,
+      "cooking": 1
+    },
     "hunger": 30,
     "fatigue": 20
   }

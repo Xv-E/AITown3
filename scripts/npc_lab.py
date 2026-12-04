@@ -127,12 +127,16 @@ def show_profile(world, name: str, path: str) -> None:
     print()
 
 
-def show_mind(world, name: str, at: float, agent=None, memory=None) -> None:
+def show_mind(world, name: str, at: float, agent=None, memory=None, player: str = "") -> None:
     import rulebook
 
     print(f"--- what the rules tell {name} (context/2) ---")
     for line in rulebook.context(world, name) or ["(nothing)"]:
         print(f"  {line}")
+    if player:
+        print(f"--- talking to {player}: extra lines (context/3) ---")
+        for line in rulebook.context(world, name, player) or ["(nothing)"]:
+            print(f"  {line}")
     print(f"--- what {name} wants (want/2), highest first ---")
     wants = sorted(rulebook.want(world, name, at=at), key=lambda g: -float(g.get("priority") or 0))
     for g in wants or [{"goal": "(nothing)"}]:
@@ -210,13 +214,13 @@ def run(args) -> None:
         raise SystemExit(f"no NPC called {name}")
 
     show_profile(world, name, args.npc or f"worlds/{args.world}.json")
+    player = next((p.name for p in bp.persons if p.role == "player"), "Player")
     if args.prompt:
-        show_mind(world, name, loop.sim_time, agent=state.agent)
+        show_mind(world, name, loop.sim_time, agent=state.agent, player=player)
 
     if args.say:
-        from dialogue_service import generate_talk_dialogue
+        from dialogue_service import apply_talk_dialogue, generate_talk_dialogue
 
-        player = next((p.name for p in bp.persons if p.role == "player"), "Player")
         here = person(world, name).get("at") or ""
         print(f"[{format_clock(loop.sim_time)}] {player} → {name}: {args.say}")
         out = generate_talk_dialogue(world, player, name, here, player_message=args.say, force_mock=not _llm_configured())
@@ -225,6 +229,10 @@ def run(args) -> None:
             print(f"          {name}: {ln.get('text')}")
         if not lines:
             print(f"          ({name} says nothing: {out.get('error') or out.get('summary') or out.get('source')})")
+        else:
+            apply_talk_dialogue(world, out, player, name, here, player_message=args.say)  # 好感、记忆、答应的事
+            if out.get("promised"):
+                print(f"          ({name} promised to get {player} {out['promised']})")
         print()
 
     # 每次决策时记下候选（引擎的日志里只有选中的那个）

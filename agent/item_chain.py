@@ -459,7 +459,7 @@ def resolve_step_args(world: "Neo4jWorld", actor: str, args: List[str]) -> List[
         rows = world.run_query(
             """
             MATCH (p:Person {name: $n})-[:HAS_ITEM]->(i:Item)
-            WHERE toLower(coalesce(i.item_kind, '')) = $k
+            WHERE toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k
             RETURN i.name AS name ORDER BY i.name LIMIT 1
             """,
             n=actor,

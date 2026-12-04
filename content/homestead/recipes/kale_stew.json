@@ -1,0 +1,17 @@
+{
+  "id": "kale_stew",
+  "label": "Kale stew",
+  "inputs": [
+    {
+      "kind": "kale",
+      "count": 2
+    }
+  ],
+  "station": "kitchen_hearth",
+  "output": {
+    "archetype": "stew"
+  },
+  "duration": 1,
+  "skill": "cooking",
+  "description": "Cook a kale stew at the kitchen hearth."
+}

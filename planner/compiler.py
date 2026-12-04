@@ -319,6 +319,11 @@ def _selected(selectors: Any, idx: int, spec: Dict[str, Any]) -> bool:
     return False
 
 
+def _kind_cond(kind: str) -> Dict[str, Any]:
+    """kind:<x>：item_kind（大类）或 archetype（具体是什么）是 x。"""
+    return {"op": "any", "of": [{"op": "prop_in", "prop": p, "values": [kind]} for p in ("item_kind", "archetype")]}
+
+
 def _eval_static(cond: Dict[str, Any], name: str, props: Dict[str, Any]) -> bool:
     """与 graph_ops 的属性条件同义，只是读快照里的 props。"""
     op = cond.get("op")
@@ -1099,8 +1104,8 @@ class Compiler:
                 kind = target[5:].strip().lower()
                 tgt = Term("?target", "item")
                 params.append(("?target", "item"))
-                extra += self._static({"op": "prop_in", "prop": "item_kind", "values": [kind]}, tgt)[0]
-                targets = [o for o in self.objs.values() if o.type == "item" and self._kind(o) == kind]
+                extra += self._static(_kind_cond(kind), tgt)[0]
+                targets = [o for o in self.objs.values() if o.type == "item" and _eval_static(_kind_cond(kind), o.name, o.props)]
                 label = kind
             else:
                 oid = self.by_name.get(target)
@@ -1153,7 +1158,7 @@ class Compiler:
                 t = Term(f"?{var}", "item")
                 env[var] = t
                 params.append((t.text, "item"))
-                extra.extend(self._static({"op": "prop_in", "prop": "item_kind", "values": [value[5:].strip().lower()]}, t)[0])
+                extra.extend(self._static(_kind_cond(value[5:].strip().lower()), t)[0])
                 return f"@{var}"
             return value
 
@@ -1663,7 +1668,7 @@ class Compiler:
                 if obj is None:
                     real.append(bind.get(t, t))
                 elif obj.pool:
-                    real.append(f"kind:{self._kind(obj) or obj.name}")
+                    real.append(f"kind:{str(obj.props.get('archetype') or '').lower() or self._kind(obj) or obj.name}")
                 else:
                     real.append(obj.name)
             out.append((s.source, real))

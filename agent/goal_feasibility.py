@@ -155,8 +155,7 @@ def sanitize_goal_target(
         action = get_registry().get(t)
         if action is None:
             return None, f"Unknown action: {t}"
-        if len(action.parameters) != 1:
-            return None, f"{t} needs more than the actor; it cannot be a self action"
+        # 参数个数由规划器对照 args 检查（执行者 + args）
         return t, None
 
     if goal in USE_SELF_GOALS:

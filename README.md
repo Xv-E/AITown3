@@ -18,6 +18,7 @@ A small open-world play sandbox: locations, people, and items live in **Neo4j**;
 - [SWI-Prolog](https://www.swi-prolog.org/Download.html) 9+ — content packs carry rules as `content/<pack>/rules/*.pl` (e.g. who is hostile and why, what counts as theft)
   - Windows: `winget install SWI-Prolog.SWI-Prolog` (or the installer; let it add `swipl` to `PATH`)
   - macOS: `brew install swi-prolog` · Debian/Ubuntu: `apt install swi-prolog-nox`
+- A planning engine for NPC plans: `pip install up-fast-downward` (in requirements.txt; no Java needed)
 - Optional: DashScope / OpenAI-compatible key for Qwen (primary LLM)
 - Optional: local GGUF + `llama-cpp-python` for GBNF JSON repair
 
@@ -115,6 +116,14 @@ python scripts/npc_lab.py --npc other.json --hours 24 --at 18
 python scripts/npc_lab.py --say "How's the field?" --llm   # talk to her / LLM decisions (needs a configured LLM)
 python scripts/npc_lab.py --world homestead --who Wren     # any world, any NPC
 ```
+
+In the lab, ask Ada for something in conversation, say a kale stew or a cabbage soup. If she promises (the reply's
+`promise` field), the engine posts a request that she has taken on (`content/base/rules/promises.pl`), and her goal
+becomes `Fulfil request`. Nothing says how: the planner works it out from the actions and recipes, e.g. pick up two
+kale in the yard → walk to the cottage → `craft_kale_stew` at the hearth → walk back → give it to you. The same goes
+for anything she could fetch, gather, make or buy. From the lab script: `python scripts/npc_lab.py --say "Could you
+make me a kale stew?" --hours 6` (needs an LLM for her reply). Planning needs a planning engine:
+`pip install up-fast-downward` (no Java; see Requirements).
 
 Without an LLM the decisions are the rule-based ones (reproducible, free); the prompt an LLM would get is still printed.
 The script rebuilds the Neo4j database.
@@ -246,7 +255,7 @@ Residents of a homestead (a group of kind `homestead`) live by their needs, jobs
 - Jobs and hobbies are data (`job/2`, `hobby/2` in `content/homestead/rules/jobs.pl`); world files set resident properties under `"props"`.
 - **Seasons and weather** (`seasons.pl`): four 7-day seasons; daily weather from per-season odds. Rain waters the fields, storms halt outdoor work, cold nights burn firewood.
 - **Farming** (`farming.pl`): plots go fallow → tilled → sown → ripe; they grow a day at a time when watered or rained on, and wither when dry, out of season or left to rot. The player `tend`s a plot; farmers tend the neediest plots on their own. Crops are data (`crop/2`).
-- **Crafting** (`crafting.pl`): `craft` at a hearth, bench or block makes the first recipe you have everything for. Recipes are data (`recipe/2`).
+- **Crafting**: recipes are data (`content/homestead/recipes/*.json`); each becomes a `craft_<recipe>` action (hold the ingredients, stand by the hearth, bench or block), so NPCs plan with them like any other action. `crafting.pl` only adds the skill gain.
 - **Requests** (`requests.pl`): residents post what the household or they themselves lack on a board. Bringing it earns gratitude, loyalty and renown; ignoring it costs goodwill.
 - **House rules** (`policies.pl`): edicts placed from the build menu (rest day, rationing, market day, night watch, feast days, work songs). Renown buys more slots, and morale feeds into efficiency.
 - **Events** (`events.pl`): pests (kept off by scarecrows or a night watch), winter wolves, storms, and a peddler's cart you can `barter` with.
