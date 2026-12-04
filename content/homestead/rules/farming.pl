@@ -221,9 +221,11 @@ panel(_, fields, Rows) :-
     findall(_{plot: P, stage: S, crop: C, growth: G, days: Days, watered: Wt, weeds: Wd, next: Next},
             ( plot(P), stage(P, S), ( crop_of(P, C, D) -> Days = D.days ; C = '', Days = 0 ), num(P, growth, G),
               ( watered_today(P) -> Wt = true ; weather_is(waters) -> Wt = true ; Wt = false ), num(P, weeds, Wd),
-              ( plot_task(P, [_, _]>>fail, Task) -> task_name(Task, Next) ; S == tilled -> Next = sow ; Next = '' ) ),
+              ( plot_task(P, no_seeds, Task) -> task_name(Task, Next) ; S == tilled -> Next = sow ; Next = '' ) ),
             Rows0),
     sort(plot, @=<, Rows0, Rows).
 
 task_name(sow(_, _), sow) :- !.
 task_name(T, T).
+
+no_seeds(_, _) :- fail.

@@ -62,8 +62,10 @@ active_edicts(G, Active, Idle) :-
          ( findall(Pol-E, edict(G, E, Pol), Ps0), sort(2, @=<, Ps0, Ps1), dedupe_policies(Ps1, Ps),
            policy_slots(G, N), length(Ps, Len), K is min(N, Len), length(Active, K), append(Active, Idle, Ps) )).
 
+% 规则里不用 yall 的 lambda（[X]>>Goal）：包换掉再装回来以后，编译出的辅助谓词不在了，lambda 会悄悄失效
 dedupe_policies([], []).
-dedupe_policies([Pol-E|Rest], [Pol-E|Out]) :- exclude([P-_]>>(P == Pol), Rest, Rest1), dedupe_policies(Rest1, Out).
+dedupe_policies([Pol-E|Rest], [Pol-E|Out]) :- exclude(same_policy(Pol), Rest, Rest1), dedupe_policies(Rest1, Out).
+same_policy(Pol, P-_) :- P == Pol.
 
 policy_on(G, Pol) :- active_edicts(G, A, _), memberchk(Pol-_, A).
 home_policy(P, Pol) :- household(P, G), policy_on(G, Pol).
@@ -76,7 +78,9 @@ morale(P, M) :-
     household(P, G),
     findall(F, ( policy_on(G, Pol), policy(Pol, D), get_dict(morale, D, F) ), Fs),
     ( prop(P, mood, Md), mood_morale(Md, MF) -> true ; MF = 1.0 ),
-    foldl([X, A0, A]>>(A is A0 * X), [MF|Fs], 1.0, M0), M is round(M0 * 100) / 100.
+    foldl(times, [MF|Fs], 1.0, M0), M is round(M0 * 100) / 100.
+
+times(X, A0, A) :- A is A0 * X.
 
 day_off(P) :- home_policy(P, rest_day), today(D), const(rest_every, K), D mod K =:= K - 1.
 
@@ -126,9 +130,11 @@ tick(homestead, E) :-
         E = _{op: announce, text: T, source: homestead}
     ).
 
+of_kind(Kind, K-_-_) :- K == Kind.
+
 surplus(Xs, Keep, Sold) :-
     findall(Kind, member(Kind-_-_, Xs), Ks0), sort(Ks0, Ks),
-    findall(X, ( member(Kind, Ks), include([K-_-_]>>(K == Kind), Xs, Of), length(Of, N), N > Keep,
+    findall(X, ( member(Kind, Ks), include(of_kind(Kind), Xs, Of), length(Of, N), N > Keep,
                  Extra is N - Keep, length(Ex, Extra), append(_, Ex, Of), member(X, Ex) ), Sold).
 
 % 宴席：每季最后一天 18 点（立了 feast_days），或秋天最后一天的丰收宴

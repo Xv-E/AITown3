@@ -1,4 +1,8 @@
 {
   "name": "rpg",
-  "description": "RPG systems: gathering nodes and tools, crafting recipes, coins and trading."
+  "description": "RPG systems: gathering nodes and tools, crafting recipes, coins and trading.",
+  "requires": [
+    "base",
+    "village"
+  ]
 }

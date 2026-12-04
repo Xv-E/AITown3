@@ -1,5 +1,6 @@
 {
   "id": "sick_girlfriend",
+  "packs": ["base"],
   "title": "Lila's Blue Herb",
   "premise": "Your girlfriend is feverish at home. Visit the clinic, ask the doctor, then follow his directions into the forest to gather the right herb and bring it back to her.",
   "locations": [

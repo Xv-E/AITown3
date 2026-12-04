@@ -20,7 +20,21 @@ content/
 - `streets`：街头经济 — `cash` 付给摊档时进摊主口袋（不销毁），摊档卖完向码头 `wholesale` 进 `supplies`，
   `rent_book` 记房租，`collect_dues` 收保护费（全是规则：`streets/rules/street.pl`）
 - `homestead`：据点里过日子的居民 — 饿了吃、困了睡、各有职业和爱好、产出进储物处（规则 `homestead/rules/`，见第 8 节）
-环境变量 `AITOWN_CONTENT_PACKS`（逗号分隔）可以显式指定加载哪些包。
+**按世界加载。** 每个世界文件写明自己用哪些包，建世界时只加载这些包和它们依赖的包：
+
+```json
+// worlds/homestead.json
+{ "id": "homestead", "packs": ["homestead"], ... }
+
+// content/homestead/pack.json
+{ "name": "homestead", "requires": ["base", "village"], ... }
+```
+
+- `base` 总是加载；`requires` 递归补齐，依赖排在依赖它的包之前。
+- 用到的包记在图上（`WorldMeta.content_packs`），读档、重启服务器接着跑时照它加载。
+- 世界文件没写 `packs`（比如大模型现编的世界）就加载 `content/` 下的全部包。
+- 环境变量 `AITOWN_CONTENT_PACKS`（逗号分隔）设了就以它为准，忽略世界文件。
+
 **后加载的包覆盖同名定义**，所以想改 `base` 里的某个动作，新建一个包写同名文件即可：
 
 ```

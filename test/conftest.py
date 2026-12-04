@@ -63,6 +63,17 @@ def mem(neo4j_world):
     Neo4jMemory._instance = previous
 
 
+@pytest.fixture(autouse=True)
+def default_content_packs():
+    """建世界会换成那个世界的内容包；每个测试结束换回默认的全部，别影响下一个测试。"""
+    yield
+    import content
+
+    default = content.active_packs()
+    if content._content is not None and content._content.packs != default:  # noqa: SLF001
+        content.reload_content(default)
+
+
 # ---------- 脚本式测试 ----------
 
 def pytest_pyfunc_call(pyfuncitem):

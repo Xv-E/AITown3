@@ -1,5 +1,6 @@
 {
   "id": "two_npc_talk",
+  "packs": ["base"],
   "title": "Two-NPC Dialogue Template",
   "premise": "Test two NPCs at the same location asking each other questions and sharing facts; optionally test giving items. For simulation, select Anna+Ben (or all NPCs).",
   "locations": [

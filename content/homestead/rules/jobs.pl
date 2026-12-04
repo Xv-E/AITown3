@@ -176,7 +176,7 @@ panel(_, home, Card) :-
     findall(R, (direct(P, G), node('Person', P), \+ player(P), resident_card(P, R)), Rs),
     findall(K-Is, ( stockpile_of(G, S, L), setof(I, (rel('LOCATED_AT', I, L), node('Item', I), I \== S,
                                                      prop(I, portable, true)), Is0),
-                    member(I0, Is0), prop(I0, item_kind, K), include([X]>>prop(X, item_kind, K), Is0, Is) ), KIs0),
+                    member(I0, Is0), prop(I0, item_kind, K), include(item_kind_is(K), Is0, Is) ), KIs0),
     sort(KIs0, KIs), findall(_{kind: K, count: N}, (member(K-Is, KIs), length(Is, N)), Stock),
     Card = _{homestead: G, residents: Rs, stockpile: Stock}.
 
@@ -190,3 +190,5 @@ resident_card(P, _{name: P, work: W, hobby: H, working: Wa, work_blockers: WB, h
     ( efficiency(P, work, E) -> true ; E = 0 ),
     hunger(P, Hu), fatigue(P, F), ( bed_of(P, Bed) -> true ; Bed = '' ),
     ( prop(P, state, St) -> true ; St = '' ).
+
+item_kind_is(K, X) :- prop(X, item_kind, K).

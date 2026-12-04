@@ -1,4 +1,8 @@
 {
   "name": "homestead",
-  "description": "A homestead to run, Elin-style, as pure rules and data: residents with needs, beds, jobs and hobbies; seasons and weather; farming plots; recipes; a request board; house rules (edicts) and morale; pests, wolves, storms and a peddler; romance and weddings; long-term ambitions. Rules in rules/*.pl."
+  "description": "A homestead to run, Elin-style, as pure rules and data: residents with needs, beds, jobs and hobbies; seasons and weather; farming plots; recipes; a request board; house rules (edicts) and morale; pests, wolves, storms and a peddler; romance and weddings; long-term ambitions. Rules in rules/*.pl.",
+  "requires": [
+    "base",
+    "village"
+  ]
 }

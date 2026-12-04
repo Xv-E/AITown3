@@ -140,8 +140,10 @@ tick(rent, E) :-
     ).
 
 tenant_list(L, L) :- is_list(L), !.
-tenant_list(A, L) :- atom(A), catch(atom_json_term(A, L0, []), _, fail), is_list(L0), !, maplist([S, X]>>atom_string(X, S), L0, L).
+tenant_list(A, L) :- atom(A), catch(atom_json_term(A, L0, []), _, fail), is_list(L0), !, maplist(string_atom, L0, L).
 tenant_list(_, []).
+
+string_atom(S, X) :- atom_string(X, S).
 
 arrears_step(T-Paid, A0, A) :-
     atom_string(T, K0), atom_string(K, K0),

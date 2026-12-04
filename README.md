@@ -386,6 +386,7 @@ Browser UI ──HTTP──► web/server.py
 - **Interactions** — item `effects_on` × target `accepts_from` compile to temporary `use_on` ops
 - **Planning** — goal terms → rule pathfinding and/or PDDL; feasibility gate before commit
 - **Memory** — per-character `:Memory` nodes (actions, dialogue, observations) in Neo4j, stamped with game time; semantic search via local embeddings
+- **Packs per world** — a world file lists the content packs it uses (`"packs": ["homestead"]`); each `pack.json` lists what it `requires`. Building a world loads just those (plus `base` and the requirements) and records them on the graph, so a save or a restarted server runs with the same rules. No `packs` means every pack; `AITOWN_CONTENT_PACKS` overrides both
 - **Rules** — content packs add Prolog rules (`content/<pack>/rules/*.pl`, format in `content/README.md`). The engine only reads the graph into facts, asks the rules, and writes back the effects they return as ordinary graph ops; `base` uses this for every action's aftermath (ownership, gifts, trades, theft, assault) as well as hostility with reasons and the forecasts NPCs see before acting
 
 ## License

@@ -1,5 +1,6 @@
 {
   "id": "town_daily_life",
+  "packs": ["rpg"],
   "title": "Campfire Camp",
   "premise": "A production-and-consumption camp: chop wood, gather berries, and keep the eternal campfire burning; lunch and dinner are roasted by the fire. Day and night pass, and the fire slowly dies down—stories emerge in the struggle to survive.",
   "locations": [

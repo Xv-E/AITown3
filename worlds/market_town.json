@@ -1,5 +1,6 @@
 {
   "id": "market_town",
+  "packs": ["rpg"],
   "title": "Market Town",
   "premise": "A small market town with a general stall, a tavern kitchen, a warehouse, and a farm. People work by day and sleep at night. When the stall sells out, someone has to restock it; when customers order food, someone has to cook and serve it.",
   "locations": [

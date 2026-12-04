@@ -78,6 +78,9 @@ def get_world() -> Neo4jWorld:
 def _ensure_default_world(world: Neo4jWorld) -> None:
     """数据库是空的（第一次启动 / 被清空过）就建主世界，打开就能玩；已有世界不动。"""
     if world.run_query("MATCH (l:Location) RETURN l.name AS n LIMIT 1"):
+        from content import use_packs, world_packs
+
+        use_packs(world_packs(world))  # 接着跑已有的世界：用它建时的内容包
         return
     from director import build_from_blueprint, default_world_id, load_world
 

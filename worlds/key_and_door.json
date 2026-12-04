@@ -1,5 +1,6 @@
 {
   "id": "key_and_door",
+  "packs": ["base"],
   "title": "Key and Door",
   "premise": "Walk to the storage room for the key, return to the hall, and use the key on the vault door to open the way.",
   "locations": [

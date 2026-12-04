@@ -1,5 +1,6 @@
 {
   "id": "riverford",
+  "packs": ["rpg"],
   "title": "Riverford",
   "premise": "A walled river town. The square, the market row and the docks are inside the palisade; a bridge crosses to the meadow and the quarry road, the west gate opens on the forest and the south gate on the fields. Beneath the guild hall lies a crypt the guildmaster sealed years ago. The town watch keeps the peace; a wolf hunts the meadow across the bridge.",
   "locations": [

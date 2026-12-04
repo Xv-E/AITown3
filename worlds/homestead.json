@@ -1,5 +1,6 @@
 {
   "id": "homestead",
+  "packs": ["homestead"],
   "title": "Hollowbrook Homestead",
   "premise": "A small homestead in a river valley. Its residents each have a job and a hobby; they eat from the stockpile, sleep in their own beds and get on with their days. Seasons turn every week: sow and harvest, lay in firewood before winter, answer the residents' requests, set the house rules, and help them toward what they want from life. You are the one who keeps the place.",
   "locations": [

@@ -4,7 +4,7 @@
 引擎只认识「能力 (capability)」与通用原语；具体动作 / 状态 / 物品原型都来自
 content/<pack>/ 下的 JSON：
 
-  content/<pack>/pack.json          {"name": ..., "description": ...}
+  content/<pack>/pack.json          {"name": ..., "description": ..., "requires": [依赖的包]}
   content/<pack>/actions/*.json     数据动作（参数 + 条件 + 图操作）
   content/<pack>/states/*.json      角色持续状态（如 asleep）
   content/<pack>/archetypes/*.json  物品原型（如 campfire / stove）
@@ -12,8 +12,12 @@ content/<pack>/ 下的 JSON：
   content/<pack>/gathering/*.json   采集点（展开成 gather_<id> 动作，见 rpg_content.py）
   content/<pack>/recipes/*.json     配方（展开成 craft_<id> 动作）
 
-启用的包由环境变量 AITOWN_CONTENT_PACKS（逗号分隔）决定；未设置时加载 base
-以及 content/ 下其余所有带 pack.json 的包（按名字）。后加载的包覆盖同名定义。
+启用哪些包：
+  1. 环境变量 AITOWN_CONTENT_PACKS（逗号分隔）：显式指定，优先于一切；
+  2. 世界文件的 "packs"：建世界时 use_packs() 只加载这些包和它们 requires 的包（base 总在最前）；
+     包列表写在 WorldMeta.content_packs 上，读档 / 接着跑已有的图时照它加载；
+  3. 都没有：base 以及 content/ 下其余所有带 pack.json 的包（按名字）。
+后加载的包覆盖同名定义；依赖总在依赖它的包之前加载。
 """
 
 from __future__ import annotations
@@ -128,7 +132,7 @@ _content: Optional[ContentRegistry] = None
 
 
 def active_packs() -> List[str]:
-    """AITOWN_CONTENT_PACKS（逗号分隔）优先；否则 base + content/ 下其余所有包（按名字）。"""
+    """AITOWN_CONTENT_PACKS（逗号分隔）优先；否则 base + content/ 下其余所有包（按名字，依赖排在前面）。"""
     raw = os.environ.get("AITOWN_CONTENT_PACKS")
     if raw:
         return [p.strip() for p in raw.split(",") if p.strip()]
@@ -136,7 +140,63 @@ def active_packs() -> List[str]:
         p.name for p in CONTENT_ROOT.iterdir()
         if p.is_dir() and p.name != "base" and (p / "pack.json").is_file()
     ) if CONTENT_ROOT.is_dir() else []
-    return ["base"] + others
+    return resolve_packs(others)
+
+
+def pack_manifest(pack: str, *, root: Optional[Path] = None) -> Dict[str, Any]:
+    path = (root or CONTENT_ROOT) / pack / "pack.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def resolve_packs(packs: List[str], *, root: Optional[Path] = None) -> List[str]:
+    """补上 requires 的包（递归），依赖排在前面，base 总在最前；其余保持给出的顺序。"""
+    out: List[str] = []
+    visiting: set = set()
+
+    def visit(name: str) -> None:
+        if name in out or name in visiting:
+            return
+        visiting.add(name)
+        for dep in pack_manifest(name, root=root).get("requires") or []:
+            visit(str(dep).strip())
+        visiting.discard(name)
+        out.append(name)
+
+    for name in ["base"] + [str(p).strip() for p in packs or [] if str(p).strip()]:
+        visit(name)
+    return out
+
+
+def use_packs(packs: Optional[List[str]]) -> ContentRegistry:
+    """换成某个世界要的包（None / 空 = 默认的全部）。环境变量 AITOWN_CONTENT_PACKS 设了就以它为准。
+    和当前加载的一样就什么都不做。"""
+    if os.environ.get("AITOWN_CONTENT_PACKS") or not packs:
+        wanted = active_packs()
+    else:
+        wanted = resolve_packs(list(packs))
+    with _lock:
+        current = _content
+    if current is not None and current.packs == wanted:
+        return current
+    return reload_content(wanted)
+
+
+def world_packs(world) -> Optional[List[str]]:
+    """图里记着的包列表（WorldMeta.content_packs）；没记就 None。"""
+    try:
+        rows = world.run_query(
+            "MATCH (m {name: 'WorldMeta'}) WHERE m.content_packs IS NOT NULL "
+            "RETURN m.content_packs AS p LIMIT 1") or []
+    except Exception:  # noqa: BLE001
+        return None
+    raw = rows[0].get("p") if rows else None
+    if isinstance(raw, str):
+        raw = [p for p in raw.split(",") if p.strip()]
+    return [str(p).strip() for p in raw] if raw else None
 
 
 def get_content() -> ContentRegistry:

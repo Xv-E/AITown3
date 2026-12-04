@@ -100,6 +100,12 @@ def restore_graph(world, graph: Dict[str, Any]) -> Dict[str, int]:
                 rows=chunk,
             )
     world.run_query("MATCH (n:_Restore) REMOVE n:_Restore, n._sid")
+    try:  # 存档的世界用哪些内容包（WorldMeta.content_packs），读回来就换成那些
+        from content import use_packs, world_packs
+
+        use_packs(world_packs(world))
+    except Exception:  # noqa: BLE001
+        pass
     return {"nodes": len(graph.get("nodes") or []), "rels": len(graph.get("rels") or [])}
 
 

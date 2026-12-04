@@ -1,5 +1,6 @@
 {
   "id": "sealed_archive",
+  "packs": ["base"],
   "title": "Sealed Archive",
   "premise": "Start by asking around the tavern: borrow a crowbar from the smithy to pry open the courtyard trapdoor, fetch the rusty key from the cellar to unlock the archive door; optionally use salve to save the scholar or stamp a warrant to appease the guard.",
   "locations": [

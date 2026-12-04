@@ -1,5 +1,6 @@
 {
   "id": "triad_streets",
+  "packs": ["rpg", "streets"],
   "title": "Neon Streets of Sam Shui",
   "premise": "A crowded harbour district at night. Two triads — the old Silver Dragons on the rooftops and the young Black Tigers in their garage — fight street by street for the right to collect protection money. Every dollar changes hands: hawkers sell noodles and fish balls, buy their stock at the wharf, pay whoever holds their street, and the gangsters spend it again at the same stalls and bars. A newcomer has just stepped off the night ferry with four dollars.",
   "locations": [

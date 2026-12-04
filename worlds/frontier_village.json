@@ -1,5 +1,6 @@
 {
   "id": "frontier_village",
+  "packs": ["village"],
   "title": "Frontier Village",
   "premise": "Three settlers have just staked out a village at the edge of the wild. Around it lie a forest, a quarry and a wheat field, each a short walk across the land. They follow Oren's plan board, building one thing after another, and anyone can mark out new building sites.",
   "locations": [

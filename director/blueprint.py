@@ -766,6 +766,7 @@ def ensure_story_consistency(bp: "EventBlueprint") -> "EventBlueprint":
         source=bp.source,
         terrain=getattr(bp, "terrain", None),
         factions=list(bp.factions),
+        packs=list(getattr(bp, "packs", []) or []),
     )
 
 
@@ -804,6 +805,8 @@ class EventBlueprint:
     # 手画地形（可选）：{"rows": [...], "legend": {"V": "Village", ...}}，见 terrain_gen.from_ascii
     terrain: Optional[Dict[str, Any]] = None
     factions: List[FactionSpec] = field(default_factory=list)
+    # 这个世界用哪些内容包（content/<包>；依赖自动补上，base 总在）。空 = 默认加载全部
+    packs: List[str] = field(default_factory=list)
 
     def normalized(self) -> "EventBlueprint":
         locs = [x.normalized() for x in self.locations]
@@ -965,6 +968,7 @@ class EventBlueprint:
             source=self.source,
             terrain=self.terrain,
             factions=factions,
+            packs=list(self.packs),
         )
         # 故事一致性：悬空 involves / 文案中的剧情物件等
         return ensure_story_consistency(bp)
@@ -992,6 +996,7 @@ class EventBlueprint:
             "rumors": [asdict(x) for x in bp.rumors],
             "social": [{"a": a, "rel": r, "b": b} for a, r, b in bp.social],
             **({"terrain": bp.terrain} if bp.terrain else {}),
+            **({"packs": list(bp.packs)} if bp.packs else {}),
             "factions": [asdict(x) for x in bp.factions],
             "counts": {
                 "locations": len(bp.locations),
@@ -1157,6 +1162,7 @@ class EventBlueprint:
             social=social,
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
+            packs=[str(p).strip() for p in data.get("packs") or [] if str(p).strip()],
             factions=[
                 FactionSpec(
                     name=str(x.get("name", "")),

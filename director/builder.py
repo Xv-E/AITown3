@@ -148,6 +148,10 @@ def build_from_blueprint(
     clear=True 时先清空全库（与现有 rebuild 行为一致）。
     """
     bp = blueprint.normalized()
+    # 先换成这个世界要的内容包：后面的物品原型、动作、规则都按它来
+    from content import use_packs
+
+    content = use_packs(bp.packs)
     if clear:
         world.clear_all()
         logger.info("Director cleared world before build")
@@ -161,6 +165,7 @@ def build_from_blueprint(
             premise=bp.premise,
             source=bp.source,
             event_title=bp.title,
+            content_packs=",".join(content.packs) if bp.packs else "",
         )
     except Exception:
         # Meta 标签可选；失败不阻断
