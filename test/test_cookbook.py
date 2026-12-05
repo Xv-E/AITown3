@@ -1,0 +1,130 @@
+"""lab 的食谱：Ada 一开始只知道屋里有本食谱，没读过就不会做菜；读了（动作 read）才会。不连 Neo4j。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def homestead():
+    import content
+
+    return content.use_packs(["homestead"])
+
+
+def test_kitchen_recipes_are_in_the_cookbook(homestead):
+    stew = homestead.actions["craft_kale_stew"]
+    need = [r for r in stew["requires"] if r.get("prop") == "unread_cookbook"]
+    assert need == [{"op": "prop_neq", "entity": "@c", "label": "Person", "prop": "unread_cookbook", "value": True,
+                     "message": "You don't know how to make kale stew yet: it's in the cookbook"}]
+    assert stew["rpg"]["book"] == "cookbook"
+    # 不在灶台上做的不需要书
+    assert not any(r.get("prop") == "unread_cookbook" for r in homestead.actions["craft_scarecrow"]["requires"])
+
+
+class Graph:
+    """够 graph_ops 读属性用：properties(n)。"""
+
+    def __init__(self, props):
+        self.props = props
+
+    def run_query(self, q, **p):
+        if "RETURN properties(n) AS p" in q:
+            return [{"p": dict(self.props.get(p["name"], {}))}]
+        return []
+
+
+def test_cooking_needs_the_book_read_only_for_who_has_not(homestead):
+    from graph_ops import check_condition
+
+    need = next(r for r in homestead.actions["craft_kale_stew"]["requires"] if r.get("prop") == "unread_cookbook")
+    ctx = {"c": "Ada", "actor": "Ada"}
+    ok, why = check_condition(Graph({"Ada": {"unread_cookbook": True}}), need, ctx)
+    assert not ok and "it's in the cookbook" in why
+    assert check_condition(Graph({"Ada": {"unread_cookbook": False}}), need, ctx)[0]
+    assert check_condition(Graph({"Ada": {}}), need, ctx)[0]  # 没这个属性（别的世界、玩家）照常会做
+
+
+def test_read_teaches_the_cookbook(homestead):
+    read = homestead.actions["read"]
+    assert read["effects"] == [{"op": "set_prop", "entity": "@c", "label": "Person", "prop": "unread_cookbook",
+                                "value": False}]
+    assert [p["name"] for p in read["params"]] == ["c", "b", "l"]
+
+
+def test_she_plans_to_read_before_she_cooks(homestead):
+    from compiler import PlanningConfig, Snapshot, compile_pddl
+    from content import apply_archetype
+    from solver import solve_pddl
+
+    def item(arch):
+        spec = apply_archetype({"archetype": arch})
+        props = {k: v for k, v in spec.items() if k not in ("script", "blueprint", "footprint")}
+        props.update(((spec.get("script") or {}).get("initial_state") or {}))
+        return ("Item", props)
+
+    snap = Snapshot()
+    snap.objects.update(
+        Yard=("Location", {}), Cottage=("Location", {}),
+        Ada=("Person", {"hp": 100, "unread_cookbook": True}),
+        Kale1=item("kale"), Kale2=item("kale"), KitchenHearth=item("kitchen_hearth"), Cookbook=item("cookbook"),
+    )
+    snap.edges["ADJACENT_TO"] = {("Yard", "Cottage"), ("Cottage", "Yard")}
+    snap.location.update(Ada="Yard", Kale1="Yard", Kale2="Yard", KitchenHearth="Cottage", Cookbook="Cottage")
+    goal = [{"op": "has_item", "person": "@self", "item": "kind:stew"}]
+    compiled = compile_pddl(snap, "Ada", goal, config=PlanningConfig(), content=homestead)
+    result = solve_pddl(compiled.domain, compiled.problem, engines=["unified_planning"])
+    assert result["success"], result.get("error")
+    steps = [name for name, _ in compiled.decode(result["plan"])]
+    assert "read" in steps and "craft_kale_stew" in steps
+    assert steps.index("read") < steps.index("craft_kale_stew")
+
+
+class LabWorld:
+    """lab 的缩小版：Ada 在 Yard，甘蓝在院子里，灶台和食谱在屋里。"""
+
+    def __init__(self, unread=True):
+        self.unread = unread
+
+    def run_query(self, q, **k):
+        if "RETURN properties(p) AS p" in q:
+            return [{"p": {"name": "Ada", "unread_cookbook": self.unread}}]
+        if "-[:LOCATED_AT]->(l:Location) RETURN l.name AS l " in q:
+            return [{"l": "Yard"}]
+        if "UNWIND [here] + nexts" in q:
+            return [
+                {"l": "Yard", "n": "Kale1", "k": "kale", "is_here": True},
+                {"l": "Cottage", "n": "KitchenHearth", "k": "kitchen_hearth", "is_here": False},
+                {"l": "Cottage", "n": "Cookbook", "k": "cookbook", "is_here": False},
+            ]
+        if "portable, true) = false" in q:
+            return [{"k": "kitchen_hearth"}]
+        if "toLower(coalesce(b.item_kind, '')) = $k" in q:
+            return [{"b": "Cookbook", "l": "Cottage", "h": None}] if k.get("k") == "cookbook" else []
+        return []
+
+
+def test_unread_cookbook_hides_its_recipes_in_talk(homestead):
+    import dialogue_service as ds
+
+    brief = ds.surroundings_brief(LabWorld(unread=True), "Ada")
+    assert "Kale stew" not in brief
+    assert ("You know there is a cookbook (Cookbook at Cottage), but you haven't read it, "
+            "so you don't know its recipes yet.") in brief
+    after = ds.surroundings_brief(LabWorld(unread=False), "Ada")
+    assert "Recipes you know" in after and "Kale stew (stew) = 2 kale at a kitchen hearth" in after
+    assert "haven't read it" not in after
+
+
+def test_lab_starts_with_an_unread_cookbook():
+    world = json.loads((ROOT / "worlds" / "lab.json").read_text(encoding="utf-8"))
+    ada = json.loads((ROOT / "worlds" / "lab" / "npc.json").read_text(encoding="utf-8"))
+    book = next(i for i in world["items"] if i["name"] == "Cookbook")
+    assert book == {"name": "Cookbook", "archetype": "cookbook", "located_at": "Cottage"}
+    assert ada["props"]["unread_cookbook"] is True
+    assert world["facts"][0]["known_by"] == ["Ada"] and "cookbook" in world["facts"][0]["text"]

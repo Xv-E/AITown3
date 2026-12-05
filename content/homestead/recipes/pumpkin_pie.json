@@ -15,5 +15,6 @@
   },
   "duration": 1,
   "skill": "cooking",
-  "description": "Bake a pumpkin pie at the kitchen hearth."
+  "description": "Bake a pumpkin pie at the kitchen hearth.",
+  "book": "cookbook"
 }

@@ -20,6 +20,7 @@
       "cooking": 1
     },
     "hunger": 30,
-    "fatigue": 20
+    "fatigue": 20,
+    "unread_cookbook": true
   }
 }

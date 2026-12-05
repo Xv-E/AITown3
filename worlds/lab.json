@@ -4,7 +4,7 @@
     "homestead"
   ],
   "title": "NPC Lab",
-  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to make you something, say a cabbage soup or a kale stew. If she promises, she works out for herself how to get it to you: the ingredients are in the yard, and the kitchen hearth is in the cottage. Start the simulation and see whether the dish reaches you.",
+  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to make you something, say a cabbage soup or a kale stew. If she promises, she works out for herself how to get it to you: the ingredients are in the yard, and the kitchen hearth is in the cottage. She doesn't know any recipes yet: there is a cookbook in the cottage, and she has to read it before she can cook from it. Start the simulation and see whether the dish reaches you.",
   "locations": [
     {
       "name": "Yard",
@@ -73,6 +73,11 @@
       "located_at": "Cottage"
     },
     {
+      "name": "Cookbook",
+      "archetype": "cookbook",
+      "located_at": "Cottage"
+    },
+    {
       "name": "Plot1",
       "archetype": "plot",
       "located_at": "Field",
@@ -128,7 +133,16 @@
     }
   ],
   "quests": [],
-  "facts": [],
+  "facts": [
+    {
+      "name": "CookbookInCottage",
+      "secret_level": 0,
+      "known_by": [
+        "Ada"
+      ],
+      "text": "There is an old cookbook on the shelf in the cottage. Ada has never opened it, so she doesn't know its recipes yet."
+    }
+  ],
   "rumors": [],
   "social": [],
   "factions": [

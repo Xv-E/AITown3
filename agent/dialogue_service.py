@@ -13,7 +13,7 @@ import json
 import logging
 import os
 import re
-from typing import Callable, Any, Dict, List, Optional
+from typing import Callable, Any, Dict, List, Optional, Tuple
 
 from agent_profile import AgentProfile
 from inner_life import (
@@ -775,8 +775,9 @@ def situation_brief(world, name: str) -> str:
 SURROUNDINGS_LIMIT = 14
 
 
-def _known_recipes(stations: set) -> List[str]:
-    """内容包里的配方（recipes/*.json 展开的 craft_* 动作），只留世界里真有那台设施的。"""
+def _known_recipes(stations: set, unread: Optional[set] = None) -> List[str]:
+    """内容包里的配方（recipes/*.json 展开的 craft_* 动作），只留世界里真有那台设施的。
+    unread：这个人还没读过的书（Person.unread_<书> = true）；写在那些书里的配方她还不会。"""
     try:
         from content import get_content
 
@@ -791,6 +792,8 @@ def _known_recipes(stations: set) -> List[str]:
         station = str(rpg.get("station") or "")
         if station and station not in stations:
             continue
+        if rpg.get("book") and rpg["book"] in (unread or set()):
+            continue
         counts: Dict[str, int] = {}
         for kind in rpg.get("inputs") or []:
             counts[kind] = counts.get(kind, 0) + 1
@@ -800,6 +803,37 @@ def _known_recipes(stations: set) -> List[str]:
         at = f" at a {station.replace('_', ' ')}" if station else ""
         out.append(f"{label} ({makes}) = {needs}{at}")
     return sorted(out)
+
+
+def _unread_books(world, name: str) -> Tuple[set, Dict[str, str]]:
+    """name 还没读的书（Person.unread_<书> = true，且有配方写在那本书里），以及每种书在哪（"Cookbook at Cottage"）。"""
+    try:
+        from content import get_content
+
+        kinds = {str((s.get("rpg") or {}).get("book") or "") for s in get_content().actions.values()} - {""}
+    except Exception:  # noqa: BLE001
+        return set(), {}
+    if not kinds:
+        return set(), {}
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN properties(p) AS p", n=name) or []
+    props = dict(rows[0]["p"]) if rows and rows[0].get("p") else {}
+    unread = {k for k in kinds if props.get(f"unread_{k}") is True}
+    where: Dict[str, str] = {}
+    for kind in unread:
+        found = world.run_query(
+            """
+            MATCH (b:Item) WHERE toLower(coalesce(b.item_kind, '')) = $k
+            OPTIONAL MATCH (b)-[:LOCATED_AT]->(l:Location)
+            OPTIONAL MATCH (h:Person)-[:HAS_ITEM]->(b)
+            RETURN b.name AS b, l.name AS l, h.name AS h LIMIT 1
+            """,
+            k=kind,
+        ) or []
+        if found:
+            r = found[0]
+            place = f"at {r['l']}" if r.get("l") else (f"held by {r['h']}" if r.get("h") else "")
+            where[kind] = f"{r['b']} {place}".strip()
+    return unread, where
 
 
 def surroundings_brief(world, name: str) -> str:
@@ -852,7 +886,13 @@ def surroundings_brief(world, name: str) -> str:
     for place, things in by_place.items():
         tag = " (here)" if place == here else ""
         lines.append(f"At {place}{tag}: " + ", ".join(things))
-    recipes = _known_recipes(stations)
+    unread, books = _unread_books(world, name)
+    recipes = _known_recipes(stations, unread)
+    for book in sorted(unread):
+        where = books.get(book)
+        at = f" ({where})" if where else ""
+        lines.append(f"You know there is a {book}{at}, but you haven't read it, so you don't know its recipes yet. "
+                     f"To cook anything from it you have to read it first (action read), then cook.")
     if recipes:
         # 说成她自己会做的：只写「这里能做」时模型会说成「你要是有灶台……」
         lines.append("Recipes you know (you can make these yourself: get the ingredients, go to the station): "
