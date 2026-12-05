@@ -85,6 +85,19 @@ def filter_view(view: Any, me: str, k: Knowledge) -> Any:
     )
 
 
+def unread_books(props: Optional[Dict[str, Any]]) -> Set[str]:
+    """还没读的书（Person.unread_<书> = true）：书里的配方她还不会。"""
+    return {k[len("unread_"):] for k, v in (props or {}).items() if k.startswith("unread_") and v is True}
+
+
+def unknown_actions(props: Optional[Dict[str, Any]], actions: Dict[str, Dict[str, Any]]) -> Set[str]:
+    """她还不知道的动作：写在没读过的书里的配方。规划时不给规划器，就像她脑子里没有这条路。"""
+    books = unread_books(props)
+    if not books:
+        return set()
+    return {n for n, s in actions.items() if str(((s or {}).get("rpg") or {}).get("book") or "") in books}
+
+
 def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
     """planner.compiler.Snapshot → 同上。"""
     if k.omniscient:

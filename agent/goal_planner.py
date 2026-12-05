@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from goal_to_pddl import GoalToPDDLConverter
 from registry import act
@@ -877,16 +877,30 @@ def _plan_compiled(
     conditions: List[Dict[str, Any]],
     buf: Dict[str, str],
 ) -> PlanResult:
-    """从内容数据自动编译的 PDDL（planner/compiler.py）。"""
-    from compiler import load_snapshot, plan_compiled
-    from knowledge import filter_snapshot, load_knowledge
+    """从内容数据自动编译的 PDDL（planner/compiler.py）。
 
-    snap = filter_snapshot(load_snapshot(world), character, load_knowledge(world, character))
-    result = plan_compiled(world, character, conditions, snapshot=snap)
+    只按她知道的规划：地方、东西用信念（filter_snapshot），没读过的书里的配方不给规划器。
+    这样连不通时，如果手边有没读的书，就先去读（线索）；读完下次再规划，路可能就通了。"""
+    from compiler import load_config, load_snapshot, plan_compiled
+    from content import get_content
+    from knowledge import filter_snapshot, load_knowledge, unknown_actions, unread_books
+
+    know = load_knowledge(world, character)
+    snap = filter_snapshot(load_snapshot(world), character, know)
+    props = (snap.objects.get(character) or ("", {}))[1]
+    hidden = set() if know.omniscient else unknown_actions(props, get_content().actions)
+    overrides = {"exclude_actions": sorted(load_config().exclude_actions | hidden)} if hidden else None
+    result = plan_compiled(world, character, conditions, overrides=overrides, snapshot=snap)
     buf["domain"] = result.get("domain") or ""
     buf["problem"] = result.get("problem") or ""
     if not result["success"]:
-        return PlanResult(success=False, error=f"Compiled PDDL: {result.get('error')}")
+        err = f"Compiled PDDL: {result.get('error')}"
+        if hidden:
+            clue = _read_for_clue(world, character, snap, unread_books(props))
+            if clue is not None:
+                return clue
+            err += f" (you don't know the recipes in your unread {', '.join(sorted(unread_books(props)))} yet)"
+        return PlanResult(success=False, error=err)
     return PlanResult(
         success=True,
         plan=list(result["plan"]),
@@ -894,6 +908,50 @@ def _plan_compiled(
         domain_str=result.get("domain") or "",
         problem_str=result.get("problem") or "",
     )
+
+
+CLUE_PREFIX = "clue:"
+
+
+def _read_for_clue(world: "Neo4jWorld", character: str, snap: Any, books: Set[str]) -> Optional[PlanResult]:
+    """连不通、她又知道一本没读的书在哪：计划只到"去读它"为止（engine=clue:read <书>）。
+    读完不再是线索，下次规划用上新学的配方；还不通就是真的不通。"""
+    found = []
+    for name, (label, props) in snap.objects.items():
+        if label != "Item" or str(props.get("item_kind") or "").lower() not in books:
+            continue
+        held = snap.holder.get(name) == character
+        loc = snap.location.get(name)
+        if not held and not loc:
+            continue
+        here = loc == snap.location.get(character)
+        found.append((0 if held else 1 if here else 2, name, "" if held else loc))
+    for _, book, loc in sorted(found):
+        kind = str(snap.objects[book][1].get("item_kind") or "").lower()
+        action = _learning_action(kind)
+        if not action:
+            continue
+        res = _plan_perform_action(world, character, {"target_entity": action, "args": [book], "at_location": loc})
+        if res.success:
+            res.engine = f"{CLUE_PREFIX}{action} {book}"
+            return res
+    return None
+
+
+def _learning_action(book: str) -> str:
+    """把 unread_<书> 改成 false 的内容动作（homestead 里是 read）。"""
+    from content import get_content
+
+    for name, spec in get_content().actions.items():
+        for e in (spec or {}).get("effects") or []:
+            if e.get("op") == "set_prop" and e.get("prop") == f"unread_{book}" and e.get("value") is False:
+                return name
+    return ""
+
+
+def is_clue_plan(engine: Any) -> bool:
+    """计划只是去找线索（读书……），还没到目标本身。"""
+    return str(engine or "").startswith(CLUE_PREFIX)
 
 
 def _as_far_as_known(err: str) -> str:

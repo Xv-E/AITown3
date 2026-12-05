@@ -129,3 +129,83 @@ def test_lab_starts_with_an_unread_cookbook():
     assert book == {"name": "Cookbook", "archetype": "cookbook", "located_at": "Cottage"}
     assert ada["props"]["unread_cookbook"] is True
     assert world["facts"][0]["known_by"] == ["Ada"] and "cookbook" in world["facts"][0]["text"]
+
+
+def _lab_snapshot(unread=True):
+    from compiler import Snapshot
+    from content import apply_archetype
+
+    def item(arch):
+        spec = apply_archetype({"archetype": arch})
+        props = {k: v for k, v in spec.items() if k not in ("script", "blueprint", "footprint")}
+        props.update(((spec.get("script") or {}).get("initial_state") or {}))
+        return ("Item", props)
+
+    snap = Snapshot()
+    snap.objects.update(
+        Yard=("Location", {}), Cottage=("Location", {}),
+        Ada=("Person", {"hp": 100, "unread_cookbook": unread}), Keeper=("Person", {"hp": 100}),
+        Kale1=item("kale"), Kale2=item("kale"), KitchenHearth=item("kitchen_hearth"), Cookbook=item("cookbook"),
+    )
+    snap.edges["ADJACENT_TO"] = {("Yard", "Cottage"), ("Cottage", "Yard")}
+    snap.location.update(Ada="Yard", Keeper="Yard", Kale1="Yard", Kale2="Yard", KitchenHearth="Cottage",
+                         Cookbook="Cottage")
+    return snap
+
+
+class AdaInYard:
+    def run_query(self, q, **k):
+        if "MATCH (p:Person {name: $n})-[:LOCATED_AT]" in q:
+            return [{"loc": "Yard"}]
+        return []
+
+
+@pytest.fixture
+def lab_planner(homestead, monkeypatch):
+    import compiler
+    import goal_planner
+    import knowledge
+
+    state = {"unread": True}
+    monkeypatch.setattr(compiler, "load_snapshot", lambda world: _lab_snapshot(state["unread"]))
+    monkeypatch.setattr(knowledge, "load_knowledge", lambda world, me: knowledge.Knowledge(
+        places={"Yard", "Cottage"},
+        items={"Kale1": ("Yard", None), "Kale2": ("Yard", None), "Cookbook": ("Cottage", None)}))
+    monkeypatch.setattr(goal_planner, "_plan_go_to_location", lambda w, c, where, explore=False:
+                        goal_planner.PlanResult(success=True, plan=[("move", [c, "Yard", where])]))
+    return state
+
+
+def test_unknown_recipes_are_not_in_her_head(homestead):
+    from knowledge import unknown_actions
+
+    hidden = unknown_actions({"unread_cookbook": True}, homestead.actions)
+    assert "craft_kale_stew" in hidden and "craft_scarecrow" not in hidden and "read" not in hidden
+    assert unknown_actions({"unread_cookbook": False}, homestead.actions) == set()
+
+
+def test_without_the_recipe_the_plan_stops_at_reading_the_book(lab_planner):
+    import goal_planner
+
+    want = [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}]
+    res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {})
+    # 不知道配方就连不通；手边有本没读的食谱：计划只到读它为止
+    assert res.success and goal_planner.is_clue_plan(res.engine), res.error
+    assert res.engine == "clue:read Cookbook"
+    assert res.plan == [("move", ["Ada", "Yard", "Cottage"]), ("read", ["Ada", "Cookbook", "Cottage"])]
+
+    # 读过了：配方在脑子里了，整条路连通
+    lab_planner["unread"] = False
+    res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {})
+    assert res.success and not goal_planner.is_clue_plan(res.engine), res.error
+    steps = [name for name, _ in res.plan]
+    assert "craft_kale_stew" in steps and "read" not in steps and steps[-1] == "give"
+
+
+def test_no_book_to_read_means_no_plan(lab_planner, monkeypatch):
+    import goal_planner
+
+    monkeypatch.setattr(goal_planner, "_learning_action", lambda book: "")
+    res = goal_planner._plan_compiled(AdaInYard(), "Ada", [{"op": "has_item", "person": "Keeper",
+                                                            "item": "kind:stew"}], {})
+    assert not res.success and "you don't know the recipes in your unread cookbook yet" in res.error

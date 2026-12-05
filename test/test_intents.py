@@ -150,3 +150,28 @@ def test_decision_prompt_lists_what_is_stuck():
     assert pb._get_intents_text(NS(name="Ada")) == (
         "- Fulfil request -> Keeper (stew) (why: Keeper wants stew): can't yet, "
         "no kale (as far as you know; explore or ask others)")
+
+
+def test_a_clue_plan_keeps_the_intent_until_the_real_plan(loop):
+    import goal_feasibility
+    import intents
+
+    lp, state = loop
+    reading = goal_feasibility.FeasibilityResult(ok=True, goal_data=dict(STEW), engine="clue:read Cookbook",
+                                                 plan=[("read", ["Ada", "Cookbook", "Cottage"])])
+    lp._keep_intent_while_looking(state, reading)
+    assert lp.logged == [("intent", "Looking for what's missing first: read Cookbook")]
+    [it] = intents.load(lp.world, "Ada")
+    assert it["missing"] == "don't know how yet; going to read Cookbook first"
+
+    # 被打断后再接手：还是去读书，打算不拿掉
+    reading.intent = it
+    lp._take_up_intent(state, reading)
+    assert intents.load(lp.world, "Ada")
+    # 读完了，真正的计划：接手就拿掉
+    cooking = goal_feasibility.FeasibilityResult(ok=True, goal_data=dict(STEW), engine="compiled:up",
+                                                 plan=[("craft_kale_stew", ["Ada"])])
+    cooking.intent = it
+    lp._keep_intent_while_looking(state, cooking)
+    lp._take_up_intent(state, cooking)
+    assert intents.load(lp.world, "Ada") == []
