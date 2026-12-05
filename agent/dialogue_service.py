@@ -766,6 +766,99 @@ def situation_brief(world, name: str) -> str:
                 lines.append(f"You NEED {r['kind']} and posted a request for it ({pay}). Reason: {r.get('reason') or '-'}")
     except Exception:
         pass
+    around = surroundings_brief(world, name)
+    if around:
+        lines.append(around)
+    return "\n".join(lines)
+
+
+SURROUNDINGS_LIMIT = 14
+
+
+def _known_recipes(stations: set) -> List[str]:
+    """内容包里的配方（recipes/*.json 展开的 craft_* 动作），只留世界里真有那台设施的。"""
+    try:
+        from content import get_content
+
+        actions = get_content().actions
+    except Exception:  # noqa: BLE001
+        return []
+    out: List[str] = []
+    for spec in actions.values():
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") != "craft":
+            continue
+        station = str(rpg.get("station") or "")
+        if station and station not in stations:
+            continue
+        counts: Dict[str, int] = {}
+        for kind in rpg.get("inputs") or []:
+            counts[kind] = counts.get(kind, 0) + 1
+        needs = " + ".join(f"{n} {k}" for k, n in counts.items()) or "nothing"
+        makes = (rpg.get("output") or {}).get("archetype") or (rpg.get("output") or {}).get("item_kind") or "?"
+        label = rpg.get("label") or makes
+        at = f" at a {station.replace('_', ' ')}" if station else ""
+        out.append(f"{label} ({makes}) = {needs}{at}")
+    return sorted(out)
+
+
+def surroundings_brief(world, name: str) -> str:
+    """说话的人身边真有的东西：手上拿着什么、这里和隔壁有什么、按世界里的设施能做什么。
+    台词只许提这些（不然模型会编出不存在的棚子、炉子、锁）。"""
+    if world is None or not name:
+        return ""
+    try:
+        here_rows = world.run_query(
+            "MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l LIMIT 1", n=name
+        ) or []
+        here = here_rows[0]["l"] if here_rows else ""
+        held = world.run_query(
+            "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) "
+            "RETURN i.name AS n, coalesce(i.archetype, i.item_kind, '') AS k ORDER BY n",
+            n=name,
+        ) or []
+        near = world.run_query(
+            """
+            MATCH (:Person {name: $n})-[:LOCATED_AT]->(here:Location)
+            OPTIONAL MATCH (here)-[:ADJACENT_TO]-(next:Location)
+            WITH here, collect(DISTINCT next) AS nexts
+            UNWIND [here] + nexts AS loc
+            MATCH (i:Item)-[:LOCATED_AT]->(loc)
+            WHERE NOT ()-[:HAS_ITEM]->(i)
+            RETURN loc.name AS l, i.name AS n, coalesce(i.archetype, i.item_kind, '') AS k,
+                   loc = here AS is_here
+            ORDER BY is_here DESC, l, n
+            """,
+            n=name,
+        ) or []
+        stations = {
+            str(r["k"]) for r in (world.run_query(
+                "MATCH (i:Item) WHERE coalesce(i.portable, true) = false "
+                "RETURN DISTINCT coalesce(i.item_kind, i.archetype, '') AS k"
+            ) or []) if r.get("k")
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.debug("surroundings failed: %s", e)
+        return ""
+
+    def _thing(r) -> str:
+        k = str(r.get("k") or "").replace("_", " ")
+        return f"{r['n']} ({k})" if k and k.lower() != str(r["n"]).lower() else str(r["n"])
+
+    lines = ["You hold: " + (", ".join(_thing(r) for r in held) if held else "nothing")]
+    by_place: Dict[str, List[str]] = {}
+    for r in near[:SURROUNDINGS_LIMIT]:
+        by_place.setdefault(str(r["l"]), []).append(_thing(r))
+    for place, things in by_place.items():
+        tag = " (here)" if place == here else ""
+        lines.append(f"At {place}{tag}: " + ", ".join(things))
+    recipes = _known_recipes(stations)
+    if recipes:
+        lines.append("Things that can be made here: " + "; ".join(recipes))
+    lines.append(
+        "These are the only nearby things, places and recipes. Don't invent others (no sheds, locks, cellars "
+        "or stores that aren't listed); if something isn't here, say so plainly."
+    )
     return "\n".join(lines)
 
 
