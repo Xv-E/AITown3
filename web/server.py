@@ -636,6 +636,8 @@ async def api_execute(req: ExecuteActionRequest):
                         force_mock=False,
                         player_message=msg,
                         history=list(req.history or []),
+                        # 开了工具的 NPC（npc_tools）能查自己的日志、把东西递给你
+                        loop=get_world_simulator()._game_loop,  # noqa: SLF001
                     )
 
                 # Run dialogue LLM in thread pool to avoid blocking the event loop / connection pool
@@ -649,6 +651,9 @@ async def api_execute(req: ExecuteActionRequest):
                 get_world_simulator().record_conversation(world, a, b, loc, said)
                 # 聊完 NPC 要想想要不要照你说的做（带上前面几句，知道在聊什么）
                 get_world_simulator().heard(b, a, list(req.history or [])[-4:] + said)
+                given = [g for g in dialogue.get("given") or [] if g.get("to") == a]
+                if given:
+                    reason = f"{reason} ({b} gave you {', '.join(str(g.get('item')) for g in given)})"
             except Exception as e:
                 dialogue = {
                     "summary": "dialogue failed",
@@ -785,6 +790,8 @@ def api_character_memories(name: str, limit: int = 50, query: Optional[str] = No
 
 class BrainRequest(BaseModel):
     brain: str  # llm | routine
+    # 工具调用（agent/npc_tools.py）：on | off | talk | decide；不给就不改（默认看 AITOWN3_NPC_TOOLS）
+    tools: Optional[str] = None
 
 
 @app.post("/api/characters/{name}/brain")
@@ -798,7 +805,13 @@ def api_character_brain(name: str, req: BrainRequest):
     brain = normalize_brain(req.brain)
     world.run_query("MATCH (p:Person {name: $n}) SET p.brain = $b", n=name, b=brain)
     what = "thinks with the LLM" if brain == "llm" else "follows the daily routine only"
-    return {"ok": True, "name": name, "brain": brain, "message": f"{name} now {what}."}
+    out = {"ok": True, "name": name, "brain": brain, "message": f"{name} now {what}."}
+    if req.tools is not None:
+        tools = req.tools.strip().lower() or "off"
+        world.run_query("MATCH (p:Person {name: $n}) SET p.tools = $t", n=name, t=tools)
+        out["tools"] = tools
+        out["message"] += f" Tools: {tools}."
+    return out
 
 
 @app.get("/api/characters/{name}/mind")
