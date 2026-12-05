@@ -454,6 +454,60 @@ class GameLoop:
             if normalize_brain(row.get("brain")) == "routine":
                 self._escalate(state, f"stuck on {what}")
 
+    def _resume_intent(self, state: AgentState) -> Any:
+        """记着的打算里第一件现在做得成的（评估结果）；顺手放下已经成了 / 太久的。"""
+        import intents
+        from goal_feasibility import assess_goal
+
+        name = state.agent.name
+        try:
+            it, res, gone = intents.resume(
+                self.world, name, lambda g: assess_goal(self.world, name, g, engines=self.plan_engines),
+                now=self.sim_time)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] intents {name}: {e}")
+            return None
+        for g in gone:
+            word = "Done" if g.get("outcome") == "done" else "Gave up on"
+            self._log(state, "intent", f"{word}: {intents.text(g)}")
+        if it is None:
+            return None
+        res.intent = it
+        return res
+
+    def _take_up_intent(self, state: AgentState, res: Any) -> None:
+        """真的接着做了：从打算里拿掉（照计划做下去；半路又卡住，大模型再选它时会重新记上）。"""
+        import intents
+
+        it = getattr(res, "intent", None) or {}
+        try:
+            intents.drop(self.world, state.agent.name, it.get("goal_data") or res.goal_data)
+        except Exception:  # noqa: BLE001
+            pass
+        self._log(state, "intent", f"Picking it back up: {intents.text(it) if it else _goal_text(res.goal_data)}",
+                  reason=f"Earlier it couldn't be done ({it.get('missing') or 'something was missing'}); now it can")
+
+    def _park_intent(self, state: AgentState, goal: Dict[str, Any]) -> None:
+        """大模型想做的事这一拍做不成（不是已经成了）：记成打算，找到线索再接着做。"""
+        import intents
+        from goal_feasibility import assess_goal
+
+        name = state.agent.name
+        try:
+            _, bad = sanitize_goal_target(self.world, name, str(goal.get("goal") or ""), goal.get("target_entity"))
+            if bad:
+                return  # 目标本身写错了（没这个东西 / 不是人），不是缺线索
+            res = assess_goal(self.world, name, goal, engines=self.plan_engines)
+            if getattr(res, "already_satisfied", False) or (res.ok and res.plan):
+                return
+            missing = str(res.reason or "no plan")
+            if intents.park(self.world, name, goal, missing=missing, now=self.sim_time):
+                self._log(state, "intent", f"Can't yet: {_goal_text(goal)}", reason=missing)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] park intent {name}: {e}")
+
     def _post_request(self, state: AgentState, kind: str, why: str) -> None:
         from job_board import post
 
@@ -2600,6 +2654,10 @@ class GameLoop:
                              if (c or {}).get("source") in ("routine", "social_interrupt", "shop") or (c or {}).get("rules")]
         ephemeral_cands = [] if routine_only else self._ephemeral_action_candidates(state)
         has_routine = self._has_routine(state)
+        # 先前卡住的打算：线索找到了（现在规划得出来）就接着做，这一拍不用再问大模型
+        resumed = None
+        if not routine_only and not in_plan and not self._is_player(state):
+            resumed = self._resume_intent(state)
         if routine_only:
             candidates = list(routine_cands)
             state.decision_mode = "routine"
@@ -2623,7 +2681,7 @@ class GameLoop:
                 "ephemeral_n": len(ephemeral_cands),
             }
         else:
-            candidates = agent.generate_candidate_goals(
+            candidates = [] if resumed is not None else agent.generate_candidate_goals(
                 decider=decider,
                 parent_goal=None,
                 current_goal=(
@@ -2688,6 +2746,8 @@ class GameLoop:
                     "goal": c0.get("goal"),
                     "target_entity": c0.get("target_entity"),
                     "interact_action": c0.get("interact_action"),
+                    **({"args": list(c0["args"])} if c0.get("args") else {}),
+                    "reason": c0.get("reason") or "",
                 }
                 break
 
@@ -2711,6 +2771,12 @@ class GameLoop:
                 if assessed.ok and not assessed.already_satisfied and assessed.plan:
                     picked = assessed
                     break
+        if picked is None and resumed is not None:
+            picked = resumed
+            self._take_up_intent(state, resumed)
+            state.decision_mode = "intent"
+            state.decision_process = {"planner": "intent", "note": "Resumed an earlier plan: what was missing is found",
+                                      "goal": _goal_text(resumed.goal_data)}
         if picked is None and not self._rule_based(state):
             # LLM 自己的选择优先；与当前目标相同则继续原计划
             for c in candidates:
@@ -2833,6 +2899,8 @@ class GameLoop:
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] progress {agent.name}: {e}")
+        if llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
+            self._park_intent(state, llm_goal)
 
         if picked is None:
             # wait + backoff

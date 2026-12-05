@@ -1,0 +1,127 @@
+"""
+打算：自己决定要做、眼下却做不成的事（缺线索：不知道东西在哪、不知道去哪、还缺一步……）。
+
+  park    大模型选的目标规划不出来：记下来，连同卡在哪（规划器的原话，如 "as far as you know"）
+  resume  每次做决定前把记着的打算再规划一遍：能做了（找到线索了）就接着做；
+          已经成了就放下；还不行就更新卡在哪
+  lines   决策提示词里的一段：哪些事还卡着、缺什么，先去补（探索 / 问人 / 读 / 学）
+
+存在 Person.intents（JSON 列表，最多 MAX_INTENTS 件，过 KEEP_HOURS 小时还没成就算了）。
+内容无关：任何目标都可以挂，判断能不能做、做没做成全交给 goal_feasibility.assess_goal。
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+MAX_INTENTS = 3
+KEEP_HOURS = 36.0
+KEYS = ("goal", "target_entity", "args", "interact_action", "at_location")
+SKIP_GOALS = frozenset({"", "Gain information"})  # 去找人聊不算打算：聊天本身就是找线索
+
+
+def _hours(h: float) -> float:
+    from routine import DAY_LENGTH_SECONDS
+
+    return h * DAY_LENGTH_SECONDS / 24.0
+
+
+def key(goal_data: Dict[str, Any]) -> str:
+    args = ",".join(str(a) for a in goal_data.get("args") or [])
+    return f"{goal_data.get('goal')}|{goal_data.get('target_entity') or ''}|{goal_data.get('interact_action') or ''}|{args}"
+
+
+def text(intent: Dict[str, Any]) -> str:
+    g = intent.get("goal_data") or {}
+    out = str(g.get("goal") or "?")
+    if g.get("target_entity"):
+        out += f" -> {g['target_entity']}"
+    if g.get("args"):
+        out += f" ({', '.join(str(a) for a in g['args'])})"
+    return out
+
+
+def load(world: Any, who: str) -> List[Dict[str, Any]]:
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.intents AS v", n=who) or []
+    raw = rows[0].get("v") if rows else None
+    try:
+        items = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        return []
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("goal_data"), dict)]
+
+
+def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
+    world.run_query("MATCH (p:Person {name: $n}) SET p.intents = $v", n=who,
+                    v=json.dumps(items[-MAX_INTENTS:], ensure_ascii=False))
+
+
+def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: float) -> bool:
+    """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是新记的。"""
+    goal = {k: goal_data[k] for k in KEYS if goal_data.get(k)}
+    if str(goal.get("goal") or "") in SKIP_GOALS:
+        return False
+    items = load(world, who)
+    k = key(goal)
+    for it in items:
+        if key(it["goal_data"]) == k:
+            it["missing"] = missing[:240]
+            save(world, who, items)
+            return False
+    items.append({"goal_data": goal, "why": str(goal_data.get("reason") or "")[:200],
+                  "missing": missing[:240], "since": float(now)})
+    save(world, who, items)
+    return True
+
+
+def drop(world: Any, who: str, goal_data: Dict[str, Any]) -> None:
+    k = key(goal_data)
+    items = load(world, who)
+    kept = [i for i in items if key(i["goal_data"]) != k]
+    if len(kept) != len(items):
+        save(world, who, kept)
+
+
+def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
+           now: float) -> Tuple[Optional[Dict[str, Any]], Any, List[Dict[str, Any]]]:
+    """按记下的先后再规划一遍：返回 (能接着做的那件, 它的评估, 这次发现已经成了 / 过期放下的)。"""
+    items = load(world, who)
+    if not items:
+        return None, None, []
+    keep: List[Dict[str, Any]] = []
+    gone: List[Dict[str, Any]] = []
+    found: Tuple[Optional[Dict[str, Any]], Any] = (None, None)
+    for it in items:
+        since = it.get("since")
+        if since is not None and now - float(since) > _hours(KEEP_HOURS):
+            gone.append(dict(it, outcome="expired"))
+            continue
+        if found[0] is not None:
+            keep.append(it)
+            continue
+        try:
+            res = assess(dict(it["goal_data"], reason=it.get("why") or "", source="intent"))
+        except Exception as e:  # noqa: BLE001
+            it["missing"] = str(e)[:240]
+            keep.append(it)
+            continue
+        if getattr(res, "already_satisfied", False):
+            gone.append(dict(it, outcome="done"))
+            continue
+        keep.append(it)
+        if getattr(res, "ok", False) and getattr(res, "plan", None):
+            found = (it, res)
+        else:
+            it["missing"] = str(getattr(res, "reason", "") or "no plan yet")[:240]
+    save(world, who, keep)  # missing 可能更新了
+    return found[0], found[1], gone
+
+
+def lines(world: Any, who: str) -> List[str]:
+    """决策提示词：还卡着的打算和缺什么。"""
+    out = []
+    for it in load(world, who):
+        why = f" (why: {it['why']})" if it.get("why") else ""
+        out.append(f"- {text(it)}{why}: can't yet, {it.get('missing') or 'something is missing'}")
+    return out

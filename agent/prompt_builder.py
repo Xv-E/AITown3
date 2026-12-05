@@ -64,6 +64,16 @@ class PromptBuilder:
         asks = self._get_requests_text(agent)
         if asks:
             parts += ["=== Requests From Others ===", asks, ""]
+        stuck = self._get_intents_text(agent)
+        if stuck:
+            parts += [
+                "=== Things You Mean To Do But Can't Yet ===",
+                stuck,
+                "Something is missing for these (where a thing is, a way there, something to learn first). "
+                "Go find it: explore a place you haven't been, ask someone who may know, read or learn. "
+                "As soon as it becomes possible you will pick it back up by yourself; don't choose it again now.",
+                "",
+            ]
         tensions = self._get_tensions_text(agent)
         if tensions:
             parts += [
@@ -199,6 +209,17 @@ Respond with a JSON object:
         except Exception:
             return ""
         return str(rows[0].get("s") or "").strip() if rows else ""
+
+    def _get_intents_text(self, agent: "AgentProfile") -> str:
+        """卡住的打算（intents.py）：缺什么，先去补。"""
+        if self.world is None:
+            return ""
+        try:
+            from intents import lines
+
+            return "\n".join(lines(self.world, agent.name))
+        except Exception:
+            return ""
 
     def _get_requests_text(self, agent: "AgentProfile") -> str:
         if self.world is None:
