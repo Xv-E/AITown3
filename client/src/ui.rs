@@ -24,6 +24,8 @@ const SAVE_SLOTS: [&str; 3] = ["slot1", "slot2", "slot3"];
 const CHAT_SHOWN: usize = 12;
 /// Longest line the player can type.
 const CHAT_MAX_CHARS: usize = 200;
+/// While a chat box is open, remind the server this often (it stops the clock while we chat).
+const CHAT_HEARTBEAT: Duration = Duration::from_secs(15);
 /// Re-plan the walk to a moving target this often.
 const APPROACH_REPATH: Duration = Duration::from_millis(700);
 
@@ -1792,7 +1794,14 @@ pub fn update_clock(
         return;
     }
     let total_minutes = (clock.hour.rem_euclid(24.0) * 60.0).floor() as u32;
-    let state = if ui.sim_running { "" } else { "  (paused)" };
+    let held = &world.simulation.held;
+    let state = if !ui.sim_running {
+        "  (paused)".to_string()
+    } else if !held.is_empty() {
+        format!("  (time stopped: {held})")
+    } else {
+        String::new()
+    };
     // Story and quests live in the Director tab; the HUD only shows the time.
     set_text(
         &mut text,
@@ -2886,6 +2895,7 @@ pub fn npc_chat_requests(
     mut seen: Local<HashSet<String>>,
     mut synced: Local<bool>,
     mut chatting_with: Local<Option<String>>,
+    mut told_at: Local<Option<Instant>>,
 ) {
     let me = world.player.name.clone();
     // Chat box closed (or switched to someone else): release the NPC we were talking to.
@@ -2897,6 +2907,15 @@ pub fn npc_chat_requests(
             }
         }
         *chatting_with = now;
+        *told_at = None;
+    }
+    // Chat box open: the NPC waits and the world clock stops. Say so when it opens and again
+    // every few seconds (the server lets time run again if it stops hearing from us).
+    if let Some(npc) = chatting_with.as_ref() {
+        if world.online && !me.is_empty() && told_at.is_none_or(|t| t.elapsed() >= CHAT_HEARTBEAT) {
+            net.chat_start(&me, npc);
+            *told_at = Some(Instant::now());
+        }
     }
 
     if !world.is_changed() {

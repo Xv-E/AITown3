@@ -993,8 +993,11 @@ def _play_simulation_snapshot(world) -> Dict[str, Any]:
         from world_simulator import get_world_simulator
 
         sim = get_world_simulator()
+        loop = sim._game_loop  # noqa: SLF001
         return {
             "sim_time": sim.sim_time,
+            # 世界停表的原因（和玩家聊着天、等玩家做选择）；"" = 照常走
+            "held": loop.time_held() if loop is not None else "",
             "tick": sim.tick_count,
             "clock": _clock_safe(sim.sim_time),
             "npc_activity": sim.npc_activity_summary(world),

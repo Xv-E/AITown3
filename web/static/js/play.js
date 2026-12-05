@@ -137,7 +137,7 @@
     const who = (whoSel && whoSel.value) || "";
     const scope = who ? `${who} only` : "All";
     meta.textContent = simRunning
-      ? `Simulation running (${scope}) · sim ${t}s · tick ${tick}`
+      ? `Simulation running (${scope}) · sim ${t}s · tick ${tick}${sim.held ? ` · time stopped: ${sim.held}` : ""}`
       : `Simulation stopped · sim ${t}s · tick ${tick}`;
     const list = sim.npc_activity || [];
     if (!list.length) {
@@ -1114,11 +1114,29 @@
     $("talk-input").value = "";
     $("talk-modal").classList.add("visible");
     setTimeout(() => $("talk-input").focus(), 50);
+    // 对话框开着：NPC 站着等、世界停表；隔一会儿再报一次（服务器听不到就让时间接着走）
+    chatSignal("start", npcName);
+    clearInterval(talkHeartbeat);
+    talkHeartbeat = setInterval(() => chatSignal("start", npcName), 15000);
   }
 
   function closeTalkModal() {
     $("talk-modal").classList.remove("visible");
+    clearInterval(talkHeartbeat);
+    if (talkTarget) chatSignal("end", talkTarget);
     talkTarget = null;
+  }
+
+  let talkHeartbeat = null;
+
+  function chatSignal(kind, npc) {
+    const player = playState?.player?.name;
+    if (!player || !npc) return;
+    api(`/api/player/chat_${kind}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ player, npc }),
+    }).catch(() => {});
   }
 
   async function sendTalk() {

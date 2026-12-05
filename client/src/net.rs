@@ -113,6 +113,12 @@ impl NetBridge {
         });
     }
 
+    /// The player has a chat with `npc` open: it stands and waits, and the world clock stops.
+    /// Sent when the box opens and again now and then while it stays open.
+    pub fn chat_start(&self, player: &str, npc: &str) {
+        self.send(NetRequestKind::ChatStart { player: player.to_string(), npc: npc.to_string() });
+    }
+
     /// The player closed their chat with `npc`: it no longer has to stand and wait.
     pub fn chat_end(&self, player: &str, npc: &str) {
         self.send(NetRequestKind::ChatEnd { player: player.to_string(), npc: npc.to_string() });
@@ -264,6 +270,10 @@ enum NetRequestKind {
         use_llm: bool,
     },
     SimulationStatus,
+    ChatStart {
+        player: String,
+        npc: String,
+    },
     ChatEnd {
         player: String,
         npc: String,
@@ -395,6 +405,11 @@ fn handle_request(request: NetRequest) -> NetResponse {
             NetResponse::Simulation(
                 result.map(|v| v.get("running").and_then(Value::as_bool).unwrap_or(false)),
             )
+        }
+        NetRequestKind::ChatStart { player, npc } => {
+            let body = json!({ "player": player, "npc": npc });
+            let _ = http_json(server, "POST", "/api/player/chat_start", Some(body.to_string()));
+            NetResponse::Done
         }
         NetRequestKind::ChatEnd { player, npc } => {
             let body = json!({ "player": player, "npc": npc });
@@ -1421,6 +1436,9 @@ pub struct Simulation {
     pub interval_seconds: f32,
     #[serde(default)]
     pub sim_dt: f32,
+    /// Why the world clock is stopped ("talking with Big Ma"); empty = time runs.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub held: String,
     #[serde(default)]
     pub clock: Clock,
     #[serde(default)]
@@ -1870,18 +1888,20 @@ impl SimClock {
     pub fn observe(&mut self, sim: &Simulation) {
         let now = Instant::now();
         let advanced = sim.sim_time - self.sim_time;
-        if self.running && sim.running && advanced > 0.0 {
+        // Time stopped on the server (a chat with the player, a choice): don't extrapolate.
+        let running = sim.running && sim.held.is_empty();
+        if self.running && running && advanced > 0.0 {
             let measured = now.duration_since(self.at).as_secs_f32() / advanced;
             self.wall_per_sim = (0.7 * self.wall_per_sim + 0.3 * measured).clamp(0.02, 20.0);
-        } else if sim.running && !self.running && sim.sim_dt > 0.0 && sim.interval_seconds > 0.0 {
+        } else if running && !self.running && sim.sim_dt > 0.0 && sim.interval_seconds > 0.0 {
             // Fresh start: the configured pace is the best first guess.
             self.wall_per_sim = sim.interval_seconds / sim.sim_dt;
         }
-        if advanced != 0.0 || sim.running != self.running {
+        if advanced != 0.0 || running != self.running {
             self.sim_time = sim.sim_time;
             self.at = now;
         }
-        self.running = sim.running;
+        self.running = running;
     }
 
     /// Estimated current server sim time (extrapolated while running).
