@@ -854,7 +854,9 @@ def surroundings_brief(world, name: str) -> str:
         lines.append(f"At {place}{tag}: " + ", ".join(things))
     recipes = _known_recipes(stations)
     if recipes:
-        lines.append("Things that can be made here: " + "; ".join(recipes))
+        # 说成她自己会做的：只写「这里能做」时模型会说成「你要是有灶台……」
+        lines.append("Recipes you know (you can make these yourself: get the ingredients, go to the station): "
+                     + "; ".join(recipes))
     lines.append(
         "These are the only nearby things, places and recipes. Don't invent others (no sheds, locks, cellars "
         "or stores that aren't listed); if something isn't here, say so plainly."
@@ -898,6 +900,8 @@ Your situation:
 {situation or '(nothing pressing)'}
 If they offer help or ask what you need, answer concretely from your situation: what you need, where it can be
 found or how it is made, and what you'll give for it. Don't make up needs you don't have.
+If they ask for something you don't have but could make (a recipe you know) or fetch, say so and how; if you
+will do it, say so and set "promise". Don't make it their job to get it.
 {heart}Knowledge (do not invent beyond this):
 {clue}
 Memory hints: {hints}

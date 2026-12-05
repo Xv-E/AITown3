@@ -425,6 +425,10 @@ class NpcToolbox:
         if self.memory is None:
             return {"memories": [], "note": "no memory store"}
         hits = self.memory.search(self.me, query, top_k=max(1, min(8, int(top_k)))) or []
+        if not hits:
+            # 空结果别让她以为自己「不会」：会做的东西、身边有什么写在 prompt 里，不在记忆里
+            return {"memories": [], "note": "nothing remembered about that; what you can make and what is around "
+                                            "you are listed in your situation, not in memory"}
         return {"memories": [
             {"text": str(h.get("text") or "")[:200], "type": (h.get("metadata") or {}).get("type", "")}
             for h in hits if h.get("text")
@@ -869,7 +873,8 @@ def tools_intro(box: NpcToolbox, max_calls: int, *, native: bool) -> str:
         "Something you already handed over needs no \"promise\".\n" if box.can_act else ""
     )
     known = (
-        "What you carry, what is here and next door, your situation and memory hints are already written below: "
+        "What you carry, what is here and next door, the recipes you know, your situation and memory hints are "
+        "already written below: "
         "never call a tool to re-check them. " if box.phase == "talk" else ""
     )
     head = (

@@ -62,7 +62,8 @@ def test_recipes_listed_only_for_stations_that_exist(monkeypatch):
     monkeypatch.setattr(content, "get_content", lambda: Content())
     assert ds._known_recipes({"kitchen_hearth"}) == ["Kale stew (stew) = 2 kale at a kitchen hearth"]
     brief = ds.surroundings_brief(World(), "Ada")
-    assert "Things that can be made here: Kale stew (stew) = 2 kale at a kitchen hearth" in brief
+    assert "Recipes you know (you can make these yourself" in brief
+    assert "Kale stew (stew) = 2 kale at a kitchen hearth" in brief
     assert "Toy" not in brief
 
 

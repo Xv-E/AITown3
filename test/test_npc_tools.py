@@ -530,6 +530,7 @@ def test_dialogue_reply_can_hand_over(world, monkeypatch):
     assert prompt.startswith("=== Tools (optional) ===") and prompt.rstrip().endswith("JSON:")
     # 默认不查：身边的东西 prompt 里已经有了；聊天时最多 TALK_CALLS 次
     assert "need no tool at all" in prompt and "never call a tool to re-check them" in prompt
+    assert "the recipes you know" in prompt
     assert f"At most {npc_tools.TALK_CALLS};" in prompt
 
 
@@ -563,6 +564,17 @@ def test_reply_is_one_line_even_if_the_model_gives_two(world, monkeypatch):
     assert out["lines"] == [{"speaker": PLAYER, "text": "Any fish balls?"},
                             {"speaker": NPC, "text": "Fish balls are gone."}]
     assert "1-1 NPC lines" in seen[0] and "don't reuse the wording" in seen[0]
+    # 要的东西手上没有但会做：说怎么弄，愿意就答应（promise），别推给对方
+    assert "could make (a recipe you know) or fetch" in seen[0]
+
+
+def test_empty_memory_search_does_not_read_as_not_knowing(world):
+    class NoMemory(FakeMemory):
+        def search(self, npc, query, top_k=5):
+            return []
+
+    out = NpcToolbox(world, NPC, memory=NoMemory(), partner=PLAYER).call("search_memory", {"query": "stew recipe"})
+    assert out["memories"] == [] and "listed in your situation" in out["note"]
 
 
 def test_dialogue_prefetch_cannot_act(world, monkeypatch):
