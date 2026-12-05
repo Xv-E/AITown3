@@ -424,9 +424,28 @@ def test_dialogue_reply_can_hand_over(world, monkeypatch):
     assert out["given"][0]["item"] == "FishBalls1" and world.holder["FishBalls1"] == PLAYER
     assert [c["tool"] for c in out["tool_calls"]] == ["check_bag", "give_item"]
     assert out["tool_mode"] == "native"
+    assert out["aside"] == f"{NPC} checked their bag, then handed you FishBalls1."
     # 工具说明放在原 prompt 前面，原来的格式要求原样保留
     prompt = chat.seen[0]["messages"][0]["content"]
     assert prompt.startswith("=== Tools ===") and prompt.rstrip().endswith("JSON:")
+
+
+def test_aside_says_what_was_looked_up_and_handed_over():
+    calls = [
+        {"tool": "search_memory", "args": {"query": "stew"}, "result": {"ok": True, "memories": []}},
+        {"tool": "check_bag", "args": {}, "result": {"ok": True, "items": []}},
+        {"tool": "check_bag", "args": {}, "result": {"ok": True, "items": []}},
+        {"tool": "relationships", "args": {"person": PLAYER}, "result": {"ok": True}},
+        {"tool": "give_item", "args": {"item": "Watch1", "to": PLAYER}, "result": {"ok": False, "refused": "not holding Watch1"}},
+        {"tool": "give_cash", "args": {"amount": 3, "to": OTHER}, "result": {"ok": True, "gave": "$3"}},
+        {"tool": "look_around", "args": {}, "result": {"ok": False, "error": "bad args"}},
+    ]
+    assert npc_tools.aside_text(NPC, calls, partner=PLAYER) == (
+        f'{NPC} tried to remember "stew" (nothing came to mind), then checked their bag, '
+        f"then thought about how they stand with you, "
+        f"then tried to hand you Watch1 but couldn't (not holding Watch1), then handed {OTHER} $3."
+    )
+    assert npc_tools.aside_text(NPC, []) == ""
 
 
 def test_dialogue_prefetch_cannot_act(world, monkeypatch):

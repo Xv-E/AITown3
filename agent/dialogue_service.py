@@ -968,6 +968,14 @@ def _llm_dialogue(
         if tool_run is not None and res is not None:
             res["tool_calls"] = tool_run.calls
             res["tool_mode"] = tool_run.mode
+            try:
+                from npc_tools import aside_text
+
+                aside = aside_text(speaker_b, tool_run.calls, partner=speaker_a)
+            except Exception:  # noqa: BLE001
+                aside = ""
+            if aside:
+                res["aside"] = aside  # 客户端在回话上方用灰色小字显示
             if tool_run.done:
                 res["given"] = tool_run.done
             if tool_run.trace_id:

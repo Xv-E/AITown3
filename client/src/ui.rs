@@ -1855,13 +1855,47 @@ pub fn update_toast(ui: Res<UiState>, mut query: Query<(&mut Text, &mut Visibili
     }
 }
 
+/// Speaker tag for an aside: what the NPC looked up or handed over before replying
+/// (server `dialogue.aside`, from agent/npc_tools.py). Shown small and grey, not as speech.
+pub const ASIDE: &str = "\u{1}aside";
+const ASIDE_COLOR: Color = Color::srgba(0.62, 0.66, 0.68, 0.85);
+
+/// One run of dialogue text; `aside` runs are drawn small and grey.
+#[derive(Clone, PartialEq)]
+pub struct DialogueRun {
+    text: String,
+    aside: bool,
+}
+
+fn push_run(runs: &mut Vec<DialogueRun>, text: impl Into<String>, aside: bool) {
+    let text = text.into();
+    match runs.last_mut() {
+        Some(last) if last.aside == aside => last.text.push_str(&text),
+        _ => runs.push(DialogueRun { text, aside }),
+    }
+}
+
+/// `you`: the player's own name, written as "You" (chat); empty to write every speaker as given.
+fn push_dialogue_line(runs: &mut Vec<DialogueRun>, speaker: &str, line: &str, you: &str, end: &str) {
+    if speaker == ASIDE {
+        push_run(runs, format!("({line}){end}"), true);
+    } else if speaker.is_empty() {
+        push_run(runs, format!("{line}{end}"), false);
+    } else {
+        let who = if !you.is_empty() && speaker == you { "You" } else { speaker };
+        push_run(runs, format!("{who}: {line}{end}"), false);
+    }
+}
+
 pub fn update_dialogue_panel(
+    mut commands: Commands,
     ui: Res<UiState>,
     world: Res<WorldSnapshot>,
-    mut query: Query<(&mut Text, &mut Visibility), With<DialoguePanel>>,
+    mut query: Query<(Entity, &mut Text, &mut Visibility), With<DialoguePanel>>,
+    mut shown: Local<Vec<DialogueRun>>,
 ) {
     let me = world.player.name.clone();
-    let Ok((mut text, mut vis)) = query.single_mut() else {
+    let Ok((panel, mut text, mut vis)) = query.single_mut() else {
         return;
     };
     let Some(view) = &ui.dialogue else {
@@ -1869,43 +1903,48 @@ pub fn update_dialogue_panel(
         return;
     };
     set_visible(&mut vis, true);
-    let mut body = if view.partner.is_empty() {
-        String::new()
-    } else {
-        format!("— {} —\n\n", view.partner)
-    };
+    let mut runs: Vec<DialogueRun> = Vec::new();
+    if !view.partner.is_empty() {
+        push_run(&mut runs, format!("— {} —\n\n", view.partner), false);
+    }
     if view.chat {
-        let shown = view.lines.len().saturating_sub(CHAT_SHOWN);
-        for (speaker, line) in &view.lines[shown..] {
-            if speaker.is_empty() {
-                body.push_str(&format!("{line}\n"));
-            } else {
-                let who = if *speaker == me { "You" } else { speaker.as_str() };
-                body.push_str(&format!("{who}: {line}\n"));
-            }
+        let first = view.lines.len().saturating_sub(CHAT_SHOWN);
+        for (speaker, line) in &view.lines[first..] {
+            push_dialogue_line(&mut runs, speaker, line, &me, "\n");
         }
         if view.lines.is_empty() {
-            body.push_str("(Type what you want to say, then press Enter.)\n");
+            push_run(&mut runs, "(Type what you want to say, then press Enter.)\n", false);
         }
         if view.waiting {
-            body.push_str(&format!("{} is thinking...\n", view.partner));
+            push_run(&mut runs, format!("{} is thinking...\n", view.partner), false);
         }
         let caret = if (ui.toast_at.elapsed().as_millis() / 500) % 2 == 0 { "|" } else { " " };
-        body.push_str(&format!("\n> {}{}{caret}\n\n[Enter] say   [Esc / right-click] leave", view.input, view.preedit));
+        push_run(
+            &mut runs,
+            format!("\n> {}{}{caret}\n\n[Enter] say   [Esc / right-click] leave", view.input, view.preedit),
+            false,
+        );
     } else if view.waiting {
-        body.push_str("...");
+        push_run(&mut runs, "...", false);
     } else {
         for (speaker, line) in &view.lines {
-            if speaker.is_empty() {
-                body.push_str(line);
-            } else {
-                body.push_str(&format!("{speaker}: {line}"));
-            }
-            body.push_str("\n\n");
+            push_dialogue_line(&mut runs, speaker, line, "", "\n\n");
         }
-        body.push_str("(click to close)");
+        push_run(&mut runs, "(click to close)", false);
     }
-    set_text(&mut text, body);
+    if *shown == runs {
+        return;
+    }
+    // The panel's own text stays empty; every run is a child span so asides get their own style.
+    set_text(&mut text, String::new());
+    commands.entity(panel).despawn_related::<Children>();
+    commands.entity(panel).with_children(|p| {
+        for run in &runs {
+            let (size, color) = if run.aside { (14.0, ASIDE_COLOR) } else { (18.0, TEXT) };
+            p.spawn((TextSpan::new(run.text.clone()), TextFont { font_size: size, ..default() }, TextColor(color)));
+        }
+    });
+    *shown = runs;
 }
 
 pub fn update_debug_hud(

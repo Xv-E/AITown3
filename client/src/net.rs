@@ -370,7 +370,7 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::ExecuteAction { action, params, message, history } => {
             let history: Vec<_> = history
                 .iter()
-                .filter(|(who, _)| !who.is_empty())
+                .filter(|(who, _)| !who.is_empty() && who != crate::ui::ASIDE)
                 .map(|(who, text)| json!({ "speaker": who, "text": text }))
                 .collect();
             let body = json!({ "action": action, "params": params, "message": message, "history": history });
@@ -680,6 +680,8 @@ pub struct ActionResult {
     pub success: bool,
     pub message: String,
     pub lines: Vec<(String, String)>,
+    /// What the NPC looked up or handed over before replying (tool calls); shown as a grey aside.
+    pub aside: String,
 }
 
 impl ActionResult {
@@ -710,11 +712,17 @@ impl ActionResult {
                 lines.push((String::new(), format!("(dialogue failed: {err})")));
             }
         }
+        let aside = dialogue
+            .and_then(|d| d.get("aside"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().trim_end_matches('.').to_string())
+            .unwrap_or_default();
         Self {
             action: action.to_string(),
             success,
             message,
             lines,
+            aside,
         }
     }
 }
@@ -783,6 +791,9 @@ pub fn receive_network_messages(
                         } else if result.lines.iter().all(|(who, _)| who.is_empty() || *who == me) {
                             view.lines.push((String::new(), format!("({})", result.message)));
                         } else {
+                            if !result.aside.is_empty() {
+                                view.lines.push((crate::ui::ASIDE.to_string(), result.aside.clone()));
+                            }
                             view.lines.extend(result.lines.into_iter().filter(|(who, _)| *who != me));
                         }
                     }
@@ -798,7 +809,14 @@ pub fn receive_network_messages(
                     let lines = if result.lines.is_empty() {
                         vec![(String::new(), result.message.clone())]
                     } else {
-                        result.lines
+                        // The aside goes just before the NPC's first line (after anything the player said).
+                        let mut lines = result.lines;
+                        if !result.aside.is_empty() {
+                            let me = world.player.name.clone();
+                            let at = lines.iter().position(|(who, _)| !who.is_empty() && *who != me).unwrap_or(0);
+                            lines.insert(at, (crate::ui::ASIDE.to_string(), result.aside.clone()));
+                        }
+                        lines
                     };
                     ui.dialogue = Some(DialogueView::shown(partner, lines));
                 } else if result.success {

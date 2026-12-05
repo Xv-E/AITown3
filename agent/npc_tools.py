@@ -693,6 +693,52 @@ class ToolRun:
         return asdict(self)
 
 
+# 给玩家看的一句旁白：NPC 回话前查了什么、递了什么（客户端在回话上方用灰色小字显示）
+_ASIDE_LOOKUPS = {
+    "recent_history": "thought back over what they did lately",
+    "check_bag": "checked their bag",
+    "look_around": "looked around",
+    "faction_standing": "weighed up group ties",
+    "open_favors": "went over open favors and requests",
+}
+
+
+def _aside_step(call: Dict[str, Any], partner: str) -> str:
+    name = str(call.get("tool") or "")
+    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+    result = call.get("result") if isinstance(call.get("result"), dict) else {}
+    if result.get("error"):
+        return ""  # 参数不对 / 次数用完：没真的做
+    if name in _ASIDE_LOOKUPS:
+        return _ASIDE_LOOKUPS[name]
+    if name == "search_memory":
+        found = "" if result.get("memories") else " (nothing came to mind)"
+        return f'tried to remember "{_clip(str(args.get("query") or ""), 40)}"{found}'
+    if name == "relationships":
+        who = str(args.get("person") or "")
+        return f"thought about how they stand with {'you' if who == partner else who or 'people'}"
+    if name in ("give_item", "give_cash"):
+        what = args.get("item") if name == "give_item" else f"${args.get('amount')}"
+        to = str(args.get("to") or "")
+        to = "you" if to == partner else to
+        if result.get("ok"):
+            return f"handed {to} {result.get('gave') or what}"
+        return f"tried to hand {to} {what} but couldn't ({_clip(str(result.get('refused') or 'refused'), 60)})"
+    return ""
+
+
+def aside_text(me: str, calls: List[Dict[str, Any]], partner: str = "") -> str:
+    """把一轮工具调用说成一句旁白，比如 "Ada checked their bag, then handed you FishBalls1."；没做什么就是 ""。"""
+    steps: List[str] = []
+    for call in calls or []:
+        step = _aside_step(call, partner)
+        if step and step not in steps:
+            steps.append(step)
+    if not steps:
+        return ""
+    return f"{me} " + ", then ".join(steps) + "."
+
+
 def tools_intro(box: NpcToolbox, max_calls: int, *, native: bool) -> str:
     acting = (
         "You can also hand things over with give_item / give_cash: that really moves the item, and the rules "
