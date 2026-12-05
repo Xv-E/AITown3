@@ -346,6 +346,11 @@ def context(world, me: str, other: Optional[str] = None) -> List[str]:
     return seen
 
 
+def keeps(world, me: str) -> set:
+    """me 手上还有用、不该随手送人的东西（规则 keeps/2，如种地的人留着种子）。"""
+    return {str(i) for i in ask(world, "I", f"keeps({atom(me)}, I)")}
+
+
 def holds(world, goal: str) -> bool:
     """规则里的 goal 现在成立吗（动作条件的 holds op 用）。"""
     return bool(ask(world, "x", goal))

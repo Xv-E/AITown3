@@ -659,6 +659,13 @@ def _maybe_append_give(
         if r.get("kind") in tool_kinds or (r.get("damage") or 0) > 0 or (r.get("armor") or 0) > 0
     }
     # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活
+    # 内容包规则也能说哪些还有用（keeps/2：种地的人留着种子……）
+    try:
+        from rulebook import keeps
+
+        keep |= keeps(world, character)
+    except Exception:  # noqa: BLE001
+        pass
     gifts = [
         i for i in held
         if not (i.lower().startswith("potion") or i == "Potion") and i not in working_tools and i not in keep

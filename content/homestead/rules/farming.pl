@@ -26,7 +26,7 @@
 %   （效率 ≥ 1.5 照料两块）；收成和留下的种子放进储物处。
 % =====================================================================
 
-:- discontiguous tick/2, after/2, context/2, panel/3, forecast/2.
+:- discontiguous tick/2, after/2, context/2, panel/3, forecast/2, keeps/2.
 :- multifile crop/2.
 
 crop(turnip,  _{seed: turnip_seed,  seasons: [spring, summer, autumn], days: 3, yield: 3, product: turnip}).
@@ -58,6 +58,9 @@ in_season(D) :- season(S), memberchk(S, D.seasons).
 seed(I, C) :- node('Item', I), prop(I, item_kind, seed), prop(I, crop, C), crop(C, _).
 held_seed(Who, I, C) :- rel('HAS_ITEM', Who, I), seed(I, C), crop(C, D), in_season(D).
 stock_seed(SL, I, C) :- seed(I, C), rel('LOCATED_AT', I, SL), \+ rel('HAS_ITEM', _, I), crop(C, D), in_season(D).
+
+% 种地的人手上的种子是要种的，不当随手礼物送人（keeps/2，见 rules_core.pl）
+keeps(Who, I) :- rel('HAS_ITEM', Who, I), seed(I, _), task(Who, work, _, J), get_dict(tends, J, true).
 
 watered_today(P) :- today(D), num(P, watered_day, W), prop(P, watered_day, _), W =:= D.
 wet_today(P) :- watered_today(P) ; weather_is(waters).
