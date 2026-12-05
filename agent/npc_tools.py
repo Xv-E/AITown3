@@ -278,6 +278,7 @@ class NpcToolbox:
         self.can_act = bool(can_act and phase == "talk")
         self.acts_used = 0
         self.done: List[Dict[str, Any]] = []  # 做成的动作
+        self._kept_cache: Optional[set] = None
         self.tools: Dict[str, Tool] = {t.name: t for t in self._build()}
 
     # ----- 定义 -----
@@ -307,7 +308,10 @@ class NpcToolbox:
                      "the rules may refuse (not yours, they are not here).",
                      self.give_item,
                      {"item": dict(s, description="exact item name from check_bag"),
-                      "to": dict(s, description="exact name of the person")}, ["item", "to"], acts=True),
+                      "to": dict(s, description="exact name of the person"),
+                      "they_asked": dict(s, enum=["yes"], description="yes only if they asked you for this very "
+                                         "thing (needed for items check_bag marks still_needed)")},
+                     ["item", "to"], acts=True),
                 Tool("give_cash", f"Hand some of your cash ($1 notes, at most {GIVE_CASH_MAX}) to someone here.",
                      self.give_cash,
                      {"amount": dict(n, description="dollars"),
@@ -430,8 +434,23 @@ class NpcToolbox:
             n=self.me,
         )
         cash = sum(1 for r in rows if r.get("kind") == "cash")
-        items = [{"name": r["name"], "kind": r.get("kind") or ""} for r in rows if r.get("kind") != "cash"]
+        kept = self._kept()
+        items = [
+            {"name": r["name"], "kind": r.get("kind") or "", **({"still_needed": True} if r["name"] in kept else {})}
+            for r in rows if r.get("kind") != "cash"
+        ]
         return {"cash": cash, "items": items[:20]}
+
+    def _kept(self) -> set:
+        """手上还有用、不该随手送人的东西（规则 keeps/2，如种地的人留着要种的种子）。"""
+        if self._kept_cache is None:
+            try:
+                from rulebook import keeps
+
+                self._kept_cache = set(keeps(self.world, self.me))
+            except Exception:  # noqa: BLE001
+                self._kept_cache = set()
+        return self._kept_cache
 
     def look_around(self) -> Dict[str, Any]:
         loc = self._location()
@@ -544,7 +563,12 @@ class NpcToolbox:
             memory=self.memory, at=self._sim_time(), loop=self.loop,
         )
 
-    def give_item(self, item: str, to: str) -> Dict[str, Any]:
+    def give_item(self, item: str, to: str, they_asked: str = "") -> Dict[str, Any]:
+        if item in self._kept() and they_asked != "yes":
+            # 规则 keeps/2：还要用的东西不随手送。没碰世界，不算一次出手
+            self.acts_used = max(0, self.acts_used - 1)
+            return {"ok": False, "refused": f"you still need {item}; hand it over only if they asked for it "
+                                            "(then pass they_asked=\"yes\")"}
         ok, reason, notes = self._give(item, to)
         self._record_act("give", [self.me, item, to, self._location()], ok, reason, notes)
         if not ok:

@@ -275,6 +275,22 @@ def test_give_refused_by_rules(world):
     assert not any(m[0] == PLAYER for m in mem.added)  # 没给成：玩家那边什么都不记
 
 
+def test_kept_items_are_marked_and_not_handed_out_unasked(world, monkeypatch):
+    """规则 keeps/2（如种地的人留着种子）：check_bag 标出来；没被要就不递，被要了（they_asked=yes）才递。"""
+    import rulebook
+
+    monkeypatch.setattr(rulebook, "keeps", lambda w, me: {"FishBalls1"} if me == NPC else set())
+    box = NpcToolbox(world, NPC, partner=PLAYER)
+    bag = box.call("check_bag", {})
+    assert {"name": "FishBalls1", "kind": "fishballs", "still_needed": True} in bag["items"]
+    out = box.call("give_item", {"item": "FishBalls1", "to": PLAYER})
+    assert out["ok"] is False and "still need FishBalls1" in out["refused"]
+    assert world.holder["FishBalls1"] == NPC and box.acts_used == 0  # 没碰世界，不算一次出手
+    assert box.call("give_item", {"item": "FishBalls1", "to": PLAYER, "they_asked": "no"})["error"]
+    out = box.call("give_item", {"item": "FishBalls1", "to": PLAYER, "they_asked": "yes"})
+    assert out["ok"] and world.holder["FishBalls1"] == PLAYER
+
+
 def test_give_cash_more_than_held_refused(world):
     out = NpcToolbox(world, NPC).call("give_cash", {"amount": 9, "to": PLAYER})
     assert out == {"ok": False, "refused": "you only have $5"}
