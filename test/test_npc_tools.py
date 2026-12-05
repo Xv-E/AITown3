@@ -189,7 +189,10 @@ def test_decide_phase_has_no_acting_tools(world):
     assert "give_item" not in NpcToolbox(world, NPC, phase="decide").tools
     assert "give_item" not in NpcToolbox(world, NPC, phase="talk", can_act=False).tools
     box = NpcToolbox(world, NPC, phase="talk")
-    assert {"give_item", "give_cash", "check_bag", "search_memory", "recent_history"} <= set(box.tools)
+    assert {"give_item", "give_cash", "search_memory", "recent_history"} <= set(box.tools)
+    # 回话 prompt 里已经写了身上带着什么、这里有什么：聊天时不给 check_bag / look_around，决策时给
+    assert not {"check_bag", "look_around"} & set(box.tools)
+    assert {"check_bag", "look_around"} <= set(NpcToolbox(world, NPC, phase="decide").tools)
     schema = box.tools["give_item"].schema()["function"]
     assert schema["parameters"]["required"] == ["item", "to"]
 
@@ -211,7 +214,7 @@ def test_gate_env_and_per_npc(world, monkeypatch):
 
 def test_step_limit_then_final_answer(world):
     chat = Script([call("check_bag"), call("look_around"), say(REPLY)])
-    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC), chat=chat, native=True, max_calls=2)
+    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, phase="decide"), chat=chat, native=True, max_calls=2)
     assert [c["tool"] for c in run.calls] == ["check_bag", "look_around"]
     assert run.final == REPLY and not run.error
     assert chat.seen[0]["tools"] and chat.seen[1]["tools"]
@@ -226,7 +229,7 @@ def test_step_limit_then_final_answer(world):
 
 def test_step_limit_model_that_never_stops(world):
     chat = Script([call("check_bag")] * 3)
-    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC), chat=chat, native=True, max_calls=2)
+    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, phase="decide"), chat=chat, native=True, max_calls=2)
     assert len(run.calls) == 2
     assert run.hit_limit and run.final == ""
     assert run.error == "kept calling tools after the limit"
@@ -235,7 +238,7 @@ def test_step_limit_model_that_never_stops(world):
 def test_many_calls_in_one_message_are_capped(world):
     many = {"content": "", "tool_calls": [{"id": f"c{i}", "name": "check_bag", "arguments": "{}"} for i in range(4)]}
     chat = Script([many, say(REPLY)])
-    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC), chat=chat, native=True, max_calls=2)
+    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, phase="decide"), chat=chat, native=True, max_calls=2)
     assert len(run.calls) == 2 and run.hit_limit and run.final == REPLY
     tool_msgs = [m for m in chat.seen[1]["messages"] if m["role"] == "tool"]
     assert len(tool_msgs) == 4  # 超出的也要回一句，协议才完整
@@ -280,8 +283,8 @@ def test_kept_items_are_marked_and_not_handed_out_unasked(world, monkeypatch):
     import rulebook
 
     monkeypatch.setattr(rulebook, "keeps", lambda w, me: {"FishBalls1"} if me == NPC else set())
+    bag = NpcToolbox(world, NPC, phase="decide").call("check_bag", {})
     box = NpcToolbox(world, NPC, partner=PLAYER)
-    bag = box.call("check_bag", {})
     assert {"name": "FishBalls1", "kind": "fishballs", "still_needed": True} in bag["items"]
     out = box.call("give_item", {"item": "FishBalls1", "to": PLAYER})
     assert out["ok"] is False and "still need FishBalls1" in out["refused"]
@@ -438,7 +441,7 @@ def test_dialogue_mentions_talk_actions(world, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def _hand_over_script():
-    return [call("check_bag"), call("give_item", item="FishBalls1", to=PLAYER), say(REPLY)]
+    return [call("search_memory", query="fish balls"), call("give_item", item="FishBalls1", to=PLAYER), say(REPLY)]
 
 
 def test_give_succeeds_native(world):
@@ -452,13 +455,13 @@ def test_give_succeeds_native(world):
     assert run.done == [{"action": "give", "item": "FishBalls1", "to": PLAYER, "notes": []}]
     assert run.calls[1]["result"] == {"ok": True, "gave": "FishBalls1", "to": PLAYER}
     kinds = [(e["kind"], e.get("tool") or e.get("action")) for e in loop.agents[0].history]
-    assert kinds == [("tool", "check_bag"), ("done", "give")]
+    assert kinds == [("tool", "search_memory"), ("done", "give")]
     assert (PLAYER, f"{NPC} gave you FishBalls1") in [(m[0], m[1]) for m in mem.added]
 
 
 def test_give_succeeds_json_protocol(world):
     chat = Script([
-        say('{"tool": "check_bag", "args": {}}'),
+        say('{"tool": "open_favors", "args": {}}'),
         say('Sure. {"tool": "give_cash", "args": {"amount": 3, "to": "AhLok"}}'),
         say(REPLY),
     ])
@@ -468,7 +471,8 @@ def test_give_succeeds_json_protocol(world):
     assert all(s["tools"] is None for s in chat.seen)
     first = chat.seen[0]["messages"][0]["content"]
     assert '{"tool": "<name>"' in first and "give_cash(amount: integer, to: string)" in first
-    assert chat.seen[1]["messages"][-1]["content"].startswith("Result of check_bag:")
+    assert chat.seen[1]["messages"][-1]["content"].startswith("Result of open_favors:")
+    assert "unless you truly need one more tool" in chat.seen[1]["messages"][-1]["content"]
 
 
 def test_auto_falls_back_to_json_when_tools_unsupported(world):
@@ -477,7 +481,7 @@ def test_auto_falls_back_to_json_when_tools_unsupported(world):
         say('{"tool": "check_bag", "args": {}}'),
         say(REPLY),
     ])
-    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC), chat=chat)
+    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, phase="decide"), chat=chat)
     assert run.mode == "json" and run.final == REPLY and len(run.calls) == 1
     assert npc_tools._native_broken  # 记住了，下次直接 JSON
 
@@ -517,12 +521,16 @@ def test_dialogue_reply_can_hand_over(world, monkeypatch):
     assert out["lines"] == [{"speaker": PLAYER, "text": "I'm starving"},
                             {"speaker": NPC, "text": "Here, take these fish balls."}]
     assert out["given"][0]["item"] == "FishBalls1" and world.holder["FishBalls1"] == PLAYER
-    assert [c["tool"] for c in out["tool_calls"]] == ["check_bag", "give_item"]
+    assert [c["tool"] for c in out["tool_calls"]] == ["search_memory", "give_item"]
     assert out["tool_mode"] == "native"
-    assert out["aside"] == f"{NPC} checked their bag, then handed you FishBalls1."
+    assert out["aside"] == f'{NPC} tried to remember "fish balls" (nothing came to mind), then handed you FishBalls1.'
+
     # 工具说明放在原 prompt 前面，原来的格式要求原样保留
     prompt = chat.seen[0]["messages"][0]["content"]
-    assert prompt.startswith("=== Tools ===") and prompt.rstrip().endswith("JSON:")
+    assert prompt.startswith("=== Tools (optional) ===") and prompt.rstrip().endswith("JSON:")
+    # 默认不查：身边的东西 prompt 里已经有了；聊天时最多 TALK_CALLS 次
+    assert "need no tool at all" in prompt and "never call a tool to re-check them" in prompt
+    assert f"At most {npc_tools.TALK_CALLS};" in prompt
 
 
 def test_aside_says_what_was_looked_up_and_handed_over():
@@ -541,6 +549,20 @@ def test_aside_says_what_was_looked_up_and_handed_over():
         f"then tried to hand you Watch1 but couldn't (not holding Watch1), then handed {OTHER} $3."
     )
     assert npc_tools.aside_text(NPC, []) == ""
+
+
+def test_reply_is_one_line_even_if_the_model_gives_two(world, monkeypatch):
+    """回话一次一句：prompt 只要 1 行（npc_lines_max），模型多给了也只留第一行。"""
+    ds = _quiet_dialogue(monkeypatch)
+    monkeypatch.delenv("AITOWN3_NPC_TOOLS", raising=False)
+    two = json.dumps({"lines": [{"speaker": NPC, "text": "Fish balls are gone."},
+                                {"speaker": NPC, "text": "My old stall burned down, you know."}], "trust_delta": 0})
+    seen = []
+    monkeypatch.setattr(ds, "_invoke_dialogue_primary", lambda p: (seen.append(p) or two, {"provider": "fake"}))
+    out = ds._llm_dialogue(world, PLAYER, NPC, STALL, player_message="Any fish balls?")
+    assert out["lines"] == [{"speaker": PLAYER, "text": "Any fish balls?"},
+                            {"speaker": NPC, "text": "Fish balls are gone."}]
+    assert "1-1 NPC lines" in seen[0] and "don't reuse the wording" in seen[0]
 
 
 def test_dialogue_prefetch_cannot_act(world, monkeypatch):

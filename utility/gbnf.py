@@ -275,7 +275,7 @@ DIALOGUE_FIELD_LIMITS = {
     "player_text": 200,
     "npc_text": 220,
     "npc_lines_min": 1,
-    "npc_lines_max": 2,
+    "npc_lines_max": 1,  # 一次回一句（一句里可以有两句话）；给两句时模型总会凑一句"小故事"
 }
 
 

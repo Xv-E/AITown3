@@ -906,6 +906,7 @@ Memory hints: {hints}
 {favor}{PROMISE_NOTE}
 Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word","promise":""}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo. trust_delta in -1..2.
+Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
 JSON:"""
 
@@ -1167,6 +1168,7 @@ def _llm_dialogue(
             if len(t) > limits["npc_text"]:
                 t = t[: limits["npc_text"]]
             npc_only.append({"speaker": speaker_b, "text": t})
+        npc_only = npc_only[: max(1, int(limits.get("npc_lines_max") or 1))]  # 多给的不要
         if msg:
             parsed["lines"] = [{"speaker": speaker_a, "text": msg}] + npc_only
         else:
@@ -1332,7 +1334,7 @@ def _run_talk_tools(
     if world is None:
         return None
     try:
-        from npc_tools import NpcToolbox, run_tool_loop, tools_wanted
+        from npc_tools import TALK_CALLS, NpcToolbox, run_tool_loop, tools_wanted
 
         if not tools_wanted(world, speaker_b, "talk"):
             return None
@@ -1343,6 +1345,7 @@ def _run_talk_tools(
             prompt,
             box,
             meta={"speaker_a": speaker_a, "speaker_b": speaker_b, "step": "reply"},
+            max_calls=TALK_CALLS,
             max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
             timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
         )

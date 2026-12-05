@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 PHASES = ("decide", "talk")
 MAX_CALLS = int(os.environ.get("AITOWN3_NPC_TOOL_CALLS", "4"))
+# 聊天回话时最多几次（每次都多一轮模型调用，玩家在等）；回话 prompt 里已经写了身边有什么
+TALK_CALLS = int(os.environ.get("AITOWN3_NPC_TOOL_CALLS_TALK", "2"))
+# 回话 prompt 里已有「身上带着什么、这里和隔壁有什么」（dialogue_service.surroundings_brief）：聊天时不给这两个
+TALK_REDUNDANT = ("check_bag", "look_around")
 # 一轮里「做」类工具最多几次（查的不限，只受 MAX_CALLS 管）
 MAX_ACTS = 2
 # 一次最多掏多少张钞票
@@ -302,15 +306,17 @@ class NpcToolbox:
                  self.faction_standing, {"person": dict(s, description="exact name, or omit")}),
             Tool("open_favors", "Open favors, requests and errands that involve you.", self.open_favors),
         ]
+        if self.phase == "talk":
+            tools = [t for t in tools if t.name not in TALK_REDUNDANT]
         if self.can_act:
             tools += [
                 Tool("give_item", "Hand one item you carry to someone standing here. It really moves the item; "
                      "the rules may refuse (not yours, they are not here).",
                      self.give_item,
-                     {"item": dict(s, description="exact item name from check_bag"),
+                     {"item": dict(s, description="exact name of an item you carry"),
                       "to": dict(s, description="exact name of the person"),
                       "they_asked": dict(s, enum=["yes"], description="yes only if they asked you for this very "
-                                         "thing (needed for items check_bag marks still_needed)")},
+                                         "thing (needed for items marked still_needed)")},
                      ["item", "to"], acts=True),
                 Tool("give_cash", f"Hand some of your cash ($1 notes, at most {GIVE_CASH_MAX}) to someone here.",
                      self.give_cash,
@@ -858,23 +864,28 @@ def aside_text(me: str, calls: List[Dict[str, Any]], partner: str = "") -> str:
 
 def tools_intro(box: NpcToolbox, max_calls: int, *, native: bool) -> str:
     acting = (
-        "You can also hand things over with give_item / give_cash: that really moves the item, and the rules "
-        "may refuse. Only say you hand something over if the tool said it worked; if it was refused, don't "
-        "pretend it happened. Something you already handed over needs no \"promise\".\n" if box.can_act else ""
+        "To actually hand something over (give_item / give_cash) or do something (do_* tools), call that tool: "
+        "it really happens, and the rules may refuse. Only say you did it if the tool said it worked. "
+        "Something you already handed over needs no \"promise\".\n" if box.can_act else ""
+    )
+    known = (
+        "What you carry, what is here and next door, your situation and memory hints are already written below: "
+        "never call a tool to re-check them. " if box.phase == "talk" else ""
     )
     head = (
-        "=== Tools ===\n"
-        f"Before answering you may call up to {max_calls} tools to check things you are unsure of "
-        "(what you did lately, your memories, your bag, who is here, how you stand with people, open favors). "
-        "Don't call tools you don't need.\n" + acting
+        "=== Tools (optional) ===\n"
+        + known
+        + "Most of the time you need no tool at all: just answer. Call one only when your answer really depends "
+        "on something not shown below (an older memory, an open favor, how you stand with someone). "
+        f"At most {max_calls}; one is usually enough.\n" + acting
     )
     if native:
-        return head + "When you are done, answer exactly in the format asked below.\n\n"
+        return head + "Then answer exactly in the format asked below.\n\n"
     return (
         head
         + "Tools:\n" + box.catalog() + "\n"
         + 'To call a tool, reply with ONLY {"tool": "<name>", "args": {...}} and nothing else; '
-        + "you will get the result back. When you are done, reply with your final answer in the format "
+        + "you will get the result back. Otherwise reply with your final answer in the format "
         + 'asked below (no "tool" key).\n\n'
     )
 
@@ -1009,7 +1020,7 @@ def _loop(
                 replies.append(f"Result of {name}: {_clip(result)}")
         left = max_calls - used
         nudge = (
-            f"You have {left} tool call(s) left." if left > 0
+            f"Now give your final answer unless you truly need one more tool ({left} left)." if left > 0
             else "No more tool calls: give your final answer now, in the format asked."
         )
         if native:
