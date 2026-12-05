@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class GoalTerm(Enum):
@@ -123,7 +123,7 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
     ),
     GoalTerm.PERFORM_ACTION: GoalDefinition(
         term=GoalTerm.PERFORM_ACTION,
-        description="执行一个内容动作（target_entity=动作名，如 sleep；可选 at_location 先走过去；可选 args 给自己以外的参数，如 craft 的 [灶台]）",
+        description="执行一个内容动作（target_entity=动作名，如 sleep；可选 at_location 先走过去；可选 args 给要点名的东西，如 read 的 [Cookbook]；地方和自己不用给，东西不在身边会先走过去）",
         pddl_predicates=[],
         example="Perform action sleep at Cottages",
     ),
@@ -155,3 +155,69 @@ def get_goal_definition(term: str) -> Optional[GoalDefinition]:
 
 def goal_term_exists(term: str) -> bool:
     return get_goal_definition(term) is not None
+
+
+def auto_param(p: Dict[str, Any]) -> bool:
+    """规划时自己补的参数：做的人自己（self）、做的地方（here 的 Location）。here 的 Item 是"这里的某件东西"，要点名。"""
+    src = str(p.get("source") or "")
+    return src == "self" or (src == "here" and p.get("type") == "Location")
+
+
+def performable_actions() -> List[Dict[str, Any]]:
+    """"Perform action" 能点名的内容动作：第一个参数是做的人自己；走路、给、拿、攻击这类有专门的目标，
+    做东西（配方）走 Collect item / Fulfil request，都不在这里。args 是要点名的其余参数（自动补的除外）。"""
+    try:
+        from content import get_content
+
+        content = get_content()
+    except Exception:
+        return []
+    out: List[Dict[str, Any]] = []
+    for name, spec in sorted(content.actions.items()):
+        params = spec.get("params") or []
+        if not params or (params[0].get("source") or "") != "self":
+            continue
+        if content.capability_of(name) or spec.get("rpg"):
+            continue
+        rest = [p for p in params[1:] if not auto_param(p)]
+        out.append({
+            "name": name,
+            "args": [(str(p["name"]), str(p.get("type") or "thing")) for p in rest],
+            "description": str(spec.get("description") or "").strip().rstrip("."),
+        })
+    return out
+
+
+def performable_actions_text(indent: str = "      ") -> str:
+    """提示词里 Perform action 下面那几行：有哪些动作、各要点名什么。"""
+    lines = []
+    for a in performable_actions():
+        what = " ".join(f"<{kind.lower()}>" for _, kind in a["args"])
+        call = f'target_entity="{a["name"]}"' + (f', args=[{what}]' if what else "")
+        lines.append(f"{indent}- {call}: {a['description'] or a['name']}")
+    return "\n".join(lines)
+
+
+def normalize_goal(goal: str, target: Optional[str], args: Optional[List[Any]] = None,
+                   interact_action: Optional[str] = None) -> Tuple[str, Optional[str], List[str]]:
+    """模型常把内容动作直接写成目标（"Read item" + Cookbook）：动词是一个能做的动作时，
+    改写成 "Perform action"（target_entity=动作名，原来的目标放进 args）。别的原样返回。"""
+    goal = str(goal or "").strip()
+    rest = [str(a) for a in (args or []) if str(a).strip()]
+    names = {a["name"] for a in performable_actions()}
+    if goal == GoalTerm.PERFORM_ACTION.value:
+        t = str(target or "").strip()
+        if t and t not in names:
+            ia = str(interact_action or "").strip().lower()
+            if ia in names:  # Perform action Cookbook (interact_action=read)
+                return goal, ia, [t] + rest
+        return goal, target, rest
+    if goal_term_exists(goal) or not goal:
+        return goal, target, rest
+    words = goal.lower().replace("_", " ").split()
+    for name in (goal.lower().replace(" ", "_"), words[0] if words else ""):
+        if name in names:
+            t = str(target or "").strip()
+            lead = [t] if t and t.lower() not in ("null", "none", name) else []
+            return GoalTerm.PERFORM_ACTION.value, name, lead + rest
+    return goal, target, rest

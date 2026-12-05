@@ -696,10 +696,13 @@ def _plan_perform_action(
     if action is None:
         return PlanResult(success=False, error=f"Unknown action: {name}")
     args = [str(a) for a in (goal_data.get("args") or [])]
-    if len(action.parameters) != 1 + len(args):
-        return PlanResult(success=False, error=f"{name} takes {len(action.parameters) - 1} argument(s) besides the actor, got {len(args)}")
-    plan: List[PlanStep] = []
     where = str(goal_data.get("at_location") or "").strip()
+    if len(action.parameters) != 1 + len(args):
+        filled = _fill_auto_args(world, character, name, args, where)
+        if filled is None:
+            return PlanResult(success=False, error=f"{name} takes {len(action.parameters) - 1} argument(s) besides the actor, got {len(args)}")
+        args, where = filled
+    plan: List[PlanStep] = []
     if where and _get_person_location(world, character) != where:
         route = _plan_go_to_location(world, character, where, explore=False)
         if not route.success:
@@ -707,6 +710,30 @@ def _plan_perform_action(
         plan.extend(route.plan)
     plan.append((name, [character] + args))
     return PlanResult(success=True, plan=plan, engine="rule:perform", used_rule_based=True)
+
+
+def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[str],
+                    where: str) -> Optional[Tuple[List[str], str]]:
+    """只点名了要点名的参数（read 的 Cookbook）时补全其余的：source=self 是自己，source=here 是做的地方。
+    点名的东西放在别处的地上、又没给 at_location，就先走到那儿再做。对不上返回 None。"""
+    from content import get_content
+    from goal_terms import auto_param
+
+    params = ((get_content().actions.get(name) or {}).get("params") or [])[1:]
+    named = [p for p in params if not auto_param(p)]
+    if not params or len(named) != len(args):
+        return None
+    if not where:
+        for p, a in zip(named, args):
+            if p.get("type") == "Item":
+                spot = _get_entity_location(world, "Item", a)  # 拿在手上的没有 LOCATED_AT
+                if spot and spot != _get_person_location(world, character):
+                    where = spot
+                    break
+    here = where or _get_person_location(world, character) or ""
+    given = iter(args)
+    full = [next(given) if not auto_param(p) else character if p.get("source") == "self" else here for p in params]
+    return full, where
 
 
 def wait_plan(character: str) -> PlanResult:

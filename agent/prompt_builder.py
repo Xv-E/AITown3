@@ -731,4 +731,10 @@ Respond with a JSON object:
                 lines.append(f'  - "{term}": {definition.description}')
             else:
                 lines.append(f'  - "{term}"')
+            if term == "Perform action":
+                from goal_terms import performable_actions_text
+
+                acts = performable_actions_text()
+                if acts:
+                    lines.append("    Actions you can perform this way (anything else is not a goal):\n" + acts)
         return "\n".join(lines)

@@ -1,0 +1,92 @@
+"""决策里的内容动作：模型写 "Read item" + Cookbook 时改成 Perform action read [Cookbook]；
+提示词列出能做的动作；规划器补上 here / self，书在别处就先走过去。不连 Neo4j。"""
+
+from __future__ import annotations
+
+import pytest
+
+
+@pytest.fixture
+def homestead():
+    import content
+
+    return content.use_packs(["homestead"])
+
+
+def test_performable_actions_are_the_plain_content_actions(homestead):
+    from goal_terms import performable_actions
+
+    acts = {a["name"]: a for a in performable_actions()}
+    assert acts["read"]["args"] == [("b", "Item")]
+    assert acts["sleep"]["args"] == []
+    # here 的 Item 是"这里的某件东西"，要点名；here 的 Location 才是自己补的地方
+    assert acts["tend"]["args"] == [("p", "Item")]
+    # 走路、给、拿、配方有自己的目标
+    assert not {"move", "give", "pick_up", "craft_kale_stew", "attack"} & set(acts)
+
+
+def test_goal_terms_list_the_actions(homestead):
+    from goal_terms import performable_actions_text
+
+    text = performable_actions_text()
+    assert 'target_entity="read", args=[<item>]: Read a cookbook' in text
+    assert 'target_entity="sleep":' in text
+
+
+def test_read_item_becomes_perform_action(homestead):
+    from goal_terms import normalize_goal
+
+    assert normalize_goal("Read item", "Cookbook") == ("Perform action", "read", ["Cookbook"])
+    assert normalize_goal("Sleep", None) == ("Perform action", "sleep", [])
+    assert normalize_goal("Perform action", "Cookbook", [], "read") == ("Perform action", "read", ["Cookbook"])
+    assert normalize_goal("Perform action", "read", ["Cookbook"]) == ("Perform action", "read", ["Cookbook"])
+    # 真正的目标、编不出来的照旧（后面回退到 Gain information）
+    assert normalize_goal("Collect item", "Cookbook") == ("Collect item", "Cookbook", [])
+    assert normalize_goal("Dance wildly", "Keeper") == ("Dance wildly", "Keeper", [])
+
+
+def test_decider_turns_read_item_into_a_plan_goal(homestead):
+    from multi_step_decider import MultiStepDecider
+
+    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Read item", "target_entity": "Cookbook"})
+    assert (syn.final_goal, syn.target_entity, syn.args) == ("Perform action", "read", ["Cookbook"])
+    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Go to location", "target_entity": "Cottage",
+                                                          "args": ["x"]})
+    assert syn.args == []
+
+
+class Lab:
+    """Ada 在 Yard，食谱在 Cottage 的地上。"""
+
+    def __init__(self, book_at="Cottage"):
+        self.book_at = book_at
+
+    def run_query(self, q, **k):
+        if "MATCH (p:Person {name: $n})-[:LOCATED_AT]" in q:
+            return [{"loc": "Yard"}]
+        if "MATCH (e:Item {name: $n})-[:LOCATED_AT]" in q:
+            return [{"loc": self.book_at}] if self.book_at and k.get("n") == "Cookbook" else []
+        return []
+
+
+def test_perform_read_walks_to_the_book_first(homestead, monkeypatch):
+    import goal_planner
+
+    monkeypatch.setattr(goal_planner, "_plan_go_to_location",
+                        lambda w, c, where, explore=False: goal_planner.PlanResult(
+                            success=True, plan=[("move", [c, "Yard", where])]))
+    res = goal_planner._plan_perform_action(Lab(), "Ada", {"target_entity": "read", "args": ["Cookbook"]})
+    assert res.success, res.error
+    assert res.plan == [("move", ["Ada", "Yard", "Cottage"]), ("read", ["Ada", "Cookbook", "Cottage"])]
+
+
+def test_perform_read_of_a_book_in_hand_reads_on_the_spot(homestead):
+    import goal_planner
+
+    res = goal_planner._plan_perform_action(Lab(book_at=None), "Ada", {"target_entity": "read", "args": ["Cookbook"]})
+    assert res.plan == [("read", ["Ada", "Cookbook", "Yard"])]
+    # 全给了照旧
+    res = goal_planner._plan_perform_action(Lab(), "Ada", {"target_entity": "read", "args": ["Cookbook", "Yard"]})
+    assert res.plan == [("read", ["Ada", "Cookbook", "Yard"])]
+    bad = goal_planner._plan_perform_action(Lab(), "Ada", {"target_entity": "read", "args": []})
+    assert not bad.success

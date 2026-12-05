@@ -15,7 +15,7 @@ import json
 import re
 import time
 from typing import Optional, Dict, Any, List
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from enum import Enum
 from agent_profile import AgentProfile
 from prompt_builder import PromptBuilder
@@ -89,6 +89,7 @@ class SynthesisResult:
     reasoning: str                       # 综合推理
     confidence: float                    # 决策信心 (0.0-1.0)
     contributing_factors: Dict[str, float]  # 各因素贡献度
+    args: List[str] = field(default_factory=list)  # Perform action 点名的东西（如 read 的 Cookbook）
 
 
 @dataclass
@@ -229,7 +230,8 @@ Last action result: {last_action_result or "None"}
 === Rules ===
 1. Return exactly ONE goal — the best immediate next step from YOUR current situation.
 2. final_goal MUST be one of the Available Goal Terms.
-3. target_entity MUST be an EXACT name from Valid Entity Names, or null.
+3. target_entity MUST be an EXACT name from Valid Entity Names, or null — except for
+   "Perform action", where it is the action name and what it acts on goes in "args".
 4. Decide from Nearby Graph + Known Facts + Recent Memories; persona only colors how
    you choose, it is not a fixed quest script.
 5. Do not invent entities, facts, or goal terms.
@@ -245,6 +247,7 @@ Respond with a single JSON object:
     "final_goal": "one of the goal terms above",
     "target_entity": "exact entity name or null",
     "interact_action": "temporary action id when Interact with (e.g. chop), else null",
+    "args": "list of names for Perform action (e.g. [\"Cookbook\"] for read), else []",
     "reasoning": "brief why this is the best next step",
     "confidence": 0.0-1.0,
     "contributing_factors": {{
@@ -286,6 +289,8 @@ Respond with a single JSON object:
             "priority": priority,
             "metadata": {"contributing_factors": synthesis.contributing_factors},
         }
+        if synthesis.args and final_goal == "Perform action":
+            goal_data["args"] = list(synthesis.args)
         if isinstance(response, dict):
             ia = str(response.get("interact_action") or "").strip()
             if ia and ia.lower() not in ("null", "none", "-"):
@@ -406,6 +411,7 @@ Respond with a single JSON object:
                 candidate_goals.append({
                     "goal": final_goal,
                     "target_entity": result.target_entity,
+                    **({"args": list(result.args)} if result.args and final_goal == "Perform action" else {}),
                     "reason": result.reasoning,
                     "confidence": result.confidence,
                     "priority": result.contributing_factors.get("priority", 0.5)
@@ -447,6 +453,7 @@ Respond with a single JSON object:
             "reason": synthesis_result.reasoning,
             "confidence": float(synthesis_result.confidence or 0.7),
             "priority": 0.8,
+            **({"args": list(synthesis_result.args)} if synthesis_result.args and final_goal == "Perform action" else {}),
         }
         return {
             "goal_data": goal_data,
@@ -999,10 +1006,19 @@ Respond with a JSON object:
         )
     
     def _parse_synthesis_result(self, data: Dict[str, Any]) -> SynthesisResult:
-        """解析综合决策结果"""
+        """解析综合决策结果。"Read item" + Cookbook 这类把内容动作当目标写的，改成 Perform action read [Cookbook]。"""
+        from goal_terms import normalize_goal
+
+        raw_args = data.get("args")
+        if isinstance(raw_args, str):
+            raw_args = [raw_args]
+        goal, target, args = normalize_goal(
+            data.get("final_goal", "Gain information"), data.get("target_entity"),
+            raw_args if isinstance(raw_args, list) else [], data.get("interact_action"))
         return SynthesisResult(
-            final_goal=data.get("final_goal", "Gain information"),
-            target_entity=data.get("target_entity"),
+            final_goal=goal,
+            target_entity=target,
+            args=args if goal == "Perform action" else [],
             reasoning=data.get("reasoning", ""),
             confidence=float(data.get("confidence", 0.5)),
             contributing_factors=data.get("contributing_factors", {
@@ -1060,9 +1076,15 @@ Respond with a JSON object:
                 lines.append(f"  - \"{term}\": {definition.description}")
             else:
                 lines.append(f"  - \"{term}\"")
-        
+            if term == "Perform action":
+                from goal_terms import performable_actions_text
+
+                acts = performable_actions_text()
+                if acts:
+                    lines.append("    Actions you can perform this way (anything else is not a goal):\n" + acts)
+
         return "\n".join(lines)
-    
+
     def _format_valid_entities(self) -> str:
         """列出图中合法实体名，供 LLM 在 target_entity 中精确引用。"""
         if not self.world:
