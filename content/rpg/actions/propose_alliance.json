@@ -2,6 +2,7 @@
   "name": "propose_alliance",
   "category": "social",
   "description": "Ask someone here to become allies (they agree if they like you enough)",
+  "talk": true,
   "duration": 1.0,
   "params": [
     {

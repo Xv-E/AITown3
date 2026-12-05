@@ -2,6 +2,7 @@
   "name": "drop",
   "capability": "drop",
   "description": "Put a held item down at the current location",
+  "talk": true,
   "duration": 1.0,
   "params": [
     { "name": "c", "type": "Person", "source": "self" },

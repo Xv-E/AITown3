@@ -960,8 +960,11 @@ def _llm_dialogue(
     )
     done_note = ""
     if tool_run is not None and tool_run.done:
-        done_note = "You just handed over: " + "; ".join(
-            f"{d['item']} to {d['to']}" for d in tool_run.done
+        # 递东西（give_item / give_cash）和内容包的 talk 动作（do_<名字>）
+        done_note = "You just did: " + "; ".join(
+            f"handed {d.get('item')} to {d.get('to')}" if d.get("action") == "give"
+            else str(d.get("result") or d.get("action"))
+            for d in tool_run.done
         ) + ". Mention it naturally."
 
     def _with_tools(res: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -977,7 +980,10 @@ def _llm_dialogue(
             if aside:
                 res["aside"] = aside  # 客户端在回话上方用灰色小字显示
             if tool_run.done:
-                res["given"] = tool_run.done
+                res["done"] = tool_run.done
+                given = [d for d in tool_run.done if d.get("action") == "give"]
+                if given:
+                    res["given"] = given
             if tool_run.trace_id:
                 res["tool_trace_id"] = tool_run.trace_id
         return res

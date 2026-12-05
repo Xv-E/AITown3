@@ -654,6 +654,11 @@ async def api_execute(req: ExecuteActionRequest):
                 given = [g for g in dialogue.get("given") or [] if g.get("to") == a]
                 if given:
                     reason = f"{reason} ({b} gave you {', '.join(str(g.get('item')) for g in given)})"
+                # 内容包的 talk 动作（do_<名字>）里牵涉到你的，也说一声
+                did = [str(d.get("result") or d.get("action")) for d in dialogue.get("done") or []
+                       if d.get("action") != "give" and a in (d.get("args") or {}).values()]
+                if did:
+                    reason = f"{reason} ({'; '.join(did)})"
             except Exception as e:
                 dialogue = {
                     "summary": "dialogue failed",

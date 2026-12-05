@@ -2,6 +2,7 @@
   "name": "pick_up",
   "capability": "take",
   "description": "Pick up an item at the current location",
+  "talk": true,
   "duration": 1.0,
   "params": [
     { "name": "c", "type": "Person", "source": "self" },

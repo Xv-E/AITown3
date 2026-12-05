@@ -339,6 +339,85 @@ def test_promise_skipped_when_already_handed_over(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# 内容包里标了 "talk": true 的动作 → do_<名字>
+# ---------------------------------------------------------------------------
+
+def test_talk_actions_become_tools_only_while_replying(world):
+    box = NpcToolbox(world, NPC, partner=PLAYER)
+    assert {"do_pick_up", "do_drop", "do_propose_alliance"} <= set(box.tools)
+    assert "do_give" not in box.tools and "do_attack" not in box.tools  # give 有专门的工具；attack 没标
+    drop = box.tools["do_drop"]
+    assert drop.acts and drop.required == ["i"] and set(drop.params) == {"i"}  # self / here 自动填
+    ally = box.tools["do_propose_alliance"]
+    assert ally.required == [] and f"omit for {PLAYER}" in ally.params["other"]["description"]
+    assert not any(n.startswith("do_") for n in NpcToolbox(world, NPC, phase="decide").tools)
+    assert not any(n.startswith("do_") for n in NpcToolbox(world, NPC, partner=PLAYER, can_act=False).tools)
+
+
+def test_talk_action_specs_need_the_flag_and_the_actor_first(monkeypatch):
+    import content
+
+    class Fake:
+        actions = {
+            "wave": {"name": "wave", "talk": True, "params": [{"name": "c", "type": "Person", "source": "self"}]},
+            "nap": {"name": "nap", "params": [{"name": "c", "type": "Person", "source": "self"}]},
+            "hand": {"name": "hand", "talk": True, "params": [{"name": "c", "type": "Person", "source": "self"}]},
+            "odd": {"name": "odd", "talk": True, "params": [{"name": "i", "type": "Item", "source": "held"}]},
+        }
+
+        def capability_of(self, name):
+            return "give" if name == "hand" else None
+
+    monkeypatch.setattr(content, "get_content", lambda: Fake())
+    assert [s["name"] for s in npc_tools.talk_action_specs()] == ["wave"]
+
+
+def test_talk_action_fills_self_here_and_partner(world, monkeypatch):
+    calls = []
+
+    def fake_perform(w, actor, name, args, memory=None, at=0.0, loop=None):
+        calls.append((actor, name, list(args)))
+        return True, f"{actor} asks {args[1]} to be allies.", ["allies now"]
+
+    monkeypatch.setattr(npc_tools, "perform_action", fake_perform)
+    mem = FakeMemory()
+    loop = _loop(world)
+    box = NpcToolbox(world, NPC, memory=mem, loop=loop, partner=PLAYER)
+    out = box.call("do_propose_alliance", {})
+    assert calls == [(NPC, "propose_alliance", [NPC, PLAYER, STALL])]
+    assert out == {"ok": True, "did": "propose_alliance", "with": {"other": PLAYER},
+                   "result": f"{NPC} asks {PLAYER} to be allies.", "notes": ["allies now"]}
+    assert box.done == [{"action": "propose_alliance", "args": {"other": PLAYER},
+                         "result": f"{NPC} asks {PLAYER} to be allies.", "notes": ["allies now"]}]
+    assert (PLAYER, f"{NPC} asks {PLAYER} to be allies.") in [(m[0], m[1]) for m in mem.added]
+    assert [e["kind"] for e in loop.agents[0].history] == ["done"]
+    assert box.call("do_drop", {}) == {"ok": False, "error": "missing argument: i"}
+    run_calls = [{"tool": "do_propose_alliance", "args": {}, "result": out}]
+    assert npc_tools.aside_text(NPC, run_calls, partner=PLAYER) == f"{NPC} did propose alliance (you)."
+
+
+def test_talk_action_refused_by_rules_changes_nothing(world):
+    box = NpcToolbox(world, NPC, partner=PLAYER)
+    out = box.call("do_drop", {"i": "Watch1"})  # 不是她的
+    assert out["ok"] is False and out["refused"]
+    assert world.holder["Watch1"] == PLAYER and box.done == []
+    assert box.call("do_drop", {"i": "Watch1"})["ok"] is False
+    assert "already acted" in box.call("do_drop", {"i": "FishBalls1"})["error"]  # 被拒的也算次数
+
+
+def test_dialogue_mentions_talk_actions(world, monkeypatch):
+    ds = _quiet_dialogue(monkeypatch)
+    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "talk")
+    monkeypatch.setattr(npc_tools, "perform_action",
+                        lambda w, actor, name, args, **k: (True, f"{actor} asks {args[1]} to be allies.", []))
+    chat = Script([call("do_propose_alliance"), say(REPLY)])
+    monkeypatch.setattr(npc_tools, "CHAT", chat)
+    out = ds._llm_dialogue(world, PLAYER, NPC, STALL, player_message="Join me?", loop=_loop(world))
+    assert out["done"][0]["action"] == "propose_alliance" and "given" not in out
+    assert out["aside"] == f"{NPC} did propose alliance (you)."
+
+
+# ---------------------------------------------------------------------------
 # 一整轮：查包 → 递东西 → 说话
 # ---------------------------------------------------------------------------
 

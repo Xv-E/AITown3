@@ -44,6 +44,32 @@ GIVE_CASH_MAX = 20
 # 结果太长就截断：喂回模型的每个工具结果最多这么多字
 RESULT_CHARS = 1200
 
+# 内容包动作 JSON 里写 "talk": true：NPC 聊天回话时可以亲手做（工具 do_<动作名>）。
+# 这些参数来源由引擎填：self = 这个 NPC，here = 她所在的地方。其余的让模型给名字。
+AUTO_SOURCES = ("self", "here")
+SOURCE_HINTS = {
+    "held": "exact name of an item you carry (see check_bag)",
+    "ground": "exact name of an item lying here (see look_around)",
+    "people_here": "exact name of someone here",
+    "adjacent": "a place next to here (see look_around)",
+}
+
+
+def talk_action_specs() -> List[Dict[str, Any]]:
+    """当前内容包里标了 talk 的动作（第一个参数得是做的人自己；give 已有 give_item / give_cash）。"""
+    from content import get_content
+
+    content = get_content()
+    out = []
+    for name, spec in sorted(content.actions.items()):
+        params = spec.get("params") or []
+        if not spec.get("talk") or not params or (params[0].get("source") or "") != "self":
+            continue
+        if content.capability_of(name) == "give":
+            continue
+        out.append(spec)
+    return out
+
 # 原生 function calling 用不了（provider 报错）就记住，之后直接走 JSON 协议
 _native_broken = False
 # 测试 / 调试：换掉模型调用（签名同 openai_chat 的前两个参数）
@@ -287,7 +313,34 @@ class NpcToolbox:
                      {"amount": dict(n, description="dollars"),
                       "to": dict(s, description="exact name of the person")}, ["amount", "to"], acts=True),
             ]
+            try:
+                tools += [t for t in (self._action_tool(spec) for spec in talk_action_specs()) if t is not None]
+            except Exception as e:  # noqa: BLE001
+                logger.debug("talk actions unavailable: %s", e)
         return tools
+
+    def _action_tool(self, spec: Dict[str, Any]) -> Optional[Tool]:
+        """内容包里一个 talk 动作 → 工具 do_<名字>：self / here 自动填，其余参数让模型给。"""
+        name = str(spec["name"])
+        rest = [p for p in (spec.get("params") or [])[1:] if (p.get("source") or "") not in AUTO_SOURCES]
+        people = [p for p in rest if p.get("type") == "Person"]
+        params: Dict[str, Dict[str, Any]] = {}
+        required: List[str] = []
+        for p in rest:
+            pname, kind = str(p["name"]), str(p.get("type") or "thing")
+            hint = SOURCE_HINTS.get(str(p.get("source") or ""), f"exact name of a {kind.lower()}")
+            if kind == "Person" and self.partner and len(people) == 1:
+                hint += f"; omit for {self.partner}"  # 一般就是对正在说话的人做
+            else:
+                required.append(pname)
+            params[pname] = {"type": "string", "description": hint}
+        description = str(spec.get("description") or name).rstrip(".")
+
+        def run(**given: Any) -> Dict[str, Any]:
+            return self.do_action(name, given)
+
+        return Tool(f"do_{name}", f"{description}. It really happens; the rules may refuse.",
+                    run, params, required, acts=True)
 
     def schemas(self) -> List[Dict[str, Any]]:
         return [t.schema() for t in self.tools.values()]
@@ -542,6 +595,38 @@ class NpcToolbox:
             out["stopped"] = reason
         return out
 
+    def do_action(self, name: str, given: Dict[str, Any]) -> Dict[str, Any]:
+        """做内容包里的一个 talk 动作：规则检查 + 和计划里一样的后果（perform_action）。"""
+        from content import get_content
+
+        spec = get_content().actions.get(name) or {}
+        args: List[str] = []
+        shown: Dict[str, str] = {}
+        for p in spec.get("params") or []:
+            source, pname = str(p.get("source") or ""), str(p["name"])
+            if source == "self":
+                value = self.me
+            elif source == "here":
+                value = self._location()
+            else:
+                value = str(given.get(pname) or (self.partner if p.get("type") == "Person" else ""))
+                shown[pname] = value
+            args.append(value)
+        ok, reason, notes = perform_action(
+            self.world, self.me, name, args, memory=self.memory, at=self._sim_time(), loop=self.loop,
+        )
+        self._record_act(name, args, ok, reason, notes)
+        if not ok:
+            return {"ok": False, "refused": reason}
+        if self.memory is not None and self.partner and self.partner in shown.values():
+            try:
+                self.memory.add(self.partner, reason or f"{self.me} did {name} with you", type="action",
+                                actor=self.me, target=self.partner)
+            except Exception:  # noqa: BLE001
+                pass
+        self.done.append({"action": name, "args": shown, "result": reason, "notes": notes})
+        return {"ok": True, "did": name, "with": shown, "result": reason, **({"notes": notes} if notes else {})}
+
     # ----- 记日志 -----
 
     def _record_act(self, action: str, args: List[str], ok: bool, message: str, notes: List[str]) -> None:
@@ -717,6 +802,14 @@ def _aside_step(call: Dict[str, Any], partner: str) -> str:
     if name == "relationships":
         who = str(args.get("person") or "")
         return f"thought about how they stand with {'you' if who == partner else who or 'people'}"
+    if name.startswith("do_"):
+        words = name[3:].replace("_", " ")
+        filled = result.get("with") if isinstance(result.get("with"), dict) else args  # 引擎补上的参数也算
+        vals = ["you" if str(v) == partner else str(v) for v in filled.values() if v]
+        what = f"{words} ({', '.join(vals)})" if vals else words
+        if result.get("ok"):
+            return f"did {what}"
+        return f"tried to {what} but couldn't ({_clip(str(result.get('refused') or 'refused'), 60)})"
     if name in ("give_item", "give_cash"):
         what = args.get("item") if name == "give_item" else f"${args.get('amount')}"
         to = str(args.get("to") or "")
