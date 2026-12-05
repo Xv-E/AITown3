@@ -892,7 +892,9 @@ def surroundings_brief(world, name: str) -> str:
         where = books.get(book)
         at = f" ({where})" if where else ""
         lines.append(f"You know there is a {book}{at}, but you haven't read it, so you don't know its recipes yet. "
-                     f"To cook anything from it you have to read it first (action read), then cook.")
+                     f"To cook anything from it you have to read it first (action read), then cook. "
+                     f"Not knowing yet is no reason to say no: if they ask for a dish, you can agree to read it and "
+                     f"then cook it for them (set \"promise\" to the dish).")
     if recipes:
         # 说成她自己会做的：只写「这里能做」时模型会说成「你要是有灶台……」
         lines.append("Recipes you know (you can make these yourself: get the ingredients, go to the station): "

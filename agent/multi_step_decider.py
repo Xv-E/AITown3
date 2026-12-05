@@ -19,7 +19,7 @@ from dataclasses import dataclass, asdict, field
 from enum import Enum
 from agent_profile import AgentProfile
 from prompt_builder import PromptBuilder
-from goal_terms import get_all_goal_terms, goal_term_exists, get_goal_definition
+from goal_terms import ARG_GOALS, get_all_goal_terms, goal_term_exists, get_goal_definition
 from model_instances import is_primary_configured
 from gbnf import (
     collect_entities_by_type,
@@ -231,7 +231,8 @@ Last action result: {last_action_result or "None"}
 1. Return exactly ONE goal — the best immediate next step from YOUR current situation.
 2. final_goal MUST be one of the Available Goal Terms.
 3. target_entity MUST be an EXACT name from Valid Entity Names, or null — except for
-   "Perform action", where it is the action name and what it acts on goes in "args".
+   "Perform action", where it is the action name and what it acts on goes in "args"
+   (and "Fulfil request", where "args" may name what that person asked you for).
 4. Decide from Nearby Graph + Known Facts + Recent Memories; persona only colors how
    you choose, it is not a fixed quest script.
 5. Do not invent entities, facts, or goal terms.
@@ -289,7 +290,7 @@ Respond with a single JSON object:
             "priority": priority,
             "metadata": {"contributing_factors": synthesis.contributing_factors},
         }
-        if synthesis.args and final_goal == "Perform action":
+        if synthesis.args and final_goal in ARG_GOALS:
             goal_data["args"] = list(synthesis.args)
         if isinstance(response, dict):
             ia = str(response.get("interact_action") or "").strip()
@@ -411,7 +412,7 @@ Respond with a single JSON object:
                 candidate_goals.append({
                     "goal": final_goal,
                     "target_entity": result.target_entity,
-                    **({"args": list(result.args)} if result.args and final_goal == "Perform action" else {}),
+                    **({"args": list(result.args)} if result.args and final_goal in ARG_GOALS else {}),
                     "reason": result.reasoning,
                     "confidence": result.confidence,
                     "priority": result.contributing_factors.get("priority", 0.5)
@@ -453,7 +454,7 @@ Respond with a single JSON object:
             "reason": synthesis_result.reasoning,
             "confidence": float(synthesis_result.confidence or 0.7),
             "priority": 0.8,
-            **({"args": list(synthesis_result.args)} if synthesis_result.args and final_goal == "Perform action" else {}),
+            **({"args": list(synthesis_result.args)} if synthesis_result.args and final_goal in ARG_GOALS else {}),
         }
         return {
             "goal_data": goal_data,
@@ -1018,7 +1019,7 @@ Respond with a JSON object:
         return SynthesisResult(
             final_goal=goal,
             target_entity=target,
-            args=args if goal == "Perform action" else [],
+            args=args if goal in ARG_GOALS else [],
             reasoning=data.get("reasoning", ""),
             confidence=float(data.get("confidence", 0.5)),
             contributing_factors=data.get("contributing_factors", {

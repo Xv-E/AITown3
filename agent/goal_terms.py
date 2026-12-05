@@ -135,7 +135,7 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
     ),
     GoalTerm.FULFIL_REQUEST: GoalDefinition(
         term=GoalTerm.FULFIL_REQUEST,
-        description="帮别人完成委托：把他要的那类东西弄来交给他（target_entity=发委托的人），他会付酬劳",
+        description="帮别人弄到他要的东西交给他（target_entity=那个人）：他挂了委托就办委托（会付酬劳）；只是当面问过你（比如想要一锅汤），用 args 写那类东西，如 [\"stew\"]，采集 / 制作 / 购买由规划器排",
         pddl_predicates=[],
         example="Fulfil request of Reed",
     ),
@@ -155,6 +155,9 @@ def get_goal_definition(term: str) -> Optional[GoalDefinition]:
 
 def goal_term_exists(term: str) -> bool:
     return get_goal_definition(term) is not None
+
+
+ARG_GOALS = ("Perform action", "Fulfil request")  # 决策里可以带 args 的目标
 
 
 def auto_param(p: Dict[str, Any]) -> bool:

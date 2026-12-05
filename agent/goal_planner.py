@@ -712,6 +712,12 @@ def _plan_perform_action(
     return PlanResult(success=True, plan=plan, engine="rule:perform", used_rule_based=True)
 
 
+def asked_kind(goal_data: Dict[str, Any]) -> str:
+    """Fulfil request 的 args[0]：对方当面要的那类东西（"stew" / "kind:stew"）。"""
+    args = goal_data.get("args") or []
+    return str(args[0]).strip().lower().removeprefix("kind:") if args else ""
+
+
 def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[str],
                     where: str) -> Optional[Tuple[List[str], str]]:
     """只点名了要点名的参数（read 的 Cookbook）时补全其余的：source=self 是自己，source=here 是做的地方。
@@ -957,11 +963,13 @@ def _plan_for_goal_impl(
 
         reqs = [r for r in open_requests(world, exclude=character) if not target or r["poster"] == target]
         reqs.sort(key=lambda r: r.get("taker") != character)  # 自己答应过的先办
-        if not reqs:
+        asked = asked_kind(goal_data)
+        if not reqs and not (target and asked):
             return PlanResult(success=False, error=f"{target or 'Nobody'} has no open request")
-        req = reqs[0]
+        # 没挂委托、只是当面问过（args 写着要什么）：照样弄来交给他
+        poster, kind = (reqs[0]["poster"], reqs[0]["kind"]) if reqs else (str(target), asked)
         # 弄一件他要的那类东西，交到他手上（采集 / 制造 / 购买都行，交给规划器）
-        want = [{"op": "has_item", "person": req["poster"], "item": f"kind:{req['kind']}"}]
+        want = [{"op": "has_item", "person": poster, "item": f"kind:{kind}"}]
         return _finalize(_plan_compiled(world, character, want, buf))
 
     if goal_term == "Form alliance":

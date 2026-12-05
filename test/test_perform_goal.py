@@ -90,3 +90,49 @@ def test_perform_read_of_a_book_in_hand_reads_on_the_spot(homestead):
     assert res.plan == [("read", ["Ada", "Cookbook", "Yard"])]
     bad = goal_planner._plan_perform_action(Lab(), "Ada", {"target_entity": "read", "args": []})
     assert not bad.success
+
+
+def test_decider_keeps_what_was_asked_for_on_fulfil_request(homestead):
+    from multi_step_decider import MultiStepDecider
+
+    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Fulfil request", "target_entity": "Keeper",
+                                                          "args": ["stew"]})
+    assert (syn.final_goal, syn.target_entity, syn.args) == ("Fulfil request", "Keeper", ["stew"])
+
+
+def _no_requests(monkeypatch):
+    import job_board
+
+    monkeypatch.setattr(job_board, "open_requests", lambda world, exclude="": [])
+
+
+def test_fulfil_an_unposted_ask_plans_to_hand_it_over(homestead, monkeypatch):
+    import goal_planner
+
+    _no_requests(monkeypatch)
+    seen = {}
+
+    def compiled(world, character, want, buf):
+        seen["want"] = want
+        return goal_planner.PlanResult(success=True, plan=[("give", [character, "Stew1", "Keeper", "Yard"])])
+
+    monkeypatch.setattr(goal_planner, "_plan_compiled", compiled)
+    monkeypatch.setattr(goal_planner, "_maybe_prepend_heal", lambda w, c, plan: plan)
+    res = goal_planner._plan_for_goal_impl(Lab(), "Ada", {"goal": "Fulfil request", "target_entity": "Keeper",
+                                                          "args": ["kind:stew"]})
+    assert res.success and seen["want"] == [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}]
+    # 没委托也没说要什么：照旧办不了
+    res = goal_planner._plan_for_goal_impl(Lab(), "Ada", {"goal": "Fulfil request", "target_entity": "Keeper"})
+    assert not res.success
+
+
+def test_unposted_ask_is_done_once_they_hold_it(homestead, monkeypatch):
+    import goal_feasibility
+
+    _no_requests(monkeypatch)
+    holds = {"v": False}
+    monkeypatch.setattr(goal_feasibility, "_holds_kind", lambda w, p, k: holds["v"] and (p, k) == ("Keeper", "stew"))
+    assert not goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper", args=["stew"])
+    holds["v"] = True
+    assert goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper", args=["stew"])
+    assert goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper")  # 原来的：没委托就算完

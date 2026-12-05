@@ -235,6 +235,7 @@ def is_goal_satisfied(
     target_entity: Optional[str],
     *,
     interact_action: Optional[str] = None,
+    args: Optional[List[Any]] = None,
 ) -> bool:
     if goal in LOCATION_GOALS and target_entity:
         if goal == "Go to location":
@@ -290,7 +291,11 @@ def is_goal_satisfied(
     if goal == "Fulfil request" and target_entity:
         from job_board import open_requests
 
-        return not any(r["poster"] == target_entity for r in open_requests(world))
+        if any(r["poster"] == target_entity for r in open_requests(world)):
+            return False
+        # 没挂委托、只是当面要过：他手上有了那类东西才算办成
+        asked = str((args or [""])[0]).strip().lower().removeprefix("kind:")
+        return not asked or _holds_kind(world, target_entity, asked)
     if goal == "Form alliance" and target_entity:
         from relations import are_allies
 
@@ -349,7 +354,8 @@ def assess_goal(
             return FeasibilityResult(ok=False, goal_data=cleaned, reason=err)
 
     if is_goal_satisfied(
-        world, character, goal, target, interact_action=cleaned.get("interact_action")
+        world, character, goal, target, interact_action=cleaned.get("interact_action"),
+        args=cleaned.get("args"),
     ):
         return FeasibilityResult(
             ok=True,

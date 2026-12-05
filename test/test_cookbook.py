@@ -116,6 +116,7 @@ def test_unread_cookbook_hides_its_recipes_in_talk(homestead):
     assert "Kale stew" not in brief
     assert ("You know there is a cookbook (Cookbook at Cottage), but you haven't read it, "
             "so you don't know its recipes yet.") in brief
+    assert 'you can agree to read it and then cook it for them (set "promise" to the dish)' in brief
     after = ds.surroundings_brief(LabWorld(unread=False), "Ada")
     assert "Recipes you know" in after and "Kale stew (stew) = 2 kale at a kitchen hearth" in after
     assert "haven't read it" not in after
