@@ -21,6 +21,6 @@
     },
     "hunger": 30,
     "fatigue": 20,
-    "unread_cookbook": true
+    "known_actions": []
   }
 }

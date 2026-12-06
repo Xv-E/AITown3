@@ -138,13 +138,6 @@ def expand_recipe(spec: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
             {"op": "item_at", "entity": "@station", "location": "@l", "message": f"You need to be at {_a(station)}"},
             _kind_is("@station", station, f"You need to be at {_a(station)}"),
         ]
-    book = str(spec.get("book") or "").strip().lower()
-    if book:
-        # 配方写在书里（"book": "cookbook"）：Person.unread_<书> = true 的人得先读（动作 read）才会做。
-        # 没这个属性的人照常会做，所以没放书的世界不受影响。
-        requires.append({"op": "prop_neq", "entity": "@c", "label": "Person", "prop": f"unread_{book}",
-                         "value": True, "message": f"You don't know how to make {label.lower()} yet: "
-                                                   f"it's in the {book}"})
     params.append({"name": "l", "type": "Location", "source": "here"})
     requires.insert(0, _here("@c", "@l"))
     effects += [{"op": "delete_entity", "entity": f"@{n}"} for n in names]
@@ -162,7 +155,7 @@ def expand_recipe(spec: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
         "effects": effects,
         "narrative": str(spec.get("narrative") or f"@c makes {label.lower()}."),
         "rpg": {"system": "craft", "id": rid, "inputs": kinds, "station": station, "output": dict(out),
-                "label": label, "skill": str(spec.get("skill") or ""), "book": book},
+                "label": label, "skill": str(spec.get("skill") or "")},
     }, ""
 
 

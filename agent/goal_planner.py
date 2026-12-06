@@ -883,12 +883,12 @@ def _plan_compiled(
     连不通就如实说缺什么；去读、去找、去问由她自己（决策的大模型）决定，规划器不替她选。"""
     from compiler import load_config, load_snapshot, plan_compiled
     from content import get_content
-    from knowledge import filter_snapshot, load_knowledge, unknown_actions, unread_books
+    from knowledge import filter_snapshot, load_knowledge, news_for, unknown_actions
 
     know = load_knowledge(world, character)
     snap = filter_snapshot(load_snapshot(world), character, know)
     props = (snap.objects.get(character) or ("", {}))[1]
-    hidden = set() if know.omniscient else unknown_actions(props, get_content().actions)
+    hidden = set() if know.omniscient else unknown_actions(props, get_content())
     overrides = {"exclude_actions": sorted(load_config().exclude_actions | hidden)} if hidden else None
     result = plan_compiled(world, character, conditions, overrides=overrides, snapshot=snap)
     buf["domain"] = result.get("domain") or ""
@@ -896,7 +896,11 @@ def _plan_compiled(
     if not result["success"]:
         err = f"Compiled PDDL: {result.get('error')}"
         if hidden:
-            err += f" (you don't know the recipes in your unread {', '.join(sorted(unread_books(props)))} yet)"
+            # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的
+            unread = sorted(n for n, (label, p) in snap.objects.items()
+                            if label == "Item" and news_for(p, props, content=get_content())["actions"])
+            err += " (there are things you haven't learned how to do yet"
+            err += f"; you haven't read: {', '.join(unread)})" if unread else ")"
         return PlanResult(success=False, error=err)
     return PlanResult(
         success=True,

@@ -29,7 +29,7 @@ def test_goal_terms_list_the_actions(homestead):
     from goal_terms import performable_actions_text
 
     text = performable_actions_text()
-    assert 'target_entity="read", args=[<item>]: Read a cookbook' in text
+    assert 'target_entity="read", args=[<item>]: Read something written' in text
     assert 'target_entity="sleep":' in text
 
 

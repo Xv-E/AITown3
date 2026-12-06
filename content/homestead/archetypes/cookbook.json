@@ -5,7 +5,13 @@
   "portable": true,
   "value": 6,
   "description": "A stained, dog-eared cookbook: soups, stews, bread, pies, a tonic or two.",
-  "script": {
-    "lore": "Recipes marked \"book\": \"cookbook\" are in here. Someone with unread_cookbook = true can't make them until they read it (action read)."
+  "teaches": {
+    "actions": [
+      "craft_bread",
+      "craft_cabbage_soup",
+      "craft_herbal_tonic",
+      "craft_kale_stew",
+      "craft_pumpkin_pie"
+    ]
   }
 }

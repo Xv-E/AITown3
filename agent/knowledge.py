@@ -85,17 +85,97 @@ def filter_view(view: Any, me: str, k: Knowledge) -> Any:
     )
 
 
-def unread_books(props: Optional[Dict[str, Any]]) -> Set[str]:
-    """还没读的书（Person.unread_<书> = true）：书里的配方她还不会。"""
-    return {k[len("unread_"):] for k, v in (props or {}).items() if k.startswith("unread_") and v is True}
+# ---------- 学来的知识：东西上写着的、人学会了的 ----------
+#
+# 任何物品（书、信、地图、告示……）都可以带知识：原型或物品自己的 "teaches"
+#   {"actions": ["craft_kale_stew", ...], "places": ["Cave"], "facts": ["CookbookInCottage"]}
+# 被某样东西教的动作要学过才会（Person.known_actions，学会的动作名列表）；没有这个属性的人
+# （玩家、没设过的旧世界）什么都会，跟以前一样。地点、事实学到了就是 KNOWS_PLACE / KNOWS_FACT。
+# 动作 learn 效果（graph_ops）把一样东西教的全学会；规划器只用学会的动作，不预知读了能学到什么。
+
+TEACH_KEYS = ("actions", "places", "facts")
 
 
-def unknown_actions(props: Optional[Dict[str, Any]], actions: Dict[str, Dict[str, Any]]) -> Set[str]:
-    """她还不知道的动作：写在没读过的书里的配方。规划时不给规划器，就像她脑子里没有这条路。"""
-    books = unread_books(props)
-    if not books:
+def _as_list(v: Any) -> List[str]:
+    if isinstance(v, str):
+        try:
+            import json
+
+            v = json.loads(v)
+        except ValueError:
+            v = [v] if v else []
+    return [str(x) for x in (v or []) if str(x)] if isinstance(v, (list, tuple, set)) else []
+
+
+def teaches(props: Optional[Dict[str, Any]], content: Any = None) -> Dict[str, List[str]]:
+    """一件东西带的知识：原型的 teaches 加上物品自己的 teaches（可以是 JSON 字符串）。"""
+    props = props or {}
+    if content is None:
+        from content import get_content
+
+        content = get_content()
+    out: Dict[str, List[str]] = {k: [] for k in TEACH_KEYS}
+    arch = content.archetype(str(props.get("archetype") or "")) or {}
+    own = props.get("teaches")
+    if isinstance(own, str):
+        try:
+            import json
+
+            own = json.loads(own)
+        except ValueError:
+            own = None
+    for src in (arch.get("teaches"), own):
+        if isinstance(src, dict):
+            for k in TEACH_KEYS:
+                out[k] += [x for x in _as_list(src.get(k)) if x not in out[k]]
+    return out
+
+
+def learnable_actions(content: Any = None) -> Set[str]:
+    """要学才会的动作：某个原型说它教这个动作。"""
+    if content is None:
+        from content import get_content
+
+        content = get_content()
+    out: Set[str] = set()
+    for body in (content.archetypes or {}).values():
+        t = (body or {}).get("teaches")
+        if isinstance(t, dict):
+            out |= set(_as_list(t.get("actions")))
+    return out
+
+
+def known_actions(props: Optional[Dict[str, Any]]) -> Optional[Set[str]]:
+    """学会的动作；None = 没这个属性，什么都会。"""
+    if not props or props.get("known_actions") is None:
+        return None
+    return set(_as_list(props.get("known_actions")))
+
+
+def unknown_actions(props: Optional[Dict[str, Any]], content: Any = None) -> Set[str]:
+    """她还不会的动作：要学、又还没学会的。规划时不给规划器，就像她脑子里没有这条路。"""
+    known = known_actions(props)
+    if known is None:
         return set()
-    return {n for n, s in actions.items() if str(((s or {}).get("rpg") or {}).get("book") or "") in books}
+    return learnable_actions(content) - known
+
+
+def knows_action(props: Optional[Dict[str, Any]], action: str, content: Any = None) -> bool:
+    known = known_actions(props)
+    return known is None or action in known or action not in learnable_actions(content)
+
+
+def news_for(item_props: Optional[Dict[str, Any]], person_props: Optional[Dict[str, Any]], *,
+             places: Iterable[str] = (), facts: Iterable[str] = (), content: Any = None) -> Dict[str, List[str]]:
+    """这件东西里她还没学到的（动作 / 地点 / 事实）。空的就是读了也白读。"""
+    t = teaches(item_props, content)
+    known = known_actions(person_props)
+    places, facts = set(places), set(facts)
+    return {
+        "actions": [a for a in t["actions"] if known is not None and a not in known],
+        "places": [p for p in t["places"] if p not in places],
+        "facts": [f for f in t["facts"] if f not in facts],
+    }
 
 
 def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:

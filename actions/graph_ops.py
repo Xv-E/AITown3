@@ -267,9 +267,56 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
                 return False, f"Relationship should not exist {a}-[{rel}]->{b}"
             return True, "ok"
 
+        if op == "knows":
+            # 要学才会的动作：学过了（known_actions 里有）才做得了；没这个属性的人什么都会
+            from knowledge import knows_action
+
+            person = resolve_token(cond["person"], ctx)
+            if knows_action(_props(world, person, "Person"), str(cond.get("action") or "")):
+                return True, "ok"
+            return False, f"{person} hasn't learned how to do that yet"
+
+        if op == "teaches":
+            # 这件东西带着知识（书、信、地图……）
+            from knowledge import teaches
+
+            item = resolve_token(cond["item"], ctx)
+            if any(teaches(_props(world, item, "Item")).values()):
+                return True, "ok"
+            return False, f"There is nothing to learn from {item}"
+
         return False, f"Unknown condition primitive: {op}"
     except Exception as e:
         return False, str(e)
+
+
+def _props(world, name: str, label: str) -> Dict[str, Any]:
+    rows = world.run_query(f"MATCH (n:{label} {{name: $name}}) RETURN properties(n) AS p", name=name) or []
+    return dict(rows[0].get("p") or {}) if rows else {}
+
+
+def learn_from(world, person: str, item: str) -> Dict[str, List[str]]:
+    """把一件东西带的知识学会：动作进 Person.known_actions（原来什么都会的人不用记），
+    地点连 KNOWS_PLACE，事实连 KNOWS_FACT。返回这次新学到的。"""
+    from knowledge import known_actions, teaches
+
+    t = teaches(_props(world, item, "Item"))
+    me = _props(world, person, "Person")
+    known = known_actions(me)
+    new_actions = [a for a in t["actions"] if known is not None and a not in known]
+    if new_actions:
+        import json
+
+        # 和建世界时一样存成 JSON 字符串（director/builder.py 把列表属性都这样存）
+        world.run_query("MATCH (p:Person {name: $n}) SET p.known_actions = $v", n=person,
+                        v=json.dumps(sorted(known | set(new_actions))))
+    for place in t["places"]:
+        world.run_query("MATCH (p:Person {name: $n}), (l:Location {name: $l}) MERGE (p)-[:KNOWS_PLACE]->(l)",
+                        n=person, l=place)
+    for fact in t["facts"]:
+        world.run_query("MATCH (p:Person {name: $n}), (f:Fact {name: $f}) MERGE (p)-[:KNOWS_FACT]->(f)",
+                        n=person, f=fact)
+    return {"actions": new_actions, "places": t["places"], "facts": t["facts"]}
 
 
 def _as_list(raw: Any) -> List[str]:
@@ -562,6 +609,10 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
                 a=b,
                 b=a,
             )
+        return
+
+    if op == "learn":
+        learn_from(world, str(resolve_token(op_spec["person"], ctx)), str(resolve_token(op_spec["from"], ctx)))
         return
 
     if op == "delete_entity":

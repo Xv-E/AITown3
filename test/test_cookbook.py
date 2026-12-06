@@ -1,4 +1,6 @@
-"""lab 的食谱：Ada 一开始只知道屋里有本食谱，没读过就不会做菜；读了（动作 read）才会。不连 Neo4j。"""
+"""学来的知识：东西（书、信、地图……）上写着能教什么（原型的 teaches），人记着学会了哪些动作
+（Person.known_actions）。lab 的食谱教几道菜；Ada 一开始一道都不会，读了（动作 read → learn）才会。
+不连 Neo4j。"""
 
 from __future__ import annotations
 
@@ -8,6 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+COOKBOOK = ["craft_bread", "craft_cabbage_soup", "craft_herbal_tonic", "craft_kale_stew", "craft_pumpkin_pie"]
 
 
 @pytest.fixture
@@ -17,83 +20,87 @@ def homestead():
     return content.use_packs(["homestead"])
 
 
-def test_kitchen_recipes_are_in_the_cookbook(homestead):
-    stew = homestead.actions["craft_kale_stew"]
-    need = [r for r in stew["requires"] if r.get("prop") == "unread_cookbook"]
-    assert need == [{"op": "prop_neq", "entity": "@c", "label": "Person", "prop": "unread_cookbook", "value": True,
-                     "message": "You don't know how to make kale stew yet: it's in the cookbook"}]
-    assert stew["rpg"]["book"] == "cookbook"
-    # 不在灶台上做的不需要书
-    assert not any(r.get("prop") == "unread_cookbook" for r in homestead.actions["craft_scarecrow"]["requires"])
+def test_the_cookbook_teaches_dishes_and_recipes_know_nothing_of_books(homestead):
+    from knowledge import learnable_actions, teaches
+
+    assert teaches({"archetype": "cookbook"}, homestead) == {"actions": COOKBOOK, "places": [], "facts": []}
+    assert learnable_actions(homestead) == set(COOKBOOK)
+    # 配方本身不提书；要学的动作自动多一条 knows 条件
+    assert "book" not in homestead.actions["craft_kale_stew"]["rpg"]
+    need = [r for r in homestead.actions["craft_kale_stew"]["requires"] if r.get("op") == "knows"]
+    assert need == [{"op": "knows", "person": "@c", "action": "craft_kale_stew",
+                     "message": "You don't know how to make kale stew yet: you have to learn it first"}]
+    assert not any(r.get("op") == "knows" for r in homestead.actions["craft_scarecrow"]["requires"])
+    # 东西自己也可以写（一封信教一个地方、一件事）
+    letter = {"teaches": json.dumps({"places": ["Cave"], "facts": ["Secret"]})}
+    assert teaches(letter, homestead) == {"actions": [], "places": ["Cave"], "facts": ["Secret"]}
 
 
 class Graph:
-    """够 graph_ops 读属性用：properties(n)。"""
+    """够 graph_ops 用：properties(n) 和写 known_actions / KNOWS_*。"""
 
     def __init__(self, props):
         self.props = props
+        self.links = []
 
     def run_query(self, q, **p):
         if "RETURN properties(n) AS p" in q:
             return [{"p": dict(self.props.get(p["name"], {}))}]
+        if "SET p.known_actions = $v" in q:
+            self.props.setdefault(p["n"], {})["known_actions"] = p["v"]
+        elif "MERGE (p)-[:KNOWS_" in q:
+            self.links.append((p["n"], p.get("l") or p.get("f")))
         return []
 
 
-def test_cooking_needs_the_book_read_only_for_who_has_not(homestead):
+def test_only_who_has_learned_it_can_cook(homestead):
     from graph_ops import check_condition
 
-    need = next(r for r in homestead.actions["craft_kale_stew"]["requires"] if r.get("prop") == "unread_cookbook")
+    need = next(r for r in homestead.actions["craft_kale_stew"]["requires"] if r.get("op") == "knows")
     ctx = {"c": "Ada", "actor": "Ada"}
-    ok, why = check_condition(Graph({"Ada": {"unread_cookbook": True}}), need, ctx)
-    assert not ok and "it's in the cookbook" in why
-    assert check_condition(Graph({"Ada": {"unread_cookbook": False}}), need, ctx)[0]
-    assert check_condition(Graph({"Ada": {}}), need, ctx)[0]  # 没这个属性（别的世界、玩家）照常会做
+    ok, why = check_condition(Graph({"Ada": {"known_actions": "[]"}}), need, ctx)
+    assert not ok and why == "You don't know how to make kale stew yet: you have to learn it first"
+    assert check_condition(Graph({"Ada": {"known_actions": '["craft_kale_stew"]'}}), need, ctx)[0]
+    assert check_condition(Graph({"Ada": {}}), need, ctx)[0]  # 没这个属性（玩家、别的世界）照常会做
 
 
-def test_read_teaches_the_cookbook(homestead):
+def test_reading_learns_whatever_it_carries(homestead):
+    from graph_ops import apply_op, check_condition
+
     read = homestead.actions["read"]
-    assert read["effects"] == [{"op": "set_prop", "entity": "@c", "label": "Person", "prop": "unread_cookbook",
-                                "value": False}]
-    assert [p["name"] for p in read["params"]] == ["c", "b", "l"]
+    assert read["effects"] == [{"op": "learn", "person": "@c", "from": "@b"}]
+    g = Graph({"Ada": {"known_actions": '["craft_scarecrow"]'}, "Cookbook": {"archetype": "cookbook"},
+               "Letter": {"teaches": json.dumps({"places": ["Cave"]})}, "Rock": {"archetype": "stone"}})
+    ctx = {"c": "Ada", "b": "Cookbook", "actor": "Ada"}
+    assert check_condition(g, read["requires"][1], ctx)[0]
+    assert not check_condition(g, read["requires"][1], dict(ctx, b="Rock"))[0]  # 石头上没什么可学
+    apply_op(g, read["effects"][0], ctx)
+    assert json.loads(g.props["Ada"]["known_actions"]) == sorted(COOKBOOK + ["craft_scarecrow"])
+    apply_op(g, read["effects"][0], dict(ctx, b="Letter"))
+    assert g.links == [("Ada", "Cave")]
 
 
-def test_she_plans_to_read_before_she_cooks(homestead):
-    from compiler import PlanningConfig, Snapshot, compile_pddl
-    from content import apply_archetype
-    from solver import solve_pddl
+def test_reading_teaches_nothing_new_to_who_knew_it_all(homestead):
+    from graph_ops import learn_from
 
-    def item(arch):
-        spec = apply_archetype({"archetype": arch})
-        props = {k: v for k, v in spec.items() if k not in ("script", "blueprint", "footprint")}
-        props.update(((spec.get("script") or {}).get("initial_state") or {}))
-        return ("Item", props)
-
-    snap = Snapshot()
-    snap.objects.update(
-        Yard=("Location", {}), Cottage=("Location", {}),
-        Ada=("Person", {"hp": 100, "unread_cookbook": True}),
-        Kale1=item("kale"), Kale2=item("kale"), KitchenHearth=item("kitchen_hearth"), Cookbook=item("cookbook"),
-    )
-    snap.edges["ADJACENT_TO"] = {("Yard", "Cottage"), ("Cottage", "Yard")}
-    snap.location.update(Ada="Yard", Kale1="Yard", Kale2="Yard", KitchenHearth="Cottage", Cookbook="Cottage")
-    goal = [{"op": "has_item", "person": "@self", "item": "kind:stew"}]
-    compiled = compile_pddl(snap, "Ada", goal, config=PlanningConfig(), content=homestead)
-    result = solve_pddl(compiled.domain, compiled.problem, engines=["unified_planning"])
-    assert result["success"], result.get("error")
-    steps = [name for name, _ in compiled.decode(result["plan"])]
-    assert "read" in steps and "craft_kale_stew" in steps
-    assert steps.index("read") < steps.index("craft_kale_stew")
+    g = Graph({"Keeper": {}, "Cookbook": {"archetype": "cookbook"}})
+    assert learn_from(g, "Keeper", "Cookbook")["actions"] == []
+    assert "known_actions" not in g.props["Keeper"]
 
 
 class LabWorld:
-    """lab 的缩小版：Ada 在 Yard，甘蓝在院子里，灶台和食谱在屋里。"""
+    """lab 的缩小版：Ada 在 Yard，甘蓝在院子里；灶台和食谱在屋里，食谱她见过。"""
 
-    def __init__(self, unread=True):
-        self.unread = unread
+    def __init__(self, known="[]"):
+        self.known = known
 
     def run_query(self, q, **k):
-        if "RETURN properties(p) AS p" in q:
-            return [{"p": {"name": "Ada", "unread_cookbook": self.unread}}]
+        if "collect(DISTINCT l.name) AS places" in q:
+            return [{"p": {"name": "Ada", "known_actions": self.known}, "places": ["Yard", "Cottage"],
+                     "facts": ["CookbookInCottage"]}]
+        if "OPTIONAL MATCH (p)-[s:SAW]->(a:Item)" in q:
+            return [{"n": "Cookbook", "p": {"archetype": "cookbook"}, "at": "Cottage", "by": None},
+                    {"n": "Kale1", "p": {"archetype": "kale"}, "at": "Yard", "by": None}]
         if "-[:LOCATED_AT]->(l:Location) RETURN l.name AS l " in q:
             return [{"l": "Yard"}]
         if "UNWIND [here] + nexts" in q:
@@ -104,47 +111,46 @@ class LabWorld:
             ]
         if "portable, true) = false" in q:
             return [{"k": "kitchen_hearth"}]
-        if "toLower(coalesce(b.item_kind, '')) = $k" in q:
-            return [{"b": "Cookbook", "l": "Cottage", "h": None}] if k.get("k") == "cookbook" else []
         return []
 
 
-def test_unread_cookbook_hides_its_recipes_in_talk(homestead):
+def test_what_she_hasnt_learned_stays_out_of_talk(homestead):
     import dialogue_service as ds
 
-    brief = ds.surroundings_brief(LabWorld(unread=True), "Ada")
+    brief = ds.surroundings_brief(LabWorld(), "Ada")
     assert "Kale stew" not in brief
-    assert ("You know there is a cookbook (Cookbook at Cottage), but you haven't read it, "
-            "so you don't know its recipes yet.") in brief
-    assert "promise" not in brief  # 答不答应是通用规则，不是食谱特供
-    after = ds.surroundings_brief(LabWorld(unread=False), "Ada")
+    assert "You know of Cookbook at Cottage, but you haven't read it, so you don't know what it teaches yet." in brief
+    assert "promise" not in brief  # 答不答应是通用规则
+    assert "cookbook" not in brief.split("haven't read it")[1].lower()  # 不点名书的种类、不教她怎么做
+    after = ds.surroundings_brief(LabWorld(known=json.dumps(COOKBOOK)), "Ada")
     assert "Recipes you know" in after and "Kale stew (stew) = 2 kale at a kitchen hearth" in after
     assert "haven't read it" not in after
 
 
-def test_lab_starts_with_an_unread_cookbook():
+def test_lab_starts_knowing_none_of_the_cookbook():
     world = json.loads((ROOT / "worlds" / "lab.json").read_text(encoding="utf-8"))
     ada = json.loads((ROOT / "worlds" / "lab" / "npc.json").read_text(encoding="utf-8"))
     book = next(i for i in world["items"] if i["name"] == "Cookbook")
     assert book == {"name": "Cookbook", "archetype": "cookbook", "located_at": "Cottage"}
-    assert ada["props"]["unread_cookbook"] is True
-    assert world["facts"][0]["known_by"] == ["Ada"] and "cookbook" in world["facts"][0]["text"]
+    assert ada["props"]["known_actions"] == []
+    # 事实只说书在哪，读没读过由 known_actions 说了算（不会读完还写着"从没打开过"）
+    assert world["facts"][0]["text"] == "There is an old cookbook on the shelf in the cottage."
 
 
-def _lab_snapshot(unread=True):
+def _lab_snapshot(known):
     from compiler import Snapshot
     from content import apply_archetype
 
     def item(arch):
         spec = apply_archetype({"archetype": arch})
-        props = {k: v for k, v in spec.items() if k not in ("script", "blueprint", "footprint")}
+        props = {k: v for k, v in spec.items() if k not in ("script", "blueprint", "footprint", "teaches")}
         props.update(((spec.get("script") or {}).get("initial_state") or {}))
         return ("Item", props)
 
     snap = Snapshot()
     snap.objects.update(
         Yard=("Location", {}), Cottage=("Location", {}),
-        Ada=("Person", {"hp": 100, "unread_cookbook": unread}), Keeper=("Person", {"hp": 100}),
+        Ada=("Person", {"hp": 100, "known_actions": known}), Keeper=("Person", {"hp": 100}),
         Kale1=item("kale"), Kale2=item("kale"), KitchenHearth=item("kitchen_hearth"), Cookbook=item("cookbook"),
     )
     snap.edges["ADJACENT_TO"] = {("Yard", "Cottage"), ("Cottage", "Yard")}
@@ -166,8 +172,8 @@ def lab_planner(homestead, monkeypatch):
     import goal_planner
     import knowledge
 
-    state = {"unread": True}
-    monkeypatch.setattr(compiler, "load_snapshot", lambda world: _lab_snapshot(state["unread"]))
+    state = {"known": "[]"}
+    monkeypatch.setattr(compiler, "load_snapshot", lambda world: _lab_snapshot(state["known"]))
     monkeypatch.setattr(knowledge, "load_knowledge", lambda world, me: knowledge.Knowledge(
         places={"Yard", "Cottage"},
         items={"Kale1": ("Yard", None), "Kale2": ("Yard", None), "Cookbook": ("Cottage", None)}))
@@ -176,12 +182,13 @@ def lab_planner(homestead, monkeypatch):
     return state
 
 
-def test_unknown_recipes_are_not_in_her_head(homestead):
+def test_unknown_actions_are_not_in_her_head(homestead):
     from knowledge import unknown_actions
 
-    hidden = unknown_actions({"unread_cookbook": True}, homestead.actions)
-    assert "craft_kale_stew" in hidden and "craft_scarecrow" not in hidden and "read" not in hidden
-    assert unknown_actions({"unread_cookbook": False}, homestead.actions) == set()
+    hidden = unknown_actions({"known_actions": "[]"}, homestead)
+    assert hidden == set(COOKBOOK) and "read" not in hidden
+    assert unknown_actions({"known_actions": json.dumps(COOKBOOK)}, homestead) == set()
+    assert unknown_actions({}, homestead) == set()
 
 
 def test_without_the_recipe_there_is_no_plan_until_she_reads(lab_planner):
@@ -189,12 +196,12 @@ def test_without_the_recipe_there_is_no_plan_until_she_reads(lab_planner):
 
     want = [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}]
     res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {})
-    # 不知道配方就连不通，如实说缺什么；规划器不替她决定去读
+    # 不会做就连不通，如实说：还有没学会的，哪些东西她还没读；不说缺的是哪条，也不替她决定去读
     assert not res.success and not res.plan
-    assert "you don't know the recipes in your unread cookbook yet" in res.error
+    assert "(there are things you haven't learned how to do yet; you haven't read: Cookbook)" in res.error
 
-    # 她自己读过了：配方在脑子里了，整条路连通
-    lab_planner["unread"] = False
+    # 她自己读过了：学会了，整条路连通
+    lab_planner["known"] = json.dumps(COOKBOOK)
     res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {})
     assert res.success, res.error
     steps = [name for name, _ in res.plan]

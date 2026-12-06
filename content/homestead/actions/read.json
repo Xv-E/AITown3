@@ -1,22 +1,58 @@
 {
   "name": "read",
-  "description": "Read a cookbook lying here or in your hands, and learn its recipes",
+  "description": "Read something written (a book, a letter, a note) lying here or in your hands, and learn what it says",
   "duration": 1.0,
   "params": [
-    { "name": "c", "type": "Person", "source": "self" },
-    { "name": "b", "type": "Item", "source": "" },
-    { "name": "l", "type": "Location", "source": "here" }
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "b",
+      "type": "Item",
+      "source": ""
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
   ],
   "requires": [
-    { "op": "person_at", "person": "@c", "location": "@l" },
-    { "op": "prop_eq", "entity": "@b", "prop": "item_kind", "value": "cookbook", "message": "@b is not a cookbook" },
-    { "op": "any", "of": [
-      { "op": "item_at", "entity": "@b", "location": "@l" },
-      { "op": "has_item", "person": "@c", "item": "@b" }
-    ], "message": "@b is not here" }
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "teaches",
+      "item": "@b",
+      "message": "There is nothing to learn from @b"
+    },
+    {
+      "op": "any",
+      "of": [
+        {
+          "op": "item_at",
+          "entity": "@b",
+          "location": "@l"
+        },
+        {
+          "op": "has_item",
+          "person": "@c",
+          "item": "@b"
+        }
+      ],
+      "message": "@b is not here"
+    }
   ],
   "effects": [
-    { "op": "set_prop", "entity": "@c", "label": "Person", "prop": "unread_cookbook", "value": false }
+    {
+      "op": "learn",
+      "person": "@c",
+      "from": "@b"
+    }
   ],
-  "narrative": "@c reads @b and learns its recipes."
+  "narrative": "@c reads @b."
 }

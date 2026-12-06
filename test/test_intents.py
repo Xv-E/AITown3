@@ -157,7 +157,7 @@ def test_a_stuck_promise_tells_her_what_she_doesnt_know(loop, monkeypatch):
     import intents
 
     lp, state = loop
-    why = "Compiled PDDL: no plan (you don't know the recipes in your unread cookbook yet)"
+    why = "Compiled PDDL: no plan (there are things you haven't learned how to do yet; you haven't read: Cookbook)"
     monkeypatch.setattr(goal_feasibility, "assess_goal", lambda w, c, g, engines=None:
                         goal_feasibility.FeasibilityResult(ok=False, goal_data=g, reason=why))
     promise = {"goal": "Fulfil request", "target_entity": "Keeper", "source": "promise",

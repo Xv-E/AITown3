@@ -259,9 +259,28 @@ def load_packs(packs: List[str], *, root: Path = CONTENT_ROOT) -> ContentRegistr
         if planning.is_file():
             for spec in _read_specs(planning, reg):
                 reg.planning = _deep_merge(reg.planning, spec)
+    _require_learning(reg)
     for err in reg.errors:
         print(f"[CONTENT] {err}")
     return reg
+
+
+def _require_learning(reg: "ContentRegistry") -> None:
+    """有东西教的动作（原型的 teaches.actions）要学过才做得了：加一条 knows 条件。
+    规划器不编译这条（学没学会由 knowledge.unknown_actions 先把动作拿掉）。"""
+    from knowledge import learnable_actions
+
+    for name in sorted(learnable_actions(reg)):
+        spec = reg.actions.get(name)
+        if spec is None:
+            reg.errors.append(f"an archetype teaches unknown action {name}")
+            continue
+        who = next((p["name"] for p in spec.get("params") or [] if p.get("type") == "Person"), "c")
+        what = str(spec.get("label") or name.replace("_", " ")).lower()
+        verb = "make" if spec.get("category") == "craft" else "do"
+        spec.setdefault("requires", []).append({
+            "op": "knows", "person": f"@{who}", "action": name,
+            "message": f"You don't know how to {verb} {what} yet: you have to learn it first"})
 
 
 def validate_action_spec(spec: Dict[str, Any]) -> Optional[str]:
