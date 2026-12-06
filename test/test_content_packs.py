@@ -45,35 +45,6 @@ def test_every_world_names_known_packs():
         assert set(content.resolve_packs(packs)) <= known, w["id"]
 
 
-def test_building_a_world_loads_only_its_packs(world, no_env):
-    from director import build_from_blueprint, load_world
-
-    build_from_blueprint(world, load_world("homestead"), clear=True)
-    assert content.get_content().packs == ["base", "village", "homestead"]
-    assert content.world_packs(world) == ["base", "village", "homestead"]
-
-    from rulebook import rule_files
-
-    files = rule_files()
-    assert any("/homestead/rules/" in f for f in files)
-    assert not any("/streets/rules/" in f or "/rpg/rules/" in f for f in files)
-
-    # 换到别的包以后，按图里记着的再换回来（读档 / 重启接着跑）
-    content.use_packs(None)
-    content.use_packs(content.world_packs(world))
-    assert content.get_content().packs == ["base", "village", "homestead"]
-
-
-def test_world_without_packs_loads_everything(world, no_env):
-    from director import build_from_blueprint, load_world
-
-    bp = load_world("two_npc_talk")
-    bp.packs = []
-    build_from_blueprint(world, bp, clear=True)
-    assert content.get_content().packs == content.active_packs()
-    assert content.world_packs(world) is None
-
-
 def test_a_person_can_live_in_their_own_file(tmp_path):
     import json
 

@@ -65,7 +65,7 @@ python web/server.py --host 127.0.0.1 --port 8765
 
 Open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
-The main world is **Campfire Camp** (`worlds/town_daily_life.json`). If the database is empty when the server starts, it is built automatically; an existing world is left as it is. Load it again any time with `POST /api/worlds/town_daily_life/load` (this resets the world and NPC memories). The other templates are small demos kept as regression tests.
+The world is the **NPC Lab** (`worlds/lab.json`, the NPC herself in `worlds/lab/npc.json`). If the database is empty when the server starts, it is built automatically; an existing world is left as it is. Load it again any time with `POST /api/worlds/lab/load` (this resets the world and NPC memories).
 
 Useful flags:
 
@@ -87,14 +87,6 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 
 | Id | Title |
 |----|--------|
-| `key_and_door` | Key and Door — get key, open vault |
-| `sealed_archive` | Sealed Archive — crowbar, cellar key, archive door |
-| `sick_girlfriend` | Lila's Blue Herb — clinic → forest herb |
-| `town_daily_life` | Campfire Camp — wood, berries, keep the fire |
-| `two_npc_talk` | Two-NPC Dialogue Template |
-| `triad_streets` | Neon Streets of Sam Shui — two triads fight street by street over protection money (16 places, 15 NPCs, street economy) |
-| `homestead` | Hollowbrook Homestead — residents with needs, jobs, hobbies, ambitions and sweethearts; seasons, farming, requests, house rules, pests and a peddler |
-
 | `lab` | NPC Lab — one NPC (`worlds/lab/npc.json`) on a tiny homestead, for trying out characters |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file

@@ -16,27 +16,6 @@ for sub in ("actions", "director"):
 
 
 class TestWorldInteractionsCompile(unittest.TestCase):
-    def test_compile_key_and_door_blueprint(self):
-        from director import load_world
-        from world_interactions import (
-            compile_interactions_from_blueprint,
-            destination_from_interaction,
-            set_interactions,
-        )
-
-        bp = load_world("key_and_door")
-        items = compile_interactions_from_blueprint(bp)
-        self.assertEqual(len(items), 1)
-        inter = items[0]
-        self.assertEqual(inter.tool, "DoorKey")
-        self.assertEqual(inter.target, "VaultDoor")
-        self.assertTrue(any(op.get("op") == "link" for op in inter.ops))
-        self.assertEqual(
-            destination_from_interaction(inter, from_loc="Hall"),
-            "Vault",
-        )
-        self.assertTrue(inter.consumes_tool)
-        set_interactions(items)
 
     def test_accepts_from_required(self):
         from blueprint import ItemSpec, EventBlueprint, LocationSpec
@@ -89,7 +68,6 @@ class TestWorldInteractionsCompile(unittest.TestCase):
             ],
         })
         self.assertFalse(any(o.get("op") == "delete_entity" for o in e2["ops"]))
-
 
 
 if __name__ == "__main__":

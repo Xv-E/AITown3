@@ -1,7 +1,7 @@
 """
 把一个世界的地图画成像素画 PNG。
 
-    python scripts/render_map.py worlds/riverford.json riverford.png [--scale 2] [--no-labels]
+    python scripts/render_map.py worlds/lab.json lab.png [--scale 2] [--no-labels]
 """
 
 from __future__ import annotations

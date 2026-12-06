@@ -180,47 +180,5 @@ def test_the_home_panel_lists_residents_and_the_stockpile():
 # 真实世界：Hollowbrook 过一天
 # ---------------------------------------------------------------------
 
-@pytest.fixture
-def hollowbrook(world):
-    from director import build_from_blueprint, load_world
-
-    build_from_blueprint(world, load_world("homestead"), clear=True)
-    return world
 
 
-def test_world_props_reach_the_graph_and_eating_fills_you_up(hollowbrook):
-    from registry import get_registry
-
-    w = hollowbrook
-    wren = w.run_query("MATCH (p:Person {name: 'Wren'}) RETURN p.work AS work, p.skills AS skills, p.hunger AS hunger")[0]
-    assert wren["work"] == "farmer" and json.loads(wren["skills"])["farming"] == 3 and wren["hunger"] == 20
-    w.run_query("MATCH (p:Person {name: 'Wren'}), (i:Item {name: 'Turnip1'}) OPTIONAL MATCH (i)-[r:LOCATED_AT]->() "
-                "DELETE r MERGE (p)-[:HAS_ITEM]->(i)")
-    assert get_registry().execute(w, "use_item", c="Wren", i="Turnip1")[0]
-    assert w.run_query("MATCH (p:Person {name: 'Wren'}) RETURN p.hunger AS h")[0]["h"] == 2, "20 − 6 × 3"
-
-
-def test_a_day_at_hollowbrook(hollowbrook):
-    from agent_profile import AgentProfile
-    from game_loop import GameLoop
-    from routine import DAY_LENGTH_SECONDS
-
-    w = hollowbrook
-    loop = GameLoop(w, verbose=False)
-    loop.force_mock = True
-    for n in ("Wren", "Tobin", "Mabel", "Pell"):
-        loop.add_agent(AgentProfile.from_world(w, n), force_mock=True)
-    slept = set()
-    while loop.sim_time < 20 * DAY_LENGTH_SECONDS / 24.0:   # 6:00 → 2:00
-        loop.tick(0.5, auto_plan=True, max_decisions_per_tick=4)
-        for r in w.run_query("MATCH (p:Person {state: 'asleep'}) RETURN p.name AS n"):
-            slept.add(r["n"])
-    assert w.run_query("MATCH (b:Item {owner: 'Pell'}) RETURN b.name AS b")[0]["b"] == "SpareBed"
-    made = {r["k"] for r in w.run_query("MATCH (i:Item) WHERE i.archetype IN ['firewood', 'stew', 'turnip'] "
-                                       "AND NOT ()-[:HAS_ITEM]->(i) RETURN DISTINCT i.archetype AS k")}
-    assert {"firewood", "stew"} <= made, "the woodcutter and the cook got work done"
-    assert slept == {"Wren", "Tobin", "Mabel", "Pell"}
-    hungry = w.run_query("MATCH (p:Person) WHERE p.hunger >= 85 RETURN p.name AS n")
-    assert hungry == [], "nobody went to bed starving"
-    rooms = w.run_query("MATCH (l:Location) WHERE l.name IN ['Farmhouse', 'Bunkhouse'] RETURN l.controlled_by AS c")
-    assert all(r["c"] in (None, "Hollowbrook") for r in rooms), "nobody moves into rooms inside the homestead"

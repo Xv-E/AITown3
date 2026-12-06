@@ -112,96 +112,11 @@ def test_after_a_theft_the_effects_are_plain_graph_ops():
 # 真实世界
 # ---------------------------------------------------------------------
 
-@pytest.fixture
-def camp(world):
-    from director import build_from_blueprint, load_world
-
-    build_from_blueprint(world, load_world("town_daily_life"), clear=True)
-    return world
-
 
 def _forecast(world, me, item, loc):
     from rulebook import ask
 
     return ask(world, "T", f"forecast(take('{me}', '{item}', '{loc}'), T)")
-
-
-def test_the_forecast_matches_what_happens(camp):
-    from combat import hostility
-    from ownership import set_owner, witnesses
-    from registry import get_registry
-    from relations import consequences
-    from test_combat import _stand
-
-    camp.run_query("MATCH (p:Person {name: 'Rowan'}) SET p.guard = true")
-    set_owner(camp, "Berry3", "Sage")
-    me = _stand(camp, "Observer", "BerryGrove")
-    _stand(camp, "Rowan", "BerryGrove", near=me)
-    watchers = witnesses(camp, "Observer")
-    assert "Rowan" in watchers
-
-    lines = _forecast(camp, "Observer", "Berry3", "BerryGrove")
-    assert lines[0] == "taking it is stealing"
-    predicted = sorted(t.split()[1] for t in lines if t.startswith("then "))
-    assert "Rowan" in predicted
-
-    params = {"c": "Observer", "i": "Berry3", "l": "BerryGrove"}
-    ok, why = get_registry().execute(camp, "pick_up", **params)
-    assert ok, why
-    out = consequences(camp, "Observer", "pick_up", params, at=0.0)
-    assert out["theft"] and out["victim"] == "Sage" and out["notes"][0].startswith("you stole from Sage; seen by")
-    actual = sorted(w for w in watchers if hostility(camp, w, "Observer", at=0.0))
-    assert actual == predicted
-
-
-def test_an_allys_things_are_not_stolen_and_reasons_read_well(camp):
-    from combat import why_hostile
-    from ownership import set_owner
-    set_owner(camp, "Berry3", "Sage")
-    camp.run_query("MATCH (a:Person {name: 'Sage'}), (b:Person {name: 'Observer'}) MERGE (a)-[:ALLY]->(b) MERGE (b)-[:ALLY]->(a)")
-    assert _forecast(camp, "Observer", "Berry3", "BerryGrove") == ["you may take it (not stealing)"]
-
-    camp.run_query("MATCH (p:Person {name: 'Rowan'}) SET p.guard = true")
-    camp.run_query(
-        "MATCH (o:Person {name: 'Rowan'}), (c:Person {name: 'Observer'}) "
-        "CREATE (o)-[:WITNESSED {crime: 'theft', victim: 'Reed', item: 'Fish1', at: 0.0}]->(c)"
-    )
-    assert why_hostile(camp, "Rowan", "Observer", at=0.0) == {
-        "label": "criminal", "text": "Rowan is a guard and saw Observer commit theft (Reed's Fish1)"}
-
-
-def test_a_new_rule_is_just_a_file(camp, tmp_path, monkeypatch):
-    """新规则只写 .pl：一个新包规定「夜里拿走无主的东西也算偷（偷的是镇上的）」，引擎一行不改。"""
-    import content
-    from ownership import crimes_seen
-    from test_combat import _stand
-
-    pack = tmp_path / "night_law"
-    (pack / "rules").mkdir(parents=True)
-    (pack / "pack.json").write_text('{"name": "night_law"}')
-    (pack / "rules" / "night.pl").write_text(
-        "night :- now(T), T > 50.\n"
-        "after(take(A, I, _), _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person', rel: 'WITNESSED',\n"
-        "                      props: _{crime: night_taking, victim: town, item: I}}) :-\n"
-        "    night, \\+ owner(I, _), sees(W, A).\n"
-    )
-    for src in ("base", "rpg", "streets", "village"):
-        (tmp_path / src).symlink_to(content.CONTENT_ROOT / src)
-    monkeypatch.setattr(content, "CONTENT_ROOT", tmp_path)
-    content.reload_content(["base", "night_law"])
-    try:
-        from registry import get_registry
-        from relations import consequences
-
-        me = _stand(camp, "Observer", "BerryGrove")
-        _stand(camp, "Sage", "BerryGrove", near=me)
-        params = {"c": "Observer", "i": "Berry2", "l": "BerryGrove"}
-        assert get_registry().execute(camp, "pick_up", **params)[0]
-        consequences(camp, "Observer", "pick_up", params, at=60.0)
-        assert crimes_seen(camp, "Sage", "Observer")[0]["crime"] == "night_taking"
-    finally:
-        monkeypatch.undo()
-        content.reload_content()
 
 
 # ---------------------------------------------------------------------
@@ -360,37 +275,6 @@ def test_bands_feel_about_each_other_like_their_members_do():
     cool = (person("Ash") + person("Bram") + band("Reds") + band("Blues") + rel("MEMBER_OF", "Ash", "Reds")
             + rel("MEMBER_OF", "Bram", "Blues") + rel("FACTION_REL", "Reds", "Blues", value=-7, stance="hostile"))
     assert why(cool, "Ash", "Bram") == "war", "bands feud: members of a hostile band are enemies"
-
-
-def test_proposing_an_alliance_is_just_the_content_action(camp):
-    from relations import are_allies, feeling, propose_alliance
-
-    camp.run_query("MATCH (p:Person) WHERE p.name IN ['Sage', 'Reed'] SET p.trust_toward_player = 0")
-    sage_loc = camp.run_query("MATCH (:Person {name: 'Sage'})-[:LOCATED_AT]->(l) RETURN l.name AS l")[0]["l"]
-    camp.run_query(
-        "MATCH (p:Person {name: 'Reed'}), (l:Location {name: $l}) OPTIONAL MATCH (p)-[r:LOCATED_AT]->() "
-        "DELETE r MERGE (p)-[:LOCATED_AT]->(l)", l=sage_loc)
-    ok, msg = propose_alliance(camp, "Reed", "Sage")
-    assert not ok and "doesn't trust you enough" in msg
-    camp.run_query("MATCH (a:Person {name: 'Sage'}), (b:Person {name: 'Reed'}) MERGE (a)-[r:FEELS]->(b) SET r.value = 5")
-    ok, msg = propose_alliance(camp, "Reed", "Sage")
-    assert ok and are_allies(camp, "Reed", "Sage") and are_allies(camp, "Sage", "Reed")
-    assert feeling(camp, "Sage", "Reed") == 6
-    got = camp.run_query("MATCH (p:Person)-[:MEMBER_OF]->(g:Faction {kind: 'band'}) RETURN g.name AS g, collect(p.name) AS who")
-    assert got and got[0]["g"] == "Reed's Band" and sorted(got[0]["who"]) == ["Reed", "Sage"]
-
-
-def test_time_turns_friends_into_a_band_in_the_real_world(camp):
-    from rulebook import const, tick
-
-    camp.run_query(
-        "MATCH (a:Person {name: 'Sage'}), (b:Person {name: 'Reed'}) "
-        "MERGE (a)-[r:FEELS]->(b) SET r.value = 8 MERGE (b)-[s:FEELS]->(a) SET s.value = 8")
-    p = const("decay_every")
-    tick(camp, p - 1.0, p + 1.0)
-    rows = camp.run_query("MATCH (:Person {name: 'Sage'})-[:MEMBER_OF]->(g:Faction {kind: 'band'})"
-                          "<-[:MEMBER_OF]-(:Person {name: 'Reed'}) RETURN g.name AS g")
-    assert rows, "decayed to 7, still mutual ≥ 6: allies in one band"
 
 
 # ---------------------------------------------------------------------

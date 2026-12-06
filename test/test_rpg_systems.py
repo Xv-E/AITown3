@@ -277,22 +277,3 @@ def test_gathering_spots_regrow_even_in_tiny_steps():
         action.get_property, action.set_property = old_get, old_set
 
 
-def test_the_market_prices_goods_every_hour_in_a_real_world(world):
-    pytest.importorskip("pyswip")
-    from director import build_from_blueprint, load_world
-    from rulebook import ask, tick
-
-    build_from_blueprint(world, load_world("riverford"), clear=True)
-    hour = float(ask(world, "P", "market_period(P)")[0])
-    tick(world, hour - 1.0, hour + 1.0)
-    goods = {r["k"]: r for r in world.run_query(
-        "MATCH (m:MarketGood) RETURN m.name AS k, m.price AS price, m.supply AS supply, m.base AS base")}
-    assert goods and all(g["price"] >= 1 and g["base"] == g["supply"] for g in goods.values())
-    kind = next(iter(goods))
-    priced = world.run_query("MATCH (i:Item) WHERE toLower(i.item_kind) = $k AND i.value > 0 RETURN i.price AS p", k=kind)
-    assert priced and all(r["p"] is not None for r in priced)
-    panel = ask(world, "R", "panel('', market, R)")[0]
-    assert {r["kind"] for r in panel} == set(goods)
-    traders = world.run_query("MATCH (p:Person {trader: true}) RETURN p.name AS n LIMIT 1")
-    if traders:
-        assert all(g["source"] == "shop" for g in __import__("rulebook").want(world, traders[0]["n"]))

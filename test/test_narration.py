@@ -34,31 +34,6 @@ def test_decisions_say_what_they_chose():
     assert entry_line({"kind": "decision", "outcome": "wait"}, "Ash") == "Couldn't find anything useful to do, so waits."
 
 
-def test_a_conversation_shows_up_in_both_histories(world):
-    from agent_profile import AgentProfile
-    from director import build_from_blueprint, load_world
-    from game_loop import GameLoop
-    from world_simulator import WorldSimulator
-
-    build_from_blueprint(world, load_world("two_npc_talk"), clear=True)
-    sim = WorldSimulator()
-    sim.sync_agents(world, force_mock=True)
-    loop: GameLoop = sim._game_loop
-    a, b = sorted(n for n in world.list_entities("Person") if not loop._is_player(loop.get_agent_state(n)))[:2]
-    here = world.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l) RETURN l.name AS l", n=a)[0]["l"]
-    state = loop.get_agent_state(a)
-    state.current_plan, state.plan_index = [("talk", [a, b, here])], 0
-    loop.run_turn(auto_plan=False)
-    assert state.last_action_result.success, state.last_action_result.message
-
-    mine = sim.history(a, world=world)["entries"][0]
-    theirs = sim.history(b, world=world)["entries"][0]
-    assert mine["line"] == f"Talked with {b}." and theirs["line"] == f"{a} came over to talk."
-    # Rule mode writes no words; the panel says so instead of showing nothing.
-    assert "LLM mode" in mine["note"] and "LLM mode" in theirs["note"]
-    sim.reset()
-
-
 def test_conversations_are_kept_line_by_line_for_the_client():
     from unittest.mock import MagicMock
 

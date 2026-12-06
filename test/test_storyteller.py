@@ -57,51 +57,6 @@ def test_at_most_max_beats_and_garbage_is_none():
     assert parse_plan("no json here", DIGEST) is None
 
 
-@pytest.fixture
-def camp_loop(world):
-    from agent_profile import AgentProfile
-    from director import build_from_blueprint, load_world
-    from game_loop import GameLoop
-
-    build_from_blueprint(world, load_world("town_daily_life"), clear=True)
-    loop = GameLoop(world, verbose=False)
-    loop.force_mock = True
-    for name in world.list_entities("Person") or []:
-        loop.add_agent(AgentProfile.from_world(world, name), force_mock=True)
-    loop.storyteller = Storyteller(interval=4.0)
-    yield loop
-    loop.close()
-
-
-def test_template_storyteller_moves_the_world(camp_loop):
-    from action import get_property
-
-    fuel_before = get_property(camp_loop.world, "Campfire", "Item", "fuel")
-    for _ in range(3):
-        camp_loop.tick(2.0, auto_plan=False)
-
-    beats = camp_loop.storyteller.beats
-    assert beats, "a beat should fire once the interval has passed"
-    assert camp_loop.storyteller.arc
-    ops = {b["op"] for b in beats}
-    if "adjust" in ops:
-        assert get_property(camp_loop.world, "Campfire", "Item", "fuel") < fuel_before
-    if "announce" in ops:
-        assert any("wind" in c["text"] for c in camp_loop.chronicle)
-
-
-def test_fresh_conflict_becomes_the_next_story_beat(camp_loop):
-    reed = camp_loop.get_agent_state("Reed")
-    camp_loop.tick(2.0, auto_plan=False)
-    camp_loop._record_conflict(reed, "Sage", "Berry1", "test")
-    camp_loop.storyteller.mark_started(camp_loop.sim_time - 10)
-    camp_loop.tick(2.0, auto_plan=False)
-
-    beat = camp_loop.storyteller.beats[-1]
-    assert beat["op"] == "whisper" and beat["to"] == "Reed" and "Sage" in beat["text"]
-    assert any(h["kind"] == "story" for h in reed.history)
-
-
 def test_does_not_repeat_last_rounds_whisper_or_adjust():
     digest = dict(DIGEST, recent_beats=[
         {"t": 10.0, "op": "whisper", "to": "Sage", "text": "old"},

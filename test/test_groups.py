@@ -387,82 +387,14 @@ def test_trouble_is_story_material():
 # 真实世界
 # ---------------------------------------------------------------------
 
-@pytest.fixture
-def streets(world):
-    from director import build_from_blueprint, load_world
-
-    import content
-
-    content.reload_content(["base", "rpg", "streets"])
-    build_from_blueprint(world, load_world("triad_streets"), clear=True)
-    yield world
-    content.reload_content()
-
 
 def _money(world):
     return world.run_query("MATCH (c:Item {item_kind: 'cash'}) RETURN count(c) AS n")[0]["n"]
 
 
-def test_the_streets_run_for_days_and_money_never_appears_or_vanishes(streets):
-    from rulebook import happen, tick
-
-    ctl = streets.run_query("MATCH (l:Location {name: 'NoodleAlley'}) RETURN l.controlled_by AS c")[0]["c"]
-    assert ctl == "SilverDragons", "the builder lets the rules write who holds what"
-    before = _money(streets)
-    out = {"events": []}
-    for day in range(3):
-        for k in range(4):
-            got = tick(streets, day * 300.0 + k * 75.0 + 1.0, day * 300.0 + (k + 1) * 75.0 + 1.0)
-            out["events"] += got.get("events") or []
-    holders = streets.run_query(
-        "MATCH (:Person)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) RETURN count(c) AS n")[0]["n"]
-    assert _money(streets) == before == holders, "every note is still in somebody's pocket"
-    collector = streets.run_query(
-        "MATCH (p:Person)-[:MEMBER_OF]->(:Faction {name: 'SilverDragons'}) WHERE p.name <> 'DragonLeung' "
-        "RETURN p.name AS p LIMIT 1")[0]["p"]
-    happen(streets, "collect_dues", collector)
-    assert _money(streets) == before
-
-
-def test_the_ui_gets_cards_and_a_money_panel(streets):
-    from group_views import cards, summary
-    from rulebook import ask
-
-    got = {c["name"]: c for c in cards(streets, "DragonLeung")}
-    assert got["SilverDragons"]["member"] is True and got["SilverDragons"]["territory"]
-    assert got["BlackTigers"]["join"]["can_join"] is False
-    assert "SilverDragons (gang, boss)" in summary(streets, "DragonLeung")
-    panel = ask(streets, "C", "panel('DragonLeung', economy, C)")[0]
-    assert panel["money_supply"] == _money(streets) and panel["businesses"]
-
-
-def test_person_factions_that_are_not_groups_become_groups(world):
-    from director import build_from_blueprint, load_world
-    from combat import hostility
-
-    build_from_blueprint(world, load_world("riverford"), clear=True)
-    beast = world.run_query("MATCH (p:Person {faction: 'beast'})-[:MEMBER_OF]->(f:Faction) RETURN p.name AS p, f.kind AS k")
-    assert beast and beast[0]["k"] == "beast"
-    someone = world.run_query("MATCH (p:Person) WHERE coalesce(p.faction, '') = '' AND NOT coalesce(p.is_player, false) "
-                              "RETURN p.name AS p LIMIT 1")[0]["p"]
-    assert hostility(world, beast[0]["p"], someone) == "faction"
-
-
 # ---------------------------------------------------------------------
 # 世界数据里的群体
 # ---------------------------------------------------------------------
-
-def test_template_world_groups_load():
-    from director.blueprint import EventBlueprint
-    from director.world_loader import load_world
-
-    bp = load_world("town_daily_life")
-    by = {f.name: f for f in bp.factions}
-    assert set(by) == {"EmberCamp", "Axemen", "BerryCircle", "OldCampKin"}
-    assert by["Axemen"].kind == "gang" and by["Axemen"].parent == "EmberCamp"
-    assert by["Axemen"].relations[0]["stance"] == "rival"
-    again = EventBlueprint.from_dict({k: v for k, v in bp.to_dict().items() if k != "counts"})
-    assert len(again.factions) == 4
 
 
 def test_normalize_drops_dangling_refs_and_keeps_any_kind():

@@ -20,9 +20,3 @@ def test_empty_database_gets_the_main_world(server, world):
     assert w.run_query("MATCH (p:Person {name: 'Observer'}) RETURN p.x AS x")[0]["x"] is not None
 
 
-def test_an_existing_world_is_left_alone(server, world):
-    from director import build_from_blueprint, load_world
-
-    build_from_blueprint(world, load_world("key_and_door"), clear=True)
-    w = server.get_world()
-    assert "Vault" in w.list_entities("Location")
