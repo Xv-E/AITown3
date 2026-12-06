@@ -565,7 +565,7 @@ def test_reply_is_one_line_even_if_the_model_gives_two(world, monkeypatch):
                             {"speaker": NPC, "text": "Fish balls are gone."}]
     assert "1-1 NPC lines" in seen[0] and "don't reuse the wording" in seen[0]
     # 要的东西手上没有但会做：说怎么弄，愿意就答应（promise），别推给对方
-    assert "could make (a recipe you know) or fetch" in seen[0]
+    assert "Not knowing exactly how yet is no reason to refuse" in seen[0]
 
 
 def test_empty_memory_search_does_not_read_as_not_knowing(world):

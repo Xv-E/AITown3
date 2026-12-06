@@ -891,10 +891,7 @@ def surroundings_brief(world, name: str) -> str:
     for book in sorted(unread):
         where = books.get(book)
         at = f" ({where})" if where else ""
-        lines.append(f"You know there is a {book}{at}, but you haven't read it, so you don't know its recipes yet. "
-                     f"To cook anything from it you have to read it first (action read), then cook. "
-                     f"Not knowing yet is no reason to say no: if they ask for a dish, you can agree to read it and "
-                     f"then cook it for them (set \"promise\" to the dish).")
+        lines.append(f"You know there is a {book}{at}, but you haven't read it, so you don't know its recipes yet.")
     if recipes:
         # 说成她自己会做的：只写「这里能做」时模型会说成「你要是有灶台……」
         lines.append("Recipes you know (you can make these yourself: get the ingredients, go to the station): "
@@ -942,8 +939,10 @@ Your situation:
 {situation or '(nothing pressing)'}
 If they offer help or ask what you need, answer concretely from your situation: what you need, where it can be
 found or how it is made, and what you'll give for it. Don't make up needs you don't have.
-If they ask for something you don't have but could make (a recipe you know) or fetch, say so and how; if you
-will do it, say so and set "promise". Don't make it their job to get it.
+If they ask for something you don't have, you can still take it on: you'll work out how yourself (make it,
+fetch it, find out how, ask around). Not knowing exactly how yet is no reason to refuse; say no only if you
+don't want to or it plainly can't be done. If you will do it, say so and set "promise". Don't make it their job
+to get it, and don't claim to know how if you don't.
 {heart}Knowledge (do not invent beyond this):
 {clue}
 Memory hints: {hints}
