@@ -1939,6 +1939,11 @@ impl SimClock {
     pub fn wall_per_sim(&self) -> f32 {
         self.wall_per_sim
     }
+
+    /// Server time is moving (simulation on and not held for a chat or a choice).
+    pub fn ticking(&self) -> bool {
+        self.running
+    }
 }
 
 #[cfg(test)]

@@ -339,10 +339,16 @@ fn spawn_npc(commands: &mut Commands, name: &str, alive: bool, hp: i32, at: Vec2
 pub fn run_npc_behaviour(
     time: Res<Time>,
     speech: Res<SpeechPlayer>,
+    clock: Res<SimClock>,
     mut avatars: Query<(&mut NpcAvatar, &mut Transform)>,
 ) {
+    // Server time stopped (talking with the player, waiting for a choice, simulation paused):
+    // anyone walking a server route stands where they are and walks on once time moves again.
+    // Getting back to where the server says they stand (no walk_key) still happens.
+    let frozen = !clock.ticking();
     for (mut avatar, mut transform) in &mut avatars {
-        if speech.in_conversation(&avatar.name) {
+        let on_route = !avatar.walk_key.is_empty();
+        if (frozen && on_route) || speech.in_conversation(&avatar.name) {
             // Stand still until the conversation has been said; the walk resumes where it was.
             if let Some(walk) = avatar.walk.as_mut() {
                 walk.started += time.delta();
