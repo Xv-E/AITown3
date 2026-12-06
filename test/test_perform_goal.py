@@ -136,3 +136,25 @@ def test_unposted_ask_is_done_once_they_hold_it(homestead, monkeypatch):
     holds["v"] = True
     assert goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper", args=["stew"])
     assert goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper")  # 原来的：没委托就算完
+
+
+def test_an_action_that_would_change_nothing_is_nothing_to_do(homestead, monkeypatch):
+    """照料一块浇过水、正在长的地：规则只回一句 note，什么都不变 → 不算要做的事（不再一遍遍去照料）。"""
+    import goal_feasibility
+    import rulebook
+
+    said = {"effects": [{"op": "note", "text": "The turnip in Plot1 is watered and growing (0/3 days)."}]}
+    seen = []
+    monkeypatch.setattr(rulebook, "ask", lambda w, t, goal, **k: seen.append(goal) or said["effects"])
+    assert goal_feasibility.idle_note(Lab(), "Ada", "tend", ["Plot1"]) == \
+        "The turnip in Plot1 is watered and growing (0/3 days)."
+    assert seen == ["after('tend'('Ada', 'Plot1'), E)"]
+    res = goal_feasibility.assess_goal(Lab(), "Ada", {"goal": "Perform action", "target_entity": "tend",
+                                                      "args": ["Plot1"]})
+    assert res.already_satisfied and res.reason.startswith("Nothing to do there now: The turnip")
+    # 有事可做（收成、浇水……会改世界）：照常
+    said["effects"] = [{"op": "set_prop", "entity": "Plot1", "prop": "stage", "value": "tilled"},
+                       {"op": "note", "text": "harvested"}]
+    assert goal_feasibility.idle_note(Lab(), "Ada", "tend", ["Plot1"]) == ""
+    # 没说在哪块地上：说不准，不拦
+    assert goal_feasibility.idle_note(Lab(), "Ada", "tend", []) == ""

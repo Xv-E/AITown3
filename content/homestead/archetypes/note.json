@@ -1,0 +1,8 @@
+{
+  "archetype": "note",
+  "name": "Note",
+  "item_kind": "note",
+  "portable": true,
+  "value": 0,
+  "description": "A folded scrap of paper with some handwriting on it."
+}

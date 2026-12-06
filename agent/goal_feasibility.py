@@ -236,6 +236,7 @@ def is_goal_satisfied(
     *,
     interact_action: Optional[str] = None,
     args: Optional[List[Any]] = None,
+    check_idle: bool = True,
 ) -> bool:
     if goal in LOCATION_GOALS and target_entity:
         if goal == "Go to location":
@@ -308,8 +309,51 @@ def is_goal_satisfied(
         from registry import get_registry
 
         enter = getattr(get_registry().get(target_entity), "enter_state", None)
-        return bool(enter) and get_property(world, character, "Person", "state") == enter
+        if bool(enter) and get_property(world, character, "Person", "state") == enter:
+            return True
+        return check_idle and bool(idle_note(world, character, target_entity, args))
     return False
+
+
+def idle_note(world: "Neo4jWorld", character: str, action: str, args: Optional[List[Any]] = None) -> str:
+    """做了也什么都不会变：动作自己没有效果，规则（after/2）推出来的又全是 note
+    （如"Plot1 里的萝卜浇过水了，在长"）。返回那句话；有事可做 / 说不准返回 ""。"""
+    try:
+        from content import get_content
+        from goal_terms import auto_param
+        from rulebook import ask, event
+
+        spec = get_content().actions.get(action) or {}
+        if not spec:
+            return ""
+        given = [str(a) for a in (args or [])]
+        params: Dict[str, Any] = {}
+        for i, p in enumerate(spec.get("params") or []):
+            if i == 0 and p.get("type") == "Person":
+                params[p["name"]] = character
+            elif auto_param(p):
+                params[p["name"]] = character if p.get("type") == "Person" else _person_location(world, character)
+            elif given:
+                params[p["name"]] = given.pop(0)
+            else:
+                return ""  # 没点名要做在哪件东西上：说不准
+        # 学东西的动作：那件东西里已经没有她没学到的了（读过的书再读一遍）
+        from graph_ops import check_condition, render_text
+
+        ctx = {k: str(v) for k, v in params.items()}
+        for cond in spec.get("requires") or []:
+            if cond.get("op") == "teaches" and cond.get("person"):
+                ok, why = check_condition(world, cond, ctx)
+                if not ok:
+                    return why or render_text(str(cond.get("message") or "nothing new to learn"), ctx)
+        if spec.get("effects"):
+            return ""
+        effects = ask(world, "E", f"after({event(action, params)}, E)")
+    except Exception:  # noqa: BLE001
+        return ""
+    if not effects or not all(isinstance(e, dict) and e.get("op") == "note" for e in effects):
+        return ""
+    return " ".join(str(e.get("text") or "").strip() for e in effects).strip() or "nothing would change"
 
 
 def assess_goal(
@@ -353,14 +397,15 @@ def assess_goal(
         ):
             return FeasibilityResult(ok=False, goal_data=cleaned, reason=err)
 
-    if is_goal_satisfied(
+    idle = idle_note(world, character, str(target or ""), cleaned.get("args")) if goal in PERFORM_GOALS else ""
+    if idle or is_goal_satisfied(
         world, character, goal, target, interact_action=cleaned.get("interact_action"),
-        args=cleaned.get("args"),
+        args=cleaned.get("args"), check_idle=False,
     ):
         return FeasibilityResult(
             ok=True,
             goal_data=cleaned,
-            reason="Goal already satisfied",
+            reason=f"Nothing to do there now: {idle}" if idle else "Goal already satisfied",
             already_satisfied=True,
             plan=[],
             engine="satisfied",

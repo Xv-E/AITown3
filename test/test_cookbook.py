@@ -206,3 +206,29 @@ def test_without_the_recipe_there_is_no_plan_until_she_reads(lab_planner):
     assert res.success, res.error
     steps = [name for name, _ in res.plan]
     assert "craft_kale_stew" in steps and "read" not in steps and steps[-1] == "give"
+
+
+def test_reading_again_is_nothing_to_do(homestead):
+    from goal_feasibility import idle_note
+
+    g = Graph({"Ada": {"known_actions": "[]"}, "Cookbook": {"archetype": "cookbook"}})
+    assert idle_note(g, "Ada", "read", ["Cookbook"]) == ""
+    g.props["Ada"]["known_actions"] = json.dumps(COOKBOOK)
+    assert idle_note(g, "Ada", "read", ["Cookbook"]) == "There is nothing new for Ada to learn from Cookbook"
+
+
+def test_lab_orchard_is_out_of_sight_and_the_note_tells_where(homestead):
+    from graph_ops import learn_from
+
+    world = json.loads((ROOT / "worlds" / "lab.json").read_text(encoding="utf-8"))
+    links = {frozenset((a["a"], a["b"])) for a in world["adjacencies"]}
+    # 从院子（她开局在那儿）和田里（她干活的地方）都看不到果园：得走过小路，或看纸条
+    assert frozenset(("Field", "Lane")) in links and frozenset(("Lane", "Orchard")) in links
+    assert not any("Orchard" in l and ("Yard" in l or "Field" in l) for l in links)
+    items = {i["name"]: i for i in world["items"]}
+    assert items["Pumpkin1"]["located_at"] == "Orchard" and items["Wheat1"]["located_at"] == "Yard"
+    assert items["Note"] == {"name": "Note", "archetype": "note", "located_at": "Yard",
+                             "teaches": {"places": ["Orchard"]}}
+    g = Graph({"Ada": {"known_actions": "[]"}, "Note": {"archetype": "note", "teaches": json.dumps(
+        items["Note"]["teaches"])}})
+    assert learn_from(g, "Ada", "Note")["places"] == ["Orchard"] and g.links == [("Ada", "Orchard")]

@@ -4,7 +4,7 @@
     "homestead"
   ],
   "title": "NPC Lab",
-  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to make you something, say a cabbage soup or a kale stew. If she promises, she works out for herself how to get it to you: the ingredients are in the yard, and the kitchen hearth is in the cottage. She doesn't know any recipes yet: there is a cookbook in the cottage, and she has to read it before she can cook from it. Start the simulation and see whether the dish reaches you.",
+  "premise": "A tiny homestead for trying out one NPC. The NPC lives in worlds/lab/npc.json: edit that file, rebuild the world (or run scripts/npc_lab.py --watch) and see how she thinks and acts. Try it: talk to Ada and ask her to make you something. A kale stew is the easy one: the kale is in the yard and the kitchen hearth is in the cottage, but she doesn't know any recipes yet; there is a cookbook in the cottage. A pumpkin pie is harder: the wheat is in the yard, but the only pumpkins grow in an old orchard past the lane beyond the field, a place she has never been. A note in the yard says where it is. Start the simulation and see whether she finds what's missing and the dish reaches you.",
   "locations": [
     {
       "name": "Yard",
@@ -22,6 +22,16 @@
       "name": "Field",
       "description": "Two plots of dark soil.",
       "tags": "work,homestead"
+    },
+    {
+      "name": "Lane",
+      "description": "An overgrown lane leading away from the field.",
+      "tags": "path"
+    },
+    {
+      "name": "Orchard",
+      "description": "An old, half-wild orchard with pumpkins sprawling between the trees.",
+      "tags": "wild"
     }
   ],
   "adjacencies": [
@@ -32,6 +42,14 @@
     {
       "a": "Yard",
       "b": "Field"
+    },
+    {
+      "a": "Field",
+      "b": "Lane"
+    },
+    {
+      "a": "Lane",
+      "b": "Orchard"
     }
   ],
   "persons": [
@@ -130,6 +148,27 @@
       "name": "Kale2",
       "archetype": "kale",
       "located_at": "Yard"
+    },
+    {
+      "name": "Wheat1",
+      "item_kind": "wheat",
+      "located_at": "Yard",
+      "description": "A bundle of wheat."
+    },
+    {
+      "name": "Pumpkin1",
+      "archetype": "pumpkin",
+      "located_at": "Orchard"
+    },
+    {
+      "name": "Note",
+      "archetype": "note",
+      "located_at": "Yard",
+      "teaches": {
+        "places": [
+          "Orchard"
+        ]
+      }
     }
   ],
   "quests": [],

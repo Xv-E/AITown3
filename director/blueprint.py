@@ -244,6 +244,8 @@ class ItemSpec:
     pos: Optional[List[int]] = None
     footprint: Optional[List[int]] = None
     archetype: str = ""
+    # 这件东西能教的（书、信、地图）：{"actions": [...], "places": [...], "facts": [...]}，和原型的合起来
+    teaches: Optional[Dict[str, Any]] = None
 
     def normalized(self) -> "ItemSpec":
         kind = (self.item_kind or "").strip().lower()
@@ -310,6 +312,7 @@ class ItemSpec:
             pos=_num_pair(self.pos, int),
             footprint=_num_pair(self.footprint, int),
             archetype=(self.archetype or "").strip(),
+            teaches=dict(self.teaches) if isinstance(self.teaches, dict) else None,
         )
 
 
@@ -906,6 +909,7 @@ class EventBlueprint:
                     pos=it.pos,
                     footprint=it.footprint,
                     archetype=it.archetype,
+                    teaches=it.teaches,
                 )
             )
         item_names_set = {i.name for i in fixed_items}
@@ -1094,6 +1098,7 @@ class EventBlueprint:
                 pos=x.get("pos"),
                 footprint=x.get("footprint"),
                 archetype=str(x.get("archetype") or ""),
+                teaches=dict(x["teaches"]) if isinstance(x.get("teaches"), dict) else None,
             )
             for x in raw_items
         ]

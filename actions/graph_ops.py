@@ -277,13 +277,27 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
             return False, f"{person} hasn't learned how to do that yet"
 
         if op == "teaches":
-            # 这件东西带着知识（书、信、地图……）
-            from knowledge import teaches
+            # 这件东西带着知识（书、信、地图……）；给了 person 就要有这人还没学到的
+            from knowledge import news_for, teaches
 
             item = resolve_token(cond["item"], ctx)
-            if any(teaches(_props(world, item, "Item")).values()):
+            props = _props(world, item, "Item")
+            if not cond.get("person"):
+                if any(teaches(props).values()):
+                    return True, "ok"
+                return False, f"There is nothing to learn from {item}"
+            person = str(resolve_token(cond["person"], ctx))
+            rows = world.run_query(
+                """
+                MATCH (p:Person {name: $n})
+                OPTIONAL MATCH (p)-[:KNOWS_PLACE]->(l:Location)
+                OPTIONAL MATCH (p)-[:KNOWS_FACT]->(f:Fact)
+                RETURN collect(DISTINCT l.name) AS places, collect(DISTINCT f.name) AS facts
+                """, n=person) or [{}]
+            if any(news_for(props, _props(world, person, "Person"), places=rows[0].get("places") or [],
+                            facts=rows[0].get("facts") or []).values()):
                 return True, "ok"
-            return False, f"There is nothing to learn from {item}"
+            return False, f"There is nothing new for {person} to learn from {item}"
 
         return False, f"Unknown condition primitive: {op}"
     except Exception as e:

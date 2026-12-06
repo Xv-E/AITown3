@@ -290,6 +290,8 @@ def build_from_blueprint(
             props["script"] = json.dumps(item.script, ensure_ascii=False)
         if item.archetype:
             props["archetype"] = item.archetype
+        if getattr(item, "teaches", None):
+            props["teaches"] = json.dumps(item.teaches, ensure_ascii=False)
         if item.footprint:
             props["footprint_w"], props["footprint_h"] = item.footprint
         if item.pos:

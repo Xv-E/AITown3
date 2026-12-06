@@ -28,7 +28,8 @@
     {
       "op": "teaches",
       "item": "@b",
-      "message": "There is nothing to learn from @b"
+      "person": "@c",
+      "message": "There is nothing new for @c to learn from @b"
     },
     {
       "op": "any",
