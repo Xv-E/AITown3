@@ -480,11 +480,7 @@ class GameLoop:
         """真的接着做了：从打算里拿掉（照计划做下去；半路又卡住，大模型再选它时会重新记上）。"""
         import intents
 
-        from goal_planner import is_clue_plan
-
         it = getattr(res, "intent", None) or {}
-        if is_clue_plan(getattr(res, "engine", "")):
-            return  # 还只是去找线索：打算留着，找到了再规划
         try:
             intents.drop(self.world, state.agent.name, it.get("goal_data") or res.goal_data)
         except Exception:  # noqa: BLE001
@@ -511,23 +507,6 @@ class GameLoop:
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] park intent {name}: {e}")
-
-    def _keep_intent_while_looking(self, state: AgentState, picked: Any) -> None:
-        """选中的计划只是去找线索（读书……）：把目标记成打算，线索到手后下次决策接着规划。"""
-        import intents
-        from goal_planner import is_clue_plan
-
-        if not is_clue_plan(getattr(picked, "engine", "")):
-            return
-        step = str(picked.engine).split(":", 1)[1]
-        try:
-            if intents.park(self.world, state.agent.name, picked.goal_data,
-                            missing=f"don't know how yet; going to {step} first", now=self.sim_time):
-                self._log(state, "intent", f"Looking for what's missing first: {step}",
-                          reason=f"for {_goal_text(picked.goal_data)}")
-        except Exception as e:  # noqa: BLE001
-            if self.verbose:
-                print(f"[WARN] keep intent {state.agent.name}: {e}")
 
     def _post_request(self, state: AgentState, kind: str, why: str) -> None:
         from job_board import post
@@ -2922,8 +2901,10 @@ class GameLoop:
                 print(f"[WARN] progress {agent.name}: {e}")
         if llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
             self._park_intent(state, llm_goal)
-        if picked is not None and not (errand_goal is not None and _goal_key(picked.goal_data) == _goal_key(errand_goal)):
-            self._keep_intent_while_looking(state, picked)  # 差事每拍都会再选，不用记
+        # 答应了别人的事办不成：同样记成打算，决策提示词里写着卡在哪，下一步（读、找、问）由她自己定
+        for rc in routine_cands:
+            if (rc or {}).get("source") == "promise" and (picked is None or _goal_key(picked.goal_data) != _goal_key(rc)):
+                self._park_intent(state, rc)
 
         if picked is None:
             # wait + backoff

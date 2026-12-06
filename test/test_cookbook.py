@@ -184,28 +184,18 @@ def test_unknown_recipes_are_not_in_her_head(homestead):
     assert unknown_actions({"unread_cookbook": False}, homestead.actions) == set()
 
 
-def test_without_the_recipe_the_plan_stops_at_reading_the_book(lab_planner):
+def test_without_the_recipe_there_is_no_plan_until_she_reads(lab_planner):
     import goal_planner
 
     want = [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}]
     res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {})
-    # 不知道配方就连不通；手边有本没读的食谱：计划只到读它为止
-    assert res.success and goal_planner.is_clue_plan(res.engine), res.error
-    assert res.engine == "clue:read Cookbook"
-    assert res.plan == [("move", ["Ada", "Yard", "Cottage"]), ("read", ["Ada", "Cookbook", "Cottage"])]
+    # 不知道配方就连不通，如实说缺什么；规划器不替她决定去读
+    assert not res.success and not res.plan
+    assert "you don't know the recipes in your unread cookbook yet" in res.error
 
-    # 读过了：配方在脑子里了，整条路连通
+    # 她自己读过了：配方在脑子里了，整条路连通
     lab_planner["unread"] = False
     res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {})
-    assert res.success and not goal_planner.is_clue_plan(res.engine), res.error
+    assert res.success, res.error
     steps = [name for name, _ in res.plan]
     assert "craft_kale_stew" in steps and "read" not in steps and steps[-1] == "give"
-
-
-def test_no_book_to_read_means_no_plan(lab_planner, monkeypatch):
-    import goal_planner
-
-    monkeypatch.setattr(goal_planner, "_learning_action", lambda book: "")
-    res = goal_planner._plan_compiled(AdaInYard(), "Ada", [{"op": "has_item", "person": "Keeper",
-                                                            "item": "kind:stew"}], {})
-    assert not res.success and "you don't know the recipes in your unread cookbook yet" in res.error

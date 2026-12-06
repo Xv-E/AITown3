@@ -152,26 +152,17 @@ def test_decision_prompt_lists_what_is_stuck():
         "no kale (as far as you know; explore or ask others)")
 
 
-def test_a_clue_plan_keeps_the_intent_until_the_real_plan(loop):
+def test_a_stuck_promise_tells_her_what_she_doesnt_know(loop, monkeypatch):
     import goal_feasibility
     import intents
 
     lp, state = loop
-    reading = goal_feasibility.FeasibilityResult(ok=True, goal_data=dict(STEW), engine="clue:read Cookbook",
-                                                 plan=[("read", ["Ada", "Cookbook", "Cottage"])])
-    lp._keep_intent_while_looking(state, reading)
-    assert lp.logged == [("intent", "Looking for what's missing first: read Cookbook")]
-    [it] = intents.load(lp.world, "Ada")
-    assert it["missing"] == "don't know how yet; going to read Cookbook first"
-
-    # 被打断后再接手：还是去读书，打算不拿掉
-    reading.intent = it
-    lp._take_up_intent(state, reading)
-    assert intents.load(lp.world, "Ada")
-    # 读完了，真正的计划：接手就拿掉
-    cooking = goal_feasibility.FeasibilityResult(ok=True, goal_data=dict(STEW), engine="compiled:up",
-                                                 plan=[("craft_kale_stew", ["Ada"])])
-    cooking.intent = it
-    lp._keep_intent_while_looking(state, cooking)
-    lp._take_up_intent(state, cooking)
-    assert intents.load(lp.world, "Ada") == []
+    why = "Compiled PDDL: no plan (you don't know the recipes in your unread cookbook yet)"
+    monkeypatch.setattr(goal_feasibility, "assess_goal", lambda w, c, g, engines=None:
+                        goal_feasibility.FeasibilityResult(ok=False, goal_data=g, reason=why))
+    promise = {"goal": "Fulfil request", "target_entity": "Keeper", "source": "promise",
+               "reason": "I promised Keeper I would get them stew"}
+    lp._park_intent(state, promise)
+    # 决策提示词里写着卡在哪；读不读、什么时候读，由她自己选
+    assert intents.lines(lp.world, "Ada") == [
+        "- Fulfil request -> Keeper (why: I promised Keeper I would get them stew): can't yet, " + why]
