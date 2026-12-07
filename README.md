@@ -51,6 +51,11 @@ OPENAI_CREATIVE_MODEL=qwen-plus    # Director / Storyteller / object actions: ra
 
 # NPC memory lives in the same Neo4j DB as :Memory nodes (vectors computed locally)
 DEFAULT_EMBEDDING_MODEL_PATH=sentence-transformers/all-MiniLM-L6-v2
+
+# Which unread books / known facts make it into prompts once an NPC knows many (agent/recall.py):
+# keyword (default) matches words; semantic also uses the embedding model above
+# AITOWN_RECALL=semantic
+# AITOWN_RECALL_MIN_SIM=0.3
 ```
 
 Password must match your Neo4j instance or you will get `Unauthorized`.

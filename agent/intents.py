@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 MAX_INTENTS = 3
 KEEP_HOURS = 36.0
+MISSING_CHARS = 400  # 卡在哪（规划失败原因）存多长；开头是没读的东西和说明，后面的 PDDL 错误先被截
 KEYS = ("goal", "target_entity", "args", "interact_action", "at_location")
 SKIP_GOALS = frozenset({"", "Gain information"})  # 去找人聊不算打算：聊天本身就是找线索
 
@@ -66,11 +67,11 @@ def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: 
     k = key(goal)
     for it in items:
         if key(it["goal_data"]) == k:
-            it["missing"] = missing[:240]
+            it["missing"] = missing[:MISSING_CHARS]
             save(world, who, items)
             return False
     items.append({"goal_data": goal, "why": str(goal_data.get("reason") or "")[:200],
-                  "missing": missing[:240], "since": float(now)})
+                  "missing": missing[:MISSING_CHARS], "since": float(now)})
     save(world, who, items)
     return True
 
@@ -103,7 +104,7 @@ def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
         try:
             res = assess(dict(it["goal_data"], reason=it.get("why") or "", source="intent"))
         except Exception as e:  # noqa: BLE001
-            it["missing"] = str(e)[:240]
+            it["missing"] = str(e)[:MISSING_CHARS]
             keep.append(it)
             continue
         if getattr(res, "already_satisfied", False):
@@ -113,7 +114,7 @@ def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
         if getattr(res, "ok", False) and getattr(res, "plan", None):
             found = (it, res)
         else:
-            it["missing"] = str(getattr(res, "reason", "") or "no plan yet")[:240]
+            it["missing"] = str(getattr(res, "reason", "") or "no plan yet")[:MISSING_CHARS]
     save(world, who, keep)  # missing 可能更新了
     return found[0], found[1], gone
 

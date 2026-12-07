@@ -871,11 +871,16 @@ def plan_for_goal(
     return result
 
 
+UNREAD_LIMIT = 3  # 规划失败时最多提几样没读的东西
+UNREAD_FALLBACK = 2  # 一样都跟目标对不上时留几样
+
+
 def _plan_compiled(
     world: "Neo4jWorld",
     character: str,
     conditions: List[Dict[str, Any]],
     buf: Dict[str, str],
+    goal_data: Optional[Dict[str, Any]] = None,
 ) -> PlanResult:
     """从内容数据自动编译的 PDDL（planner/compiler.py）。
 
@@ -896,11 +901,21 @@ def _plan_compiled(
     if not result["success"]:
         err = f"Compiled PDDL: {result.get('error')}"
         if hidden:
-            # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的
-            unread = sorted(n for n, (label, p) in snap.objects.items()
-                            if label == "Item" and news_for(p, props, content=get_content())["actions"])
-            err += " (there are things you haven't learned how to do yet"
-            err += f"; you haven't read: {', '.join(unread)})" if unread else ")"
+            # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的。
+            # 东西多了只提跟这件事有关的几样（recall：关键词 / 语义），带上说明；
+            # 放在最前面，存成卡住的打算时被截断的是后面的 PDDL 错误，不是书名。
+            import recall
+
+            content = get_content()
+            unread = [(n, p) for n, (label, p) in sorted(snap.objects.items())
+                      if label == "Item" and news_for(p, props, content=content)["actions"]]
+            query = recall.goal_query(goal_data, conditions)
+            picked = recall.rank(query, [((n, p), recall.item_text(n, p, content)) for n, p in unread],
+                                 limit=UNREAD_LIMIT, fallback=UNREAD_FALLBACK)
+            note = "There are things you haven't learned how to do yet"
+            if picked:
+                note += f"; you haven't read: {'; '.join(recall.describe(n, p, content) for n, p in picked)}"
+            err = f"{note}. {err}"
         return PlanResult(success=False, error=err)
     return PlanResult(
         success=True,
@@ -926,13 +941,14 @@ def _compiled_fallback(
     conditions: List[Dict[str, Any]],
     failed: PlanResult,
     buf: Dict[str, str],
+    goal_data: Optional[Dict[str, Any]] = None,
 ) -> PlanResult:
     """planning.json 的 fallback 里列出的目标：规则规划失败后再用编译 PDDL 试一次。"""
     from compiler import load_config
 
     if goal_term not in load_config().fallback:
         return failed
-    result = _plan_compiled(world, character, conditions, buf)
+    result = _plan_compiled(world, character, conditions, buf, goal_data)
     if result.success:
         return result
     failed.error = f"{failed.error}; {result.error}"
@@ -985,7 +1001,7 @@ def _plan_for_goal_impl(
         poster, kind = (reqs[0]["poster"], reqs[0]["kind"]) if reqs else (str(target), asked)
         # 弄一件他要的那类东西，交到他手上（采集 / 制造 / 购买都行，交给规划器）
         want = [{"op": "has_item", "person": poster, "item": f"kind:{kind}"}]
-        return _finalize(_plan_compiled(world, character, want, buf))
+        return _finalize(_plan_compiled(world, character, want, buf, goal_data))
 
     if goal_term == "Form alliance":
         if not target:
@@ -993,13 +1009,13 @@ def _plan_for_goal_impl(
         # 走过去、提出结盟（propose_alliance）；对方答不答应要到当面才知道
         want = [{"op": "has_rel", "a": "@self", "b": str(target), "rel": "ALLY",
                  "a_label": "Person", "b_label": "Person", "directed": True}]
-        return _finalize(_plan_compiled(world, character, want, buf))
+        return _finalize(_plan_compiled(world, character, want, buf, goal_data))
 
     if goal_term == "Achieve":
         conditions = goal_data.get("conditions") or []
         if not conditions:
             return PlanResult(success=False, error="Achieve requires conditions")
-        return _finalize(_plan_compiled(world, character, list(conditions), buf))
+        return _finalize(_plan_compiled(world, character, list(conditions), buf, goal_data))
 
     if goal_term in ("Collect item", "Accumulate items") and target and str(target).startswith("kind:"):
         from item_chain import load_world_view, plan_obtain
@@ -1008,7 +1024,7 @@ def _plan_for_goal_impl(
         if steps is None:
             failed = PlanResult(success=False, error=_as_far_as_known(err), used_rule_based=True)
             want = [{"op": "has_item", "person": "@self", "item": str(target)}]
-            return _finalize(_compiled_fallback(world, character, goal_term, want, failed, buf))
+            return _finalize(_compiled_fallback(world, character, goal_term, want, failed, buf, goal_data))
         return _finalize(PlanResult(
             success=True, plan=steps, engine="rule:chain", used_rule_based=True
         ))
