@@ -341,6 +341,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 | `drop_props` / `drop_relations` | 整个属性 / 关系不参与规划（例如去掉 `hp` 后问题变成纯 STRIPS，改用 Fast Downward，更快） |
 | `exclude_items` / `exclude_kinds` / `people` | 从规划对象里去掉物品 / 人（`people` 可写 `"all"` 或名单，规划者本人总在） |
 | `keep_items` | 对象剪枝时永远保留的物品（规划器自己用：挑中要卖掉换钱的东西，类别没被别的动作用到也不能剪） |
+| `unroll_counters` / `max_levels` | 小整数计数器（工地还缺几根木头、树上还有几根）展开成档位谓词，问题变回经典规划，用 Fast Downward 而不是 ENHSP（交 6 根木头 1.4 秒 → 0.3 秒）。只展开初始值是 0..`max_levels`（默认 12）的整数、动作只加 / 减 / 设成整数常量、条件只和常量比的；别的照旧是数值 |
 | `require_actions` | 计划里一定要用到的动作（规划器自己用：大模型点名了办法 `method`，比如 `buy`）。这些动作多一个 `(used-<名>)` 效果，目标里要求它成立 |
 | `spawn_pool` / `spawn_pool_by` | 每种可生成物品预留几个对象（需要 4 块木板就至少给 4） |
 | `max_variants` | `any` / `when` 拆分变体的上限，超出时丢掉该效果 |

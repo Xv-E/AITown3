@@ -12,7 +12,10 @@ def fresh(monkeypatch, tmp_path):
     import solver
 
     monkeypatch.setenv("AITOWN3_CACHE_DIR", str(tmp_path))
-    monkeypatch.setenv("JAVA_TOOL_OPTIONS", os.environ.get("JAVA_TOOL_OPTIONS", ""))  # 测完还原
+    # 测完还原；之前的测试可能已经加过归档参数（指向默认目录），先去掉
+    keep = [o for o in os.environ.get("JAVA_TOOL_OPTIONS", "").split()
+            if not o.startswith(("-XX:SharedArchiveFile=", "-XX:+AutoCreateSharedArchive", "-XX:+IgnoreUnrecognizedVMOptions"))]
+    monkeypatch.setenv("JAVA_TOOL_OPTIONS", " ".join(keep))
     monkeypatch.delenv("AITOWN3_ENHSP_CDS_FILE", raising=False)
     monkeypatch.setattr(solver, "_cds_ready", False)
     monkeypatch.setattr(solver, "_ENHSP_CDS", True)
@@ -26,8 +29,10 @@ def test_numeric_problems_get_the_class_archive(fresh):
     from solver import solve_pddl
     from test_pddl_compiler import _village
 
+    cfg = PlanningConfig()
+    cfg.unroll_counters = False  # 计数器不展开，才会用到 ENHSP
     c = compile_pddl(_village(), "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
-                     config=PlanningConfig())
+                     config=cfg)
     res = solve_pddl(c.domain, c.problem, engines=["unified_planning"])
     assert res["success"] and "enhsp" in res["engine"], res.get("error")
     assert "-XX:SharedArchiveFile=" in os.environ["JAVA_TOOL_OPTIONS"]

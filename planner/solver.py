@@ -33,6 +33,9 @@ PlanStep = Tuple[str, List[str]]
 # Fast Downward / UP 偶发挂起时，超时后改试下一引擎，并保证能写出 inspect 日志
 _UP_TIMEOUT_SEC = float(os.environ.get("AITOWN3_UP_TIMEOUT", "20"))
 _ENHSP_PARAMS = os.environ.get("AITOWN3_ENHSP_PARAMS", "-h hadd -s WAStar")
+# 经典问题用 Fast Downward 的哪种搜索。默认 lama-first 只求快、计划常常绕很多（交 6 根木头：25 步、每趟拿一根）；
+# 加权 A*（w=2）几乎一样快、计划接近最短（17 步，最短 15，最优搜索要 1 秒多）。空字符串 = 交给 UP 自己挑。
+_FD_SEARCH = os.environ.get("AITOWN3_FD_SEARCH", "eager_wastar([ff()],w=2)")
 # ENHSP 每次求解都起一个新 JVM（up_enhsp 就是 java -jar enhsp.jar）。AppCDS：JVM 把加载好的类存成归档，
 # 下次直接映射，每次省几十毫秒。AITOWN3_ENHSP_CDS=0 关掉；归档放在 AITOWN3_CACHE_DIR（默认 ~/.cache/aitown3）
 _ENHSP_CDS = os.environ.get("AITOWN3_ENHSP_CDS", "1") != "0"
@@ -172,15 +175,16 @@ def _solve_with_unified_planning_timeout(
     *,
     timeout_sec: float = _UP_TIMEOUT_SEC,
     planner_name: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> Dict[str, Any]:
-    key = hashlib.sha1(f"{planner_name or ''}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+    key = hashlib.sha1(f"{planner_name or ''}\0{search or ''}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
     with _up_cache_lock:
         hit = _UP_CACHE.get(key)
         if hit is not None:
             _UP_CACHE.move_to_end(key)
             return copy.deepcopy(hit)
     result = _solve_with_unified_planning_timeout_uncached(domain_str, problem_str, timeout_sec=timeout_sec,
-                                                           planner_name=planner_name)
+                                                           planner_name=planner_name, search=search)
     if "超时" not in str(result.get("error") or ""):
         with _up_cache_lock:
             _UP_CACHE[key] = copy.deepcopy(result)
@@ -195,10 +199,11 @@ def _solve_with_unified_planning_timeout_uncached(
     *,
     timeout_sec: float = _UP_TIMEOUT_SEC,
     planner_name: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> Dict[str, Any]:
     """UP/Fast Downward 可能挂起；超时后返回失败以便切换 BFS。"""
     pool = ThreadPoolExecutor(max_workers=1)
-    fut = pool.submit(_solve_with_unified_planning, domain_str, problem_str, timeout_sec, planner_name)
+    fut = pool.submit(_solve_with_unified_planning, domain_str, problem_str, timeout_sec, planner_name, search)
     try:
         # 引擎自己也按 timeout 结束子进程；这里多给一点余量
         return fut.result(timeout=timeout_sec + 5)
@@ -270,9 +275,18 @@ def solve_pddl(
     }
 
 
+# 带代价的问题（分层规划的上层）用的搜索：FF 启发式的 A*（w=1），看代价、通常就是最省的。上层要比"做 / 拿 / 买"
+# 哪个省，w=2 会挑错（6 跳外拿现成的 8 vs 自己做 5：差不到一倍它就接受）。最优搜索（lmcut）一样对，
+# 但一堆一模一样的东西时更慢（交 6 根木头：上层 2.9 秒，w=1 1.8 秒，w=2 0.5 秒）。
+_UPPER_SEARCH = os.environ.get("AITOWN3_UPPER_SEARCH", "eager_wastar([ff()],w=1)")
+
+
 def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
-    """带 action cost 的问题求代价最小的计划（Fast Downward 最优配置；只给小问题用，比如分层规划的上层）。
-    默认配置（lama-first）不看代价，所以这里点名规划器。结果按 domain + problem 文本缓存。"""
+    """带 action cost 的问题求代价小的计划（分层规划的上层）。默认 lama-first 不看代价，所以点名搜索方式；
+    AITOWN3_UPPER_SEARCH 为空就用最优搜索。结果按 domain + problem 文本缓存。"""
+    if _UPPER_SEARCH:
+        return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
+                                                    planner_name="fast-downward", search=_UPPER_SEARCH)
     return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
                                                 planner_name="fast-downward-opt")
 
@@ -280,7 +294,8 @@ def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _U
 # ---------- unified-planning ----------
 
 def _solve_with_unified_planning(
-    domain_str: str, problem_str: str, timeout: Optional[float] = None, planner_name: Optional[str] = None
+    domain_str: str, problem_str: str, timeout: Optional[float] = None, planner_name: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> Dict[str, Any]:
     try:
         from unified_planning.environment import Environment
@@ -318,7 +333,7 @@ def _solve_with_unified_planning(
             env = Environment()
         env.credits_stream = None
         try:
-            return _solve_parsed(env, domain_path, problem_path, domain_str, problem_str, timeout, planner_name)
+            return _solve_parsed(env, domain_path, problem_path, domain_str, problem_str, timeout, planner_name, search)
         finally:
             if lock is not None:
                 lock.release()
@@ -381,7 +396,7 @@ def _enhsp_class_cache() -> Optional[str]:
 
 
 def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, problem_str: str,
-                  timeout: Optional[float], planner_name: Optional[str]) -> Dict[str, Any]:
+                  timeout: Optional[float], planner_name: Optional[str], search: Optional[str] = None) -> Dict[str, Any]:
     from unified_planning.io import PDDLReader
 
     reader = PDDLReader(environment=env)
@@ -389,11 +404,18 @@ def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, pro
 
     # 让 unified-planning 自己挑可用引擎；找不到就抛 UPNoRequestedEngineAvailableException
     if planner_name:
-        planner_ctx = env.factory.OneshotPlanner(name=planner_name)
+        params = {"fast_downward_search_config": search} if search else {}
+        planner_ctx = env.factory.OneshotPlanner(name=planner_name, params=params)
     elif ":numeric-fluents" in domain_str:
         # ENHSP 默认 hadd+gbfs 计划绕路很多；WAStar 基本同速但计划短一半
         _enhsp_class_cache()
         planner_ctx = env.factory.OneshotPlanner(name="enhsp", params={"params": _ENHSP_PARAMS})
+    elif _FD_SEARCH:
+        try:
+            planner_ctx = env.factory.OneshotPlanner(
+                name="fast-downward", params={"fast_downward_search_config": _FD_SEARCH})
+        except Exception:  # noqa: BLE001  （没装 Fast Downward / 不支持这种问题：交给 UP 挑）
+            planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
     else:
         planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
     import warnings

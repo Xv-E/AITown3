@@ -81,13 +81,34 @@ def test_crafting_chain_through_spawn_pool():
 
 
 def test_numeric_goal_delivers_materials():
+    # 小计数器（工地还缺几根木头）展开成档位：经典规划，Fast Downward 解，不用 ENHSP
     c = compile_pddl(_village(), "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
                      config=PlanningConfig())
+    assert ":numeric-fluents" not in c.domain and "(need_log-n2 Site)" in c.problem
+    assert "counter unrolled into levels 0..2" in c.report.text()
+    result, plan = _solve(c)
+    assert "enhsp" not in result["engine"]
+    delivered = [s for s in plan if s[0] == "use_on" and s[1][2] == "Site"]
+    assert len(delivered) == 2
+
+
+def test_numeric_goal_without_unrolling_goes_to_enhsp():
+    cfg = PlanningConfig()
+    cfg.unroll_counters = False
+    c = compile_pddl(_village(), "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
+                     config=cfg)
     assert ":numeric-fluents" in c.domain
     result, plan = _solve(c)
     assert "enhsp" in result["engine"]
-    delivered = [s for s in plan if s[0] == "use_on" and s[1][2] == "Site"]
-    assert len(delivered) == 2
+    assert len([s for s in plan if s[0] == "use_on" and s[1][2] == "Site"]) == 2
+
+
+def test_counters_too_big_or_not_whole_stay_numbers():
+    big = _village()
+    big.objects["Site"] = _item("house_site", need_log=40)  # 超过 max_levels（12）
+    c = compile_pddl(big, "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
+                     config=PlanningConfig())
+    assert ":numeric-fluents" in c.domain
 
 
 def test_spawned_items_decode_to_kind_placeholders():

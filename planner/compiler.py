@@ -62,6 +62,19 @@ def _num(v: Any) -> str:
     return str(int(f)) if f.is_integer() else repr(f)
 
 
+def _int_value(v: Any) -> Optional[int]:
+    """整数（或写成小数的整数，如 6.0）就返回 int；别的（没有、小数、文字）返回 None。没有当 0。"""
+    if v is None or v == "":
+        return 0
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f == int(f) else None
+
+
 def _is_number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -86,6 +99,8 @@ class PlanningConfig:
     exclude_kinds: Set[str] = field(default_factory=set)
     keep_items: Set[str] = field(default_factory=set)  # 对象剪枝永远留着的物品（例如挑中要卖掉换钱的）
     require_actions: Set[str] = field(default_factory=set)  # 计划里一定要用到的动作（点名的办法，如 buy）
+    unroll_counters: bool = True  # 小整数计数器（缺几根木头、树上还有几根）展开成档位，问题变回经典规划
+    max_levels: int = 12  # 计数器最多展开到几（初始值超过就不展开）
     people: Any = "all"
     spawn_pool: int = 2
     spawn_pool_by: Dict[str, int] = field(default_factory=dict)
@@ -114,6 +129,8 @@ class PlanningConfig:
             exclude_kinds={x.lower() for x in strs("exclude_kinds")},
             keep_items=strs("keep_items"),
             require_actions=strs("require_actions"),
+            unroll_counters=bool(d.get("unroll_counters", True)),
+            max_levels=int(d.get("max_levels", 12)),
             people=d.get("people", "all"),
             spawn_pool=int(d.get("spawn_pool", 2)),
             spawn_pool_by={str(k).lower(): int(v) for k, v in (d.get("spawn_pool_by") or {}).items()},
@@ -476,6 +493,8 @@ class Compiler:
                 self._prune()
         else:
             self.schemas = [s for s in self.schemas if s.eff]
+        if self.cfg.unroll_counters:
+            self._unroll_counters()
         self._fold_ground_statics()
         if self.cfg.prune_objects:
             self._prune_objects()
@@ -1299,6 +1318,133 @@ class Compiler:
         self.goals = fold(self.goals)
         self._fact_cache.clear()
 
+    # ----- 计数器展开成档位 -----
+
+    _EFF_RE = re.compile(r"^\((increase|decrease|assign)\s+\((\S+)\s+([^\s()]+)\)\s+(-?[\d.]+)\)$")
+    _CMP_RE = re.compile(r"^\((>=|<=|>|<|=)\s+\((\S+)\s+([^\s()]+)\)\s+(-?[\d.]+)\)$")
+    MAX_LEVEL_VARIANTS = 64  # 一个动作按档位最多拆成几份；超过就不展开那个计数器
+
+    def _unroll_counters(self) -> None:
+        """小整数计数器（例如工地还缺几根木头）换成档位谓词 (<f>-n<k> ?x)：
+        改它的动作按"现在是几"拆成几份，条件在拆的时候就算掉，目标里的比较换成对应的档位。
+        只展开这样的：初始值都是 0..max_levels 的整数，动作只把它加 / 减 / 设成整数常量，
+        条件只拿它和常量比。展开完没有数值了，就是经典规划，用 Fast Downward 而不是 ENHSP。"""
+        cap_all = int(self.cfg.max_levels)
+        schemas = self.schemas + self.goals
+        ok: Dict[str, int] = {}
+        for f, (typ, prop) in self.fluents.items():
+            values = [_int_value(o.props.get(prop)) for o in self._of_type(typ)]
+            if any(v is None or v < 0 or v > cap_all for v in values):
+                continue
+            ok[f] = max([0] + [v for v in values if v is not None])
+        if not ok:
+            return
+        grows: Set[str] = set()
+        for s in schemas:
+            for e in s.eff:
+                syms = {e.sym} | set(e.reads)
+                hit = [f for f in ok if f in syms]
+                if not hit:
+                    continue
+                m = self._EFF_RE.match(e.text)
+                if not m or m.group(2) not in ok or e.reads or _int_value(m.group(4)) is None:
+                    for f in hit:
+                        ok.pop(f, None)
+                    continue
+                if m.group(1) == "increase" or (m.group(1) == "assign"):
+                    grows.add(m.group(2))
+            for lit in s.pre:
+                if not lit.numeric:
+                    continue
+                m = self._CMP_RE.match(lit.pddl())
+                named = set(re.findall(r"\((\S+)\s", lit.text)) & set(ok)
+                if not m or m.group(2) not in ok or len(named) > 1:
+                    for f in named:
+                        ok.pop(f, None)
+        if not ok:
+            return
+        cap = {f: (cap_all if f in grows else top) for f, top in ok.items()}
+
+        def slots(sch: Schema) -> List[Tuple[str, str]]:
+            out: List[Tuple[str, str]] = []
+            for lit in sch.pre:
+                m = self._CMP_RE.match(lit.pddl()) if lit.numeric else None
+                if m and m.group(2) in ok and (m.group(2), m.group(3)) not in out:
+                    out.append((m.group(2), m.group(3)))
+            for e in sch.eff:
+                m = self._EFF_RE.match(e.text)
+                if m and m.group(2) in ok and (m.group(2), m.group(3)) not in out:
+                    out.append((m.group(2), m.group(3)))
+            return out
+
+        for sch in schemas:
+            n = 1
+            for f, _ in slots(sch):
+                n *= cap[f] + 1
+            if n > self.MAX_LEVEL_VARIANTS:
+                for f, _ in slots(sch):
+                    ok.pop(f, None)
+        if not ok:
+            return
+
+        def holds(op: str, v: int, bound: float) -> bool:
+            return {">=": v >= bound, "<=": v <= bound, ">": v > bound, "<": v < bound, "=": v == bound}[op]
+
+        def unroll(sch: Schema) -> List[Schema]:
+            mine = [(f, a) for f, a in slots(sch) if f in ok]
+            if not mine:
+                return [sch]
+            out: List[Schema] = []
+            for combo in itertools.product(*[range(cap[f] + 1) for f, _ in mine]):
+                level = dict(zip(mine, combo))
+                pre: List[Lit] = []
+                good = True
+                for lit in sch.pre:
+                    m = self._CMP_RE.match(lit.pddl()) if lit.numeric else None
+                    if m and (m.group(2), m.group(3)) in level:
+                        if not holds(m.group(1), level[(m.group(2), m.group(3))], float(m.group(4))):
+                            good = False
+                            break
+                        continue
+                    pre.append(lit)
+                if not good:
+                    continue
+                after = dict(level)
+                eff: List[Eff] = []
+                for e in sch.eff:
+                    m = self._EFF_RE.match(e.text)
+                    if m and (m.group(2), m.group(3)) in level:
+                        key, c = (m.group(2), m.group(3)), int(float(m.group(4)))
+                        after[key] = c if m.group(1) == "assign" else after[key] + (c if m.group(1) == "increase" else -c)
+                        continue
+                    eff.append(e)
+                if any(not 0 <= v <= cap[k[0]] for k, v in after.items()):
+                    continue  # 越出能表示的范围：这一份不要
+                for (f, a), v in level.items():
+                    pre.append(Lit(f"({f}-n{v} {a})", f"{f}-n{v}"))
+                    if after[(f, a)] != v:
+                        eff += [Eff(f"(not ({f}-n{v} {a}))", f"{f}-n{v}"),
+                                Eff(f"({f}-n{after[(f, a)]} {a})", f"{f}-n{after[(f, a)]}")]
+                tag = "_".join(str(v) for v in combo)
+                out.append(replace(sch, name=f"{sch.name}--n{tag}", pre=pre, eff=eff))
+            return out
+
+        for f in ok:
+            typ, prop = self.fluents[f]
+            for v in range(cap[f] + 1):
+                self._declare(f"{f}-n{v}", [typ], ("level", prop, v))
+        before = len(self.schemas)
+        self.schemas = [u for sch in self.schemas for u in unroll(sch)]
+        self.goals = [u for g in self.goals for u in unroll(g)]
+        for f in ok:
+            self.fluents.pop(f, None)
+            self.report.add(f, "", f"counter unrolled into levels 0..{cap[f]}")
+        if not self.goals:
+            raise ValueError("Goal is impossible in this world")
+        self._fact_cache.clear()
+        if len(self.schemas) != before:
+            self.report.add("", "", f"{before} actions became {len(self.schemas)} after unrolling counters")
+
     # ----- 单调数值化简 -----
 
     _NUM_RE = re.compile(r"^\((>=|<=|>|<)\s+\((\S+)((?:\s+[^\s()]+)*)\)\s+(-?[\d.]+)\)$")
@@ -1639,6 +1785,9 @@ class Compiler:
             out = [(t, i) for t, i in sorted(self.accepts) if t in self.objs and i in self.objs]
         elif kind == "me":
             out = [(ids[self.character],)]
+        elif kind == "level":  # 展开的计数器：这个属性现在正好等于几
+            _, prop, value = src
+            out = [(o.id,) for o in self._of_type(typ) if _int_value(o.props.get(prop)) == value]
         elif kind == "goal":
             out = []
         self._fact_cache[pred] = out
