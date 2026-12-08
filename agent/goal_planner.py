@@ -28,10 +28,8 @@ class PlanResult:
     used_rule_based: bool = False
     domain_str: str = ""
     problem_str: str = ""
-    # 缺的那几环（结构化，跟 error 里的文字对应）：
-    #   {"kind": "learn", "what": "stew"} / {"kind": "reach", "what": "Cottage"} /
-    #   {"kind": "unread", "items": ["Cookbook"]} /
-    #   {"kind": "money", "short": 6, "cost": 8, "have": 2, "earn": [{"poster", "kind", "reward", "goal"}]}
+    # 缺的那几环，一种形状：{"kind", "what"}，能直接去补的再带 "next"（要去做的目标）。
+    #   learn / stew，reach / Cottage，unread / Cookbook（每件一条），money / 6（差几枚，next = 有偿委托）
     gaps: List[Dict[str, Any]] = field(default_factory=list)
 
 
@@ -1005,7 +1003,7 @@ def _plan_compiled_once(
             note = "There are things you haven't learned how to do yet"
             if picked:
                 note += f"; you haven't read: {'; '.join(recall.describe(n, p, content) for n, p in picked)}"
-                found.append({"kind": "unread", "items": [n for n, _ in picked]})
+                found += [{"kind": "unread", "what": n} for n, _ in picked]
             err = f"{note}. {err}"
         if gaps:
             err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
@@ -1044,8 +1042,9 @@ def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]],
     picked = money.choose(money.earning_options(snap, character, earn, reserved), b.need)
     jobs = money.paid_jobs(world, character)
     short = money.short_text(b, [j["text"] for j in jobs])
-    gap = {"kind": "money", "short": b.need, "cost": b.spend, "have": b.have,
-           "earn": [{k: j[k] for k in ("poster", "kind", "reward", "goal")} for j in jobs]}
+    gap: Dict[str, Any] = {"kind": "money", "what": b.need}
+    if jobs:
+        gap["next"] = [j["goal"] for j in jobs]  # 去做就有钱的委托
     if picked is None:
         return PlanResult(success=False, error=f"What's missing: {short}.", gaps=[gap])
     sold = {o.item for o in picked if o.item}

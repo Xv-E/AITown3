@@ -12,9 +12,9 @@ from test_cookbook import COOKBOOK, AdaInYard, homestead, lab_planner  # noqa: F
 from test_intents import STEW, People
 
 AXE = {"goal": "Collect item", "target_entity": "kind:axe", "reason": "to fell the oak"}
-MONEY_GAP = {"kind": "money", "short": 6, "cost": 8, "have": 2,
-             "earn": [{"poster": "Oren", "kind": "fish", "reward": 5,
-                       "goal": {"goal": "Fulfil request", "target_entity": "Oren", "args": ["kind:fish"]}}]}
+MONEY_GAP = {"kind": "money", "what": 6,
+             "next": [{"goal": "Fulfil request", "target_entity": "Oren", "args": ["kind:fish"],
+                       "reason": "Oren pays 5 coins for it"}]}
 
 
 @pytest.fixture
@@ -38,11 +38,11 @@ def test_gaps_are_kept_with_the_intent_and_said_in_a_few_words():
     import intents
 
     w = People()
-    gaps = [{"kind": "learn", "what": "stew"}, {"kind": "unread", "items": ["Cookbook"]}]
+    gaps = [{"kind": "learn", "what": "stew"}, {"kind": "unread", "what": "Cookbook"}, {"kind": "unread", "what": "Letter"}]
     intents.park(w, "Ada", STEW, missing="What's missing: you don't know how to make stew. ...", now=0, gaps=gaps)
     it = intents.load(w, "Ada")[0]
     assert it["gaps"] == gaps
-    assert intents.short(it) == "I don't know how to make stew; I haven't read Cookbook yet"
+    assert intents.short(it) == "I don't know how to make stew; I haven't read Cookbook, Letter yet"
     assert intents.short({"gaps": [MONEY_GAP]}) == "I'm 6 coins short"
     assert intents.short({"missing": "no kale (as far as you know)"}) == "no kale (as far as you know)"
 
@@ -53,7 +53,8 @@ def test_the_planner_hands_back_structured_gaps(lab_planner):  # noqa: F811
     res = goal_planner._plan_compiled(AdaInYard(), "Ada", [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}],
                                       {})
     assert not res.success
-    assert res.gaps == [{"kind": "learn", "what": "stew"}, {"kind": "unread", "items": ["Cookbook"]}]
+    assert res.gaps == [{"kind": "learn", "what": "stew"}, {"kind": "unread", "what": "Cookbook"}]
+    assert all(set(g) <= {"kind", "what", "next"} for g in res.gaps)
 
 
 # ---------- 游戏循环 ----------

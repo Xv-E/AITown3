@@ -131,15 +131,18 @@ def gap_text(gap: Dict[str, Any]) -> str:
     if kind == "reach":
         return f"I can't get to {gap.get('what')}"
     if kind == "unread":
-        return f"I haven't read {', '.join(gap.get('items') or [])} yet"
+        return f"I haven't read {gap.get('what')} yet"
     if kind == "money":
-        return f"I'm {float(gap.get('short') or 0):g} coins short"
+        return f"I'm {float(gap.get('what') or 0):g} coins short"
     return ""
 
 
 def short(intent: Dict[str, Any]) -> str:
-    """卡在哪，一句话：有结构化的缺口就用它，没有就截一段规划器的原话。"""
-    said = [t for t in (gap_text(g) for g in intent.get("gaps") or []) if t]
+    """卡在哪，一句话：有结构化的缺口就用它（没读的几样并成一句），没有就截一段规划器的原话。"""
+    gaps = list(intent.get("gaps") or [])
+    unread = [str(g.get("what")) for g in gaps if g.get("kind") == "unread"]
+    gaps = [g for g in gaps if g.get("kind") != "unread"] + ([{"kind": "unread", "what": ", ".join(unread)}] if unread else [])
+    said = [t for t in (gap_text(g) for g in gaps) if t]
     if said:
         return "; ".join(said)
     return str(intent.get("missing") or "something is missing")[:120]

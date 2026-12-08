@@ -530,8 +530,8 @@ class GameLoop:
         for gap in getattr(parked, "gaps", None) or []:
             if gap.get("kind") != "money":
                 continue
-            for job in (gap.get("earn") or [])[:EARN_JOBS_TRIED]:
-                goal = dict(job.get("goal") or {})
+            for goal in (gap.get("next") or [])[:EARN_JOBS_TRIED]:
+                goal = dict(goal or {})
                 if not goal:
                     continue
                 try:
@@ -540,8 +540,7 @@ class GameLoop:
                     continue
                 if res.ok and res.plan and not res.already_satisfied:
                     self._log(state, "intent", f"Earning first: {_goal_text(goal)}",
-                              reason=f"{float(gap.get('short') or 0):g} coins short; {job.get('poster')} pays "
-                                     f"{job.get('reward')} for {job.get('kind')}")
+                              reason=f"{float(gap.get('what') or 0):g} coins short; {goal.get('reason') or ''}")
                     return res
         return None
 

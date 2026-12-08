@@ -206,7 +206,7 @@ def choose(options: List[Option], need: float) -> Optional[List[Option]]:
 
 def paid_jobs(world: Any, who: str) -> List[Dict[str, Any]]:
     """委托板上别人挂的、给钱的委托，报酬高的在前：做完拿钱也是挣钱的门路。
-    带着去做它的目标（goal），游戏循环可以直接接下来（game_loop._earn_first）。"""
+    带着去做它的目标（goal，原因里写着给多少），缺口的 next 就是这些，游戏循环可以直接接下来。"""
     try:
         from job_board import open_requests
 
@@ -221,7 +221,7 @@ def paid_jobs(world: Any, who: str) -> List[Dict[str, Any]]:
         out.append({"poster": r["poster"], "kind": r["kind"], "reward": pay,
                     "text": f"{r['poster']} pays {pay} for {r['kind']}",
                     "goal": {"goal": "Fulfil request", "target_entity": r["poster"], "args": [f"kind:{r['kind']}"],
-                             "reason": f"earn {pay} coins"}})
+                             "reason": f"{r['poster']} pays {pay} coins for it"}})
     return out
 
 
