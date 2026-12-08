@@ -84,6 +84,7 @@ class PlanningConfig:
     drop_relations: Set[str] = field(default_factory=set)
     exclude_items: Set[str] = field(default_factory=set)
     exclude_kinds: Set[str] = field(default_factory=set)
+    keep_items: Set[str] = field(default_factory=set)  # 对象剪枝永远留着的物品（例如挑中要卖掉换钱的）
     people: Any = "all"
     spawn_pool: int = 2
     spawn_pool_by: Dict[str, int] = field(default_factory=dict)
@@ -110,6 +111,7 @@ class PlanningConfig:
             drop_relations={x.upper() for x in strs("drop_relations")},
             exclude_items=strs("exclude_items"),
             exclude_kinds={x.lower() for x in strs("exclude_kinds")},
+            keep_items=strs("keep_items"),
             people=d.get("people", "all"),
             spawn_pool=int(d.get("spawn_pool", 2)),
             spawn_pool_by={str(k).lower(): int(v) for k, v in (d.get("spawn_pool_by") or {}).items()},
@@ -1475,6 +1477,7 @@ class Compiler:
         cfg = self.cfg
         schemas = self.all_schemas()
         consts: Set[str] = {self.by_name[self.character]}
+        consts |= {self.by_name[n] for n in cfg.keep_items if n in self.by_name}
         for s in schemas:
             for text in [l.text for l in s.pre] + [e.text for e in s.eff] + list(s.decode):
                 consts |= {tok for tok in re.findall(r"[A-Za-z][\w-]*", text) if tok in self.objs}

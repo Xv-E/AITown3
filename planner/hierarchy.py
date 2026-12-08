@@ -102,11 +102,14 @@ def _exclude_name(s: Schema) -> str:
     return re.sub(r"--v\d+$", "", s.name)
 
 
-def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[str]) -> Optional[_Abstract]:
+def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[str],
+              pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0) -> Optional[_Abstract]:
+    """pay：花钱的动作 -> (付钱的那件东西是第几个参数, 付价格的几倍)；代价里再加 价格 × 倍数 × coin_weight。"""
     comp = compiled.compiler
     me = comp.by_name.get(character)
     if me is None:
         return None
+    pay = pay or {}
 
     def spatial(sym: str, args: List[str]) -> bool:
         return sym == "adjacent-to" or (sym == "located-at" and bool(args) and args[0] == me)
@@ -118,11 +121,21 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     loc_name = {o.id: o.name for o in comp.objs.values() if o.type == "location"}
     dist = {oid: (hops[n] + 1 if n in hops else UNREACHABLE) for oid, n in loc_name.items()}
 
+    def price(oid: str) -> float:
+        o = comp.objs.get(oid)
+        props = (o.props if o else {}) or {}
+        try:
+            return float(props.get("price") or props.get("value") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
     schemas: List[Schema] = []
     site: Dict[str, Tuple[int, str]] = {}
     source: Dict[str, str] = {}
     base: Dict[str, str] = {}
     spatial_only: Set[str] = set()
+    funcs: List[str] = []  # 每个动作一个代价函数的声明
+    values: List[str] = []  # 以及它在 problem 里的取值
     for s in comp.schemas:
         pre = [l for l in s.pre if not spatial(*_atom(l.text))]
         eff = [e for e in s.eff if not spatial(*_atom(e.text))]
@@ -139,16 +152,39 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         for v, t in s.params:
             seen.setdefault(v, t)
         params = [(v, t) for v, t in seen.items() if t != "location" or mentioned(v)]
-        fn = "ldist" if s.source in hidden else "dist"
+        names = [v for v, _ in params]
+        # 代价 = 走过去（跳数 + 1）+ 没学会的加价 + 付的钱 × coin_weight；变量参数进代价函数，常量直接算
+        extra = LEARN_COST if s.source in hidden else 0
         pos, const = -1, ""
-        if where and where[0].startswith("?") and mentioned(where[0]):
-            cost = f"({fn} {where[0]})"
-            pos = [v for v, _ in params].index(where[0])
+        args: List[Tuple[str, str, str]] = []  # (变量, 类型, 用途 site / pay)
+        fixed = float(extra)
+        if where and where[0].startswith("?") and where[0] in names:
+            pos = names.index(where[0])
+            args.append((where[0], seen[where[0]], "site"))
         elif where and not where[0].startswith("?"):
             const = where[0]
-            cost = str(dist.get(const, UNREACHABLE) + (LEARN_COST if s.source in hidden else 0))
+            fixed += dist.get(const, UNREACHABLE)
         else:  # 在哪做都行（比如放下东西）
-            cost = str(1 + (LEARN_COST if s.source in hidden else 0))
+            fixed += 1
+        if s.source in pay:
+            idx, scale = pay[s.source]
+            tok = s.decode[idx] if idx < len(s.decode) else ""
+            if tok in names:
+                args.append((tok, seen[tok], "pay"))
+            elif tok in comp.objs:
+                fixed += price(tok) * scale * coin_weight
+        if args:
+            fn = f"cost-{len(funcs)}"
+            funcs.append(f"({fn}" + "".join(f" ?x{i} - {t}" for i, (_, t, _) in enumerate(args)) + ") - number")
+            pools = [[o.id for o in comp.objs.values() if comp._fits(o, t)] for _, t, _ in args]
+            for combo in _product(pools):
+                v = fixed
+                for (_, _, use), oid in zip(args, combo):
+                    v += dist.get(oid, UNREACHABLE) if use == "site" else price(oid) * pay[s.source][1] * coin_weight
+                values.append(f"(= ({fn} {' '.join(combo)}) {_num(v)})")
+            cost = f"({fn} {' '.join(v for v, _, _ in args)})"
+        else:
+            cost = _num(fixed)
         eff = eff + [Eff(f"(increase (total-cost) {cost})", "total-cost")]
         key = s.name.lower()
         site[key], source[key], base[key] = (pos, const), s.source, _exclude_name(s)
@@ -165,14 +201,26 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     if ":numeric-fluents" in dom:
         return None  # 数值（金币、库存……）还没换成档位：这一版不分层
     dom = dom.replace("(:requirements ", "(:requirements :action-costs ", 1)
-    dom = dom.replace("  (:action", "  (:functions (total-cost) - number (dist ?l - location) - number "
-                                    "(ldist ?l - location) - number)\n  (:action", 1)
+    decl = " ".join(["(total-cost) - number"] + funcs)
+    dom = dom.replace("  (:action", f"  (:functions {decl})\n  (:action", 1)
     lines = [ln for ln in prob.splitlines()
              if not re.match(rf"\s*\((adjacent-to |located-at {re.escape(me)} )", ln)]
-    init = " ".join(f"(= (dist {l}) {d}) (= (ldist {l}) {d + LEARN_COST})" for l, d in sorted(dist.items()))
-    prob = "\n".join(lines).replace("  (:init\n", f"  (:init\n    (= (total-cost) 0) {init}\n", 1)
+    init = "\n    ".join(["(= (total-cost) 0)"] + values)
+    prob = "\n".join(lines).replace("  (:init\n", f"  (:init\n    {init}\n", 1)
     prob = prob.replace("  (:goal (goal-reached)))", "  (:goal (goal-reached))\n  (:metric minimize (total-cost)))")
     return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name)
+
+
+def _product(pools: List[List[str]]) -> List[Tuple[str, ...]]:
+    out: List[Tuple[str, ...]] = [()]
+    for pool in pools:
+        out = [c + (x,) for c in out for x in pool]
+    return out
+
+
+def _num(v: float) -> str:
+    """PDDL 代价写成整数（Fast Downward 只收整数代价），四舍五入、至少 0。"""
+    return str(max(0, int(round(v))))
 
 
 def _made_by(compiled: Compiled, action: str) -> str:
@@ -207,7 +255,8 @@ def _gaps(compiled: Compiled, ab: _Abstract, upper: List[PlanStep], hidden: Set[
 # ---------- 入口 ----------
 
 def _upper(snap: Snapshot, character: str, goal: Any, hidden: Set[str],
-           overrides: Optional[Dict[str, Any]], content=None
+           overrides: Optional[Dict[str, Any]], content=None,
+           pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0
            ) -> Tuple[Optional[Compiled], Optional[_Abstract], Dict[str, Any], str]:
     """编译（没学会的动作也编进来）→ 抽象 → 求最省的上层计划。"""
     from solver import solve_cheapest
@@ -218,30 +267,34 @@ def _upper(snap: Snapshot, character: str, goal: Any, hidden: Set[str],
         compiled = compile_pddl(snap, character, goal, config=cfg, content=content)
     except ValueError as e:
         return None, None, {}, str(e)
-    ab = _abstract(compiled, snap, character, hidden)
+    ab = _abstract(compiled, snap, character, hidden, pay, coin_weight)
     if ab is None:
         return compiled, None, {}, ""
     return compiled, ab, solve_cheapest(ab.domain, ab.problem), ""
 
 
 def diagnose(snap: Snapshot, character: str, goal: Any, *, hidden: Iterable[str] = (),
-             overrides: Optional[Dict[str, Any]] = None, content=None) -> List[Gap]:
+             overrides: Optional[Dict[str, Any]] = None, content=None,
+             pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0) -> List[Gap]:
     """规划失败时：缺的是哪一环（没学会的动作 / 去不了的地方）。只跑上层；找不出来返回 []。"""
     hidden = set(hidden)
-    compiled, ab, res, _ = _upper(snap, character, goal, hidden, overrides, content)
+    compiled, ab, res, _ = _upper(snap, character, goal, hidden, overrides, content, pay, coin_weight)
     if compiled is None or ab is None or not res.get("success"):
         return []
     return _gaps(compiled, ab, list(res.get("plan") or []), hidden)
 
 
 def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterable[str] = (),
-                   overrides: Optional[Dict[str, Any]] = None, content=None) -> Optional[TwoLevelResult]:
-    """两层规划。None = 这个问题不适合分层（目标是走到某处、带数值……），调用方走原来的路。"""
+                   overrides: Optional[Dict[str, Any]] = None, content=None,
+                   pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0
+                   ) -> Optional[TwoLevelResult]:
+    """两层规划。None = 这个问题不适合分层（目标是走到某处、带数值……），调用方走原来的路。
+    pay / coin_weight：花钱的动作代价里加上 价格 × 倍数 × coin_weight（钱本身由调用方单独算，见 agent/money.py）。"""
     from solver import solve_pddl
 
     hidden = set(hidden)
     t0 = time.perf_counter()
-    compiled, ab, res, err = _upper(snap, character, goal, hidden, overrides, content)
+    compiled, ab, res, err = _upper(snap, character, goal, hidden, overrides, content, pay, coin_weight)
     t1 = time.perf_counter()
     if compiled is None:
         return TwoLevelResult(False, error=err, timings={"upper": (t1 - t0) * 1000})

@@ -53,7 +53,9 @@ def test_after_reading_the_upper_level_picks_the_way_and_the_lower_level_walks_i
     res = hierarchy.plan_two_level(_lab_snapshot(json.dumps(COOKBOOK)), "Ada", STEW)
     assert res.success, res.error
     assert [n for n, _ in res.upper] == ["pick_up", "pick_up", "craft_kale_stew", "give", "reach-goal"]
-    assert "(located-at Ada" not in res.upper_domain and "(dist ?l)" in res.upper_domain
+    assert "(located-at Ada" not in res.upper_domain
+    # 每个动作一个代价函数：做菜在 Cottage，离 Yard 1 跳，代价 2
+    assert "(increase (total-cost) (cost-" in res.upper_domain and " Cottage) 2)" in res.upper_problem
     assert res.plan == [
         ("pick_up", ["Ada", "Kale1", "Yard"]),
         ("pick_up", ["Ada", "Kale2", "Yard"]),

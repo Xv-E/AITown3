@@ -901,24 +901,36 @@ def _plan_compiled(
     from content import get_content
     from knowledge import filter_snapshot, load_knowledge, news_for, unknown_actions
 
+    import money
+
     know = load_knowledge(world, character)
     snap = filter_snapshot(load_snapshot(world), character, know)
     props = (snap.objects.get(character) or ("", {}))[1]
     hidden = set() if know.omniscient else unknown_actions(props, get_content())
+    # 钱单独算（agent/money.py）：主规划去掉 coins、不带挣钱的动作；规划完再算账，不够再挑挣钱的办法
+    spend, earn = money.money_actions(get_content())
+    use_money = bool(spend) and not money.about_money(conditions)
+    pay = {n: (a.params.index(a.item), abs(a.scale)) for n, a in spend.items() if a.item} if use_money else {}
+    weight = _coin_weight(props)
+    upper_over = money.main_overrides(earn) if use_money else None  # 两层规划自己处理没学会的动作
+    base = {"exclude_actions": sorted(load_config().exclude_actions | hidden)} if hidden else None
+    overrides = money.main_overrides(earn, base) if use_money else base
     mode = hierarchy_mode()
     gaps = None
     if mode == "plan":
         # 两层规划（planner/hierarchy.py）：上层挑办法、下层排步骤；不适合分层（None）或下层失败就走原来的路
         import hierarchy
 
-        two = hierarchy.plan_two_level(snap, character, conditions, hidden=hidden)
+        two = hierarchy.plan_two_level(snap, character, conditions, hidden=hidden, overrides=upper_over,
+                                       pay=pay, coin_weight=weight)
         if two is not None and two.success:
             buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
-            return PlanResult(success=True, plan=list(two.plan), engine="two-level",
+            done = PlanResult(success=True, plan=list(two.plan), engine="two-level",
                               domain_str=two.lower_domain, problem_str=two.lower_problem)
+            return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) \
+                if use_money else done
         if two is not None and two.gaps:
             gaps = two.gaps
-    overrides = {"exclude_actions": sorted(load_config().exclude_actions | hidden)} if hidden else None
     result = plan_compiled(world, character, conditions, overrides=overrides, snapshot=snap)
     buf["domain"] = result.get("domain") or ""
     buf["problem"] = result.get("problem") or ""
@@ -929,7 +941,8 @@ def _plan_compiled(
             import hierarchy
 
             try:
-                gaps = hierarchy.diagnose(snap, character, conditions, hidden=hidden)
+                gaps = hierarchy.diagnose(snap, character, conditions, hidden=hidden, overrides=upper_over,
+                                          pay=pay, coin_weight=weight)
             except Exception:  # noqa: BLE001
                 gaps = []
         if hidden:
@@ -951,10 +964,58 @@ def _plan_compiled(
         if gaps:
             err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
         return PlanResult(success=False, error=err)
-    return PlanResult(
+    done = PlanResult(
         success=True,
         plan=list(result["plan"]),
         engine=f"compiled:{result.get('engine', '')}",
+        domain_str=result.get("domain") or "",
+        problem_str=result.get("problem") or "",
+    )
+    return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) if use_money else done
+
+
+def _coin_weight(props: Dict[str, Any]) -> float:
+    """一枚金币顶走几步（比较买和自己做时用）：人物的 coin_weight，默认 1。"""
+    try:
+        return max(0.0, float(props.get("coin_weight", 1.0)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]], done: PlanResult,
+                  spend, earn, base: Optional[Dict[str, Any]], buf: Dict[str, str]) -> PlanResult:
+    """算账：钱够就照原计划；不够就挑挣钱的办法（不动计划要用的东西），带上钱整个再求一次，
+    先挣后花的顺序交给规划器。挣不够就如实说差多少、她知道的挣钱门路。"""
+    import money
+    from compiler import load_config, plan_compiled
+
+    b = money.budget(done.plan, snap, character, spend)
+    if b.need <= 0:
+        return done
+    items = {n for n, (label, _) in snap.objects.items() if label == "Item"}
+    reserved = {a for _, args in done.plan for a in args if a in items}
+    picked = money.choose(money.earning_options(snap, character, earn, reserved), b.need)
+    short = money.short_text(b, money.paid_requests(world, character))
+    if picked is None:
+        return PlanResult(success=False, error=f"What's missing: {short}.")
+    sold = {o.item for o in picked if o.item}
+    keep_out = sorted(i for i, h in snap.holder.items() if h == character and i not in reserved and i not in sold)
+    cfg = load_config(base)
+    over = {
+        "exclude_actions": sorted(cfg.exclude_actions | (set(earn) - {o.action for o in picked})),
+        "exclude_items": sorted(cfg.exclude_items | set(keep_out)),
+        "keep_items": sorted(cfg.keep_items | sold),  # 要卖的东西：类别没被别的动作用到也不能剪掉
+    }
+    result = plan_compiled(world, character, conditions, overrides=over, snapshot=snap)
+    buf["domain"] = result.get("domain") or ""
+    buf["problem"] = result.get("problem") or ""
+    if not result["success"]:
+        return PlanResult(success=False,
+                          error=f"What's missing: {short}. Compiled PDDL (earning first): {result.get('error')}")
+    return PlanResult(
+        success=True,
+        plan=list(result["plan"]),
+        engine=f"money:{result.get('engine', '')}",
         domain_str=result.get("domain") or "",
         problem_str=result.get("problem") or "",
     )
