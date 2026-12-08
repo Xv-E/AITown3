@@ -167,14 +167,16 @@ def _solve_with_unified_planning_timeout(
     problem_str: str,
     *,
     timeout_sec: float = _UP_TIMEOUT_SEC,
+    planner_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    key = hashlib.sha1(f"{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+    key = hashlib.sha1(f"{planner_name or ''}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
     with _up_cache_lock:
         hit = _UP_CACHE.get(key)
         if hit is not None:
             _UP_CACHE.move_to_end(key)
             return copy.deepcopy(hit)
-    result = _solve_with_unified_planning_timeout_uncached(domain_str, problem_str, timeout_sec=timeout_sec)
+    result = _solve_with_unified_planning_timeout_uncached(domain_str, problem_str, timeout_sec=timeout_sec,
+                                                           planner_name=planner_name)
     if "超时" not in str(result.get("error") or ""):
         with _up_cache_lock:
             _UP_CACHE[key] = copy.deepcopy(result)
@@ -188,10 +190,11 @@ def _solve_with_unified_planning_timeout_uncached(
     problem_str: str,
     *,
     timeout_sec: float = _UP_TIMEOUT_SEC,
+    planner_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """UP/Fast Downward 可能挂起；超时后返回失败以便切换 BFS。"""
     pool = ThreadPoolExecutor(max_workers=1)
-    fut = pool.submit(_solve_with_unified_planning, domain_str, problem_str, timeout_sec)
+    fut = pool.submit(_solve_with_unified_planning, domain_str, problem_str, timeout_sec, planner_name)
     try:
         # 引擎自己也按 timeout 结束子进程；这里多给一点余量
         return fut.result(timeout=timeout_sec + 5)
@@ -263,14 +266,20 @@ def solve_pddl(
     }
 
 
+def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+    """带 action cost 的问题求代价最小的计划（Fast Downward 最优配置；只给小问题用，比如分层规划的上层）。
+    默认配置（lama-first）不看代价，所以这里点名规划器。结果按 domain + problem 文本缓存。"""
+    return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
+                                                planner_name="fast-downward-opt")
+
+
 # ---------- unified-planning ----------
 
 def _solve_with_unified_planning(
-    domain_str: str, problem_str: str, timeout: Optional[float] = None
+    domain_str: str, problem_str: str, timeout: Optional[float] = None, planner_name: Optional[str] = None
 ) -> Dict[str, Any]:
     try:
         from unified_planning.environment import Environment
-        from unified_planning.io import PDDLReader
     except ImportError as e:
         return {"success": False, "engine": "unified_planning", "plan": [],
                 "raw": "", "error": f"unified-planning 未安装: {e}"}
@@ -292,43 +301,23 @@ def _solve_with_unified_planning(
         problem_fd.close()
         problem_path = problem_fd.name
 
-        # 每次求解用独立 Environment：UP 全局环境的表达式管理器不是线程安全的
-        env = Environment()
-        env.credits_stream = None
-        reader = PDDLReader(environment=env)
-        problem = reader.parse_problem(domain_path, problem_path)
+        # 每次求解用独立 Environment：UP 全局环境的表达式管理器不是线程安全的。
+        # 例外：带 :metric 的问题（action cost）UP 的 PDDLReader 只能用全局环境
+        # （它建 MinimizeActionCosts 时不传 environment），只好用全局环境、加锁一次一个。
+        lock = _global_env_lock if ":metric" in problem_str else None
+        if lock is not None:
+            from unified_planning.shortcuts import get_environment
 
-        # 让 unified-planning 自己挑可用引擎；找不到就抛 UPNoRequestedEngineAvailableException
-        if ":numeric-fluents" in domain_str:
-            # ENHSP 默认 hadd+gbfs 计划绕路很多；WAStar 基本同速但计划短一半
-            planner_ctx = env.factory.OneshotPlanner(name="enhsp", params={"params": _ENHSP_PARAMS})
+            lock.acquire()
+            env = get_environment()
         else:
-            planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
-        with planner_ctx as planner:
-            result = planner.solve(problem, timeout=timeout)
-            engine_used = getattr(planner, "name", "auto")
-
-        if result.plan is None:
-            if "TIMEOUT" in str(result.status):
-                return {"success": False, "engine": f"up:{engine_used}", "plan": [],
-                        "raw": str(result), "error": f"unified_planning 超时（>{timeout:.0f}s）"}
-            return {"success": False, "engine": f"up:{engine_used}", "plan": [],
-                    "raw": str(result), "error": "未找到可行计划"}
-
-        case_map = _build_case_map(problem_str)
-        steps: List[PlanStep] = []
-        for action_inst in result.plan.actions:
-            name = action_inst.action.name
-            args = [_restore_case(str(p), case_map) for p in action_inst.actual_parameters]
-            steps.append((name, args))
-
-        return {
-            "success": True,
-            "engine": f"up:{engine_used}",
-            "plan": steps,
-            "raw": str(result.plan),
-            "error": None,
-        }
+            env = Environment()
+        env.credits_stream = None
+        try:
+            return _solve_parsed(env, domain_path, problem_path, domain_str, problem_str, timeout, planner_name)
+        finally:
+            if lock is not None:
+                lock.release()
     except SystemExit as e:
         # Fast Downward driver 以 sys.exit(code) 结束；若被误导入到同进程则在此吞掉
         code = e.code
@@ -350,6 +339,56 @@ def _solve_with_unified_planning(
                     os.unlink(p)
                 except OSError:
                     pass
+
+
+_global_env_lock = threading.Lock()
+
+
+def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, problem_str: str,
+                  timeout: Optional[float], planner_name: Optional[str]) -> Dict[str, Any]:
+    from unified_planning.io import PDDLReader
+
+    reader = PDDLReader(environment=env)
+    problem = reader.parse_problem(domain_path, problem_path)
+
+    # 让 unified-planning 自己挑可用引擎；找不到就抛 UPNoRequestedEngineAvailableException
+    if planner_name:
+        import warnings
+
+        with warnings.catch_warnings():
+            # UP 判断不了带 (dist ?l) 这种代价函数的问题能不能用点名的规划器，会警告；实际能解
+            warnings.simplefilter("ignore", UserWarning)
+            planner_ctx = env.factory.OneshotPlanner(name=planner_name)
+    elif ":numeric-fluents" in domain_str:
+        # ENHSP 默认 hadd+gbfs 计划绕路很多；WAStar 基本同速但计划短一半
+        planner_ctx = env.factory.OneshotPlanner(name="enhsp", params={"params": _ENHSP_PARAMS})
+    else:
+        planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
+    with planner_ctx as planner:
+        result = planner.solve(problem, timeout=timeout)
+        engine_used = getattr(planner, "name", "auto")
+
+    if result.plan is None:
+        if "TIMEOUT" in str(result.status):
+            return {"success": False, "engine": f"up:{engine_used}", "plan": [],
+                    "raw": str(result), "error": f"unified_planning 超时（>{timeout:.0f}s）"}
+        return {"success": False, "engine": f"up:{engine_used}", "plan": [],
+                "raw": str(result), "error": "未找到可行计划"}
+
+    case_map = _build_case_map(problem_str)
+    steps: List[PlanStep] = []
+    for action_inst in result.plan.actions:
+        name = action_inst.action.name
+        args = [_restore_case(str(p), case_map) for p in action_inst.actual_parameters]
+        steps.append((name, args))
+
+    return {
+        "success": True,
+        "engine": f"up:{engine_used}",
+        "plan": steps,
+        "raw": str(result.plan),
+        "error": None,
+    }
 
 
 # ---------- 内置 BFS（兜底） ----------

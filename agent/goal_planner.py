@@ -871,6 +871,17 @@ def plan_for_goal(
     return result
 
 
+def hierarchy_mode() -> str:
+    """planning.json 的 hierarchy：diagnose（默认，失败时用上层找缺口）/ plan（先走两层规划）/ off。"""
+    try:
+        from content import get_content
+
+        m = str(get_content().planning.get("hierarchy") or "diagnose").strip().lower()
+    except Exception:  # noqa: BLE001
+        return "diagnose"
+    return m if m in ("diagnose", "plan", "off") else "diagnose"
+
+
 UNREAD_LIMIT = 3  # 规划失败时最多提几样没读的东西
 UNREAD_FALLBACK = 2  # 一样都跟目标对不上时留几样
 
@@ -894,12 +905,33 @@ def _plan_compiled(
     snap = filter_snapshot(load_snapshot(world), character, know)
     props = (snap.objects.get(character) or ("", {}))[1]
     hidden = set() if know.omniscient else unknown_actions(props, get_content())
+    mode = hierarchy_mode()
+    gaps = None
+    if mode == "plan":
+        # 两层规划（planner/hierarchy.py）：上层挑办法、下层排步骤；不适合分层（None）或下层失败就走原来的路
+        import hierarchy
+
+        two = hierarchy.plan_two_level(snap, character, conditions, hidden=hidden)
+        if two is not None and two.success:
+            buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
+            return PlanResult(success=True, plan=list(two.plan), engine="two-level",
+                              domain_str=two.lower_domain, problem_str=two.lower_problem)
+        if two is not None and two.gaps:
+            gaps = two.gaps
     overrides = {"exclude_actions": sorted(load_config().exclude_actions | hidden)} if hidden else None
     result = plan_compiled(world, character, conditions, overrides=overrides, snapshot=snap)
     buf["domain"] = result.get("domain") or ""
     buf["problem"] = result.get("problem") or ""
     if not result["success"]:
         err = f"Compiled PDDL: {result.get('error')}"
+        if gaps is None and mode != "off":
+            # 缺哪一环：上层加借口（没学会的动作、去不了的地方）再求一次；只说做出什么 / 去哪，不说配方
+            import hierarchy
+
+            try:
+                gaps = hierarchy.diagnose(snap, character, conditions, hidden=hidden)
+            except Exception:  # noqa: BLE001
+                gaps = []
         if hidden:
             # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的。
             # 东西多了只提跟这件事有关的几样（recall：关键词 / 语义），带上说明；
@@ -916,6 +948,8 @@ def _plan_compiled(
             if picked:
                 note += f"; you haven't read: {'; '.join(recall.describe(n, p, content) for n, p in picked)}"
             err = f"{note}. {err}"
+        if gaps:
+            err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
         return PlanResult(success=False, error=err)
     return PlanResult(
         success=True,

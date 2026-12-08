@@ -200,7 +200,8 @@ def test_without_the_recipe_there_is_no_plan_until_she_reads(lab_planner):
     res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {})
     # 不会做就连不通，如实说：还有没学会的，哪些东西她还没读；不说缺的是哪条，也不替她决定去读
     assert not res.success and not res.plan
-    assert res.error.startswith("There are things you haven't learned how to do yet; you haven't read: Cookbook "
+    assert res.error.startswith("What's missing: you don't know how to make stew. "
+                                "There are things you haven't learned how to do yet; you haven't read: Cookbook "
                                 "(a stained, dog-eared cookbook: soups, stews, bread, pies, a tonic or two). "
                                 "Compiled PDDL:"), res.error
 
