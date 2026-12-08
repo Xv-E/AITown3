@@ -33,6 +33,10 @@ PlanStep = Tuple[str, List[str]]
 # Fast Downward / UP 偶发挂起时，超时后改试下一引擎，并保证能写出 inspect 日志
 _UP_TIMEOUT_SEC = float(os.environ.get("AITOWN3_UP_TIMEOUT", "20"))
 _ENHSP_PARAMS = os.environ.get("AITOWN3_ENHSP_PARAMS", "-h hadd -s WAStar")
+# ENHSP 每次求解都起一个新 JVM（up_enhsp 就是 java -jar enhsp.jar）。AppCDS：JVM 把加载好的类存成归档，
+# 下次直接映射，每次省几十毫秒。AITOWN3_ENHSP_CDS=0 关掉；归档放在 AITOWN3_CACHE_DIR（默认 ~/.cache/aitown3）
+_ENHSP_CDS = os.environ.get("AITOWN3_ENHSP_CDS", "1") != "0"
+_cds_ready = False
 
 # 默认先 BFS：Fast Downward 子进程结束会 sys.exit，debugpy 跟进子进程时会停在
 # up_fast_downward/.../driver/main.py；BFS 可覆盖纯寻路且不触发 FD。
@@ -344,6 +348,38 @@ def _solve_with_unified_planning(
 _global_env_lock = threading.Lock()
 
 
+def _enhsp_class_cache() -> Optional[str]:
+    """第一次用 ENHSP 前：给之后起的 JVM 加上 AppCDS 参数（JAVA_TOOL_OPTIONS，只加一次）。
+    实测（营地买斧头 / 工地要 6 根木头）：334→297ms、1055→996ms。只用 C1 编译器对小问题更快、
+    对大问题慢很多（996→1743ms），所以不用。返回归档路径；没开或找不到 ENHSP 就 None。"""
+    global _cds_ready
+    if not _ENHSP_CDS:
+        return None
+    with _env_lock:
+        if _cds_ready:
+            return os.environ.get("AITOWN3_ENHSP_CDS_FILE")
+        _cds_ready = True
+        try:
+            from pathlib import Path
+
+            import up_enhsp
+
+            jar = Path(up_enhsp.__file__).parent / "ENHSP" / "enhsp.jar"
+            st = jar.stat()
+            cache = Path(os.environ.get("AITOWN3_CACHE_DIR") or (Path.home() / ".cache" / "aitown3"))
+            cache.mkdir(parents=True, exist_ok=True)
+            archive = str(cache / f"enhsp-{st.st_size}-{int(st.st_mtime)}.jsa")
+        except Exception:  # noqa: BLE001
+            return None
+        old = os.environ.get("JAVA_TOOL_OPTIONS", "")
+        if "SharedArchiveFile" not in old:
+            # 自动生成 / 过期自动重建（JDK 19+）；更老的 JDK 认不出这些参数，忽略掉而不是起不来
+            flags = f"-XX:+IgnoreUnrecognizedVMOptions -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile={archive}"
+            os.environ["JAVA_TOOL_OPTIONS"] = f"{old} {flags}".strip()
+        os.environ["AITOWN3_ENHSP_CDS_FILE"] = archive
+        return archive
+
+
 def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, problem_str: str,
                   timeout: Optional[float], planner_name: Optional[str]) -> Dict[str, Any]:
     from unified_planning.io import PDDLReader
@@ -356,6 +392,7 @@ def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, pro
         planner_ctx = env.factory.OneshotPlanner(name=planner_name)
     elif ":numeric-fluents" in domain_str:
         # ENHSP 默认 hadd+gbfs 计划绕路很多；WAStar 基本同速但计划短一半
+        _enhsp_class_cache()
         planner_ctx = env.factory.OneshotPlanner(name="enhsp", params={"params": _ENHSP_PARAMS})
     else:
         planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
