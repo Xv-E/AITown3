@@ -353,18 +353,17 @@ def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, pro
 
     # 让 unified-planning 自己挑可用引擎；找不到就抛 UPNoRequestedEngineAvailableException
     if planner_name:
-        import warnings
-
-        with warnings.catch_warnings():
-            # UP 判断不了带 (dist ?l) 这种代价函数的问题能不能用点名的规划器，会警告；实际能解
-            warnings.simplefilter("ignore", UserWarning)
-            planner_ctx = env.factory.OneshotPlanner(name=planner_name)
+        planner_ctx = env.factory.OneshotPlanner(name=planner_name)
     elif ":numeric-fluents" in domain_str:
         # ENHSP 默认 hadd+gbfs 计划绕路很多；WAStar 基本同速但计划短一半
         planner_ctx = env.factory.OneshotPlanner(name="enhsp", params={"params": _ENHSP_PARAMS})
     else:
         planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
-    with planner_ctx as planner:
+    import warnings
+
+    with planner_ctx as planner, warnings.catch_warnings():
+        # 点名规划器时，UP 判断不了带 (dist ?l) 这种代价函数的问题它能不能解，会警告；实际能解
+        warnings.simplefilter("ignore", UserWarning)
         result = planner.solve(problem, timeout=timeout)
         engine_used = getattr(planner, "name", "auto")
 
