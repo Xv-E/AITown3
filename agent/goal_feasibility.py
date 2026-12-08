@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from goal_planner import plan_for_goal
@@ -35,6 +35,7 @@ class FeasibilityResult:
     already_satisfied: bool = False
     plan: Optional[List[Tuple[str, List[str]]]] = None
     engine: str = ""
+    gaps: List[Dict[str, Any]] = field(default_factory=list)  # 做不成时缺的那几环（goal_planner.PlanResult.gaps）
 
 
 def _entity_exists(world: "Neo4jWorld", name: str, label: str) -> bool:
@@ -381,6 +382,7 @@ def assess_goal(
             goal_data=cleaned,
             reason=plan_result.error or "Planning failed",
             engine=plan_result.engine,
+            gaps=list(getattr(plan_result, "gaps", None) or []),
         )
     return FeasibilityResult(
         ok=True,

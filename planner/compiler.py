@@ -85,6 +85,7 @@ class PlanningConfig:
     exclude_items: Set[str] = field(default_factory=set)
     exclude_kinds: Set[str] = field(default_factory=set)
     keep_items: Set[str] = field(default_factory=set)  # 对象剪枝永远留着的物品（例如挑中要卖掉换钱的）
+    require_actions: Set[str] = field(default_factory=set)  # 计划里一定要用到的动作（点名的办法，如 buy）
     people: Any = "all"
     spawn_pool: int = 2
     spawn_pool_by: Dict[str, int] = field(default_factory=dict)
@@ -112,6 +113,7 @@ class PlanningConfig:
             exclude_items=strs("exclude_items"),
             exclude_kinds={x.lower() for x in strs("exclude_kinds")},
             keep_items=strs("keep_items"),
+            require_actions=strs("require_actions"),
             people=d.get("people", "all"),
             spawn_pool=int(d.get("spawn_pool", 2)),
             spawn_pool_by={str(k).lower(): int(v) for k, v in (d.get("spawn_pool_by") or {}).items()},
@@ -465,6 +467,7 @@ class Compiler:
         self._compile_ephemeral()
         self._compile_use_on()
         self._compile_goal(goal)
+        self._require_actions()
         if self.cfg.narrow_types:
             self._narrow()
         if self.cfg.relevance:
@@ -1146,6 +1149,18 @@ class Compiler:
             self._build(name, "use_on", env, params, decode, requires, list(effect.get("ops") or []), over, extra)
 
     # ----- 目标 -----
+
+    def _require_actions(self) -> None:
+        """一定要用到的动作：它多一个效果 (used-<名>)，目标里要求它成立。内容里没有 / 编不出来就做不成。"""
+        for name in sorted(self.cfg.require_actions):
+            pred = "used-" + _ident(name).lower()
+            mine = [s for s in self.schemas if s.source == name]
+            if not mine:
+                raise ValueError(f"{name} can't be done here")
+            self._declare(pred, [], ("goal",))
+            for s in mine:
+                s.eff.append(Eff(f"({pred})", pred))
+            self.goals = [replace(g, pre=g.pre + [Lit(f"({pred})", pred)]) for g in self.goals]
 
     def _compile_goal(self, goal: List[Dict[str, Any]]) -> None:
         self._where = "goal"

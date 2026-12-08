@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 MAX_INTENTS = 3
 KEEP_HOURS = 36.0
 MISSING_CHARS = 400  # 卡在哪（规划失败原因）存多长；开头是没读的东西和说明，后面的 PDDL 错误先被截
-KEYS = ("goal", "target_entity", "args", "interact_action", "at_location")
+KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method")
 SKIP_GOALS = frozenset({"", "Gain information"})  # 去找人聊不算打算：聊天本身就是找线索
 
 
@@ -58,8 +58,10 @@ def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
                     v=json.dumps(items[-MAX_INTENTS:], ensure_ascii=False))
 
 
-def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: float) -> bool:
-    """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是新记的。"""
+def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: float,
+         gaps: Optional[List[Dict[str, Any]]] = None) -> bool:
+    """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是新记的。
+    gaps：缺的那几环的结构化版本（goal_planner.PlanResult.gaps），界面和对话用。"""
     goal = {k: goal_data[k] for k in KEYS if goal_data.get(k)}
     if str(goal.get("goal") or "") in SKIP_GOALS:
         return False
@@ -68,10 +70,11 @@ def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: 
     for it in items:
         if key(it["goal_data"]) == k:
             it["missing"] = missing[:MISSING_CHARS]
+            it["gaps"] = list(gaps or [])
             save(world, who, items)
             return False
     items.append({"goal_data": goal, "why": str(goal_data.get("reason") or "")[:200],
-                  "missing": missing[:MISSING_CHARS], "since": float(now)})
+                  "missing": missing[:MISSING_CHARS], "gaps": list(gaps or []), "since": float(now)})
     save(world, who, items)
     return True
 
@@ -115,8 +118,31 @@ def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
             found = (it, res)
         else:
             it["missing"] = str(getattr(res, "reason", "") or "no plan yet")[:MISSING_CHARS]
+            it["gaps"] = list(getattr(res, "gaps", None) or [])
     save(world, who, keep)  # missing 可能更新了
     return found[0], found[1], gone
+
+
+def gap_text(gap: Dict[str, Any]) -> str:
+    """一环缺口说成一句短话（对话里说给别人听也行）。"""
+    kind = gap.get("kind")
+    if kind == "learn":
+        return f"I don't know how to make {gap.get('what')}"
+    if kind == "reach":
+        return f"I can't get to {gap.get('what')}"
+    if kind == "unread":
+        return f"I haven't read {', '.join(gap.get('items') or [])} yet"
+    if kind == "money":
+        return f"I'm {float(gap.get('short') or 0):g} coins short"
+    return ""
+
+
+def short(intent: Dict[str, Any]) -> str:
+    """卡在哪，一句话：有结构化的缺口就用它，没有就截一段规划器的原话。"""
+    said = [t for t in (gap_text(g) for g in intent.get("gaps") or []) if t]
+    if said:
+        return "; ".join(said)
+    return str(intent.get("missing") or "something is missing")[:120]
 
 
 def lines(world: Any, who: str) -> List[str]:

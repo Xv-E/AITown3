@@ -770,6 +770,17 @@ def situation_brief(world, name: str, topic: str = "") -> str:
                 about += [str(r["kind"]), str(r.get("reason") or "")]
     except Exception:
         pass
+    # 卡着的打算（intents）：聊天时她心里也挂着，可以顺口提、请人帮忙、打听、找活干
+    try:
+        import intents
+
+        stuck = intents.load(world, name)[:STUCK_IN_TALK]
+    except Exception:  # noqa: BLE001
+        stuck = []
+    for it in stuck:
+        lines.append(f"You meant to {intents.text(it)} but can't yet: {intents.short(it)}. "
+                     "If it fits the talk you may bring it up (ask for help, a tip, some work).")
+        about.append(intents.text(it))
     around = surroundings_brief(world, name, " ".join(a for a in about if a))
     if around:
         lines.append(around)
@@ -778,6 +789,7 @@ def situation_brief(world, name: str, topic: str = "") -> str:
 
 SURROUNDINGS_LIMIT = 14
 UNREAD_LIMIT = 3  # 台词上下文里最多提几样还没读的东西
+STUCK_IN_TALK = 2  # 台词上下文里最多提几件卡着的打算
 
 
 def _known_recipes(stations: set, unknown: Optional[set] = None) -> List[str]:

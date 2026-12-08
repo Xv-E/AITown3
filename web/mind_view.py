@@ -128,7 +128,17 @@ def knows_view(world, name: str) -> Dict[str, Any]:
             relations.append(f"{word_for(int(r['value'])).capitalize()} {pretty(r['other'])} ({int(r['value'])}){tags}{why}")
     except Exception:  # noqa: BLE001
         pass
+    # 想做却还做不成的事（intents）：卡在哪说成一句话，另附结构化的缺口（gaps）给别的界面用
+    stuck: List[Dict[str, Any]] = []
+    try:
+        import intents
+
+        for it in intents.load(world, name):
+            stuck.append({"goal": intents.text(it), "missing": intents.short(it), "gaps": list(it.get("gaps") or [])})
+    except Exception:  # noqa: BLE001
+        pass
     return {
+        "stuck": stuck,
         "relations": relations,
         "facts": facts,
         "places": places,

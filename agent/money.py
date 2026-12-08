@@ -82,6 +82,7 @@ def main_overrides(earn: Dict[str, MoneyAction], base: Optional[Dict[str, Any]] 
 
     cfg = load_config(base)
     return {
+        **(base or {}),
         "exclude_actions": sorted(cfg.exclude_actions | set(earn)),
         "drop_props": sorted(cfg.drop_props | {MONEY}),
     }
@@ -203,15 +204,29 @@ def choose(options: List[Option], need: float) -> Optional[List[Option]]:
     return None
 
 
-def paid_requests(world: Any, who: str) -> List[str]:
-    """委托板上别人挂的、给钱的委托：这一版不自动去做，只当挣钱的线索告诉她。"""
+def paid_jobs(world: Any, who: str) -> List[Dict[str, Any]]:
+    """委托板上别人挂的、给钱的委托，报酬高的在前：做完拿钱也是挣钱的门路。
+    带着去做它的目标（goal），游戏循环可以直接接下来（game_loop._earn_first）。"""
     try:
         from job_board import open_requests
 
         reqs = open_requests(world, exclude=who)
     except Exception:  # noqa: BLE001
         return []
-    return [f"{r['poster']} pays {r['reward']} for {r['kind']}" for r in reqs if int(r.get("reward") or 0) > 0]
+    out = []
+    for r in sorted(reqs, key=lambda r: -int(r.get("reward") or 0)):
+        pay = int(r.get("reward") or 0)
+        if pay <= 0:
+            continue
+        out.append({"poster": r["poster"], "kind": r["kind"], "reward": pay,
+                    "text": f"{r['poster']} pays {pay} for {r['kind']}",
+                    "goal": {"goal": "Fulfil request", "target_entity": r["poster"], "args": [f"kind:{r['kind']}"],
+                             "reason": f"earn {pay} coins"}})
+    return out
+
+
+def paid_requests(world: Any, who: str) -> List[str]:
+    return [j["text"] for j in paid_jobs(world, who)]
 
 
 def short_text(b: Budget, hints: List[str]) -> str:

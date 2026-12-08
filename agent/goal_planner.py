@@ -28,6 +28,11 @@ class PlanResult:
     used_rule_based: bool = False
     domain_str: str = ""
     problem_str: str = ""
+    # 缺的那几环（结构化，跟 error 里的文字对应）：
+    #   {"kind": "learn", "what": "stew"} / {"kind": "reach", "what": "Cottage"} /
+    #   {"kind": "unread", "items": ["Cookbook"]} /
+    #   {"kind": "money", "short": 6, "cost": 8, "have": 2, "earn": [{"poster", "kind", "reward", "goal"}]}
+    gaps: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def _get_person_location(world: "Neo4jWorld", person: str) -> Optional[str]:
@@ -893,6 +898,40 @@ def _plan_compiled(
     buf: Dict[str, str],
     goal_data: Optional[Dict[str, Any]] = None,
 ) -> PlanResult:
+    """编译 PDDL 规划。目标点名了办法（goal_data["method"]，一个动作名，比如 buy）时，计划里一定要用上它
+    （编译器的 require_actions）；用不上就做不成，如实说。"""
+    method = _method_action(goal_data)
+    res = _plan_compiled_once(world, character, conditions, buf, goal_data, require=method)
+    if method and not res.success:
+        res.error = f"Can't do it by {method}: {res.error}"
+    return res
+
+
+def _method_action(goal_data: Optional[Dict[str, Any]]) -> str:
+    """目标点名的办法：内容动作名（buy、craft_kale_stew）或能力名（take → pick_up）；认不出来就当没点名。"""
+    raw = str((goal_data or {}).get("method") or "").strip()
+    if not raw or raw.lower() in ("null", "none", "-", "any"):
+        return ""
+    try:
+        from content import get_content
+
+        content = get_content()
+    except Exception:  # noqa: BLE001
+        return ""
+    if raw in content.actions:
+        return raw
+    name = content.action_for(raw)
+    return name if name in content.actions else ""
+
+
+def _plan_compiled_once(
+    world: "Neo4jWorld",
+    character: str,
+    conditions: List[Dict[str, Any]],
+    buf: Dict[str, str],
+    goal_data: Optional[Dict[str, Any]] = None,
+    require: str = "",
+) -> PlanResult:
     """从内容数据自动编译的 PDDL（planner/compiler.py）。
 
     只按她知道的规划：地方、东西用信念（filter_snapshot），没读过的书里的配方不给规划器。
@@ -912,8 +951,13 @@ def _plan_compiled(
     use_money = bool(spend) and not money.about_money(conditions)
     pay = {n: (a.params.index(a.item), abs(a.scale)) for n, a in spend.items() if a.item} if use_money else {}
     weight = _coin_weight(props)
-    upper_over = money.main_overrides(earn) if use_money else None  # 两层规划自己处理没学会的动作
-    base = {"exclude_actions": sorted(load_config().exclude_actions | hidden)} if hidden else None
+    must = {"require_actions": [require]} if require else {}
+    # 两层规划自己处理没学会的动作，所以它的覆盖里不排除 hidden
+    upper_over = money.main_overrides(earn, must) if use_money else (must or None)
+    base: Optional[Dict[str, Any]] = dict(must)
+    if hidden:
+        base["exclude_actions"] = sorted(load_config().exclude_actions | hidden)
+    base = base or None
     overrides = money.main_overrides(earn, base) if use_money else base
     mode = hierarchy_mode()
     gaps = None
@@ -936,6 +980,7 @@ def _plan_compiled(
     buf["problem"] = result.get("problem") or ""
     if not result["success"]:
         err = f"Compiled PDDL: {result.get('error')}"
+        found: List[Dict[str, Any]] = []
         if gaps is None and mode != "off":
             # 缺哪一环：上层加借口（没学会的动作、去不了的地方）再求一次；只说做出什么 / 去哪，不说配方
             import hierarchy
@@ -960,10 +1005,12 @@ def _plan_compiled(
             note = "There are things you haven't learned how to do yet"
             if picked:
                 note += f"; you haven't read: {'; '.join(recall.describe(n, p, content) for n, p in picked)}"
+                found.append({"kind": "unread", "items": [n for n, _ in picked]})
             err = f"{note}. {err}"
         if gaps:
             err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
-        return PlanResult(success=False, error=err)
+        found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + found
+        return PlanResult(success=False, error=err, gaps=found)
     done = PlanResult(
         success=True,
         plan=list(result["plan"]),
@@ -995,9 +1042,12 @@ def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]],
     items = {n for n, (label, _) in snap.objects.items() if label == "Item"}
     reserved = {a for _, args in done.plan for a in args if a in items}
     picked = money.choose(money.earning_options(snap, character, earn, reserved), b.need)
-    short = money.short_text(b, money.paid_requests(world, character))
+    jobs = money.paid_jobs(world, character)
+    short = money.short_text(b, [j["text"] for j in jobs])
+    gap = {"kind": "money", "short": b.need, "cost": b.spend, "have": b.have,
+           "earn": [{k: j[k] for k in ("poster", "kind", "reward", "goal")} for j in jobs]}
     if picked is None:
-        return PlanResult(success=False, error=f"What's missing: {short}.")
+        return PlanResult(success=False, error=f"What's missing: {short}.", gaps=[gap])
     sold = {o.item for o in picked if o.item}
     keep_out = sorted(i for i, h in snap.holder.items() if h == character and i not in reserved and i not in sold)
     cfg = load_config(base)
@@ -1005,12 +1055,13 @@ def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]],
         "exclude_actions": sorted(cfg.exclude_actions | (set(earn) - {o.action for o in picked})),
         "exclude_items": sorted(cfg.exclude_items | set(keep_out)),
         "keep_items": sorted(cfg.keep_items | sold),  # 要卖的东西：类别没被别的动作用到也不能剪掉
+        "require_actions": sorted(cfg.require_actions),
     }
     result = plan_compiled(world, character, conditions, overrides=over, snapshot=snap)
     buf["domain"] = result.get("domain") or ""
     buf["problem"] = result.get("problem") or ""
     if not result["success"]:
-        return PlanResult(success=False,
+        return PlanResult(success=False, gaps=[gap],
                           error=f"What's missing: {short}. Compiled PDDL (earning first): {result.get('error')}")
     return PlanResult(
         success=True,
