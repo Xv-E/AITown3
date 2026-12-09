@@ -100,7 +100,7 @@ class PlanningConfig:
     keep_items: Set[str] = field(default_factory=set)  # 对象剪枝永远留着的物品（例如挑中要卖掉换钱的）
     require_actions: Set[str] = field(default_factory=set)  # 计划里一定要用到的动作（点名的办法，如 buy）
     unroll_counters: bool = True  # 小整数计数器（缺几根木头、树上还有几根）展开成档位，问题变回经典规划
-    count_items: bool = False  # 一模一样的东西（同类、没有区别、没被点名）只记"某处有几个"，不一个个算
+    count_items: bool = True  # 一模一样的东西（同类、没有区别、没被点名）只记"某处有几个"，不一个个算
     count_min: int = 3  # 至少几个才按数量算
     max_levels: int = 12  # 计数器最多展开到几（初始值超过就不展开）
     people: Any = "all"
@@ -132,7 +132,7 @@ class PlanningConfig:
             keep_items=strs("keep_items"),
             require_actions=strs("require_actions"),
             unroll_counters=bool(d.get("unroll_counters", True)),
-            count_items=bool(d.get("count_items", False)),
+            count_items=bool(d.get("count_items", True)),
             count_min=int(d.get("count_min", 3)),
             max_levels=int(d.get("max_levels", 12)),
             people=d.get("people", "all"),
@@ -500,11 +500,12 @@ class Compiler:
             self.schemas = [s for s in self.schemas if s.eff]
         if self.cfg.unroll_counters:
             self._unroll_counters()
-        if self.cfg.count_items:
-            self._collapse_counts()
         self._fold_ground_statics()
         if self.cfg.prune_objects:
             self._prune_objects()
+        if self.cfg.count_items:
+            # 在对象剪枝之后：太远（max_hops）、超出每类上限（max_per_kind）的东西不算进数量
+            self._collapse_counts()
 
     # ----- 对象 -----
 

@@ -102,8 +102,9 @@ def test_a_count_gets_enough_spawned_things_to_reach_it():
     snap.location["Oak"] = "Forest"
     snap.objects["Axe1"] = _item("axe")
     snap.holder["Axe1"] = "Kai"
+    # 看的是一个个预留的空位（按数量算时预留池只是一个数）
     c = compile_pddl(snap, "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
-                     config=PlanningConfig.from_dict({"spawn_pool_by": {"log": 2}}))
+                     config=PlanningConfig.from_dict({"spawn_pool_by": {"log": 2}, "count_items": False}))
     assert len([o for o in c.compiler.objs if o.startswith("new-log")]) == 3
     _, plan = _solve(c)
     assert [a for a, _ in plan].count("gather_fell_log") == 3
@@ -112,8 +113,10 @@ def test_a_count_gets_enough_spawned_things_to_reach_it():
 def test_planner_errors_are_plain_english():
     from solver import solve_pddl
 
+    cfg = PlanningConfig()
+    cfg.count_items = False  # 删掉木头的位置做成没有解（按数量算时没有这两行）
     c = compile_pddl(_village(), "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
-                     config=PlanningConfig())
+                     config=cfg)
     impossible = c.problem.replace("(located-at Log1 Forest)", "").replace("(located-at Log2 Forest)", "")
     res = solve_pddl(c.domain, impossible, engines=["unified_planning"])
     assert not res["success"] and res["error"] == "no plan found"
@@ -203,7 +206,9 @@ PLANK = [{"op": "has_item", "person": "@self", "item": "kind:plank"}]
 
 
 def test_kinds_become_types_and_actor_becomes_constant():
-    c = compile_pddl(_village(), "Kai", PLANK, config=PlanningConfig())
+    cfg = PlanningConfig()
+    cfg.count_items = False  # 看的是一件件东西的类型（按数量算时木头就不是一个个参数了）
+    c = compile_pddl(_village(), "Kai", PLANK, config=cfg)
     assert "k-log k-plank" in c.domain or ("k-log" in c.domain and "k-plank" in c.domain)
     assert "?tool - k-log" in c.domain
     assert "(has-item Kai ?" in c.domain
@@ -240,8 +245,11 @@ def test_max_per_kind_keeps_the_nearest():
     snap.edges["ADJACENT_TO"] |= {("Forest", "Far"), ("Far", "Forest")}
     snap.objects["LogFar"] = _item("log")
     snap.location["LogFar"] = "Far"
-    c = compile_pddl(snap, "Kai", PLANK, config=PlanningConfig.from_dict({"max_per_kind": 2}))
+    c = compile_pddl(snap, "Kai", PLANK, config=PlanningConfig.from_dict({"max_per_kind": 2, "count_items": False}))
     assert "LogFar" not in c.domain and "Log1" in c.domain
+    # 按数量算时也只算留下的：Forest 两根，Far 没有
+    c = compile_pddl(snap, "Kai", PLANK, config=PlanningConfig.from_dict({"max_per_kind": 2}))
+    assert "(cnt-k-log-at Forest n2)" in c.problem and "(cnt-k-log-at Far n1)" not in c.problem
     c = compile_pddl(snap, "Kai", PLANK, config=PlanningConfig.from_dict({"max_hops": 1}))
     assert "LogFar" not in c.domain and " Far " not in c.domain
 
@@ -357,3 +365,52 @@ def test_an_npc_walks_over_to_propose_an_alliance():
     assert plan[0] == ("move", ["Kai", "Forest", "River"]), plan
     assert plan[-1] == ("propose_alliance", ["Kai", "Reed", "River"]), plan
     assert "holds" in c.report.text(), "whether they agree (a rule) is only known face to face"
+
+
+# ---------- 一模一样的东西按数量算 ----------
+
+def _logs_needed(need, ground, tree=0, axe=False):
+    snap = _village()
+    for k in ("Log1", "Log2"):
+        del snap.objects[k]
+        del snap.location[k]
+    snap.objects["Site"] = _item("house_site", need_log=need)
+    for i in range(1, ground + 1):
+        snap.objects[f"Log{i}"] = _item("log")
+        snap.location[f"Log{i}"] = "Forest"
+    if tree:
+        snap.objects["Oak"] = ("Item", {"item_kind": "tree", "portable": False, "logs": tree, "value": 0})
+        snap.location["Oak"] = "Forest"
+    if axe:
+        snap.objects["Axe1"] = _item("axe")
+        snap.holder["Axe1"] = "Kai"
+    return snap
+
+
+NO_LOGS_NEEDED = [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}]
+
+
+def test_alike_items_are_counted_not_listed():
+    # 14 根一样的木头、要交 12 根：一根根算时 20 秒都解不出（先捡哪根的组合太多），按数量算一秒内
+    c = compile_pddl(_logs_needed(12, 14), "Kai", NO_LOGS_NEEDED, config=PlanningConfig())
+    assert "(cnt-k-log-at Forest n12)" in c.problem and "Log1" not in c.problem  # 超过 12 的按 12 算
+    assert "interchangeable items counted instead of listed" in c.report.text()
+    _, plan = _solve(c)
+    names = [a for a, _ in plan]
+    assert names.count("use_on") == 12 and names.count("pick_up") == 12
+    assert all(args[1] == "kind:log" for a, args in plan if a in ("pick_up", "use_on"))
+
+
+def test_a_counted_tool_is_only_needed_not_used_up():
+    c = compile_pddl(_logs_needed(4, 1, tree=3, axe=True), "Kai", NO_LOGS_NEEDED, config=PlanningConfig())
+    _, plan = _solve(c)
+    fell = [args for a, args in plan if a == "gather_fell_log"]
+    assert len(fell) == 3 and all(args[2] == "kind:axe" for args in fell)  # 斧头砍三次还在
+    assert [a for a, _ in plan].count("use_on") == 4
+
+
+def test_counting_can_be_turned_off():
+    cfg = PlanningConfig()
+    cfg.count_items = False
+    c = compile_pddl(_logs_needed(2, 3), "Kai", NO_LOGS_NEEDED, config=cfg)
+    assert "(located-at Log1 Forest)" in c.problem and "cnt-" not in c.problem

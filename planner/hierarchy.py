@@ -101,8 +101,9 @@ class _Abstract:
 
 
 def _exclude_name(s: Schema) -> str:
-    """排除用的名字：去掉编译器加的后缀（变体 --v2、计数器档位 --n3 / --n3_1），exclude_actions 认的是原名。"""
-    return re.sub(r"(--v\d+)?(--n[\d_]+)?$", "", s.name)
+    """排除用的名字：去掉编译器加的后缀（变体 --v2、计数器档位 --n3 / --n3_1、按数量算的 --k1），
+    exclude_actions 认的是原名。"""
+    return re.sub(r"(--v\d+)?(--n[\d_]+)?(--k\d+)?$", "", s.name)
 
 
 def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[str],
