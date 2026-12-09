@@ -1681,39 +1681,32 @@ class Compiler:
 
         for place in sorted(set(need) | set(delta)):
             cls, where, arg = place
-            pred = f"cnt-{cls}-{where}"
             if where == "pool":
-                self._declare(pred, ["num"], ("count", cls, "pool"))
-                head = f"({pred} "
-            else:
-                self._declare(pred, ["location" if where == "at" else "person", "num"], ("count", cls, where))
-                head = f"({pred} {arg} "
+                # 预留池当作取之不尽：能生成几个由来源决定（树上还有几根），不再多一个"池里剩几个"的参数
+                continue
+            pred = f"cnt-{cls}-{where}"
+            self._declare(pred, ["location" if where == "at" else "person", "num"], ("count", cls, where))
+            head = f"({pred} {arg} "
+            d, r = delta.get(place, 0), need.get(place, 0)
+            # 至少 r 个：每处只有一个档位成立，"不是 n0 … n(r-1)" 就是至少 r 个，不用多一个参数
+            # （只是用一下的工具：斧头"不是 n0" 就行；以前多一个 0..12 的参数，砍树的动作被展开成上万个）
+            for i in range(r if d == 0 else 0):
+                pre.append(Lit(f"{head}n{i})", pred, neg=True))
+            if d == 0:
+                continue
             cur = fresh()
             pre.append(Lit(f"{head}{cur})", pred))
-            d, r = delta.get(place, 0), need.get(place, 0)
-            low = cur
-            for _ in range(max(r, -d)):  # 至少有 r 个：往下数得出 r 步
-                nxt = fresh()
-                pre.append(Lit(f"(succ {nxt} {low})", "succ"))
-                low = nxt
+            new = cur
             if d < 0:
-                new = cur
-                chain = [cur]
-                # 往下 |d| 步就是新的数（上面已经数过，重用那几步）
-                lits = [l for l in pre if l.sym == "succ"]
-                cur_low = cur
-                for _ in range(-d):
-                    step = next(l for l in lits if l.args()[1] == cur_low)
-                    cur_low = step.args()[0]
-                new = cur_low
-            elif d > 0:
-                new = cur
+                for _ in range(-d):  # 往下数 |d| 步：数得出来就是够
+                    nxt = fresh()
+                    pre.append(Lit(f"(succ {nxt} {new})", "succ"))
+                    new = nxt
+            else:
                 for _ in range(d):
                     nxt = fresh()
                     pre.append(Lit(f"(succ {new} {nxt})", "succ"))
                     new = nxt
-            else:
-                continue
             eff += [Eff(f"(not {head}{cur}))", pred), Eff(f"{head}{new})", pred)]
         decode = [f"kind:{self._class_kind(pick[t])}" if t in pick else t for t in sch.decode]
         return replace(sch, name=f"{sch.name}--k{k}", params=params, pre=pre, eff=eff, decode=decode)
