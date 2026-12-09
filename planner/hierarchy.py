@@ -42,6 +42,8 @@ class Gap:
     def text(self) -> str:
         if self.kind == "learn":
             return f"you don't know how to make {self.what}"
+        if self.kind == "method":
+            return f"the way you picked ({self.what}) can't get it all done"
         return f"you can't get to {self.what}"
 
 
@@ -99,7 +101,8 @@ class _Abstract:
 
 
 def _exclude_name(s: Schema) -> str:
-    return re.sub(r"--v\d+$", "", s.name)
+    """排除用的名字：去掉编译器加的后缀（变体 --v2、计数器档位 --n3 / --n3_1），exclude_actions 认的是原名。"""
+    return re.sub(r"(--v\d+)?(--n[\d_]+)?$", "", s.name)
 
 
 def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[str],
@@ -211,6 +214,17 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name)
 
 
+def _method_gap(ab: "_Abstract", upper: List[PlanStep]) -> Gap:
+    """下层排不出来：上层挑的办法（只看了一步）不够把整件事做完，比如附近只有两根木头。
+    不再自己换办法、也不退回平面规划：说出来，让她（大模型）想想，就像人发现不够了再想办法。"""
+    ways: List[str] = []
+    for name, _ in upper:
+        src = ab.source.get(name.lower())
+        if src and src.replace("_", " ") not in ways:
+            ways.append(src.replace("_", " "))
+    return Gap("method", " then ".join(ways) or "what you planned")
+
+
 def _product(pools: List[List[str]]) -> List[Tuple[str, ...]]:
     out: List[Tuple[str, ...]] = [()]
     for pool in pools:
@@ -254,6 +268,30 @@ def _gaps(compiled: Compiled, ab: _Abstract, upper: List[PlanStep], hidden: Set[
 
 # ---------- 入口 ----------
 
+def one_step(goal: Any, snap: Snapshot, character: str) -> List[Dict[str, Any]]:
+    """上层只往目标迈一步：计数类的条件（工地还缺 6 根，目标缺 ≤ 0）放宽成"缺 ≤ 5"。
+    上层只挑办法（怎么弄到一根、交到哪），第二根到第六根办法一样；全部交给下层一次排（能一趟拿完）。
+    一模一样的东西一多，上层排全部要试很多种组合：交 6 根木头的上层 2.0 秒 → 0.26 秒，挑出的办法一样。"""
+    out: List[Dict[str, Any]] = []
+    for c in ([goal] if isinstance(goal, dict) else list(goal or [])):
+        c = dict(c)
+        op = c.get("op")
+        if op in ("prop_lte", "prop_gte"):
+            who = character if c.get("entity") in ("@self", "@actor") else str(c.get("entity") or "")
+            props = (snap.objects.get(who) or ("", {}))[1] or {}
+            try:
+                cur, want = float(props.get(c.get("prop")) or 0), float(c.get("value"))
+            except (TypeError, ValueError):
+                out.append(c)
+                continue
+            if op == "prop_lte" and cur > want + 1:
+                c["value"] = cur - 1
+            elif op == "prop_gte" and cur < want - 1:
+                c["value"] = cur + 1
+        out.append(c)
+    return out
+
+
 def _upper(snap: Snapshot, character: str, goal: Any, hidden: Set[str],
            overrides: Optional[Dict[str, Any]], content=None,
            pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0
@@ -264,7 +302,7 @@ def _upper(snap: Snapshot, character: str, goal: Any, hidden: Set[str],
     cfg = load_config(overrides)
     cfg.exclude_actions = {p for p in cfg.exclude_actions if p not in hidden}
     try:
-        compiled = compile_pddl(snap, character, goal, config=cfg, content=content)
+        compiled = compile_pddl(snap, character, one_step(goal, snap, character), config=cfg, content=content)
     except ValueError as e:
         return None, None, {}, str(e)
     ab = _abstract(compiled, snap, character, hidden, pay, coin_weight)
@@ -321,6 +359,7 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
         low = compile_pddl(snap, character, goal, config=low_cfg, content=content)
     except ValueError as e:
         out.error = f"lower: {e}"
+        out.gaps = [_method_gap(ab, out.upper)]
         out.timings["lower"] = (time.perf_counter() - t1) * 1000
         return out
     out.lower_domain, out.lower_problem = low.domain, low.problem
@@ -328,6 +367,7 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
     out.timings["lower"] = (time.perf_counter() - t1) * 1000
     if not r.get("success"):
         out.error = f"lower: {r.get('error') or 'no plan'}"
+        out.gaps = [_method_gap(ab, out.upper)]
         return out
     out.success, out.plan = True, low.decode(r.get("plan") or [])
     return out

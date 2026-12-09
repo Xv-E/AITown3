@@ -971,6 +971,11 @@ def _plan_compiled_once(
                               domain_str=two.lower_domain, problem_str=two.lower_problem)
             return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) \
                 if use_money else done
+        if two is not None and any(g.kind == "method" for g in two.gaps):
+            # 挑的办法做不完整件事：不悄悄换一种更复杂的做法（平面规划），说出来让她自己想
+            found = [{"kind": g.kind, "what": g.what} for g in two.gaps]
+            return PlanResult(success=False, gaps=found,
+                              error=f"What's missing: {'; '.join(g.text() for g in two.gaps)}. ({two.error})")
         if two is not None and two.gaps:
             gaps = two.gaps
     result = plan_compiled(world, character, conditions, overrides=overrides, snapshot=snap)

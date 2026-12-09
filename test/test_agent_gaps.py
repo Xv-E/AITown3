@@ -163,3 +163,10 @@ def test_the_mind_view_shows_what_she_is_stuck_on():
     [s] = knows_view(w, "Ada")["stuck"]
     assert s["goal"] == "Collect item -> kind:axe" and s["missing"] == "I'm 6 coins short"
     assert s["gaps"] == [MONEY_GAP]
+
+
+def test_a_way_that_couldnt_finish_it_is_said_in_her_words():
+    import intents
+
+    assert intents.short({"gaps": [{"kind": "method", "what": "pick up then use on"}]}) == \
+        "the way I picked (pick up then use on) can't get it all done"
