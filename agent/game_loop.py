@@ -1230,7 +1230,7 @@ class GameLoop:
         if any(str(a).startswith("kind:") for a in args):
             from item_chain import resolve_step_args
 
-            args = resolve_step_args(self.world, state.agent.name, list(args))
+            args = resolve_step_args(self.world, state.agent.name, list(args), action_name)
             state.current_plan[state.plan_index] = (action_name, args)
         ok, reason = self._check_plan_step(state.agent, action_name, args)
         if not ok:

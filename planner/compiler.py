@@ -100,6 +100,8 @@ class PlanningConfig:
     keep_items: Set[str] = field(default_factory=set)  # 对象剪枝永远留着的物品（例如挑中要卖掉换钱的）
     require_actions: Set[str] = field(default_factory=set)  # 计划里一定要用到的动作（点名的办法，如 buy）
     unroll_counters: bool = True  # 小整数计数器（缺几根木头、树上还有几根）展开成档位，问题变回经典规划
+    count_items: bool = False  # 一模一样的东西（同类、没有区别、没被点名）只记"某处有几个"，不一个个算
+    count_min: int = 3  # 至少几个才按数量算
     max_levels: int = 12  # 计数器最多展开到几（初始值超过就不展开）
     people: Any = "all"
     spawn_pool: int = 2
@@ -130,6 +132,8 @@ class PlanningConfig:
             keep_items=strs("keep_items"),
             require_actions=strs("require_actions"),
             unroll_counters=bool(d.get("unroll_counters", True)),
+            count_items=bool(d.get("count_items", False)),
+            count_min=int(d.get("count_min", 3)),
             max_levels=int(d.get("max_levels", 12)),
             people=d.get("people", "all"),
             spawn_pool=int(d.get("spawn_pool", 2)),
@@ -496,6 +500,8 @@ class Compiler:
             self.schemas = [s for s in self.schemas if s.eff]
         if self.cfg.unroll_counters:
             self._unroll_counters()
+        if self.cfg.count_items:
+            self._collapse_counts()
         self._fold_ground_statics()
         if self.cfg.prune_objects:
             self._prune_objects()
@@ -1417,6 +1423,311 @@ class Compiler:
         self.goals = fold(self.goals)
         self._fact_cache.clear()
 
+    # ----- 一模一样的东西按数量算 -----
+
+    _PLACE_PREDS = ("located-at", "has-item", "held", "unspawned")
+
+    def _collapse_counts(self) -> None:
+        """一模一样的东西（同一类、不变的属性全一样、没被动作 / 目标点名、会变的只有"在哪"）
+        不再一个个当对象，只记"某处有几个"：地上某地 / 某人手上 / 还没生成（预留）。
+        用到它们的动作改成"从哪儿少一个、到哪儿多一个"；要两个就少两个；只是用一下（斧头）就只要求至少一个。
+        8 根一样的木头不会再有"先捡哪根"的组合，也不用再预留生成的空位：交 12 根木头从 60 秒解不出到 0.2 秒。
+        计划里这些东西写成 kind:<类>，执行时绑定到真的那件（item_chain.resolve_step_args）。"""
+        self._count_cap = int(self.cfg.max_levels)
+        dynamic = {e.sym for sch in self.all_schemas() for e in sch.eff}
+        named: Set[str] = set()
+        for sch in self.all_schemas():
+            for text in [l.text for l in sch.pre] + [e.text for e in sch.eff] + list(sch.decode):
+                named |= {tok for tok in re.findall(r"[A-Za-z][\w-]*", text) if tok in self.objs}
+        classes: Dict[str, List[Obj]] = {}
+        for o in self.objs.values():
+            if o.type == "item" and o.ptype not in _MEMBERS:
+                classes.setdefault(o.ptype, []).append(o)
+        for cls, members in list(classes.items()):
+            if (len(members) < self.cfg.count_min or any(m.id in named for m in members)
+                    or not self._uniform(members, dynamic)):
+                classes.pop(cls)
+        if not classes:
+            return
+        out_schemas: List[Schema] = []
+        out_goals: List[Schema] = []
+        bad: Set[str] = set()
+        for _ in range(len(classes) + 1):  # 改写不了的类别去掉，再来一遍
+            out_schemas, out_goals, bad = [], [], set()
+            for sch in self.schemas:
+                out_schemas += self._count_schema(sch, classes, bad)
+            for g in self.goals:
+                out_goals += self._count_schema(g, classes, bad)
+            if not bad:
+                break
+            for cls in bad:
+                classes.pop(cls, None)
+            if not classes:
+                return
+        self._count_classes = {cls: members for cls, members in classes.items()}
+        self._count_start = self._count_places(classes)
+        for cls, members in classes.items():
+            for m in members:
+                self.objs.pop(m.id, None)
+                if not m.pool:
+                    self.by_name.pop(m.name, None)
+            self.report.add(cls, "", f"{len(members)} interchangeable items counted instead of listed")
+        for i in range(self._count_cap + 1):
+            self.objs[f"n{i}"] = Obj(f"n{i}", f"n{i}", "num", {}, "", "num")
+        self._declare("succ", ["num", "num"], ("succ",))
+        self.schemas, self.goals = out_schemas, out_goals
+        if not self.goals:
+            raise ValueError("Goal is impossible in this world")
+        self._fact_cache.clear()
+
+    def _uniform(self, members: List[Obj], dynamic: Set[str]) -> bool:
+        """这一类东西能不能互换：会变的谓词只有"在哪"那几个；不变的谓词对每一件都一样（预留池的标记除外）。"""
+        for pred, types in self.preds.items():
+            if pred.startswith("pool-") or pred in self._PLACE_PREDS or pred in ("succ", "goal-reached"):
+                continue
+            positions = [j for j, t in enumerate(types) if self._fits(members[0], t)]
+            if not positions:
+                continue
+            if pred in dynamic and self._may_change(pred, positions, members):
+                return False
+            facts = self._facts(pred)
+            sig = None
+            for m in members:
+                mine = frozenset((j, tuple("*" if a == m.id else a for a in f)) for f in facts
+                                 for j in positions if f[j] == m.id)
+                if sig is None:
+                    sig = mine
+                elif mine != sig:
+                    return False
+        return True
+
+    def _may_change(self, pred: str, positions: List[int], members: List[Obj]) -> bool:
+        """有没有动作会改这一类东西的这个谓词：效果里那个位置是其中一件，或者是能填它们的变量。
+        （工地还缺几根展开成的 need_log-n3 类型是泛泛的 item，但只有 Site 的会变，木头的不会。）"""
+        ids = {m.id for m in members}
+        for sch in self.all_schemas():
+            types: Dict[str, str] = {}
+            for var, typ in sch.params:
+                types.setdefault(var, typ)
+            for e in sch.eff:
+                if e.sym != pred:
+                    continue
+                args = _atom_args(e.text)
+                for j in positions:
+                    if j >= len(args):
+                        continue
+                    a = args[j]
+                    if a in ids or (a.startswith("?") and self._fits(members[0], types.get(a, "object"))):
+                        return True
+        return False
+
+    def _count_places(self, classes: Dict[str, List[Obj]]) -> Dict[Tuple[str, str, str], int]:
+        """开局每类东西在哪、各几个：(类, at / held / pool, 地点或人)。"""
+        held = {f[1]: f[0] for f in self._facts("has-item")} if "has-item" in self.preds else {}
+        at = {f[0]: f[1] for f in self._facts("located-at")} if "located-at" in self.preds else {}
+        out: Dict[Tuple[str, str, str], int] = {}
+        for cls, members in classes.items():
+            for m in members:
+                if m.id in held:
+                    key = (cls, "held", held[m.id])
+                elif m.id in at:
+                    key = (cls, "at", at[m.id])
+                elif m.pool:
+                    key = (cls, "pool", "")
+                else:
+                    continue
+                out[key] = out.get(key, 0) + 1
+            if any(m.pool for m in members):
+                out[(cls, "pool", "")] = self._count_cap  # 能生成多少就生成多少，不再受预留个数限制
+        return out
+
+    def _count_facts(self, cls: str, where: str) -> List[Tuple[str, ...]]:
+        cap = self._count_cap
+
+        def n(c: int) -> str:
+            return f"n{min(c, cap)}"
+
+        start = self._count_start
+        if where == "pool":
+            return [(n(start.get((cls, "pool", ""), 0)),)]
+        typ = "location" if where == "at" else "person"
+        return [(o.id, n(start.get((cls, where, o.id), 0))) for o in self._of_type(typ)]
+
+    def _count_schema(self, sch: Schema, classes: Dict[str, List[Obj]], bad: Set[str]) -> List[Schema]:
+        """把用到"按数量算"的东西的动作改写；参数是泛泛的 item 时，原样一份（管别的东西）+ 每类一份。"""
+        types: Dict[str, str] = {}
+        for var, typ in sch.params:
+            types.setdefault(var, typ)
+        options: List[List[Optional[str]]] = []
+        vars_: List[str] = []
+        for var, typ in types.items():
+            fit = [cls for cls, ms in classes.items() if self._fits(ms[0], typ)]
+            if not fit:
+                continue
+            vars_.append(var)
+            options.append(([None] if typ != fit[0] or len(fit) > 1 or typ in _MEMBERS else []) + fit)
+        if not vars_:
+            return [sch]
+        if len(vars_) > 3:
+            bad.update(c for o in options for c in o if c)
+            return [sch]
+        out: List[Schema] = []
+        for k, combo in enumerate(itertools.product(*options)):
+            pick = {v: c for v, c in zip(vars_, combo) if c}
+            if not pick:
+                out.append(sch)
+                continue
+            made = self._count_variant(sch, pick, types, classes, bad, k)
+            if made is not None:
+                out.append(made)
+        return out
+
+    def _count_variant(self, sch: Schema, pick: Dict[str, str], types: Dict[str, str],
+                       classes: Dict[str, List[Obj]], bad: Set[str], k: int) -> Optional[Schema]:
+        start_of: Dict[str, Optional[Tuple[str, str]]] = {v: None for v in pick}
+        end_of: Dict[str, Optional[Tuple[str, str]]] = {v: None for v in pick}
+        removed: Dict[str, bool] = {v: False for v in pick}
+        pre: List[Lit] = []
+        rep_obj = {v: classes[c][0] for v, c in pick.items()}
+        pool_keys = {c: {m.pool for m in classes[c] if m.pool} for c in set(pick.values())}
+
+        def fail(var: str) -> None:
+            bad.add(pick[var])
+
+        for lit in sch.pre:
+            args = lit.args()
+            mine = [a for a in args if a in pick]
+            if not mine:
+                pre.append(lit)
+                continue
+            v = mine[0]
+            sym = lit.sym
+            if sym == "=":
+                continue  # 两件不同的同类东西：数量够就行
+            if lit.numeric or len(set(mine)) > 1:
+                fail(v)
+                return None
+            if sym == "located-at" and args[0] == v and not lit.neg:
+                start_of[v] = ("at", args[1])
+            elif sym == "has-item" and args[1] == v and not lit.neg:
+                start_of[v] = ("held", args[0])
+            elif sym == "unspawned" and not lit.neg:
+                start_of[v] = ("pool", "")
+            elif sym == "held":
+                continue  # 跟"在谁手上"一致，数量里已经有了
+            elif sym.startswith("pool-"):
+                if lit.neg or sym[5:] not in pool_keys[pick[v]]:
+                    return None  # 这一类不是那个预留池生成的
+            elif sym in self._PLACE_PREDS:
+                fail(v)
+                return None
+            else:
+                if any(a.startswith("?") and a != v for a in args):
+                    fail(v)
+                    return None
+                ground = tuple(rep_obj[v].id if a == v else a for a in args)
+                if (ground in set(self._facts(sym))) == lit.neg:
+                    return None  # 这一类东西不满足这个不变的条件：这一份做不了
+        eff: List[Eff] = []
+        for e in sch.eff:
+            args = _atom_args(e.text)
+            mine = [a for a in args if a in pick]
+            if not mine:
+                eff.append(e)
+                continue
+            v = mine[0]
+            neg = e.text.startswith("(not ")
+            if e.sym == "located-at" and args[0] == v:
+                if neg:
+                    removed[v] = True
+                else:
+                    end_of[v] = ("at", args[1])
+            elif e.sym == "has-item" and args[1] == v:
+                if neg:
+                    removed[v] = True
+                else:
+                    end_of[v] = ("held", args[0])
+            elif e.sym == "unspawned":
+                if neg:
+                    removed[v] = True
+                else:
+                    end_of[v] = ("pool", "")
+            elif e.sym == "held":
+                continue
+            else:
+                fail(v)
+                return None
+        delta: Dict[Tuple[str, str, str], int] = {}
+        need: Dict[Tuple[str, str, str], int] = {}
+        for v, cls in pick.items():
+            if start_of[v] is None:
+                fail(v)
+                return None
+            src = (cls,) + start_of[v]
+            need[src] = need.get(src, 0) + 1
+            if removed[v] or end_of[v] is not None:
+                delta[src] = delta.get(src, 0) - 1
+            if end_of[v] is not None:
+                dst = (cls,) + end_of[v]
+                delta[dst] = delta.get(dst, 0) + 1
+        params = [(v, t) for v, t in types.items() if v not in pick]
+        counter = itertools.count()
+
+        def fresh() -> str:
+            var = f"?q{next(counter)}"
+            params.append((var, "num"))
+            return var
+
+        for place in sorted(set(need) | set(delta)):
+            cls, where, arg = place
+            pred = f"cnt-{cls}-{where}"
+            if where == "pool":
+                self._declare(pred, ["num"], ("count", cls, "pool"))
+                head = f"({pred} "
+            else:
+                self._declare(pred, ["location" if where == "at" else "person", "num"], ("count", cls, where))
+                head = f"({pred} {arg} "
+            cur = fresh()
+            pre.append(Lit(f"{head}{cur})", pred))
+            d, r = delta.get(place, 0), need.get(place, 0)
+            low = cur
+            for _ in range(max(r, -d)):  # 至少有 r 个：往下数得出 r 步
+                nxt = fresh()
+                pre.append(Lit(f"(succ {nxt} {low})", "succ"))
+                low = nxt
+            if d < 0:
+                new = cur
+                chain = [cur]
+                # 往下 |d| 步就是新的数（上面已经数过，重用那几步）
+                lits = [l for l in pre if l.sym == "succ"]
+                cur_low = cur
+                for _ in range(-d):
+                    step = next(l for l in lits if l.args()[1] == cur_low)
+                    cur_low = step.args()[0]
+                new = cur_low
+            elif d > 0:
+                new = cur
+                for _ in range(d):
+                    nxt = fresh()
+                    pre.append(Lit(f"(succ {new} {nxt})", "succ"))
+                    new = nxt
+            else:
+                continue
+            eff += [Eff(f"(not {head}{cur}))", pred), Eff(f"{head}{new})", pred)]
+        decode = [f"kind:{self._class_kind(pick[t])}" if t in pick else t for t in sch.decode]
+        return replace(sch, name=f"{sch.name}--k{k}", params=params, pre=pre, eff=eff, decode=decode)
+
+    def _class_kind(self, cls: str) -> str:
+        ms = (getattr(self, "_count_classes", None) or {}).get(cls) or []
+        for o in self.objs.values():
+            if o.ptype == cls:
+                ms = [o]
+                break
+        o = ms[0] if ms else None
+        if o is not None:
+            return str(o.props.get("archetype") or self._kind(o) or cls[2:]).lower()
+        return cls[2:] if cls.startswith("k-") else cls
+
     # ----- 计数器展开成档位 -----
 
     _EFF_RE = re.compile(r"^\((increase|decrease|assign)\s+\((\S+)\s+([^\s()]+)\)\s+(-?[\d.]+)\)$")
@@ -1819,8 +2130,10 @@ class Compiler:
             by_type.setdefault(o.ptype, []).append(o.id)
         consts = "\n    ".join(f"{' '.join(ids)} - {t}" for t, ids in sorted(by_type.items()))
         kinds = set(by_type) | {t for s in self.all_schemas() for _, t in s.params}
-        kind_types = " ".join(sorted(t for t in kinds if t not in _MEMBERS))
+        kind_types = " ".join(sorted(t for t in kinds if t not in _MEMBERS and t != "num"))
         types = "thing location - object person item - thing" + (f" {kind_types} - item" if kind_types else "")
+        if "num" in kinds:
+            types += " num - object"
         preds = "\n    ".join(
             f"({p}" + "".join(f" ?a{i} - {t}" for i, t in enumerate(types)) + ")"
             for p, types in sorted(self.preds.items()) if p in used
@@ -1884,6 +2197,11 @@ class Compiler:
             out = [(t, i) for t, i in sorted(self.accepts) if t in self.objs and i in self.objs]
         elif kind == "me":
             out = [(ids[self.character],)]
+        elif kind == "succ":  # 数量档位：n0 → n1 → …
+            out = [(f"n{i}", f"n{i + 1}") for i in range(self._count_cap) if f"n{i + 1}" in self.objs]
+        elif kind == "count":  # 按数量算的东西：某处现在有几个（没有的地方是 n0）
+            _, cls, where = src
+            out = self._count_facts(cls, where)
         elif kind == "level":  # 展开的计数器：这个属性现在正好等于几
             _, prop, value = src
             out = [(o.id,) for o in self._of_type(typ) if _int_value(o.props.get(prop)) == value]
