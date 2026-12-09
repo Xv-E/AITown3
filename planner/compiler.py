@@ -477,6 +477,7 @@ class Compiler:
     def compile(self, goal: List[Dict[str, Any]]) -> None:
         self._add_world_objects()
         self._discover(goal)
+        self._pool_floor = self._count_needed(goal)
         self._add_pool_objects()
         self._collect_entries()
         for spec in list(self.content.actions.values()) + self.extra_actions:
@@ -659,9 +660,24 @@ class Compiler:
         props["name"] = str(spec.get("name") or key)
         return key, props
 
+    def _count_needed(self, goal: List[Dict[str, Any]]) -> int:
+        """目标是计数类（工地还缺 6 根）时还差几个（最多 max_levels）：要生成的东西至少预留这么多个，
+        不然只预留 spawn_pool（2）个时，规划器以为最多只能砍两根木头。"""
+        need = 0
+        for c in goal or []:
+            if c.get("op") not in ("prop_lte", "prop_gte"):
+                continue
+            who = self.character if c.get("entity") in ("@self", "@actor") else str(c.get("entity") or "")
+            props = (self.snap.objects.get(who) or ("", {}))[1] or {}
+            cur, want = _int_value(props.get(c.get("prop"))), _int_value(c.get("value"))
+            if cur is not None and want is not None:
+                need = max(need, abs(cur - want))
+        return min(need, int(self.cfg.max_levels))
+
     def _add_pool_objects(self) -> None:
         for key, props in self.pools.items():
-            size = self.cfg.spawn_pool_by.get(key, self.cfg.spawn_pool)
+            # 配置的数目（spawn_pool / spawn_pool_by）是平时的大小；计数类目标要得更多时，至少给够
+            size = max(self.cfg.spawn_pool_by.get(key, self.cfg.spawn_pool), getattr(self, "_pool_floor", 0))
             for i in range(1, size + 1):
                 self._add_obj(f"new-{key}-{i}", "item", dict(props), pool=key)
 

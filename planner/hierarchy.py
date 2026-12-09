@@ -214,15 +214,63 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name)
 
 
-def _method_gap(ab: "_Abstract", upper: List[PlanStep]) -> Gap:
+def _method_gap(ab: "_Abstract", upper: List[PlanStep], progress: Optional[Tuple[int, int]] = None) -> Gap:
     """下层排不出来：上层挑的办法（只看了一步）不够把整件事做完，比如附近只有两根木头。
-    不再自己换办法、也不退回平面规划：说出来，让她（大模型）想想，就像人发现不够了再想办法。"""
+    不再自己换办法、也不退回平面规划：说出来，让她（大模型）想想，就像人发现不够了再想办法。
+    计数类的目标再说这个办法能做到多少（"enough for 3 of 4"），她才知道还差多少。"""
     ways: List[str] = []
     for name, _ in upper:
         src = ab.source.get(name.lower())
         if src and src.replace("_", " ") not in ways:
             ways.append(src.replace("_", " "))
-    return Gap("method", " then ".join(ways) or "what you planned")
+    what = " then ".join(ways) or "what you planned"
+    if progress:
+        done, total = progress
+        what += f", enough for {done} of {total}" if done else f", not even 1 of {total}"
+    return Gap("method", what)
+
+
+def _progress(snap: Snapshot, character: str, goal: Any, cfg: Any, content=None) -> Optional[Tuple[int, int]]:
+    """计数类目标（工地缺 4 根）：同样的办法、同样的排除，最多能做到几个。二分查找，只在下层失败时才算；
+    缺得最多 max_levels 个，最多再求四五次。不是计数类、或者有好几个计数条件，就 None。"""
+    from solver import solve_pddl
+
+    conds = [dict(c) for c in ([goal] if isinstance(goal, dict) else list(goal or []))]
+    found: List[Tuple[int, float, float]] = []
+    for i, c in enumerate(conds):
+        if c.get("op") not in ("prop_lte", "prop_gte"):
+            continue
+        who = character if c.get("entity") in ("@self", "@actor") else str(c.get("entity") or "")
+        props = (snap.objects.get(who) or ("", {}))[1] or {}
+        try:
+            cur, want = float(props.get(c.get("prop")) or 0), float(c.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if abs(cur - want) >= 1:
+            found.append((i, cur, want))
+    if len(found) != 1:
+        return None
+    i, cur, want = found[0]
+    total = int(abs(cur - want))
+    step = -1 if conds[i]["op"] == "prop_lte" else 1
+
+    def can(k: int) -> bool:
+        trial = [dict(c) for c in conds]
+        trial[i]["value"] = cur + step * k
+        try:
+            c = compile_pddl(snap, character, trial, config=cfg, content=content)
+        except ValueError:
+            return False
+        return bool(solve_pddl(c.domain, c.problem, engines=["unified_planning"]).get("success"))
+
+    lo, hi = 0, total - 1  # 全部做到已经知道不行
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if can(mid):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo, total
 
 
 def _product(pools: List[List[str]]) -> List[Tuple[str, ...]]:
@@ -359,15 +407,16 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
         low = compile_pddl(snap, character, goal, config=low_cfg, content=content)
     except ValueError as e:
         out.error = f"lower: {e}"
-        out.gaps = [_method_gap(ab, out.upper)]
+        out.gaps = [_method_gap(ab, out.upper, _progress(snap, character, goal, low_cfg, content))]
         out.timings["lower"] = (time.perf_counter() - t1) * 1000
         return out
     out.lower_domain, out.lower_problem = low.domain, low.problem
     r = solve_pddl(low.domain, low.problem, engines=["unified_planning"])
-    out.timings["lower"] = (time.perf_counter() - t1) * 1000
     if not r.get("success"):
         out.error = f"lower: {r.get('error') or 'no plan'}"
-        out.gaps = [_method_gap(ab, out.upper)]
+        out.gaps = [_method_gap(ab, out.upper, _progress(snap, character, goal, low_cfg, content))]
+        out.timings["lower"] = (time.perf_counter() - t1) * 1000
         return out
+    out.timings["lower"] = (time.perf_counter() - t1) * 1000
     out.success, out.plan = True, low.decode(r.get("plan") or [])
     return out

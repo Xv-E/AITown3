@@ -182,9 +182,10 @@ def test_when_the_picked_way_cant_finish_it_she_is_told_not_rescued(every_pack):
     # 地上只有两根，另外两根得去砍树；上层只看一步，挑了"捡"
     res = h.plan_two_level(_village_needing(4, tree=3, axe_on_ground=True), "Kai", NEED_NO_LOGS)
     assert not res.success
-    assert [(g.kind, g.what) for g in res.gaps] == [("method", "pick up then use on")]
+    # 地上两根就是这个办法能做到的：说出还差多少
+    assert [(g.kind, g.what) for g in res.gaps] == [("method", "pick up then use on, enough for 2 of 4")]
     assert "gather_fell_log" in res.excluded  # 排除用的是原名（不是 gather_fell_log--n1 这种档位名）
-    assert res.gaps[0].text() == "the way you picked (pick up then use on) can't get it all done"
+    assert res.gaps[0].text() == "the way you picked (pick up then use on, enough for 2 of 4) can't get it all done"
 
 
 def test_plan_mode_hands_it_to_the_agent_instead_of_planning_flat(every_pack, monkeypatch):
@@ -202,5 +203,7 @@ def test_plan_mode_hands_it_to_the_agent_instead_of_planning_flat(every_pack, mo
 
     res = goal_planner._plan_compiled(World(), "Kai", NEED_NO_LOGS, {})
     assert not res.success
-    assert res.error.startswith("What's missing: the way you picked (pick up then use on) can't get it all done.")
-    assert res.gaps == [{"kind": "method", "what": "pick up then use on"}]
+    assert res.error.startswith("What's missing: the way you picked (pick up then use on, enough for 2 of 4) "
+                                "can't get it all done.")
+    assert res.gaps == [{"kind": "method", "what": "pick up then use on, enough for 2 of 4"}]
+    assert not any("\u4e00" <= ch <= "\u9fff" for ch in res.error)  # 进提示词的话里没有中文的内部报错

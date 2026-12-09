@@ -114,7 +114,7 @@ def generate_interaction_options(
     from trace_util import record_trace
 
     if not is_interactive_item(world, item):
-        return {"ok": False, "error": f"{item} 不是可交互物品", "options": [], "actions": []}
+        return {"ok": False, "error": f"{item} isn't something you can interact with", "options": [], "actions": []}
 
     existing = load_actions_from_item(world, item)
     if (existing and not refresh) or not invention_enabled():
@@ -549,7 +549,7 @@ def resolve_interaction(
     from trace_util import record_trace
 
     if not is_interactive_item(world, item):
-        out = {"ok": False, "error": f"{item} 不是可交互物品"}
+        out = {"ok": False, "error": f"{item} isn't something you can interact with"}
         _LAST_RESULT = out
         return out
 
@@ -576,7 +576,7 @@ def resolve_interaction(
         if not pick_if_auto:
             out = {
                 "ok": False,
-                "error": "需要指定临时 action id",
+                "error": "say which thing to do with it",
                 "options": [{"id": a.id, "label": a.label} for a in actions],
             }
             _LAST_RESULT = out
@@ -590,7 +590,7 @@ def resolve_interaction(
     if action is None:
         out = {
             "ok": False,
-            "error": f"未知临时 action: {opt_id}",
+            "error": f"there's no '{opt_id}' to do with it",
             "options": [{"id": a.id, "label": a.label} for a in actions],
         }
         _LAST_RESULT = out

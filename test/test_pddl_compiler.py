@@ -86,7 +86,37 @@ def test_relevance_keeps_only_what_the_goal_can_use():
     assert names <= {"move", "pick_up", "drop", "gather_fell_log", "use_on"}, names
     assert ":numeric-fluents" not in c.domain
     _, plan = _solve(c)
-    assert [a for a, _ in plan].count("use_on") == 4 and [a for a, _ in plan].count("gather_fell_log") == 2
+    names = [a for a, _ in plan]
+    assert names.count("use_on") == 4 and names.count("gather_fell_log") + names.count("pick_up") >= 4
+
+
+def test_a_count_gets_enough_spawned_things_to_reach_it():
+    # 只有一棵能砍 3 根的树、手上一把斧头，工地缺 3 根：平时每种生成物只预留 2 个（rpg 给 log 配的也是 2），
+    # 计数类目标要几个就至少给几个，不然规划器以为最多只能砍两根
+    snap = _village()
+    for k in ("Log1", "Log2"):
+        del snap.objects[k]
+        del snap.location[k]
+    snap.objects["Site"] = _item("house_site", need_log=3)
+    snap.objects["Oak"] = ("Item", {"item_kind": "tree", "portable": False, "logs": 3, "value": 0})
+    snap.location["Oak"] = "Forest"
+    snap.objects["Axe1"] = _item("axe")
+    snap.holder["Axe1"] = "Kai"
+    c = compile_pddl(snap, "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
+                     config=PlanningConfig.from_dict({"spawn_pool_by": {"log": 2}}))
+    assert len([o for o in c.compiler.objs if o.startswith("new-log")]) == 3
+    _, plan = _solve(c)
+    assert [a for a, _ in plan].count("gather_fell_log") == 3
+
+
+def test_planner_errors_are_plain_english():
+    from solver import solve_pddl
+
+    c = compile_pddl(_village(), "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
+                     config=PlanningConfig())
+    impossible = c.problem.replace("(located-at Log1 Forest)", "").replace("(located-at Log2 Forest)", "")
+    res = solve_pddl(c.domain, impossible, engines=["unified_planning"])
+    assert not res["success"] and res["error"] == "no plan found"
 
 
 def test_crafting_chain_through_spawn_pool():

@@ -32,6 +32,8 @@ PlanStep = Tuple[str, List[str]]
 
 # Fast Downward / UP 偶发挂起时，超时后改试下一引擎，并保证能写出 inspect 日志
 _UP_TIMEOUT_SEC = float(os.environ.get("AITOWN3_UP_TIMEOUT", "20"))
+# 报错都是英文短句：会原样进 NPC 的提示词（卡住的打算里"卡在哪"）。超时的报错里一定有这几个字
+TIMEOUT_MARK = "timed out"
 _ENHSP_PARAMS = os.environ.get("AITOWN3_ENHSP_PARAMS", "-h hadd -s WAStar")
 # 经典问题用 Fast Downward 的哪种搜索。默认 lama-first 只求快、计划常常绕很多（交 6 根木头：25 步、每趟拿一根）；
 # 加权 A*（w=2）几乎一样快、计划接近最短（17 步，最短 15，最优搜索要 1 秒多）。空字符串 = 交给 UP 自己挑。
@@ -185,7 +187,7 @@ def _solve_with_unified_planning_timeout(
             return copy.deepcopy(hit)
     result = _solve_with_unified_planning_timeout_uncached(domain_str, problem_str, timeout_sec=timeout_sec,
                                                            planner_name=planner_name, search=search)
-    if "超时" not in str(result.get("error") or ""):
+    if TIMEOUT_MARK not in str(result.get("error") or ""):  # 超时的不缓存，下次再试
         with _up_cache_lock:
             _UP_CACHE[key] = copy.deepcopy(result)
             while len(_UP_CACHE) > _UP_CACHE_MAX:
@@ -213,7 +215,7 @@ def _solve_with_unified_planning_timeout_uncached(
             "engine": "unified_planning",
             "plan": [],
             "raw": "",
-            "error": f"unified_planning 超时（>{timeout_sec:.0f}s）",
+            "error": f"the planner {TIMEOUT_MARK} (over {timeout_sec:.0f}s)",
         }
     finally:
         pool.shutdown(wait=False)
@@ -245,7 +247,7 @@ def solve_pddl(
         else:
             result = {
                 "success": False,
-                "error": f"未知 engine: {engine}",
+                "error": f"unknown planning engine: {engine}",
                 "engine": engine,
                 "plan": [],
                 "raw": "",
@@ -271,7 +273,7 @@ def solve_pddl(
         "engine": last_engine,
         "plan": [],
         "raw": "",
-        "error": last_error or "所有引擎都失败",
+        "error": last_error or "no planning engine could solve it",
     }
 
 
@@ -301,7 +303,7 @@ def _solve_with_unified_planning(
         from unified_planning.environment import Environment
     except ImportError as e:
         return {"success": False, "engine": "unified_planning", "plan": [],
-                "raw": "", "error": f"unified-planning 未安装: {e}"}
+                "raw": "", "error": f"unified-planning is not installed: {e}"}
 
     domain_path: Optional[str] = None
     problem_path: Optional[str] = None
@@ -345,11 +347,11 @@ def _solve_with_unified_planning(
             "engine": "unified_planning",
             "plan": [],
             "raw": "",
-            "error": f"规划器 SystemExit({code!r})（常见于 Fast Downward；已改回退）",
+            "error": f"the planner exited unexpectedly ({code!r})",  # 常见于 Fast Downward；调用方会回退
         }
     except Exception as e:
         return {"success": False, "engine": "unified_planning", "plan": [],
-                "raw": "", "error": f"求解异常: {e}"}
+                "raw": "", "error": f"planner error: {e}"}
     finally:
         _restore_env()
         for p in (domain_path, problem_path):
@@ -429,9 +431,9 @@ def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, pro
     if result.plan is None:
         if "TIMEOUT" in str(result.status):
             return {"success": False, "engine": f"up:{engine_used}", "plan": [],
-                    "raw": str(result), "error": f"unified_planning 超时（>{timeout:.0f}s）"}
+                    "raw": str(result), "error": f"the planner {TIMEOUT_MARK} (over {timeout:.0f}s)"}
         return {"success": False, "engine": f"up:{engine_used}", "plan": [],
-                "raw": str(result), "error": "未找到可行计划"}
+                "raw": str(result), "error": "no plan found"}
 
     case_map = _build_case_map(problem_str)
     steps: List[PlanStep] = []
@@ -464,13 +466,13 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
     """
     if "move" not in domain_str:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": "BFS 兜底仅支持 move-only domain"}
+                "error": "the fallback search only handles walking"}
 
     # 当前位置
     at_facts = _AT_RE.findall(problem_str)
     if not at_facts:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": "init 中找不到 (at ...) 事实"}
+                "error": "the fallback search found no starting place"}
 
     # 邻接表
     adjacency: Dict[str, List[str]] = {}
@@ -480,7 +482,7 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
     goal_match = _GOAL_AT_RE.search(problem_str)
     if not goal_match:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": "BFS 兜底仅支持 (:goal (at ?p ?l)) 形式"}
+                "error": "the fallback search only handles getting somewhere"}
     goal_person, goal_loc = goal_match.group(1), goal_match.group(2)
 
     start_loc: Optional[str] = None
@@ -490,7 +492,7 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
             break
     if start_loc is None:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": f"init 中没有 {goal_person} 的位置"}
+                "error": f"the fallback search doesn't know where {goal_person} is"}
 
     if start_loc == goal_loc:
         return {"success": True, "engine": "bfs", "plan": [], "raw": "(empty)",
@@ -516,7 +518,7 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
             queue.append((nxt, new_path))
 
     return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-            "error": f"BFS 无法从 {start_loc} 到 {goal_loc}"}
+            "error": f"no way from {start_loc} to {goal_loc}"}
 
 
 # ---------- 计划执行 ----------
