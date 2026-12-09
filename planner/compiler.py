@@ -1217,61 +1217,144 @@ class Compiler:
 
     # ----- 相关性剪枝 -----
 
-    def _helps(self, s: Schema, e: Eff, needs: Dict[Tuple[str, str], Set[Tuple[str, ...]]]) -> bool:
-        """效果 e 能否满足某个所需事实：谓词、方向一致，且参数能对上（常量相等 / 变量类型容得下且没被 ≠ 排除）。"""
+    def _helps(self, s: Schema, e: Eff, needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]]) -> bool:
+        """效果 e 能否满足某个所需事实：谓词、方向一致，且参数能对上（常量相等 / 变量类型容得下且没被 ≠ 排除）。
+        所需事实的参数：常量、"*"（任意），或一组对象（frozenset：只有这些对象才有用，见 _bindings）。"""
         eargs = _atom_args(e.text)
         types: Dict[str, str] = {}
         for var, typ in s.params:
             types.setdefault(var, typ)
         neq = {tuple(l.args()) for l in s.pre if l.sym == "=" and l.neg}
 
-        def match(nargs: Tuple[str, ...]) -> bool:
+        def fits(ea: str, na: str) -> bool:
+            obj = self.objs.get(na)
+            return (obj is not None and self._fits(obj, types.get(ea, "object"))
+                    and (ea, na) not in neq and (na, ea) not in neq)
+
+        def match(nargs: Tuple[Any, ...]) -> bool:
             if len(nargs) != len(eargs):
                 return True
             for ea, na in zip(eargs, nargs):
                 if na == "*":
                     continue
-                if ea.startswith("?"):
-                    obj = self.objs.get(na)
-                    if (obj is None or not self._fits(obj, types.get(ea, "object"))
-                            or (ea, na) in neq or (na, ea) in neq):
+                if isinstance(na, frozenset):
+                    if not (any(fits(ea, o) for o in na) if ea.startswith("?") else ea in na):
+                        return False
+                elif ea.startswith("?"):
+                    if not fits(ea, na):
                         return False
                 elif ea != na:
                     return False
             return True
 
+        def covers(nargs: Tuple[Any, ...], fact: Tuple[str, ...]) -> bool:
+            return len(nargs) != len(fact) or all(
+                na == "*" or (fa in na if isinstance(na, frozenset) else fa == na) for na, fa in zip(nargs, fact))
+
         for p in e.gives():
-            if not any(match(n) for n in needs.get((e.sym, p), ())):
+            wanted = [n for n in needs.get((e.sym, p), ()) if match(n)]
+            if not wanted:
                 continue
-            # 松弛：否定前提只为「初始就为真」的事实去找删除它的动作（不考虑先做出来再撤销）
+            # 松弛：否定前提只为「初始就为真」的事实去找删除它的动作（不考虑先做出来再撤销）；
+            # 那个事实还得落在需要它的范围里（例如只有还没拿到手的东西，"没被拿着"才有用）
             if p == "-" and self.cfg.negative_needs == "initial" and e.sym in self.facts:
-                if not any(match(f) for f in self._facts(e.sym)):
+                if not any(match(f) and any(covers(n, f) for n in wanted) for f in self._facts(e.sym)):
                     continue
             return True
         return False
 
-    @staticmethod
-    def _add_needs(needs: Dict[Tuple[str, str], Set[Tuple[str, ...]]], lits: List[Lit]) -> None:
-        for l in lits:
-            args = tuple("*" if a.startswith("?") else a for a in _atom_args(l.text))
+    def _bindings(self, s: Schema, helpful: List[Eff],
+                  needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]]) -> Dict[str, frozenset]:
+        """动作因为这些效果才有用：每个参数只取真用得上的对象——
+        需要这个效果的那些需要能接受的（交木头要"拿着木头"，所以捡起来的 ?i 只取木头），
+        再去掉效果本来就成立的（已经拿在手里的东西，捡起来什么也得不到）。
+        有用的效果里有一个不含这个参数，就不收窄。松弛语义（不看删除）下这样剪不会丢掉有用的动作。"""
+        types: Dict[str, str] = {}
+        for var, typ in s.params:
+            types.setdefault(var, typ)
+        out: Dict[str, frozenset] = {}
+        for var, typ in types.items():
+            allowed: Set[str] = set()
+            for e in helpful:
+                args = _atom_args(e.text)
+                if var not in args:
+                    allowed = set()
+                    break
+                pos = args.index(var)
+                fitting = {o.id for o in self.objs.values() if self._fits(o, typ)}
+                got: Set[str] = set()
+                for p in e.gives():
+                    for n in needs.get((e.sym, p), ()):
+                        if len(n) != len(args) or any(
+                                not a.startswith("?") and na != "*"
+                                and not (a in na if isinstance(na, frozenset) else a == na)
+                                for a, na in zip(args, n)):
+                            continue  # 常量位置对不上这条需要
+                        na = n[pos]
+                        got |= fitting if na == "*" else (fitting & set(na) if isinstance(na, frozenset)
+                                                          else fitting & {na})
+                single = all(a == var or not a.startswith("?") for a in args)
+                if single and e.gives() == {"+"} and e.sym in self.facts:
+                    true_now = set(self._facts(e.sym))
+                    got = {o for o in got if tuple(o if a == var else a for a in args) not in true_now}
+                if not got:
+                    allowed = set()
+                    break
+                allowed |= got
+            else:
+                if allowed:
+                    out[var] = frozenset(allowed)
+        return out
+
+    def _add_needs(self, needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]], s: Schema,
+                   bound: Optional[Dict[str, frozenset]] = None) -> None:
+        """s 的前提要什么。变量记成它能取的对象（参数类型容得下的，或 _bindings 收窄过的），
+        不记成"任意"：交木头要的是"拿着一根木头"，做出一把矛帮不上。"""
+        bound = bound or {}
+        types: Dict[str, str] = {}
+        for var, typ in s.params:
+            types.setdefault(var, typ)
+        objs: Dict[str, Any] = {}
+
+        def of(var: str) -> Any:
+            if var in bound:
+                return bound[var]
+            typ = types.get(var, "object")
+            if typ == "object":
+                return "*"
+            if typ not in objs:
+                objs[typ] = frozenset(o.id for o in self.objs.values() if self._fits(o, typ))
+            return objs[typ]
+
+        for l in s.pre:
+            args = tuple(of(a) if a.startswith("?") else a for a in _atom_args(l.text))
             for p in l.needs():
                 needs.setdefault((l.sym, p), set()).add(args)
 
     def _prune(self) -> None:
-        """只保留能把某个所需事实往需要的方向推的动作；保留动作里所有涉及相关符号的效果。"""
-        needs: Dict[Tuple[str, str], Set[Tuple[str, ...]]] = {}
+        """只保留能把某个所需事实往需要的方向推的动作；保留动作里所有涉及相关符号的效果。
+        动作引出的需要按它真正有用的对象收窄（_bindings）；后来又因为别的效果、对别的对象有用了，
+        就放宽再推一遍，不会漏掉。"""
+        needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]] = {}
         for g in self.goals:
-            self._add_needs(needs, g.pre)
-        active: Set[int] = set()
+            self._add_needs(needs, g)
+        active: Dict[int, Dict[str, frozenset]] = {}
         changed = True
         while changed:
             changed = False
             for i, s in enumerate(self.schemas):
-                if i in active or not any(self._helps(s, e, needs) for e in s.eff):
+                helpful = [e for e in s.eff if self._helps(s, e, needs)]
+                if not helpful:
                     continue
-                active.add(i)
+                bound = self._bindings(s, helpful, needs)
+                if i in active:
+                    old = active[i]
+                    bound = {v: old[v] | b for v, b in bound.items() if v in old}  # 只会放宽
+                    if bound == old:
+                        continue
+                active[i] = bound
                 changed = True
-                self._add_needs(needs, s.pre)
+                self._add_needs(needs, s, bound)
                 for e in s.eff:
                     for r in e.reads:
                         for p in ("inc", "dec"):

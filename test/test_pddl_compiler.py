@@ -71,6 +71,24 @@ def test_relevance_prunes_actions_that_cannot_help():
     assert "pruned: cannot help reach the goal" in c.report.text()
 
 
+def test_relevance_keeps_only_what_the_goal_can_use():
+    # Kai 拿着斧头，工地缺 4 根木头。以前：捡起来要"东西没被拿着"，于是"吃掉手里的斧头"也算有用（饥饿是数值，
+    # 整个问题变成数值的）；交木头要"拿着某样东西"没记类型，于是做矛、装箱也算有用。现在需要按对象收窄。
+    snap = _village()
+    snap.objects["Site"] = _item("house_site", need_log=4)
+    snap.objects["Oak"] = ("Item", {"item_kind": "tree", "portable": False, "logs": 3, "value": 0})
+    snap.location["Oak"] = "Forest"
+    snap.objects["Axe1"] = _item("axe")
+    snap.holder["Axe1"] = "Kai"
+    c = compile_pddl(snap, "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
+                     config=PlanningConfig())
+    names = {n.split("--")[0] for n in c.action_names()}
+    assert names <= {"move", "pick_up", "drop", "gather_fell_log", "use_on"}, names
+    assert ":numeric-fluents" not in c.domain
+    _, plan = _solve(c)
+    assert [a for a, _ in plan].count("use_on") == 4 and [a for a, _ in plan].count("gather_fell_log") == 2
+
+
 def test_crafting_chain_through_spawn_pool():
     c = compile_pddl(_village(), "Kai", [{"op": "has_item", "person": "@self", "item": "kind:plank"}],
                      config=PlanningConfig())
