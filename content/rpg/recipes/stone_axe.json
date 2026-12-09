@@ -6,7 +6,7 @@
       "kind": "stone"
     },
     {
-      "kind": "wood"
+      "any": ["wood", "firewood"]
     }
   ],
   "output": {

@@ -132,10 +132,10 @@ _content: Optional[ContentRegistry] = None
 
 
 def active_packs() -> List[str]:
-    """AITOWN_CONTENT_PACKS（逗号分隔）优先；否则 base + content/ 下其余所有包（按名字，依赖排在前面）。"""
+    """AITOWN_CONTENT_PACKS（逗号分隔，同样补上 requires 的包）优先；否则 base + content/ 下其余所有包（按名字，依赖排在前面）。"""
     raw = os.environ.get("AITOWN_CONTENT_PACKS")
     if raw:
-        return [p.strip() for p in raw.split(",") if p.strip()]
+        return resolve_packs([p.strip() for p in raw.split(",") if p.strip()])
     others = sorted(
         p.name for p in CONTENT_ROOT.iterdir()
         if p.is_dir() and p.name != "base" and (p / "pack.json").is_file()
@@ -222,6 +222,7 @@ def reload_content(packs: Optional[List[str]] = None) -> ContentRegistry:
 
 def load_packs(packs: List[str], *, root: Path = CONTENT_ROOT) -> ContentRegistry:
     reg = ContentRegistry(packs=list(packs))
+    archetype_pack: Dict[str, str] = {}
     for pack in packs:
         base = root / pack
         if not base.is_dir():
@@ -253,8 +254,22 @@ def load_packs(packs: List[str], *, root: Path = CONTENT_ROOT) -> ContentRegistr
         for path in _json_files(base / "archetypes"):
             for spec in _read_specs(path, reg):
                 name = str(spec.get("archetype") or path.stem).strip().lower()
-                body = {k: v for k, v in spec.items() if k != "archetype"}
+                body = {k: v for k, v in spec.items() if k not in ("archetype", "replaces_item_kind")}
+                # 后加载的包改了原型的 item_kind：要这类东西的配方 / 规则会突然找不到它，报出来。
+                # 有意改的，在原型里写 "replaces_item_kind": "<原来的类别>" 表示知道了。
+                old = reg.archetypes.get(name)
+                if old is not None and archetype_pack.get(name) != pack:
+                    before, after = old.get("item_kind"), body.get("item_kind")
+                    if before is not None and after is not None and \
+                            str(before).strip().lower() != str(after).strip().lower() and \
+                            str(spec.get("replaces_item_kind") or "").strip().lower() != str(before).strip().lower():
+                        reg.errors.append(
+                            f"archetypes/{path.name}: pack '{pack}' changes archetype '{name}' item_kind "
+                            f"from '{before}' (pack '{archetype_pack[name]}') to '{after}': "
+                            f"anything that needs kind '{before}' no longer gets it "
+                            f"(if intended, add \"replaces_item_kind\": \"{before}\")")
                 reg.archetypes[name] = body
+                archetype_pack[name] = pack
         planning = base / "planning.json"
         if planning.is_file():
             for spec in _read_specs(planning, reg):

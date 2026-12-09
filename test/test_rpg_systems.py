@@ -63,8 +63,27 @@ def test_the_craft_panel_says_what_is_missing():
     world = FakeWorld(held=[("Stone1", "stone")], ground=[])
     recipes = {r["id"]: r for r in crafting_view(world, "Kai")}
     axe = recipes["stone_axe"]
-    assert not axe["ready"] and {i["kind"]: (i["have"], i["need"]) for i in axe["inputs"]} == {"stone": (1, 1), "wood": (0, 1)}
+    assert not axe["ready"] and {i["kind"]: (i["have"], i["need"]) for i in axe["inputs"]} == {"stone": (1, 1), "wood/firewood": (0, 1)}
     assert recipes["spear"]["station"] == "workbench" and not recipes["spear"]["at_station"]
+
+
+def test_a_recipe_input_can_take_any_of_several_kinds():
+    from rpg_content import bind_params, crafting_view, expand_recipe, recipe_inputs
+
+    spec = {"id": "rod", "inputs": [{"any": ["wood", "firewood"], "count": 2}], "output": {"archetype": "rod"}}
+    assert recipe_inputs(spec) == ["wood/firewood", "wood/firewood"]
+    assert recipe_inputs({"inputs": [{"kind": ["wood", "firewood"]}]}) == ["wood/firewood"]
+    action, _ = expand_recipe(spec)
+    kind_conds = [r for r in action["requires"] if r.get("op") == "any"]
+    assert {c["value"] for c in kind_conds[0]["of"]} == {"wood", "firewood"}
+    assert "You need wood or firewood" in kind_conds[0]["message"]
+    # 手上一根 wood、一捆 firewood：两样都算
+    world = FakeWorld(held=[("Stone1", "stone"), ("Stick", "wood"), ("Bundle", "firewood")], ground=[])
+    params, missing = bind_params(world, "Kai", {"rpg": action["rpg"]})
+    assert not missing and {params["in1"], params["in2"]} == {"Stick", "Bundle"}
+    axe = {r["id"]: r for r in crafting_view(FakeWorld(held=[("Stone1", "stone"), ("Bundle", "firewood")], ground=[]),
+                                             "Kai")}["stone_axe"]
+    assert axe["ready"]
 
 
 class Recorder:

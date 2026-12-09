@@ -12,8 +12,9 @@ content/<pack>/gathering/*.json
     存量 -1，产物到手上。存量怎么恢复写在采集点原型的 script.on_tick 里。
 
 content/<pack>/recipes/*.json
-  {"id": "stone_axe", "label": "Stone axe", "inputs": [{"kind": "stone"}, {"kind": "firewood"}],
+  {"id": "stone_axe", "label": "Stone axe", "inputs": [{"kind": "stone"}, {"any": ["wood", "firewood"]}],
    "station": "workbench", "output": {"archetype": "axe"}, "duration": 3}
+  一件材料可以接受几种类别：{"any": ["wood", "firewood"]}（或 "kind": [...]），内部写成 "wood/firewood"。
   → 动作 craft_stone_axe(c, in1, in2, [station], l)：手上有这些材料（各是不同的物品）、
     （在工作台旁）→ 材料用掉，产物到手上。
 """
@@ -37,10 +38,19 @@ def _here(person: str, location: str) -> Dict[str, Any]:
     return {"op": "person_at", "person": person, "location": location}
 
 
+KIND_SEP = "/"
+
+
+def kind_options(kind: str) -> List[str]:
+    """一件材料接受的类别："wood/firewood" → ["wood", "firewood"]。"""
+    return [k for k in (part.strip() for part in str(kind or "").split(KIND_SEP)) if k]
+
+
 def _kind_is(entity: str, kind: str, message: str = "") -> Dict[str, Any]:
-    """是这类东西：item_kind（大类，如 food）或 archetype（具体是什么，如 kale）对得上。"""
-    cond = {"op": "any", "of": [{"op": "prop_eq", "entity": entity, "prop": p, "value": kind}
-                                for p in ("item_kind", "archetype")]}
+    """是这类东西：item_kind（大类，如 food）或 archetype（具体是什么，如 kale）对得上。
+    kind 可以是 "wood/firewood"：任一类别都行。"""
+    cond = {"op": "any", "of": [{"op": "prop_eq", "entity": entity, "prop": p, "value": k}
+                                for k in kind_options(kind) for p in ("item_kind", "archetype")]}
     if message:
         cond["message"] = message
     return cond
@@ -96,12 +106,16 @@ def expand_gather(spec: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
 
 
 def recipe_inputs(spec: Dict[str, Any]) -> List[str]:
-    """材料展开成一件一件的类别：[{"kind": "stone", "count": 2}] → ["stone", "stone"]。"""
+    """材料展开成一件一件的类别：[{"kind": "stone", "count": 2}] → ["stone", "stone"]。
+    几选一：{"any": ["wood", "firewood"]} 或 {"kind": ["wood", "firewood"]} → "wood/firewood"。"""
     kinds: List[str] = []
     for inp in spec.get("inputs") or []:
         if isinstance(inp, str):
             inp = {"kind": inp}
-        kind = str(inp.get("kind") or "").strip().lower()
+        raw = inp.get("any") if inp.get("any") is not None else inp.get("kind")
+        options = raw if isinstance(raw, list) else kind_options(str(raw or ""))
+        options = [str(k).strip().lower() for k in options if str(k).strip()]
+        kind = KIND_SEP.join(dict.fromkeys(options))
         kinds += [kind] * max(1, int(inp.get("count", 1) or 1)) if kind else []
     return kinds
 
@@ -121,17 +135,18 @@ def expand_recipe(spec: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
     effects: List[Dict[str, Any]] = []
     names = [f"in{i + 1}" for i in range(len(kinds))]
     for name, kind in zip(names, kinds):
+        said = " or ".join(kind_options(kind))
         params.append({"name": name, "type": "Item", "source": "held"})
         requires += [
-            {"op": "has_item", "person": "@c", "item": f"@{name}", "message": f"You need {kind}"},
-            _kind_is(f"@{name}", kind, f"You need {kind}"),
+            {"op": "has_item", "person": "@c", "item": f"@{name}", "message": f"You need {said}"},
+            _kind_is(f"@{name}", kind, f"You need {said}"),
         ]
     # 同类的材料要是不同的物品（两块石头不能是同一块）
     for i, a in enumerate(names):
         for j in range(i + 1, len(names)):
             if kinds[i] == kinds[j]:
                 requires.append({"op": "neq", "a": f"@{a}", "b": f"@{names[j]}",
-                                 "message": f"You need {kinds.count(kinds[i])} {kinds[i]}"})
+                                 "message": f"You need {kinds.count(kinds[i])} {' or '.join(kind_options(kinds[i]))}"})
     if station:
         params.append({"name": "station", "type": "Item", "source": "ground"})
         requires += [
@@ -186,7 +201,7 @@ def _ground(world, location: str) -> List[Dict[str, Any]]:
 
 
 def _is(row: Dict[str, Any], kind: str) -> bool:
-    return bool(kind) and kind in (row.get("kind"), row.get("arch"))
+    return any(k in (row.get("kind"), row.get("arch")) for k in kind_options(kind))
 
 
 def _location_of(world, person: str) -> str:
