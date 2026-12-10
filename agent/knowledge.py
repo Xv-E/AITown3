@@ -214,6 +214,12 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
             else:
                 continue
             out.objects[name] = (label, props)
+    # 箱子里的东西：箱子在她知道的地方，而且是她的或没主的，就知道里面有什么（自己家的箱子心里有数）。
+    # 别人的箱子不算：里面有什么她不知道，也不该去翻。
+    owner = {b: a for a, b in snap.edges.get("OWNS", ())}
+    for box, name in snap.edges.get("CONTAINS", ()):
+        if box in out.objects and name in snap.objects and owner.get(box, me) == me:
+            out.objects[name] = snap.objects[name]
     for rel, pairs in snap.edges.items():
         kept = {(a, b) for a, b in pairs if a in out.objects and b in out.objects}
         if kept:

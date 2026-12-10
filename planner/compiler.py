@@ -493,6 +493,7 @@ class Compiler:
         self._compile_use_on()
         self._compile_goal(goal)
         self._require_actions()
+        self._drop_impossible()
         if self.cfg.narrow_types:
             self._narrow()
         if self.cfg.relevance:
@@ -1693,6 +1694,10 @@ class Compiler:
                 fail(v)
                 return None
             else:
+                if not lit.neg and self._never_holds_for(sym, args.index(v), classes[pick[v]]):
+                    # 这一类东西从来不在这种关系里，也没有动作能让它进去（比如没有一根木头装在箱子里）：
+                    # 这一份做不了，但这一类照样按数量算
+                    return None
                 if any(a.startswith("?") and a != v for a in args):
                     fail(v)
                     return None
@@ -2050,6 +2055,19 @@ class Compiler:
         self._members[pred] = out
         return out
 
+    def _drop_impossible(self) -> None:
+        """要某种关系成立、可开局一条都没有、也没有动作加得出来（没有箱子的世界里的 take_out）：动作删掉。"""
+        added = {e.sym for sch in self.schemas for e in sch.eff if not e.text.startswith("(not ")}
+        kept: List[Schema] = []
+        for sch in self.schemas:
+            dead = next((l.sym for l in sch.pre if not l.neg and not l.numeric and l.sym not in added
+                         and (self.facts.get(l.sym) or ("",))[0] == "rel" and not self._facts(l.sym)), None)
+            if dead:
+                self.report.add(sch.name, "", f"pruned: nothing is ever {dead}")
+            else:
+                kept.append(sch)
+        self.schemas = kept
+
     def _narrow(self) -> None:
         """静态一元条件 → 收窄参数类型（物品类别）/ 只剩一个对象就代入常量 / 删掉恒真条件。"""
         kept: List[Schema] = []
@@ -2111,6 +2129,19 @@ class Compiler:
 
     # ----- 对象剪枝 -----
 
+    def _never_holds_for(self, pred: str, pos: int, members: List[Obj]) -> bool:
+        """pred 在 pos 位置上从来不会是这些东西：开局没有，也没有动作加得出来。"""
+        ids = {m.id for m in members}
+        if any(len(f) > pos and f[pos] in ids for f in self._facts(pred)):
+            return False
+        return not any(e.sym == pred and not e.text.startswith("(not ")
+                       for s in self.schemas for e in s.eff)
+
+    def _pairs_rel(self, pred: str) -> bool:
+        """图里的关系（不算位置、持有、相邻这些处处都有的）。"""
+        src = self.facts.get(pred) or ("",)
+        return src[0] == "rel" and src[1] not in ("LOCATED_AT", "HAS_ITEM", "ADJACENT_TO")
+
     def _selective(self, pred: str) -> bool:
         """「属于某几类」这种挑对象的静态条件（不算 portable ≠ false 这类宽泛条件）。"""
         src = self.facts.get(pred) or ("",)
@@ -2154,6 +2185,10 @@ class Compiler:
                 args = l.args()
                 if not l.neg and len(args) == 1 and args[0].startswith("?") and self._selective(l.sym):
                     kinds |= {self.objs[i].ptype for i in self._unary_members(l.sym) or () if i in self.objs}
+                elif not l.neg and len(args) == 2 and self._pairs_rel(l.sym):
+                    # 东西之间的关系（箱子 CONTAINS 罐头）：参数只写泛泛的 item 时，关系里出现的东西都留着
+                    for pair in self._facts(l.sym):
+                        kinds |= {self.objs[i].ptype for a, i in zip(args, pair) if a.startswith("?") and i in self.objs}
 
         snap = self.snap
         dist = self._hops(snap.location.get(self.character))
@@ -2190,6 +2225,7 @@ class Compiler:
                 items.sort(key=lambda o: (item_dist(o), o.name))
                 for o in items[max(cfg.max_per_kind, getattr(self, "_pool_floor", 0)):]:  # 目标要几个至少留几个
                     drop[o.id] = "cap"
+        self._fact_cache.clear()  # 上面看关系时记下的事实里还有要去掉的东西
         before = len(self.objs)
         for oid in drop:
             obj = self.objs.pop(oid)

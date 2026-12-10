@@ -5,7 +5,7 @@
   ],
   "survival": true,
   "title": "NPC Lab: Survival",
-  "premise": "The lab with hunger, thirst and illness switched on (content/base/survival.json). Ada wakes up thirsty and hungry. Clean water comes from the tap in the yard: she fills a flask and drinks it. The only food is two tins of beans in the chest in the cottage; NPC planning can't take things out of containers yet (take_out has \"planning\": false), so for now she goes hungry. Run scripts/npc_lab.py --world lab_survival and watch satiety / hydration.",
+  "premise": "The lab with hunger, thirst and illness switched on (content/base/survival.json). Ada wakes up thirsty and hungry. Clean water comes from the tap in the yard: she fills a flask and drinks it. The only food is two tins of beans in the chest in the cottage: she goes in, takes one out and eats it. Run scripts/npc_lab.py --world lab_survival and watch satiety / hydration.",
   "locations": [
     {
       "name": "Yard",

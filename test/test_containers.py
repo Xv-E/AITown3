@@ -108,7 +108,8 @@ def test_container_actions_and_chest_archetype_load():
         spec = content.actions.get(name)
         assert spec, f"{name} is missing"
         assert [p.get("source") for p in spec["params"]] == sources
-        assert spec.get("planning") is False, "NPC planning doesn't use containers (and never kills to loot)"
+        # NPC 规划会从箱子里拿东西（take_out），但不往里放，也不为了搜身去杀人
+        assert (spec.get("planning") is False) == (name != "take_out"), name
     chest = apply_archetype({"name": "Chest1", "archetype": "chest"})
     assert chest["container"] is True and chest["portable"] is False
 
@@ -142,3 +143,31 @@ def test_forecast_before_taking_out_follows_the_rules_not_the_owner_field():
     assert answers(ally, "I", "member(I, ['Rope']), theft('Ash', I, _)") == []
     stranger = person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope")
     assert answers(stranger, "I", "member(I, ['Rope']), theft('Ash', I, _)") == ["Rope"]
+
+
+def test_she_knows_whats_in_her_own_chests_but_not_in_other_peoples():
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for sub in ("planner", "agent"):
+        if str(root / sub) not in sys.path:
+            sys.path.insert(0, str(root / sub))
+    from compiler import Snapshot
+    from knowledge import Knowledge, filter_snapshot
+
+    snap = Snapshot()
+    snap.objects.update(
+        Yard=("Location", {}), Cottage=("Location", {}),
+        Ada=("Person", {}), Bo=("Person", {}),
+        Chest=("Item", {"portable": False, "container": True}),
+        BosChest=("Item", {"portable": False, "container": True}),
+        Beans=("Item", {"item_kind": "canned"}), Coins=("Item", {"item_kind": "coin"}),
+    )
+    snap.location.update(Ada="Yard", Bo="Yard", Chest="Cottage", BosChest="Cottage")
+    snap.edges["ADJACENT_TO"] = {("Yard", "Cottage"), ("Cottage", "Yard")}
+    snap.edges["CONTAINS"] = {("Chest", "Beans"), ("BosChest", "Coins")}
+    snap.edges["OWNS"] = {("Bo", "BosChest")}
+    out = filter_snapshot(snap, "Ada", Knowledge(places={"Yard"}))
+    assert "Beans" in out.objects and ("Chest", "Beans") in out.edges["CONTAINS"]
+    assert "Coins" not in out.objects, "what's in Bo's chest is Bo's business"

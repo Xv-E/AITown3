@@ -3,7 +3,6 @@
   "category": "container",
   "description": "Take an item out of a container (chest, box...) here",
   "duration": 0.5,
-  "planning": false,
   "params": [
     { "name": "c", "type": "Person", "source": "self" },
     { "name": "i", "type": "Item", "source": "contained_here" },
