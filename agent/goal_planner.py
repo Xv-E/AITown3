@@ -719,10 +719,97 @@ def _plan_perform_action(
     return PlanResult(success=True, plan=plan, engine="rule:perform", used_rule_based=True)
 
 
-def asked_kind(goal_data: Dict[str, Any]) -> str:
-    """Fulfil request 的 args[0]：对方当面要的那类东西（"stew" / "kind:stew"）。"""
+def asked_kind(goal_data: Dict[str, Any], world: Optional["Neo4jWorld"] = None) -> str:
+    """Fulfil request 的 args[0]：对方当面要的那类东西（"stew" / "kind:stew"）。
+    给了 world 就把口头说法对到真的物品种类上（"beans" → canned）。"""
     args = goal_data.get("args") or []
-    return str(args[0]).strip().lower().removeprefix("kind:") if args else ""
+    word = str(args[0]).strip().lower().removeprefix("kind:") if args else ""
+    return resolve_item_kind(world, word) if world is not None and word else word
+
+
+_FILLER_WORDS = frozenset({"a", "an", "the", "some", "any", "of", "few", "more", "my", "your", "one", "two"})
+
+
+def _word_forms(word: str) -> Set[str]:
+    """一个词的单复数写法：beans → {beans, bean}，berries → {berries, berry}。"""
+    forms = {word}
+    if word.endswith("ies") and len(word) > 4:
+        forms.add(word[:-3] + "y")
+    elif word.endswith("es") and len(word) > 3:
+        forms.update({word[:-2], word[:-1]})
+    elif word.endswith("s") and len(word) > 2:
+        forms.add(word[:-1])
+    else:
+        forms.update({word + "s", word + "es"})
+    return forms
+
+
+def _name_tokens(text: str) -> Set[str]:
+    """名字 / 描述拆成小写词：CannedFood → canned, food；Beans1 → beans；water_tap → water, tap。"""
+    import re as _re
+
+    spaced = _re.sub(r"([a-z])([A-Z])", r"\1 \2", str(text or ""))
+    return {t for t in _re.split(r"[^a-z]+", spaced.lower()) if t}
+
+
+def resolve_item_kind(world: Optional["Neo4jWorld"], word: str) -> str:
+    """玩家口头说要的东西（"beans"、"some bread"）对到世界里的 item_kind。
+    已经是种类名就原样返回；否则依次比物品名、原型名、描述（世界里的物品优先于内容包里的原型），
+    找到唯一一个种类就用它；对不上原样返回，交给规划器去报"做不到"。"""
+    word = str(word or "").strip().lower().removeprefix("kind:")
+    return item_kind_of(world, word) or word
+
+
+def item_kind_of(world: Optional["Neo4jWorld"], word: str, *, descriptions: bool = True) -> Optional[str]:
+    """一个说法确定是哪种物品就返回那个 item_kind，对不上或有歧义返回 None。
+    descriptions=False：只认种类名、物品名、原型名，不看描述（查台词里"我有 X"时用，宁可漏不可错）。"""
+    word = str(word or "").strip().lower().removeprefix("kind:")
+    import re as _re
+
+    words = [w for w in _re.split(r"[^a-z]+", word) if w and w not in _FILLER_WORDS]  # 保持原句顺序
+    if not words:
+        return None
+    head = words[-1]  # "some tins of beans" 里要的是最后那个词
+    forms = _word_forms(head)
+
+    candidates: List[Dict[str, str]] = []  # name / kind / archetype / description
+    if world is not None:
+        try:
+            rows = world.run_query(
+                "MATCH (i:Item) WHERE coalesce(i.item_kind, '') <> '' "
+                "RETURN i.name AS name, i.item_kind AS kind, coalesce(i.archetype, '') AS archetype, "
+                "coalesce(i.description, '') AS description"
+            ) or []
+            candidates.extend({k: str(r.get(k) or "") for k in ("name", "kind", "archetype", "description")}
+                              for r in rows)
+        except Exception:
+            pass
+    try:
+        from content import get_content
+
+        for key, spec in (get_content().archetypes or {}).items():
+            if spec.get("item_kind"):
+                candidates.append({"name": str(spec.get("name") or ""), "kind": str(spec["item_kind"]),
+                                   "archetype": str(key), "description": str(spec.get("description") or "")})
+    except Exception:
+        pass
+
+    kinds = {c["kind"].lower() for c in candidates if c["kind"]}
+    if word in kinds:
+        return word
+    exact = forms & kinds
+    if exact:
+        return sorted(exact)[0]
+    # 名字 / 原型名里有这个词，比只在描述里提到更可信
+    layers = (("name", "archetype"), ("description",)) if descriptions else (("name", "archetype"),)
+    for fields in layers:
+        found = {c["kind"].lower() for c in candidates
+                 if c["kind"] and any(forms & _name_tokens(c[f]) for f in fields)}
+        if len(found) == 1:
+            return found.pop()
+        if found:  # 好几种都沾边：说不准要哪种，不替他猜
+            return None
+    return None
 
 
 def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[str],
@@ -1148,7 +1235,7 @@ def _plan_for_goal_impl(
 
         reqs = [r for r in open_requests(world, exclude=character) if not target or r["poster"] == target]
         reqs.sort(key=lambda r: r.get("taker") != character)  # 自己答应过的先办
-        asked = asked_kind(goal_data)
+        asked = asked_kind(goal_data, world)
         if not reqs and not (target and asked):
             return PlanResult(success=False, error=f"{target or 'Nobody'} has no open request")
         # 没挂委托、只是当面问过（args 写着要什么）：照样弄来交给他

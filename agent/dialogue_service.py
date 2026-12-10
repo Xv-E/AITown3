@@ -569,6 +569,7 @@ def _build_speaker_utterance_prompt(
     favor = f"{favor_block}\n" if favor_block else ""
     fmt = '{"text":"...","mood":"one word"' + (',"favor":{...}' if favor_block else "") + "}"
     return f"""{retry}You are {speaker_a} at {location}. You will speak ONE line to {speaker_b}.
+{face_to_face(speaker_b)}
 Profile: {agent_a.personality}; {agent_a.background}; mood={agent_a.mood}
 Current goal: {goal}
 Your situation: {situation or '(nothing pressing)'}
@@ -858,12 +859,84 @@ def _repeats(text: str, said: List[str]) -> bool:
     return bool(t) and any(SequenceMatcher(None, t, (s or "").lower().strip()).ratio() > 0.75 for s in said)
 
 
+def face_to_face(listener: str) -> str:
+    """提示词里的一句：当面说话，对方要叫"你"。"""
+    return (f'You are talking to {listener} face to face: call them "you". Never say "{listener}", "he" or '
+            f'"she" about them as if they were somewhere else (not in the favor reason either).')
+
+
+# 当面称呼对方的名字：句首 / 叹词后接逗号（"Keeper, ..." "Hey Keeper, ..."），或逗号后收尾（"..., Keeper?"）
+_VOCATIVE_LEAD = re.compile(r"(?:^|[.!?\"'(:;—–-]|\b(?:hey|oh|ah|look|listen|well|thanks|thank you|hello|hi|"
+                            r"morning|evening|sorry|yes|no|okay|ok)[,!]?)\s*$", re.IGNORECASE)
+_VOCATIVE_TAIL = re.compile(r"^\s*(?:[,.!?—–]|$)")
+
+
+def talks_about_listener(text: str, listener: str) -> bool:
+    """当面说话却用第三人称提对方（"Keeper's got water"、"can't let Keeper down"）。
+    直接称呼（"Keeper, could you…"、"thanks, Keeper."）不算。"""
+    if not text or not listener:
+        return False
+    for m in re.finditer(rf"\b{re.escape(listener)}\b", text, re.IGNORECASE):
+        before, after = text[:m.start()], text[m.end():]
+        lead = bool(_VOCATIVE_LEAD.search(before)) and after.lstrip().startswith((",", "!", "?", "—", "–"))
+        tail = before.rstrip().endswith(",") and bool(_VOCATIVE_TAIL.match(after))
+        if not (lead or tail):
+            return True
+    return False
+
+
+# "I've got X" / "Got the X" / "I have a can of X" / "I'm holding X"：说自己手上有 X
+_HAVE_RE = re.compile(
+    r"(?:\bi(?:'ve| have)?\s+got|(?:^|[.!?;:—–-])\s*got|\bi\s+have|\bi(?:'m| am)\s+(?:holding|carrying))\s+"
+    r"(?:(?:a|an|the|some|my|two|three|both|a few|plenty of)\s+)?"
+    r"(?:(?:cans?|tins?|flasks?|bowls?|bottles?|loaf|loaves|pieces?|jars?|bags?|bunch|cups?)\s+of\s+)?"
+    r"([a-z]+)",
+    re.IGNORECASE,
+)
+
+
+def claimed_but_not_held(world, speaker: str, text: str) -> List[str]:
+    """台词里说自己有、其实手上没有的东西（按物品种类比，"beans" 对上 canned）。
+    只认确定是哪种物品的说法；对不上的词（"no"、"lucky"、"to"）不管。"""
+    if world is None or not text:
+        return []
+    from goal_planner import item_kind_of
+
+    said = [m.group(1).lower() for m in _HAVE_RE.finditer(text.replace("’", "'"))]
+    if not said:
+        return []
+    try:
+        rows = world.run_query(
+            "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) "
+            "RETURN toLower(coalesce(i.item_kind, '')) AS k, toLower(i.name) AS n",
+            n=speaker,
+        ) or []
+    except Exception:  # noqa: BLE001
+        return []
+    held = {str(r.get(f) or "") for r in rows for f in ("k", "n")} - {""}
+    out: List[str] = []
+    for word in said:
+        kind = item_kind_of(world, word, descriptions=False)
+        if kind and kind not in held and word not in held and word not in out:
+            out.append(word)
+    return out
+
+
 def _line_problems(
     world, speaker: str, listener: str, texts: List[str], *, said: List[str], knowledge=None, strict: bool = True
 ) -> List[str]:
-    """生成的台词哪里不对（空 = 可以用）。健康造谣永远不行；泄密 / 复读只在第一次时退回重写。"""
+    """生成的台词哪里不对（空 = 可以用）。健康造谣永远不行；泄密 / 复读 / 说有其实没有 / 当面说"他"
+    只在第一次时退回重写。"""
     problems = [f"wrong about people's health: {c}" for c in _health_claims(world, " ".join(texts))]
     if strict:
+        fake = [w for t in texts for w in claimed_but_not_held(world, speaker, t)]
+        if fake:
+            problems.append(
+                f"you said you have {', '.join(dict.fromkeys(fake))}, but you don't hold any; "
+                'only say you have what is listed under "You hold"'
+            )
+        if any(talks_about_listener(t, listener) for t in texts):
+            problems.append(f'you talked about {listener} as if they were elsewhere; you are talking to them, say "you"')
         if any(_leaks_secret(world, speaker, listener, t, knowledge) for t in texts):
             problems.append(f"you gave away your secret to {listener}; keep it to yourself")
         if any(_repeats(t, said) for t in texts):
@@ -1196,6 +1269,11 @@ def surroundings_brief(world, name: str, topic: str = "") -> str:
         "These are the only nearby things, places and recipes. Don't invent others (no sheds, locks, cellars "
         "or stores that aren't listed); if something isn't here, say so plainly."
     )
+    lines.append(
+        'You only have what is under "You hold": what you ate, drank or gave away is gone, and things in a chest '
+        "or on the ground aren't yours to claim until you pick them up. Food and drink are used as they are: "
+        "don't invent pots, fire or other steps that nothing here says they need."
+    )
     return "\n".join(lines)
 
 
@@ -1230,6 +1308,7 @@ def _build_dialogue_prompt(
     favor = f"{favor_block}\n" if favor_block else ""
     return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in (English if unsure).
 {so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
+{face_to_face(speaker_a)}
 Profile: {agent_b.personality}; {agent_b.background}; mood={agent_b.mood}; style={style}
 Your situation:
 {situation or '(nothing pressing)'}
