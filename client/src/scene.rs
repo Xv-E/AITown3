@@ -301,6 +301,18 @@ pub struct SceneState {
 pub const PERSON_FEET: f32 = 0.15;
 /// Things and fixtures stand on their cell with their base a little above the bottom.
 const THING_FEET: f32 = 0.2;
+/// Screen size of a loose item's icon: it fits inside its cell's diamond. On the diamond
+/// grid neighbouring cells are only half a diamond apart, so anything bigger runs into them.
+const LOOSE_ITEM_SIDE: f32 = iso::CELL_W * 0.55;
+
+/// The name written under an item. Loose items sit a cell apart, which on the diamond grid
+/// leaves no room for their names side by side, so theirs shows only while the player is
+/// at that item; fixtures, set apart by their footprints, always show theirs.
+#[derive(Component)]
+pub struct ThingLabel {
+    item: String,
+    always: bool,
+}
 
 pub fn setup_scene(mut commands: Commands) {
     commands.spawn((Camera2d, iso::camera_transform()));
@@ -468,7 +480,7 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
             SceneEntity,
         ));
     }
-    let side = if thing.is_fixture() { size.min_element().min(TILE * 2.0).max(TILE * 0.9) } else { TILE * 0.85 };
+    let side = if thing.is_fixture() { size.min_element().min(TILE * 2.0).max(TILE * 0.9) } else { LOOSE_ITEM_SIDE };
     commands
         .spawn((
             Sprite {
@@ -498,8 +510,26 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
                 },
                 TextColor(Color::srgb(0.92, 0.95, 0.92)),
                 Transform::from_xyz(0.0, -side * THING_FEET - 7.0, iso::LABEL_LIFT),
+                if thing.is_fixture() { Visibility::Inherited } else { Visibility::Hidden },
+                ThingLabel { item: thing.name.clone(), always: thing.is_fixture() },
             ));
         });
+}
+
+/// Shows a loose item's name only while it is the thing the player would interact with.
+pub fn show_item_labels(nearby: Res<NearbyInteract>, mut labels: Query<(&ThingLabel, &mut Visibility)>) {
+    let target = match nearby.target.as_ref().map(|t| &t.kind) {
+        Some(TargetKind::Item { thing }) => Some(thing.name.as_str()),
+        _ => None,
+    };
+    for (label, mut visibility) in &mut labels {
+        let want = if label.always || target == Some(label.item.as_str()) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        visibility.set_if_neq(want);
+    }
 }
 
 fn item_label(thing: &Thing) -> String {

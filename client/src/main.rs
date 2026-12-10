@@ -89,6 +89,7 @@ fn main() {
                 adapter::update_npc_bubbles,
                 mutter::render_mood_icons,
                 scene::draw_world_gizmos,
+                scene::show_item_labels,
                 world_map::render_world_map,
                 world_map::draw_world_map_gizmos,
                 ui::update_status,
