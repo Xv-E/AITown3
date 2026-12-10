@@ -203,7 +203,8 @@ def run(args) -> None:
     if args.llm and not use_llm:
         print("(no LLM configured: using rule-based decisions)\n")
     start = (args.at - 6) % 24 * DAY_LENGTH_SECONDS / 24.0
-    loop = GameLoop(world, verbose=False)
+    # 决策在本拍里算完再往下走：脚本不等真实时间，后台算的话慢的决策（第一次要起规划器）会吃掉好几个游戏小时
+    loop = GameLoop(world, verbose=False, plan_workers=1)
     loop.sim_time = start
     loop.force_mock = not use_llm
     for p in bp.persons:

@@ -27,7 +27,7 @@ def test_ada_drinks_from_the_tap_and_eats_beans_from_the_chest(world):
     bp = load_world("lab_survival")
     assert bp.survival
     build_from_blueprint(world, bp, clear=True)
-    loop = GameLoop(world, verbose=False)
+    loop = GameLoop(world, verbose=False, plan_workers=1)  # 决策在拍里算完，时间才对得上
     loop.force_mock = True
     loop.add_agent(AgentProfile.from_world(world, "Ada"), force_mock=True)
     state = loop.get_agent_state("Ada")
