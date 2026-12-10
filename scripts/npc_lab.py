@@ -32,7 +32,7 @@ for sub in ("", "neo4j", "actions", "planner", "agent", "utility", "memory", "di
     if p not in sys.path:
         sys.path.insert(0, p)
 
-WATCHED_PROPS = ("hunger", "fatigue", "mood", "state", "doing")
+WATCHED_PROPS = ("hunger", "fatigue", "satiety", "hydration", "hp", "disease", "mood", "state", "doing")
 
 
 # ---------------------------------------------------------------------

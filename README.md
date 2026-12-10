@@ -122,6 +122,7 @@ python scripts/npc_lab.py --watch          # re-run whenever the NPC, world or c
 python scripts/npc_lab.py --npc other.json --hours 24 --at 18
 python scripts/npc_lab.py --say "How's the field?" --llm   # talk to her / LLM decisions (needs a configured LLM)
 python scripts/npc_lab.py --world homestead --who Wren     # any world, any NPC
+python scripts/npc_lab.py --world lab_survival         # survival on: thirst, hunger; she drinks at the tap
 ```
 
 In the lab, ask Ada for something in conversation, say a kale stew or a cabbage soup. If she promises (the reply's

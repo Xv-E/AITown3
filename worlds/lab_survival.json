@@ -1,0 +1,79 @@
+{
+  "id": "lab_survival",
+  "packs": [
+    "base"
+  ],
+  "survival": true,
+  "title": "NPC Lab: Survival",
+  "premise": "The lab with hunger, thirst and illness switched on (content/base/survival.json). Ada wakes up thirsty and hungry. Clean water comes from the tap in the yard: she fills a flask and drinks it. The only food is two tins of beans in the chest in the cottage; NPC planning can't take things out of containers yet (take_out has \"planning\": false), so for now she goes hungry. Run scripts/npc_lab.py --world lab_survival and watch satiety / hydration.",
+  "locations": [
+    {
+      "name": "Yard",
+      "description": "A small yard with a water tap.",
+      "tags": "hub,home,social"
+    },
+    {
+      "name": "Cottage",
+      "description": "A one-room cottage with a chest by the door.",
+      "tags": "home,rest",
+      "indoor": true,
+      "parent": "Yard"
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Yard",
+      "b": "Cottage"
+    }
+  ],
+  "persons": [
+    {
+      "name": "Keeper",
+      "located_at": "Yard",
+      "role": "player",
+      "personality": "patient",
+      "background": "You run the lab.",
+      "mood": "calm"
+    },
+    {
+      "name": "Ada",
+      "located_at": "Yard",
+      "personality": "practical, a little stubborn",
+      "background": "Lives at the lab homestead and keeps it running.",
+      "goal": "Get through the day",
+      "speech_style": "short sentences, dry humour",
+      "trust_toward_player": 3,
+      "props": {
+        "satiety": 30,
+        "hydration": 25
+      }
+    }
+  ],
+  "items": [
+    {
+      "name": "WaterTap",
+      "archetype": "water_tap",
+      "located_at": "Yard"
+    },
+    {
+      "name": "Chest",
+      "archetype": "chest",
+      "located_at": "Cottage"
+    },
+    {
+      "name": "Beans1",
+      "archetype": "canned_food",
+      "in": "Chest"
+    },
+    {
+      "name": "Beans2",
+      "archetype": "canned_food",
+      "in": "Chest"
+    }
+  ],
+  "quests": [],
+  "facts": [],
+  "rumors": [],
+  "social": [],
+  "factions": []
+}
