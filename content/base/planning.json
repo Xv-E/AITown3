@@ -16,5 +16,7 @@
   "prune_objects": true,
   "max_hops": null,
   "max_per_kind": 12,
-  "knowledge": "belief"
+  "knowledge": "belief",
+  "hierarchy": "diagnose",
+  "count_items": true
 }

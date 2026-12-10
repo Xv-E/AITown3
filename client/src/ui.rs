@@ -3429,8 +3429,10 @@ fn mind_signature(view: &HistoryView) -> String {
             .chain([d.profile.brain.clone()])
             .collect();
         let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}{}", s.hours, s.what, s.now, s.done)).collect();
+        let stuck: Vec<String> = k.stuck.iter().map(|s| format!("{}{}", s.goal, s.missing)).collect();
         format!(
-            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}",
+            stuck.join(";"),
             profile.join(";"),
             routine.join(";"),
             d.routine.state,
@@ -3521,6 +3523,12 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
             _ => "doesn't know them well yet",
         };
         line(p, format!("  {} {feel} (trust {trust})", if k.player.is_empty() { "The player:" } else { k.player.as_str() }), TEXT, 15.0);
+    }
+    if !k.stuck.is_empty() {
+        section(p, "Meant to do, but can't yet");
+        for s in &k.stuck {
+            line(p, format!("  {} - {}", s.goal, s.missing), TEXT, 14.0);
+        }
     }
     section(p, "People");
     if k.relations.is_empty() {

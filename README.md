@@ -51,6 +51,11 @@ OPENAI_CREATIVE_MODEL=qwen-plus    # Director / Storyteller / object actions: ra
 
 # NPC memory lives in the same Neo4j DB as :Memory nodes (vectors computed locally)
 DEFAULT_EMBEDDING_MODEL_PATH=sentence-transformers/all-MiniLM-L6-v2
+
+# Which unread books / known facts make it into prompts once an NPC knows many (agent/recall.py):
+# keyword (default) matches words; semantic also uses the embedding model above
+# AITOWN_RECALL=semantic
+# AITOWN_RECALL_MIN_SIM=0.3
 ```
 
 Password must match your Neo4j instance or you will get `Unauthorized`.
@@ -115,7 +120,7 @@ becomes `Fulfil request`. Nothing says how: the planner works it out from the ac
 kale in the yard → walk to the cottage → `craft_kale_stew` at the hearth → walk back → give it to you. The same goes
 for anything she could fetch, gather, make or buy. From the lab script: `python scripts/npc_lab.py --say "Could you
 make me a kale stew?" --hours 6` (needs an LLM for her reply). Planning needs a planning engine:
-`pip install up-fast-downward` (no Java; see Requirements).
+`pip install up-fast-downward` (no Java; see Requirements). Small whole-number counters (logs a site still needs, logs left on a tree) are unrolled into levels so those problems stay classical too; numeric problems (and, by default, counts of alike items: planning.json `count_as: "numbers"`) need `up-enhsp` + Java. They go to one resident ENHSP JVM (`planner/enhsp_service/`, started on first use; each solve reloads ENHSP's own classes because it keeps static state); if it can't start, planning fails with "the ENHSP service failed to start: ..." and the error is logged. `AITOWN3_ENHSP_SERVICE=0` goes back to one JVM per solve (`AITOWN3_ENHSP_CDS=0` turns off the class archive kept in `~/.cache/aitown3` for that).
 
 Without an LLM the decisions are the rule-based ones (reproducible, free); the prompt an LLM would get is still printed.
 The script rebuilds the Neo4j database.

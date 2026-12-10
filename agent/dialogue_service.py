@@ -738,8 +738,9 @@ def earlier_block(speaker: str, listener: str) -> str:
     )
 
 
-def situation_brief(world, name: str) -> str:
-    """说话的人此刻的处境：在忙什么、缺什么、挂着什么委托、店里卖什么缺什么。"""
+def situation_brief(world, name: str, topic: str = "") -> str:
+    """说话的人此刻的处境：在忙什么、缺什么、挂着什么委托、店里卖什么缺什么。
+    topic：在聊什么（对方刚说的话）；连同她在忙的、要的东西一起，用来挑提哪些没读的东西。"""
     if world is None or not name:
         return ""
     lines: List[str] = []
@@ -753,7 +754,9 @@ def situation_brief(world, name: str) -> str:
         ) or []
     except Exception:
         rows = []
+    about = [topic]
     if rows:
+        about.append(str(rows[0].get("doing") or ""))
         if rows[0].get("doing"):
             lines.append(f"Right now you are trying to {rows[0]['doing']}.")
         lines.append(f"You have {int(float(rows[0].get('coins') or 0))} coins.")
@@ -764,15 +767,29 @@ def situation_brief(world, name: str) -> str:
             if r["poster"] == name:
                 pay = f"you'll pay {r['reward']} coins to whoever brings it" if r.get("reward") else "you can't pay much"
                 lines.append(f"You NEED {r['kind']} and posted a request for it ({pay}). Reason: {r.get('reason') or '-'}")
+                about += [str(r["kind"]), str(r.get("reason") or "")]
     except Exception:
         pass
-    around = surroundings_brief(world, name)
+    # 卡着的打算（intents）：聊天时她心里也挂着，可以顺口提、请人帮忙、打听、找活干
+    try:
+        import intents
+
+        stuck = intents.load(world, name)[:STUCK_IN_TALK]
+    except Exception:  # noqa: BLE001
+        stuck = []
+    for it in stuck:
+        lines.append(f"You meant to {intents.text(it)} but can't yet: {intents.short(it)}. "
+                     "If it fits the talk you may bring it up (ask for help, a tip, some work).")
+        about.append(intents.text(it))
+    around = surroundings_brief(world, name, " ".join(a for a in about if a))
     if around:
         lines.append(around)
     return "\n".join(lines)
 
 
 SURROUNDINGS_LIMIT = 14
+UNREAD_LIMIT = 3  # 台词上下文里最多提几样还没读的东西
+STUCK_IN_TALK = 2  # 台词上下文里最多提几件卡着的打算
 
 
 def _known_recipes(stations: set, unknown: Optional[set] = None) -> List[str]:
@@ -805,9 +822,10 @@ def _known_recipes(stations: set, unknown: Optional[set] = None) -> List[str]:
     return sorted(out)
 
 
-def _learning(world, name: str) -> Tuple[set, List[str]]:
-    """name 还没学会的动作，以及她知道在哪、里面还有她没学到的东西的物品（"Cookbook at Cottage"）。
-    物品按她的信念找（见过 / 拿着），不看真实世界里别处有什么。"""
+def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
+    """name 还没学会的动作，以及她知道在哪、里面还有她没学到的东西的物品
+    （"Cookbook at Cottage (a stained, dog-eared cookbook: …)"）。
+    物品按她的信念找（见过 / 拿着），不看真实世界里别处有什么；多了只留跟 topic 有关的几样（recall）。"""
     try:
         from content import get_content
         from knowledge import news_for, unknown_actions
@@ -840,17 +858,24 @@ def _learning(world, name: str) -> Tuple[set, List[str]]:
         ) or []
     except Exception:  # noqa: BLE001
         return set(), []
-    unread: List[str] = []
-    for t in things:
+    import recall
+
+    cands: Dict[str, Tuple[str, str]] = {}
+    for t in sorted(things, key=lambda r: str(r.get("n") or "")):
+        if not t.get("n") or t["n"] in cands:
+            continue
         if not any(news_for(t.get("p"), me, places=places, facts=facts, content=content).values()):
             continue
         where = "in your hands" if t.get("by") == name else (f"held by {t['by']}" if t.get("by") else
                                                            (f"at {t['at']}" if t.get("at") else ""))
-        unread.append(f"{t['n']} {where}".strip())
-    return unknown_actions(me, content), sorted(set(unread))
+        line = recall.describe(t["n"], t.get("p"), content, where)
+        cands[t["n"]] = (line, recall.item_text(t["n"], t.get("p"), content))
+    picked = recall.rank(topic, [(n, txt) for n, (_, txt) in cands.items()],
+                         limit=UNREAD_LIMIT, fallback=UNREAD_LIMIT, keep_all=UNREAD_LIMIT)
+    return unknown_actions(me, content), [cands[n][0] for n in picked]
 
 
-def surroundings_brief(world, name: str) -> str:
+def surroundings_brief(world, name: str, topic: str = "") -> str:
     """说话的人身边真有的东西：手上拿着什么、这里和隔壁有什么、按世界里的设施能做什么。
     台词只许提这些（不然模型会编出不存在的棚子、炉子、锁）。"""
     if world is None or not name:
@@ -900,7 +925,7 @@ def surroundings_brief(world, name: str) -> str:
     for place, things in by_place.items():
         tag = " (here)" if place == here else ""
         lines.append(f"At {place}{tag}: " + ", ".join(things))
-    unknown, unread = _learning(world, name)
+    unknown, unread = _learning(world, name, topic)
     recipes = _known_recipes(stations, unknown)
     for thing in unread:
         lines.append(f"You know of {thing}, but you haven't read it, so you don't know what it teaches yet.")
@@ -1089,7 +1114,7 @@ def _llm_dialogue(
         limits=limits,
         history=history,
         speaker_is_player=_is_player_name(world, speaker_a),
-        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a),
+        situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a),
         heart_block=heart_block,
         favor_block=favor_block,
     )
@@ -1298,7 +1323,7 @@ def _llm_dialogue(
         limits=limits,
         history=history,
         speaker_is_player=_is_player_name(world, speaker_a),
-        situation=situation_brief(world, speaker_b) + earlier_block(speaker_b, speaker_a),
+        situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a),
         retry_note=(
             f"IMPORTANT: Previous answer was invalid (placeholder or bad JSON). "
             f"Write a real in-character reply for {speaker_b} about the player's question. "

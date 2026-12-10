@@ -26,6 +26,8 @@ PlanStep = Tuple[str, List[str]]
 HARD_INTERRUPT_HP = 20
 DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
+STUCK_TRIGGER_PRIORITY = 0.6  # 新卡住的打算：下次决策时先想想（低于打断线，不打断手上的事）
+EARN_JOBS_TRIED = 2  # 钱不够时最多试几件有偿委托
 # LLM 模式下闲置多久（游戏小时）没有任何触发，就主动想一次
 IDLE_REDECIDE_HOURS = 2.0
 # 决策阶段并行规划的 NPC 数（LLM 选目标 + PDDL 求解）；1 = 串行
@@ -488,25 +490,59 @@ class GameLoop:
         self._log(state, "intent", f"Picking it back up: {intents.text(it) if it else _goal_text(res.goal_data)}",
                   reason=f"Earlier it couldn't be done ({it.get('missing') or 'something was missing'}); now it can")
 
-    def _park_intent(self, state: AgentState, goal: Dict[str, Any]) -> None:
-        """大模型想做的事这一拍做不成（不是已经成了）：记成打算，找到线索再接着做。"""
+    def _park_intent(self, state: AgentState, goal: Dict[str, Any]) -> Any:
+        """大模型想做的事这一拍做不成（不是已经成了）：记成打算，找到线索再接着做。
+        新记下的：推一个触发器，下次决策时她会先想想怎么补上（不打断手上正在做的）。
+        返回这次的评估（带 gaps），没记就返回 None。"""
         import intents
         from goal_feasibility import assess_goal
+        from triggers import Trigger
 
         name = state.agent.name
         try:
             _, bad = sanitize_goal_target(self.world, name, str(goal.get("goal") or ""), goal.get("target_entity"))
             if bad:
-                return  # 目标本身写错了（没这个东西 / 不是人），不是缺线索
+                return None  # 目标本身写错了（没这个东西 / 不是人），不是缺线索
             res = assess_goal(self.world, name, goal, engines=self.plan_engines)
             if getattr(res, "already_satisfied", False) or (res.ok and res.plan):
-                return
+                return None
             missing = str(res.reason or "no plan")
-            if intents.park(self.world, name, goal, missing=missing, now=self.sim_time):
+            gaps = list(getattr(res, "gaps", None) or [])
+            if intents.park(self.world, name, goal, missing=missing, now=self.sim_time, gaps=gaps):
                 self._log(state, "intent", f"Can't yet: {_goal_text(goal)}", reason=missing)
+                if self.trigger_driven and not self._is_player(state):
+                    why = intents.short({"missing": missing, "gaps": gaps})
+                    self._push_triggers(state, [Trigger(
+                        "event", "intent_stuck", f"You can't {_goal_text(goal)} yet: {why}. What will you do about it?",
+                        STUCK_TRIGGER_PRIORITY, self.sim_time)])
+            return res
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] park intent {name}: {e}")
+            return None
+
+    def _earn_first(self, state: AgentState, parked: Any) -> Any:
+        """做不成是因为钱不够、委托板上又有她做得了的有偿委托：先接下来挣钱（原来的事记在打算里，
+        钱够了 resume 会接着做）。返回那件委托的评估；没有就 None。"""
+        from goal_feasibility import assess_goal
+
+        name = state.agent.name
+        for gap in getattr(parked, "gaps", None) or []:
+            if gap.get("kind") != "money":
+                continue
+            for goal in (gap.get("next") or [])[:EARN_JOBS_TRIED]:
+                goal = dict(goal or {})
+                if not goal:
+                    continue
+                try:
+                    res = assess_goal(self.world, name, goal, engines=self.plan_engines)
+                except Exception:  # noqa: BLE001
+                    continue
+                if res.ok and res.plan and not res.already_satisfied:
+                    self._log(state, "intent", f"Earning first: {_goal_text(goal)}",
+                              reason=f"{float(gap.get('what') or 0):g} coins short; {goal.get('reason') or ''}")
+                    return res
+        return None
 
     def _post_request(self, state: AgentState, kind: str, why: str) -> None:
         from job_board import post
@@ -1194,7 +1230,7 @@ class GameLoop:
         if any(str(a).startswith("kind:") for a in args):
             from item_chain import resolve_step_args
 
-            args = resolve_step_args(self.world, state.agent.name, list(args))
+            args = resolve_step_args(self.world, state.agent.name, list(args), action_name)
             state.current_plan[state.plan_index] = (action_name, args)
         ok, reason = self._check_plan_step(state.agent, action_name, args)
         if not ok:
@@ -2900,7 +2936,9 @@ class GameLoop:
             if self.verbose:
                 print(f"[WARN] progress {agent.name}: {e}")
         if llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
-            self._park_intent(state, llm_goal)
+            job = self._earn_first(state, self._park_intent(state, llm_goal))
+            if job is not None:
+                picked = job  # 先去挣钱，不退回日常目标
         # 答应了别人的事办不成：同样记成打算，决策提示词里写着卡在哪，下一步（读、找、问）由她自己定
         for rc in routine_cands:
             if (rc or {}).get("source") == "promise" and (picked is None or _goal_key(picked.goal_data) != _goal_key(rc)):

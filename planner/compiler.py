@@ -62,6 +62,19 @@ def _num(v: Any) -> str:
     return str(int(f)) if f.is_integer() else repr(f)
 
 
+def _int_value(v: Any) -> Optional[int]:
+    """整数（或写成小数的整数，如 6.0）就返回 int；别的（没有、小数、文字）返回 None。没有当 0。"""
+    if v is None or v == "":
+        return 0
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f == int(f) else None
+
+
 def _is_number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -84,6 +97,13 @@ class PlanningConfig:
     drop_relations: Set[str] = field(default_factory=set)
     exclude_items: Set[str] = field(default_factory=set)
     exclude_kinds: Set[str] = field(default_factory=set)
+    keep_items: Set[str] = field(default_factory=set)  # 对象剪枝永远留着的物品（例如挑中要卖掉换钱的）
+    require_actions: Set[str] = field(default_factory=set)  # 计划里一定要用到的动作（点名的办法，如 buy）
+    unroll_counters: bool = True  # 小整数计数器（缺几根木头、树上还有几根）展开成档位，问题变回经典规划
+    count_items: bool = True  # 一模一样的东西（同类、没有区别、没被点名）只记"某处有几个"，不一个个算
+    count_min: int = 3  # 至少几个才按数量算
+    count_as: str = "numbers"  # numbers：数量是数值变量（交常驻 ENHSP，要 Java）；levels：档位对象（经典规划，Fast Downward）
+    max_levels: int = 50  # 安全上限：数量 / 计数器最多表示到几。实际建到几按问题算（要多少建多少），超过才不展开
     people: Any = "all"
     spawn_pool: int = 2
     spawn_pool_by: Dict[str, int] = field(default_factory=dict)
@@ -110,6 +130,13 @@ class PlanningConfig:
             drop_relations={x.upper() for x in strs("drop_relations")},
             exclude_items=strs("exclude_items"),
             exclude_kinds={x.lower() for x in strs("exclude_kinds")},
+            keep_items=strs("keep_items"),
+            require_actions=strs("require_actions"),
+            unroll_counters=bool(d.get("unroll_counters", True)),
+            count_items=bool(d.get("count_items", True)),
+            count_min=int(d.get("count_min", 3)),
+            count_as=str(d.get("count_as", "numbers")),
+            max_levels=int(d.get("max_levels", 50)),
             people=d.get("people", "all"),
             spawn_pool=int(d.get("spawn_pool", 2)),
             spawn_pool_by={str(k).lower(): int(v) for k, v in (d.get("spawn_pool_by") or {}).items()},
@@ -456,6 +483,8 @@ class Compiler:
     def compile(self, goal: List[Dict[str, Any]]) -> None:
         self._add_world_objects()
         self._discover(goal)
+        self._pool_floor = self._count_needed(goal)
+        self._supply = 0  # 计数器展开时记下：生成东西的来源一共还能出几个（树上的木头）
         self._add_pool_objects()
         self._collect_entries()
         for spec in list(self.content.actions.values()) + self.extra_actions:
@@ -463,6 +492,7 @@ class Compiler:
         self._compile_ephemeral()
         self._compile_use_on()
         self._compile_goal(goal)
+        self._require_actions()
         if self.cfg.narrow_types:
             self._narrow()
         if self.cfg.relevance:
@@ -471,9 +501,14 @@ class Compiler:
                 self._prune()
         else:
             self.schemas = [s for s in self.schemas if s.eff]
+        if self.cfg.unroll_counters and not self._counts_as_numbers():
+            self._unroll_counters()  # 数量按数值算时计数器也留着数值：ENHSP 直接算，不用拆成档位
         self._fold_ground_statics()
         if self.cfg.prune_objects:
             self._prune_objects()
+        if self.cfg.count_items:
+            # 在对象剪枝之后：太远（max_hops）、超出每类上限（max_per_kind）的东西不算进数量
+            self._collapse_counts()
 
     # ----- 对象 -----
 
@@ -635,9 +670,27 @@ class Compiler:
         props["name"] = str(spec.get("name") or key)
         return key, props
 
+    def _counts_as_numbers(self) -> bool:
+        return bool(self.cfg.count_items) and str(self.cfg.count_as).lower() == "numbers"
+
+    def _count_needed(self, goal: List[Dict[str, Any]]) -> int:
+        """目标是计数类（工地还缺 6 根）时还差几个（最多 max_levels）：要生成的东西至少预留这么多个，
+        不然只预留 spawn_pool（2）个时，规划器以为最多只能砍两根木头。"""
+        need = 0
+        for c in goal or []:
+            if c.get("op") not in ("prop_lte", "prop_gte"):
+                continue
+            who = self.character if c.get("entity") in ("@self", "@actor") else str(c.get("entity") or "")
+            props = (self.snap.objects.get(who) or ("", {}))[1] or {}
+            cur, want = _int_value(props.get(c.get("prop"))), _int_value(c.get("value"))
+            if cur is not None and want is not None:
+                need = max(need, abs(cur - want))
+        return min(need, int(self.cfg.max_levels))
+
     def _add_pool_objects(self) -> None:
         for key, props in self.pools.items():
-            size = self.cfg.spawn_pool_by.get(key, self.cfg.spawn_pool)
+            # 配置的数目（spawn_pool / spawn_pool_by）是平时的大小；计数类目标要得更多时，至少给够
+            size = max(self.cfg.spawn_pool_by.get(key, self.cfg.spawn_pool), getattr(self, "_pool_floor", 0))
             for i in range(1, size + 1):
                 self._add_obj(f"new-{key}-{i}", "item", dict(props), pool=key)
 
@@ -1145,6 +1198,18 @@ class Compiler:
 
     # ----- 目标 -----
 
+    def _require_actions(self) -> None:
+        """一定要用到的动作：它多一个效果 (used-<名>)，目标里要求它成立。内容里没有 / 编不出来就做不成。"""
+        for name in sorted(self.cfg.require_actions):
+            pred = "used-" + _ident(name).lower()
+            mine = [s for s in self.schemas if s.source == name]
+            if not mine:
+                raise ValueError(f"{name} can't be done here")
+            self._declare(pred, [], ("goal",))
+            for s in mine:
+                s.eff.append(Eff(f"({pred})", pred))
+            self.goals = [replace(g, pre=g.pre + [Lit(f"({pred})", pred)]) for g in self.goals]
+
     def _compile_goal(self, goal: List[Dict[str, Any]]) -> None:
         self._where = "goal"
         me = self.by_name[self.character]
@@ -1181,61 +1246,144 @@ class Compiler:
 
     # ----- 相关性剪枝 -----
 
-    def _helps(self, s: Schema, e: Eff, needs: Dict[Tuple[str, str], Set[Tuple[str, ...]]]) -> bool:
-        """效果 e 能否满足某个所需事实：谓词、方向一致，且参数能对上（常量相等 / 变量类型容得下且没被 ≠ 排除）。"""
+    def _helps(self, s: Schema, e: Eff, needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]]) -> bool:
+        """效果 e 能否满足某个所需事实：谓词、方向一致，且参数能对上（常量相等 / 变量类型容得下且没被 ≠ 排除）。
+        所需事实的参数：常量、"*"（任意），或一组对象（frozenset：只有这些对象才有用，见 _bindings）。"""
         eargs = _atom_args(e.text)
         types: Dict[str, str] = {}
         for var, typ in s.params:
             types.setdefault(var, typ)
         neq = {tuple(l.args()) for l in s.pre if l.sym == "=" and l.neg}
 
-        def match(nargs: Tuple[str, ...]) -> bool:
+        def fits(ea: str, na: str) -> bool:
+            obj = self.objs.get(na)
+            return (obj is not None and self._fits(obj, types.get(ea, "object"))
+                    and (ea, na) not in neq and (na, ea) not in neq)
+
+        def match(nargs: Tuple[Any, ...]) -> bool:
             if len(nargs) != len(eargs):
                 return True
             for ea, na in zip(eargs, nargs):
                 if na == "*":
                     continue
-                if ea.startswith("?"):
-                    obj = self.objs.get(na)
-                    if (obj is None or not self._fits(obj, types.get(ea, "object"))
-                            or (ea, na) in neq or (na, ea) in neq):
+                if isinstance(na, frozenset):
+                    if not (any(fits(ea, o) for o in na) if ea.startswith("?") else ea in na):
+                        return False
+                elif ea.startswith("?"):
+                    if not fits(ea, na):
                         return False
                 elif ea != na:
                     return False
             return True
 
+        def covers(nargs: Tuple[Any, ...], fact: Tuple[str, ...]) -> bool:
+            return len(nargs) != len(fact) or all(
+                na == "*" or (fa in na if isinstance(na, frozenset) else fa == na) for na, fa in zip(nargs, fact))
+
         for p in e.gives():
-            if not any(match(n) for n in needs.get((e.sym, p), ())):
+            wanted = [n for n in needs.get((e.sym, p), ()) if match(n)]
+            if not wanted:
                 continue
-            # 松弛：否定前提只为「初始就为真」的事实去找删除它的动作（不考虑先做出来再撤销）
+            # 松弛：否定前提只为「初始就为真」的事实去找删除它的动作（不考虑先做出来再撤销）；
+            # 那个事实还得落在需要它的范围里（例如只有还没拿到手的东西，"没被拿着"才有用）
             if p == "-" and self.cfg.negative_needs == "initial" and e.sym in self.facts:
-                if not any(match(f) for f in self._facts(e.sym)):
+                if not any(match(f) and any(covers(n, f) for n in wanted) for f in self._facts(e.sym)):
                     continue
             return True
         return False
 
-    @staticmethod
-    def _add_needs(needs: Dict[Tuple[str, str], Set[Tuple[str, ...]]], lits: List[Lit]) -> None:
-        for l in lits:
-            args = tuple("*" if a.startswith("?") else a for a in _atom_args(l.text))
+    def _bindings(self, s: Schema, helpful: List[Eff],
+                  needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]]) -> Dict[str, frozenset]:
+        """动作因为这些效果才有用：每个参数只取真用得上的对象——
+        需要这个效果的那些需要能接受的（交木头要"拿着木头"，所以捡起来的 ?i 只取木头），
+        再去掉效果本来就成立的（已经拿在手里的东西，捡起来什么也得不到）。
+        有用的效果里有一个不含这个参数，就不收窄。松弛语义（不看删除）下这样剪不会丢掉有用的动作。"""
+        types: Dict[str, str] = {}
+        for var, typ in s.params:
+            types.setdefault(var, typ)
+        out: Dict[str, frozenset] = {}
+        for var, typ in types.items():
+            allowed: Set[str] = set()
+            for e in helpful:
+                args = _atom_args(e.text)
+                if var not in args:
+                    allowed = set()
+                    break
+                pos = args.index(var)
+                fitting = {o.id for o in self.objs.values() if self._fits(o, typ)}
+                got: Set[str] = set()
+                for p in e.gives():
+                    for n in needs.get((e.sym, p), ()):
+                        if len(n) != len(args) or any(
+                                not a.startswith("?") and na != "*"
+                                and not (a in na if isinstance(na, frozenset) else a == na)
+                                for a, na in zip(args, n)):
+                            continue  # 常量位置对不上这条需要
+                        na = n[pos]
+                        got |= fitting if na == "*" else (fitting & set(na) if isinstance(na, frozenset)
+                                                          else fitting & {na})
+                single = all(a == var or not a.startswith("?") for a in args)
+                if single and e.gives() == {"+"} and e.sym in self.facts:
+                    true_now = set(self._facts(e.sym))
+                    got = {o for o in got if tuple(o if a == var else a for a in args) not in true_now}
+                if not got:
+                    allowed = set()
+                    break
+                allowed |= got
+            else:
+                if allowed:
+                    out[var] = frozenset(allowed)
+        return out
+
+    def _add_needs(self, needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]], s: Schema,
+                   bound: Optional[Dict[str, frozenset]] = None) -> None:
+        """s 的前提要什么。变量记成它能取的对象（参数类型容得下的，或 _bindings 收窄过的），
+        不记成"任意"：交木头要的是"拿着一根木头"，做出一把矛帮不上。"""
+        bound = bound or {}
+        types: Dict[str, str] = {}
+        for var, typ in s.params:
+            types.setdefault(var, typ)
+        objs: Dict[str, Any] = {}
+
+        def of(var: str) -> Any:
+            if var in bound:
+                return bound[var]
+            typ = types.get(var, "object")
+            if typ == "object":
+                return "*"
+            if typ not in objs:
+                objs[typ] = frozenset(o.id for o in self.objs.values() if self._fits(o, typ))
+            return objs[typ]
+
+        for l in s.pre:
+            args = tuple(of(a) if a.startswith("?") else a for a in _atom_args(l.text))
             for p in l.needs():
                 needs.setdefault((l.sym, p), set()).add(args)
 
     def _prune(self) -> None:
-        """只保留能把某个所需事实往需要的方向推的动作；保留动作里所有涉及相关符号的效果。"""
-        needs: Dict[Tuple[str, str], Set[Tuple[str, ...]]] = {}
+        """只保留能把某个所需事实往需要的方向推的动作；保留动作里所有涉及相关符号的效果。
+        动作引出的需要按它真正有用的对象收窄（_bindings）；后来又因为别的效果、对别的对象有用了，
+        就放宽再推一遍，不会漏掉。"""
+        needs: Dict[Tuple[str, str], Set[Tuple[Any, ...]]] = {}
         for g in self.goals:
-            self._add_needs(needs, g.pre)
-        active: Set[int] = set()
+            self._add_needs(needs, g)
+        active: Dict[int, Dict[str, frozenset]] = {}
         changed = True
         while changed:
             changed = False
             for i, s in enumerate(self.schemas):
-                if i in active or not any(self._helps(s, e, needs) for e in s.eff):
+                helpful = [e for e in s.eff if self._helps(s, e, needs)]
+                if not helpful:
                     continue
-                active.add(i)
+                bound = self._bindings(s, helpful, needs)
+                if i in active:
+                    old = active[i]
+                    bound = {v: old[v] | b for v, b in bound.items() if v in old}  # 只会放宽
+                    if bound == old:
+                        continue
+                active[i] = bound
                 changed = True
-                self._add_needs(needs, s.pre)
+                self._add_needs(needs, s, bound)
                 for e in s.eff:
                     for r in e.reads:
                         for p in ("inc", "dec"):
@@ -1264,6 +1412,12 @@ class Compiler:
                 alive = True
                 for lit in s.pre:
                     args = lit.args()
+                    if lit.sym == "=" and len(args) == 2 and not any(a.startswith("?") for a in args):
+                        # 两个常量相不相等编译时就知道（ENHSP 读到 (not (= Kai Reed)) 会把整个问题判成无解）
+                        if (args[0] == args[1]) == lit.neg:
+                            alive = False
+                            break
+                        continue
                     if (
                         lit.numeric or lit.sym in changed or lit.sym not in self.preds
                         or any(a.startswith("?") for a in args)
@@ -1281,6 +1435,473 @@ class Compiler:
         self.schemas = fold(self.schemas)
         self.goals = fold(self.goals)
         self._fact_cache.clear()
+
+    # ----- 一模一样的东西按数量算 -----
+
+    _PLACE_PREDS = ("located-at", "has-item", "held", "unspawned")
+
+    def _collapse_counts(self) -> None:
+        """一模一样的东西（同一类、不变的属性全一样、没被动作 / 目标点名、会变的只有"在哪"）
+        不再一个个当对象，只记"某处有几个"：地上某地 / 某人手上 / 还没生成（预留）。
+        用到它们的动作改成"从哪儿少一个、到哪儿多一个"；要两个就少两个；只是用一下（斧头）就只要求至少一个。
+        8 根一样的木头不会再有"先捡哪根"的组合，也不用再预留生成的空位：交 12 根木头从 60 秒解不出到 0.2 秒。
+        计划里这些东西写成 kind:<类>，执行时绑定到真的那件（item_chain.resolve_step_args）。"""
+        dynamic = {e.sym for sch in self.all_schemas() for e in sch.eff}
+        named: Set[str] = set()
+        for sch in self.all_schemas():
+            for text in [l.text for l in sch.pre] + [e.text for e in sch.eff] + list(sch.decode):
+                named |= {tok for tok in re.findall(r"[A-Za-z][\w-]*", text) if tok in self.objs}
+        classes: Dict[str, List[Obj]] = {}
+        for o in self.objs.values():
+            if o.type == "item" and o.ptype not in _MEMBERS:
+                classes.setdefault(o.ptype, []).append(o)
+        for cls, members in list(classes.items()):
+            if (len(members) < self.cfg.count_min or any(m.id in named for m in members)
+                    or not self._uniform(members, dynamic)):
+                classes.pop(cls)
+        if not classes:
+            return
+        out_schemas: List[Schema] = []
+        out_goals: List[Schema] = []
+        bad: Set[str] = set()
+        for _ in range(len(classes) + 1):  # 改写不了的类别去掉，再来一遍
+            out_schemas, out_goals, bad = [], [], set()
+            for sch in self.schemas:
+                out_schemas += self._count_schema(sch, classes, bad)
+            for g in self.goals:
+                out_goals += self._count_schema(g, classes, bad)
+            if not bad:
+                break
+            for cls in bad:
+                classes.pop(cls, None)
+            if not classes:
+                return
+        self._count_classes = {cls: members for cls, members in classes.items()}
+        self._count_cap = self._levels_needed(classes, out_schemas + out_goals)
+        self._count_start = self._count_places(classes)
+        for cls, members in classes.items():
+            for m in members:
+                self.objs.pop(m.id, None)
+                if not m.pool:
+                    self.by_name.pop(m.name, None)
+            self.report.add(cls, "", f"{len(members)} interchangeable items counted instead of listed")
+        if not self._counts_as_numbers():
+            for i in range(self._count_cap + 1):
+                self.objs[f"n{i}"] = Obj(f"n{i}", f"n{i}", "num", {}, "", "num")
+            self._declare("succ", ["num", "num"], ("succ",))
+        self.schemas, self.goals = out_schemas, out_goals
+        if not self.goals:
+            raise ValueError("Goal is impossible in this world")
+        self._fact_cache.clear()
+
+    def _levels_needed(self, classes: Dict[str, List[Obj]], schemas: List[Schema]) -> int:
+        """数量档位建到几：要多少建多少——目标还差几个、每类现有的总数再加上来源最多能生成的
+        （树上还有几根；没有已知来源就按目标要几个）、一个动作一次要几个；max_levels 只是安全上限。"""
+        need = max(1, getattr(self, "_pool_floor", 0))
+        supply = getattr(self, "_supply", 0) or need
+        top = need
+        made = getattr(self, "_spawned", set())
+        for cls, members in classes.items():
+            real = len([m for m in members if not m.pool])
+            top = max(top, real + (supply if cls in made else 0))  # 有动作会生成它，才加上能生成的
+        for sch in schemas:
+            for lit in sch.pre:
+                m = re.match(r"\(not \(cnt-\S+ \S+ n(\d+)\)\)", lit.pddl())
+                if m:
+                    top = max(top, int(m.group(1)) + 1)
+        return min(int(self.cfg.max_levels), top)
+
+    def _uniform(self, members: List[Obj], dynamic: Set[str]) -> bool:
+        """这一类东西能不能互换：会变的谓词只有"在哪"那几个；不变的谓词对每一件都一样（预留池的标记除外）。"""
+        for pred, types in self.preds.items():
+            if pred.startswith("pool-") or pred in self._PLACE_PREDS or pred in ("succ", "goal-reached"):
+                continue
+            positions = [j for j, t in enumerate(types) if self._fits(members[0], t)]
+            if not positions:
+                continue
+            if pred in dynamic and self._may_change(pred, positions, members):
+                return False
+            facts = self._facts(pred)
+            sig = None
+            for m in members:
+                mine = frozenset((j, tuple("*" if a == m.id else a for a in f)) for f in facts
+                                 for j in positions if f[j] == m.id)
+                if sig is None:
+                    sig = mine
+                elif mine != sig:
+                    return False
+        return True
+
+    def _may_change(self, pred: str, positions: List[int], members: List[Obj]) -> bool:
+        """有没有动作会改这一类东西的这个谓词：效果里那个位置是其中一件，或者是能填它们的变量。
+        （工地还缺几根展开成的 need_log-n3 类型是泛泛的 item，但只有 Site 的会变，木头的不会。）"""
+        ids = {m.id for m in members}
+        for sch in self.all_schemas():
+            types: Dict[str, str] = {}
+            for var, typ in sch.params:
+                types.setdefault(var, typ)
+            for e in sch.eff:
+                if e.sym != pred:
+                    continue
+                args = _atom_args(e.text)
+                for j in positions:
+                    if j >= len(args):
+                        continue
+                    a = args[j]
+                    if a in ids or (a.startswith("?") and self._fits(members[0], types.get(a, "object"))):
+                        return True
+        return False
+
+    def _count_places(self, classes: Dict[str, List[Obj]]) -> Dict[Tuple[str, str, str], int]:
+        """开局每类东西在哪、各几个：(类, at / held / pool, 地点或人)。"""
+        held = {f[1]: f[0] for f in self._facts("has-item")} if "has-item" in self.preds else {}
+        at = {f[0]: f[1] for f in self._facts("located-at")} if "located-at" in self.preds else {}
+        out: Dict[Tuple[str, str, str], int] = {}
+        for cls, members in classes.items():
+            for m in members:
+                if m.id in held:
+                    key = (cls, "held", held[m.id])
+                elif m.id in at:
+                    key = (cls, "at", at[m.id])
+                elif m.pool:
+                    key = (cls, "pool", "")
+                else:
+                    continue
+                out[key] = out.get(key, 0) + 1
+            if any(m.pool for m in members):
+                out[(cls, "pool", "")] = self._count_cap  # 能生成多少就生成多少，不再受预留个数限制
+        return out
+
+    def _count_facts(self, cls: str, where: str) -> List[Tuple[str, ...]]:
+        cap = self._count_cap
+
+        def n(c: int) -> str:
+            return f"n{min(c, cap)}"
+
+        start = self._count_start
+        if where == "pool":
+            return [(n(start.get((cls, "pool", ""), 0)),)]
+        typ = "location" if where == "at" else "person"
+        return [(o.id, n(start.get((cls, where, o.id), 0))) for o in self._of_type(typ)]
+
+    def _count_schema(self, sch: Schema, classes: Dict[str, List[Obj]], bad: Set[str]) -> List[Schema]:
+        """把用到"按数量算"的东西的动作改写；参数是泛泛的 item 时，原样一份（管别的东西）+ 每类一份。"""
+        types: Dict[str, str] = {}
+        for var, typ in sch.params:
+            types.setdefault(var, typ)
+        options: List[List[Optional[str]]] = []
+        vars_: List[str] = []
+        for var, typ in types.items():
+            fit = [cls for cls, ms in classes.items() if self._fits(ms[0], typ)]
+            if not fit:
+                continue
+            vars_.append(var)
+            options.append(([None] if typ != fit[0] or len(fit) > 1 or typ in _MEMBERS else []) + fit)
+        if not vars_:
+            return [sch]
+        if len(vars_) > 3:
+            bad.update(c for o in options for c in o if c)
+            return [sch]
+        out: List[Schema] = []
+        for k, combo in enumerate(itertools.product(*options)):
+            pick = {v: c for v, c in zip(vars_, combo) if c}
+            if not pick:
+                out.append(sch)
+                continue
+            made = self._count_variant(sch, pick, types, classes, bad, k)
+            if made is not None:
+                out.append(made)
+        return out
+
+    def _count_variant(self, sch: Schema, pick: Dict[str, str], types: Dict[str, str],
+                       classes: Dict[str, List[Obj]], bad: Set[str], k: int) -> Optional[Schema]:
+        start_of: Dict[str, Optional[Tuple[str, str]]] = {v: None for v in pick}
+        end_of: Dict[str, Optional[Tuple[str, str]]] = {v: None for v in pick}
+        removed: Dict[str, bool] = {v: False for v in pick}
+        pre: List[Lit] = []
+        rep_obj = {v: classes[c][0] for v, c in pick.items()}
+        pool_keys = {c: {m.pool for m in classes[c] if m.pool} for c in set(pick.values())}
+
+        def fail(var: str) -> None:
+            bad.add(pick[var])
+
+        for lit in sch.pre:
+            args = lit.args()
+            mine = [a for a in args if a in pick]
+            if not mine:
+                pre.append(lit)
+                continue
+            v = mine[0]
+            sym = lit.sym
+            if sym == "=":
+                continue  # 两件不同的同类东西：数量够就行
+            if lit.numeric or len(set(mine)) > 1:
+                fail(v)
+                return None
+            if sym == "located-at" and args[0] == v and not lit.neg:
+                start_of[v] = ("at", args[1])
+            elif sym == "has-item" and args[1] == v and not lit.neg:
+                start_of[v] = ("held", args[0])
+            elif sym == "unspawned" and not lit.neg:
+                start_of[v] = ("pool", "")
+                self._spawned = getattr(self, "_spawned", set()) | {pick[v]}
+            elif sym == "held":
+                continue  # 跟"在谁手上"一致，数量里已经有了
+            elif sym.startswith("pool-"):
+                if lit.neg or sym[5:] not in pool_keys[pick[v]]:
+                    return None  # 这一类不是那个预留池生成的
+            elif sym in self._PLACE_PREDS:
+                fail(v)
+                return None
+            else:
+                if any(a.startswith("?") and a != v for a in args):
+                    fail(v)
+                    return None
+                ground = tuple(rep_obj[v].id if a == v else a for a in args)
+                if (ground in set(self._facts(sym))) == lit.neg:
+                    return None  # 这一类东西不满足这个不变的条件：这一份做不了
+        eff: List[Eff] = []
+        for e in sch.eff:
+            args = _atom_args(e.text)
+            mine = [a for a in args if a in pick]
+            if not mine:
+                eff.append(e)
+                continue
+            v = mine[0]
+            neg = e.text.startswith("(not ")
+            if e.sym == "located-at" and args[0] == v:
+                if neg:
+                    removed[v] = True
+                else:
+                    end_of[v] = ("at", args[1])
+            elif e.sym == "has-item" and args[1] == v:
+                if neg:
+                    removed[v] = True
+                else:
+                    end_of[v] = ("held", args[0])
+            elif e.sym == "unspawned":
+                if neg:
+                    removed[v] = True
+                else:
+                    end_of[v] = ("pool", "")
+            elif e.sym == "held":
+                continue
+            else:
+                fail(v)
+                return None
+        delta: Dict[Tuple[str, str, str], int] = {}
+        need: Dict[Tuple[str, str, str], int] = {}
+        for v, cls in pick.items():
+            if start_of[v] is None:
+                fail(v)
+                return None
+            src = (cls,) + start_of[v]
+            need[src] = need.get(src, 0) + 1
+            if removed[v] or end_of[v] is not None:
+                delta[src] = delta.get(src, 0) - 1
+            if end_of[v] is not None:
+                dst = (cls,) + end_of[v]
+                delta[dst] = delta.get(dst, 0) + 1
+        params = [(v, t) for v, t in types.items() if v not in pick]
+        counter = itertools.count()
+
+        def fresh() -> str:
+            var = f"?q{next(counter)}"
+            params.append((var, "num"))
+            return var
+
+        for place in sorted(set(need) | set(delta)):
+            cls, where, arg = place
+            if where == "pool":
+                # 预留池当作取之不尽：能生成几个由来源决定（树上还有几根），不再多一个"池里剩几个"的参数
+                continue
+            pred = f"cnt-{cls}-{where}"
+            d, r = delta.get(place, 0), need.get(place, 0)
+            if self._counts_as_numbers():
+                # 数量就是数值：至少有几个、加几减几，都直接写（不用档位、不多参数）
+                self.fluents[pred] = ("location" if where == "at" else "person", f"#count:{cls}:{where}")
+                fl = f"({pred} {arg})"
+                low = max(r, -d if d < 0 else 0)
+                if low:
+                    pre.append(Lit(f"(>= {fl} {low})", pred, numeric=True))
+                if d:
+                    eff.append(Eff(f"({'increase' if d > 0 else 'decrease'} {fl} {abs(d)})", pred))
+                continue
+            self._declare(pred, ["location" if where == "at" else "person", "num"], ("count", cls, where))
+            head = f"({pred} {arg} "
+            # 至少 r 个：每处只有一个档位成立，"不是 n0 … n(r-1)" 就是至少 r 个，不用多一个参数
+            # （只是用一下的工具：斧头"不是 n0" 就行；以前多一个 0..12 的参数，砍树的动作被展开成上万个）
+            for i in range(r if d == 0 else 0):
+                pre.append(Lit(f"{head}n{i})", pred, neg=True))
+            if d == 0:
+                continue
+            cur = fresh()
+            pre.append(Lit(f"{head}{cur})", pred))
+            new = cur
+            if d < 0:
+                for _ in range(-d):  # 往下数 |d| 步：数得出来就是够
+                    nxt = fresh()
+                    pre.append(Lit(f"(succ {nxt} {new})", "succ"))
+                    new = nxt
+            else:
+                for _ in range(d):
+                    nxt = fresh()
+                    pre.append(Lit(f"(succ {new} {nxt})", "succ"))
+                    new = nxt
+            eff += [Eff(f"(not {head}{cur}))", pred), Eff(f"{head}{new})", pred)]
+        decode = [f"kind:{self._class_kind(pick[t])}" if t in pick else t for t in sch.decode]
+        return replace(sch, name=f"{sch.name}--k{k}", params=params, pre=pre, eff=eff, decode=decode)
+
+    def _class_kind(self, cls: str) -> str:
+        ms = (getattr(self, "_count_classes", None) or {}).get(cls) or []
+        for o in self.objs.values():
+            if o.ptype == cls:
+                ms = [o]
+                break
+        o = ms[0] if ms else None
+        if o is not None:
+            return str(o.props.get("archetype") or self._kind(o) or cls[2:]).lower()
+        return cls[2:] if cls.startswith("k-") else cls
+
+    # ----- 计数器展开成档位 -----
+
+    _EFF_RE = re.compile(r"^\((increase|decrease|assign)\s+\((\S+)\s+([^\s()]+)\)\s+(-?[\d.]+)\)$")
+    _CMP_RE = re.compile(r"^\((>=|<=|>|<|=)\s+\((\S+)\s+([^\s()]+)\)\s+(-?[\d.]+)\)$")
+    MAX_LEVEL_VARIANTS = 64  # 一个动作按档位最多拆成几份；超过就不展开那个计数器
+
+    def _unroll_counters(self) -> None:
+        """小整数计数器（例如工地还缺几根木头）换成档位谓词 (<f>-n<k> ?x)：
+        改它的动作按"现在是几"拆成几份，条件在拆的时候就算掉，目标里的比较换成对应的档位。
+        只展开这样的：初始值都是 0..max_levels 的整数，动作只把它加 / 减 / 设成整数常量，
+        条件只拿它和常量比。展开完没有数值了，就是经典规划，用 Fast Downward 而不是 ENHSP。"""
+        cap_all = int(self.cfg.max_levels)
+        schemas = self.schemas + self.goals
+        ok: Dict[str, int] = {}
+        for f, (typ, prop) in self.fluents.items():
+            values = [_int_value(o.props.get(prop)) for o in self._of_type(typ)]
+            if any(v is None or v < 0 or v > cap_all for v in values):
+                continue
+            ok[f] = max([0] + [v for v in values if v is not None])
+        if not ok:
+            return
+        grows: Set[str] = set()
+        step: Dict[str, int] = {}
+        bound: Dict[str, int] = {}
+        spawns: Set[str] = set()
+        for s in schemas:
+            for e in s.eff:
+                syms = {e.sym} | set(e.reads)
+                hit = [f for f in ok if f in syms]
+                if not hit:
+                    continue
+                m = self._EFF_RE.match(e.text)
+                if not m or m.group(2) not in ok or e.reads or _int_value(m.group(4)) is None:
+                    for f in hit:
+                        ok.pop(f, None)
+                    continue
+                if m.group(1) == "increase" or (m.group(1) == "assign"):
+                    grows.add(m.group(2))
+                    step[m.group(2)] = max(step.get(m.group(2), 0), abs(_int_value(m.group(4)) or 0))
+                if m.group(1) == "decrease" and any(x.text.startswith("(not (unspawned") for x in s.eff):
+                    spawns.add(m.group(2))  # 生成东西时减它：它就是来源（树上还有几根）
+            for lit in s.pre:
+                if not lit.numeric:
+                    continue
+                m = self._CMP_RE.match(lit.pddl())
+                named = set(re.findall(r"\((\S+)\s", lit.text)) & set(ok)
+                if not m or m.group(2) not in ok or len(named) > 1:
+                    for f in named:
+                        ok.pop(f, None)
+                    continue
+                bound[m.group(2)] = max(bound.get(m.group(2), 0), int(abs(float(m.group(4)))) + 1)
+        if not ok:
+            return
+        # 要多少建多少：只会减的，最多就是开局的数；会加的，最多到它要比的那个数（或开局的数）再加一步
+        cap = {f: (min(cap_all, max(top, bound.get(f, 0)) + step.get(f, 1)) if f in grows else top)
+               for f, top in ok.items()}
+        for f in spawns & set(ok):
+            typ, prop = self.fluents[f]
+            self._supply += sum(_int_value(o.props.get(prop)) or 0 for o in self._of_type(typ))
+
+        def slots(sch: Schema) -> List[Tuple[str, str]]:
+            out: List[Tuple[str, str]] = []
+            for lit in sch.pre:
+                m = self._CMP_RE.match(lit.pddl()) if lit.numeric else None
+                if m and m.group(2) in ok and (m.group(2), m.group(3)) not in out:
+                    out.append((m.group(2), m.group(3)))
+            for e in sch.eff:
+                m = self._EFF_RE.match(e.text)
+                if m and m.group(2) in ok and (m.group(2), m.group(3)) not in out:
+                    out.append((m.group(2), m.group(3)))
+            return out
+
+        for sch in schemas:
+            n = 1
+            for f, _ in slots(sch):
+                n *= cap[f] + 1
+            if n > self.MAX_LEVEL_VARIANTS:
+                for f, _ in slots(sch):
+                    ok.pop(f, None)
+        if not ok:
+            return
+
+        def holds(op: str, v: int, bound: float) -> bool:
+            return {">=": v >= bound, "<=": v <= bound, ">": v > bound, "<": v < bound, "=": v == bound}[op]
+
+        def unroll(sch: Schema) -> List[Schema]:
+            mine = [(f, a) for f, a in slots(sch) if f in ok]
+            if not mine:
+                return [sch]
+            out: List[Schema] = []
+            for combo in itertools.product(*[range(cap[f] + 1) for f, _ in mine]):
+                level = dict(zip(mine, combo))
+                pre: List[Lit] = []
+                good = True
+                for lit in sch.pre:
+                    m = self._CMP_RE.match(lit.pddl()) if lit.numeric else None
+                    if m and (m.group(2), m.group(3)) in level:
+                        if not holds(m.group(1), level[(m.group(2), m.group(3))], float(m.group(4))):
+                            good = False
+                            break
+                        continue
+                    pre.append(lit)
+                if not good:
+                    continue
+                after = dict(level)
+                eff: List[Eff] = []
+                for e in sch.eff:
+                    m = self._EFF_RE.match(e.text)
+                    if m and (m.group(2), m.group(3)) in level:
+                        key, c = (m.group(2), m.group(3)), int(float(m.group(4)))
+                        after[key] = c if m.group(1) == "assign" else after[key] + (c if m.group(1) == "increase" else -c)
+                        continue
+                    eff.append(e)
+                if any(not 0 <= v <= cap[k[0]] for k, v in after.items()):
+                    continue  # 越出能表示的范围：这一份不要
+                for (f, a), v in level.items():
+                    pre.append(Lit(f"({f}-n{v} {a})", f"{f}-n{v}"))
+                    if after[(f, a)] != v:
+                        eff += [Eff(f"(not ({f}-n{v} {a}))", f"{f}-n{v}"),
+                                Eff(f"({f}-n{after[(f, a)]} {a})", f"{f}-n{after[(f, a)]}")]
+                tag = "_".join(str(v) for v in combo)
+                out.append(replace(sch, name=f"{sch.name}--n{tag}", pre=pre, eff=eff))
+            return out
+
+        for f in ok:
+            typ, prop = self.fluents[f]
+            for v in range(cap[f] + 1):
+                self._declare(f"{f}-n{v}", [typ], ("level", prop, v))
+        before = len(self.schemas)
+        self.schemas = [u for sch in self.schemas for u in unroll(sch)]
+        self.goals = [u for g in self.goals for u in unroll(g)]
+        for f in ok:
+            self.fluents.pop(f, None)
+            self.report.add(f, "", f"counter unrolled into levels 0..{cap[f]}")
+        if not self.goals:
+            raise ValueError("Goal is impossible in this world")
+        self._fact_cache.clear()
+        if len(self.schemas) != before:
+            self.report.add("", "", f"{before} actions became {len(self.schemas)} after unrolling counters")
 
     # ----- 单调数值化简 -----
 
@@ -1475,6 +2096,7 @@ class Compiler:
         cfg = self.cfg
         schemas = self.all_schemas()
         consts: Set[str] = {self.by_name[self.character]}
+        consts |= {self.by_name[n] for n in cfg.keep_items if n in self.by_name}
         for s in schemas:
             for text in [l.text for l in s.pre] + [e.text for e in s.eff] + list(s.decode):
                 consts |= {tok for tok in re.findall(r"[A-Za-z][\w-]*", text) if tok in self.objs}
@@ -1519,7 +2141,7 @@ class Compiler:
                     groups.setdefault(o.ptype, []).append(o)
             for items in groups.values():
                 items.sort(key=lambda o: (item_dist(o), o.name))
-                for o in items[cfg.max_per_kind:]:
+                for o in items[max(cfg.max_per_kind, getattr(self, "_pool_floor", 0)):]:  # 目标要几个至少留几个
                     drop[o.id] = "cap"
         before = len(self.objs)
         for oid in drop:
@@ -1556,8 +2178,10 @@ class Compiler:
             by_type.setdefault(o.ptype, []).append(o.id)
         consts = "\n    ".join(f"{' '.join(ids)} - {t}" for t, ids in sorted(by_type.items()))
         kinds = set(by_type) | {t for s in self.all_schemas() for _, t in s.params}
-        kind_types = " ".join(sorted(t for t in kinds if t not in _MEMBERS))
+        kind_types = " ".join(sorted(t for t in kinds if t not in _MEMBERS and t != "num"))
         types = "thing location - object person item - thing" + (f" {kind_types} - item" if kind_types else "")
+        if "num" in kinds:
+            types += " num - object"
         preds = "\n    ".join(
             f"({p}" + "".join(f" ?a{i} - {t}" for i, t in enumerate(types)) + ")"
             for p, types in sorted(self.preds.items()) if p in used
@@ -1621,6 +2245,14 @@ class Compiler:
             out = [(t, i) for t, i in sorted(self.accepts) if t in self.objs and i in self.objs]
         elif kind == "me":
             out = [(ids[self.character],)]
+        elif kind == "succ":  # 数量档位：n0 → n1 → …
+            out = [(f"n{i}", f"n{i + 1}") for i in range(self._count_cap) if f"n{i + 1}" in self.objs]
+        elif kind == "count":  # 按数量算的东西：某处现在有几个（没有的地方是 n0）
+            _, cls, where = src
+            out = self._count_facts(cls, where)
+        elif kind == "level":  # 展开的计数器：这个属性现在正好等于几
+            _, prop, value = src
+            out = [(o.id,) for o in self._of_type(typ) if _int_value(o.props.get(prop)) == value]
         elif kind == "goal":
             out = []
         self._fact_cache[pred] = out
@@ -1635,6 +2267,11 @@ class Compiler:
                 init += [f"({p} {' '.join(args)})" for args in self._facts(p)]
         for f, (typ, prop) in sorted(self.fluents.items()):
             if f not in used:
+                continue
+            if str(prop).startswith("#count:"):  # 按数量算的东西：开局某处有几个
+                _, cls, where = str(prop).split(":", 2)
+                for o in self._of_type(typ):
+                    init.append(f"(= ({f} {o.id}) {self._count_start.get((cls, where, o.id), 0)})")
                 continue
             for o in self._of_type(typ):
                 try:

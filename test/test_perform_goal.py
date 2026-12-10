@@ -112,7 +112,7 @@ def test_fulfil_an_unposted_ask_plans_to_hand_it_over(homestead, monkeypatch):
     _no_requests(monkeypatch)
     seen = {}
 
-    def compiled(world, character, want, buf):
+    def compiled(world, character, want, buf, goal_data=None):
         seen["want"] = want
         return goal_planner.PlanResult(success=True, plan=[("give", [character, "Stew1", "Keeper", "Yard"])])
 

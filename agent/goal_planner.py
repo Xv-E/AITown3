@@ -28,6 +28,9 @@ class PlanResult:
     used_rule_based: bool = False
     domain_str: str = ""
     problem_str: str = ""
+    # 缺的那几环，一种形状：{"kind", "what"}，能直接去补的再带 "next"（要去做的目标）。
+    #   learn / stew，reach / Cottage，unread / Cookbook（每件一条），money / 6（差几枚，next = 有偿委托）
+    gaps: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def _get_person_location(world: "Neo4jWorld", person: str) -> Optional[str]:
@@ -871,11 +874,61 @@ def plan_for_goal(
     return result
 
 
+def hierarchy_mode() -> str:
+    """planning.json 的 hierarchy：diagnose（默认，失败时用上层找缺口）/ plan（先走两层规划）/ off。"""
+    try:
+        from content import get_content
+
+        m = str(get_content().planning.get("hierarchy") or "diagnose").strip().lower()
+    except Exception:  # noqa: BLE001
+        return "diagnose"
+    return m if m in ("diagnose", "plan", "off") else "diagnose"
+
+
+UNREAD_LIMIT = 3  # 规划失败时最多提几样没读的东西
+UNREAD_FALLBACK = 2  # 一样都跟目标对不上时留几样
+
+
 def _plan_compiled(
     world: "Neo4jWorld",
     character: str,
     conditions: List[Dict[str, Any]],
     buf: Dict[str, str],
+    goal_data: Optional[Dict[str, Any]] = None,
+) -> PlanResult:
+    """编译 PDDL 规划。目标点名了办法（goal_data["method"]，一个动作名，比如 buy）时，计划里一定要用上它
+    （编译器的 require_actions）；用不上就做不成，如实说。"""
+    method = _method_action(goal_data)
+    res = _plan_compiled_once(world, character, conditions, buf, goal_data, require=method)
+    if method and not res.success:
+        res.error = f"Can't do it by {method}: {res.error}"
+    return res
+
+
+def _method_action(goal_data: Optional[Dict[str, Any]]) -> str:
+    """目标点名的办法：内容动作名（buy、craft_kale_stew）或能力名（take → pick_up）；认不出来就当没点名。"""
+    raw = str((goal_data or {}).get("method") or "").strip()
+    if not raw or raw.lower() in ("null", "none", "-", "any"):
+        return ""
+    try:
+        from content import get_content
+
+        content = get_content()
+    except Exception:  # noqa: BLE001
+        return ""
+    if raw in content.actions:
+        return raw
+    name = content.action_for(raw)
+    return name if name in content.actions else ""
+
+
+def _plan_compiled_once(
+    world: "Neo4jWorld",
+    character: str,
+    conditions: List[Dict[str, Any]],
+    buf: Dict[str, str],
+    goal_data: Optional[Dict[str, Any]] = None,
+    require: str = "",
 ) -> PlanResult:
     """从内容数据自动编译的 PDDL（planner/compiler.py）。
 
@@ -885,27 +938,139 @@ def _plan_compiled(
     from content import get_content
     from knowledge import filter_snapshot, load_knowledge, news_for, unknown_actions
 
+    import money
+
     know = load_knowledge(world, character)
     snap = filter_snapshot(load_snapshot(world), character, know)
     props = (snap.objects.get(character) or ("", {}))[1]
     hidden = set() if know.omniscient else unknown_actions(props, get_content())
-    overrides = {"exclude_actions": sorted(load_config().exclude_actions | hidden)} if hidden else None
+    # 钱单独算（agent/money.py）：主规划去掉 coins、不带挣钱的动作；规划完再算账，不够再挑挣钱的办法
+    spend, earn = money.money_actions(get_content())
+    use_money = bool(spend) and not money.about_money(conditions)
+    pay = {n: (a.params.index(a.item), abs(a.scale)) for n, a in spend.items() if a.item} if use_money else {}
+    weight = _coin_weight(props)
+    must = {"require_actions": [require]} if require else {}
+    # 两层规划自己处理没学会的动作，所以它的覆盖里不排除 hidden
+    upper_over = money.main_overrides(earn, must) if use_money else (must or None)
+    base: Optional[Dict[str, Any]] = dict(must)
+    if hidden:
+        base["exclude_actions"] = sorted(load_config().exclude_actions | hidden)
+    base = base or None
+    overrides = money.main_overrides(earn, base) if use_money else base
+    mode = hierarchy_mode()
+    gaps = None
+    if mode == "plan":
+        # 两层规划（planner/hierarchy.py）：上层挑办法、下层排步骤；不适合分层（None）或下层失败就走原来的路
+        import hierarchy
+
+        two = hierarchy.plan_two_level(snap, character, conditions, hidden=hidden, overrides=upper_over,
+                                       pay=pay, coin_weight=weight)
+        if two is not None and two.success:
+            buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
+            done = PlanResult(success=True, plan=list(two.plan), engine="two-level",
+                              domain_str=two.lower_domain, problem_str=two.lower_problem)
+            return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) \
+                if use_money else done
+        if two is not None and any(g.kind == "method" for g in two.gaps):
+            # 挑的办法做不完整件事：不悄悄换一种更复杂的做法（平面规划），说出来让她自己想
+            found = [{"kind": g.kind, "what": g.what} for g in two.gaps]
+            return PlanResult(success=False, gaps=found,
+                              error=f"What's missing: {'; '.join(g.text() for g in two.gaps)}. ({two.error})")
+        if two is not None and two.gaps:
+            gaps = two.gaps
     result = plan_compiled(world, character, conditions, overrides=overrides, snapshot=snap)
     buf["domain"] = result.get("domain") or ""
     buf["problem"] = result.get("problem") or ""
     if not result["success"]:
         err = f"Compiled PDDL: {result.get('error')}"
+        found: List[Dict[str, Any]] = []
+        if gaps is None and mode != "off":
+            # 缺哪一环：上层加借口（没学会的动作、去不了的地方）再求一次；只说做出什么 / 去哪，不说配方
+            import hierarchy
+
+            try:
+                gaps = hierarchy.diagnose(snap, character, conditions, hidden=hidden, overrides=upper_over,
+                                          pay=pay, coin_weight=weight)
+            except Exception:  # noqa: BLE001
+                gaps = []
         if hidden:
-            # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的
-            unread = sorted(n for n, (label, p) in snap.objects.items()
-                            if label == "Item" and news_for(p, props, content=get_content())["actions"])
-            err += " (there are things you haven't learned how to do yet"
-            err += f"; you haven't read: {', '.join(unread)})" if unread else ")"
-        return PlanResult(success=False, error=err)
-    return PlanResult(
+            # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的。
+            # 东西多了只提跟这件事有关的几样（recall：关键词 / 语义），带上说明；
+            # 放在最前面，存成卡住的打算时被截断的是后面的 PDDL 错误，不是书名。
+            import recall
+
+            content = get_content()
+            unread = [(n, p) for n, (label, p) in sorted(snap.objects.items())
+                      if label == "Item" and news_for(p, props, content=content)["actions"]]
+            query = recall.goal_query(goal_data, conditions)
+            picked = recall.rank(query, [((n, p), recall.item_text(n, p, content)) for n, p in unread],
+                                 limit=UNREAD_LIMIT, fallback=UNREAD_FALLBACK)
+            note = "There are things you haven't learned how to do yet"
+            if picked:
+                note += f"; you haven't read: {'; '.join(recall.describe(n, p, content) for n, p in picked)}"
+                found += [{"kind": "unread", "what": n} for n, _ in picked]
+            err = f"{note}. {err}"
+        if gaps:
+            err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
+        found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + found
+        return PlanResult(success=False, error=err, gaps=found)
+    done = PlanResult(
         success=True,
         plan=list(result["plan"]),
         engine=f"compiled:{result.get('engine', '')}",
+        domain_str=result.get("domain") or "",
+        problem_str=result.get("problem") or "",
+    )
+    return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) if use_money else done
+
+
+def _coin_weight(props: Dict[str, Any]) -> float:
+    """一枚金币顶走几步（比较买和自己做时用）：人物的 coin_weight，默认 1。"""
+    try:
+        return max(0.0, float(props.get("coin_weight", 1.0)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]], done: PlanResult,
+                  spend, earn, base: Optional[Dict[str, Any]], buf: Dict[str, str]) -> PlanResult:
+    """算账：钱够就照原计划；不够就挑挣钱的办法（不动计划要用的东西），带上钱整个再求一次，
+    先挣后花的顺序交给规划器。挣不够就如实说差多少、她知道的挣钱门路。"""
+    import money
+    from compiler import load_config, plan_compiled
+
+    b = money.budget(done.plan, snap, character, spend)
+    if b.need <= 0:
+        return done
+    items = {n for n, (label, _) in snap.objects.items() if label == "Item"}
+    reserved = {a for _, args in done.plan for a in args if a in items}
+    picked = money.choose(money.earning_options(snap, character, earn, reserved), b.need)
+    jobs = money.paid_jobs(world, character)
+    short = money.short_text(b, [j["text"] for j in jobs])
+    gap: Dict[str, Any] = {"kind": "money", "what": b.need}
+    if jobs:
+        gap["next"] = [j["goal"] for j in jobs]  # 去做就有钱的委托
+    if picked is None:
+        return PlanResult(success=False, error=f"What's missing: {short}.", gaps=[gap])
+    sold = {o.item for o in picked if o.item}
+    keep_out = sorted(i for i, h in snap.holder.items() if h == character and i not in reserved and i not in sold)
+    cfg = load_config(base)
+    over = {
+        "exclude_actions": sorted(cfg.exclude_actions | (set(earn) - {o.action for o in picked})),
+        "exclude_items": sorted(cfg.exclude_items | set(keep_out)),
+        "keep_items": sorted(cfg.keep_items | sold),  # 要卖的东西：类别没被别的动作用到也不能剪掉
+        "require_actions": sorted(cfg.require_actions),
+    }
+    result = plan_compiled(world, character, conditions, overrides=over, snapshot=snap)
+    buf["domain"] = result.get("domain") or ""
+    buf["problem"] = result.get("problem") or ""
+    if not result["success"]:
+        return PlanResult(success=False, gaps=[gap],
+                          error=f"What's missing: {short}. Compiled PDDL (earning first): {result.get('error')}")
+    return PlanResult(
+        success=True,
+        plan=list(result["plan"]),
+        engine=f"money:{result.get('engine', '')}",
         domain_str=result.get("domain") or "",
         problem_str=result.get("problem") or "",
     )
@@ -926,13 +1091,14 @@ def _compiled_fallback(
     conditions: List[Dict[str, Any]],
     failed: PlanResult,
     buf: Dict[str, str],
+    goal_data: Optional[Dict[str, Any]] = None,
 ) -> PlanResult:
     """planning.json 的 fallback 里列出的目标：规则规划失败后再用编译 PDDL 试一次。"""
     from compiler import load_config
 
     if goal_term not in load_config().fallback:
         return failed
-    result = _plan_compiled(world, character, conditions, buf)
+    result = _plan_compiled(world, character, conditions, buf, goal_data)
     if result.success:
         return result
     failed.error = f"{failed.error}; {result.error}"
@@ -985,7 +1151,7 @@ def _plan_for_goal_impl(
         poster, kind = (reqs[0]["poster"], reqs[0]["kind"]) if reqs else (str(target), asked)
         # 弄一件他要的那类东西，交到他手上（采集 / 制造 / 购买都行，交给规划器）
         want = [{"op": "has_item", "person": poster, "item": f"kind:{kind}"}]
-        return _finalize(_plan_compiled(world, character, want, buf))
+        return _finalize(_plan_compiled(world, character, want, buf, goal_data))
 
     if goal_term == "Form alliance":
         if not target:
@@ -993,13 +1159,13 @@ def _plan_for_goal_impl(
         # 走过去、提出结盟（propose_alliance）；对方答不答应要到当面才知道
         want = [{"op": "has_rel", "a": "@self", "b": str(target), "rel": "ALLY",
                  "a_label": "Person", "b_label": "Person", "directed": True}]
-        return _finalize(_plan_compiled(world, character, want, buf))
+        return _finalize(_plan_compiled(world, character, want, buf, goal_data))
 
     if goal_term == "Achieve":
         conditions = goal_data.get("conditions") or []
         if not conditions:
             return PlanResult(success=False, error="Achieve requires conditions")
-        return _finalize(_plan_compiled(world, character, list(conditions), buf))
+        return _finalize(_plan_compiled(world, character, list(conditions), buf, goal_data))
 
     if goal_term in ("Collect item", "Accumulate items") and target and str(target).startswith("kind:"):
         from item_chain import load_world_view, plan_obtain
@@ -1008,7 +1174,7 @@ def _plan_for_goal_impl(
         if steps is None:
             failed = PlanResult(success=False, error=_as_far_as_known(err), used_rule_based=True)
             want = [{"op": "has_item", "person": "@self", "item": str(target)}]
-            return _finalize(_compiled_fallback(world, character, goal_term, want, failed, buf))
+            return _finalize(_compiled_fallback(world, character, goal_term, want, failed, buf, goal_data))
         return _finalize(PlanResult(
             success=True, plan=steps, engine="rule:chain", used_rule_based=True
         ))

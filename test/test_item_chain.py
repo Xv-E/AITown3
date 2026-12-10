@@ -106,3 +106,34 @@ if __name__ == "__main__":
         if callable(fn) and getattr(fn, "__name__", "").startswith("test_"):
             fn()
     print("ok")
+
+
+# ---------- 执行时把 kind:<类> 绑到真的那件 ----------
+
+class _Things:
+    """够 resolve_step_args 用：Kai 手上两颗甘蓝；脚下地上三根木头。"""
+
+    held = {"Kai": ["Kale1", "Kale2"]}
+    ground = ["Log1", "Log2", "Log3"]
+
+    def run_query(self, q, **k):
+        kind, skip = k["k"], set(k["skip"])
+        if "HAS_ITEM]->(i:Item)" in q and "LOCATED_AT" not in q:
+            pool = [i for i in self.held.get(k["n"], []) if i.lower().startswith(kind)]
+        else:
+            pool = [i for i in self.ground if i.lower().startswith(kind)]
+        return [{"name": i} for i in pool if i not in skip][:1]
+
+
+def test_kind_placeholders_bind_by_where_the_action_takes_them():
+    from item_chain import resolve_step_args
+
+    w = _Things()
+    # pick_up 的东西从地上来；use_on 先看手上
+    assert resolve_step_args(w, "Kai", ["Kai", "kind:log", "Forest"], "pick_up") == ["Kai", "Log1", "Forest"]
+    assert resolve_step_args(w, "Kai", ["Kai", "kind:kale", "Site"], "use_on")[1] == "Kale1"
+    # 一步里两个同类占位：两件不同的
+    assert resolve_step_args(w, "Kai", ["Kai", "kind:kale", "kind:kale", "Cottage"], "craft_kale_stew") == \
+        ["Kai", "Kale1", "Kale2", "Cottage"]
+    # 没有就留着占位（预检查会说找不到）
+    assert resolve_step_args(w, "Kai", ["Kai", "kind:fish", "Forest"], "pick_up")[1] == "kind:fish"

@@ -121,5 +121,11 @@ def test_compiled_pddl_only_sees_known_world():
     assert snap.location["Log1"] == "Hills"
     assert ("Hills", "Mine") not in snap.edges["ADJACENT_TO"]
     goal = [{"op": "has_item", "person": "@self", "item": "kind:plank"}]
-    c = compile_pddl(snap, "Kai", goal, config=PlanningConfig())
+    listed = PlanningConfig()
+    listed.count_items = False
+    c = compile_pddl(snap, "Kai", goal, config=listed)
     assert "(located-at Log1 Hills)" in c.problem and "Log2" not in c.problem
+    counted = PlanningConfig()
+    counted.count_items = True  # 木头按数量算：她以为 Hills 有一根，就是 Hills 有一根
+    c = compile_pddl(snap, "Kai", goal, config=counted)
+    assert "(= (cnt-k-log-at Hills) 1)" in c.problem and "Log2" not in c.problem

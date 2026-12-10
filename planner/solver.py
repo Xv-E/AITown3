@@ -16,8 +16,12 @@ solve_pddl() 返回结构化结果：
 
 from __future__ import annotations
 
+import atexit
+import logging
 import os
 import copy
+import queue
+import subprocess
 import hashlib
 import re
 import tempfile
@@ -27,12 +31,23 @@ from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from typing import Any, Dict, List, Optional, Tuple
 
+logger = logging.getLogger(__name__)
+
 
 PlanStep = Tuple[str, List[str]]
 
 # Fast Downward / UP 偶发挂起时，超时后改试下一引擎，并保证能写出 inspect 日志
 _UP_TIMEOUT_SEC = float(os.environ.get("AITOWN3_UP_TIMEOUT", "20"))
+# 报错都是英文短句：会原样进 NPC 的提示词（卡住的打算里"卡在哪"）。超时的报错里一定有这几个字
+TIMEOUT_MARK = "timed out"
 _ENHSP_PARAMS = os.environ.get("AITOWN3_ENHSP_PARAMS", "-h hadd -s WAStar")
+# 经典问题用 Fast Downward 的哪种搜索。默认 lama-first 只求快、计划常常绕很多（交 6 根木头：25 步、每趟拿一根）；
+# 加权 A*（w=2）几乎一样快、计划接近最短（17 步，最短 15，最优搜索要 1 秒多）。空字符串 = 交给 UP 自己挑。
+_FD_SEARCH = os.environ.get("AITOWN3_FD_SEARCH", "eager_wastar([ff()],w=2)")
+# ENHSP 每次求解都起一个新 JVM（up_enhsp 就是 java -jar enhsp.jar）。AppCDS：JVM 把加载好的类存成归档，
+# 下次直接映射，每次省几十毫秒。AITOWN3_ENHSP_CDS=0 关掉；归档放在 AITOWN3_CACHE_DIR（默认 ~/.cache/aitown3）
+_ENHSP_CDS = os.environ.get("AITOWN3_ENHSP_CDS", "1") != "0"
+_cds_ready = False
 
 # 默认先 BFS：Fast Downward 子进程结束会 sys.exit，debugpy 跟进子进程时会停在
 # up_fast_downward/.../driver/main.py；BFS 可覆盖纯寻路且不触发 FD。
@@ -167,15 +182,18 @@ def _solve_with_unified_planning_timeout(
     problem_str: str,
     *,
     timeout_sec: float = _UP_TIMEOUT_SEC,
+    planner_name: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> Dict[str, Any]:
-    key = hashlib.sha1(f"{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+    key = hashlib.sha1(f"{planner_name or ''}\0{search or ''}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
     with _up_cache_lock:
         hit = _UP_CACHE.get(key)
         if hit is not None:
             _UP_CACHE.move_to_end(key)
             return copy.deepcopy(hit)
-    result = _solve_with_unified_planning_timeout_uncached(domain_str, problem_str, timeout_sec=timeout_sec)
-    if "超时" not in str(result.get("error") or ""):
+    result = _solve_with_unified_planning_timeout_uncached(domain_str, problem_str, timeout_sec=timeout_sec,
+                                                           planner_name=planner_name, search=search)
+    if TIMEOUT_MARK not in str(result.get("error") or ""):  # 超时的不缓存，下次再试
         with _up_cache_lock:
             _UP_CACHE[key] = copy.deepcopy(result)
             while len(_UP_CACHE) > _UP_CACHE_MAX:
@@ -188,10 +206,12 @@ def _solve_with_unified_planning_timeout_uncached(
     problem_str: str,
     *,
     timeout_sec: float = _UP_TIMEOUT_SEC,
+    planner_name: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> Dict[str, Any]:
     """UP/Fast Downward 可能挂起；超时后返回失败以便切换 BFS。"""
     pool = ThreadPoolExecutor(max_workers=1)
-    fut = pool.submit(_solve_with_unified_planning, domain_str, problem_str, timeout_sec)
+    fut = pool.submit(_solve_with_unified_planning, domain_str, problem_str, timeout_sec, planner_name, search)
     try:
         # 引擎自己也按 timeout 结束子进程；这里多给一点余量
         return fut.result(timeout=timeout_sec + 5)
@@ -201,7 +221,7 @@ def _solve_with_unified_planning_timeout_uncached(
             "engine": "unified_planning",
             "plan": [],
             "raw": "",
-            "error": f"unified_planning 超时（>{timeout_sec:.0f}s）",
+            "error": f"the planner {TIMEOUT_MARK} (over {timeout_sec:.0f}s)",
         }
     finally:
         pool.shutdown(wait=False)
@@ -226,14 +246,16 @@ def solve_pddl(
     last_engine = engines[-1] if engines else ""
     for attempt, engine in enumerate(engines, start=1):
         t0 = time.perf_counter()
-        if engine == "unified_planning":
+        if engine == "unified_planning" and _ENHSP_SERVICE and ":numeric-fluents" in domain_str:
+            result = _solve_numeric_service(domain_str, problem_str)
+        elif engine == "unified_planning":
             result = _solve_with_unified_planning_timeout(domain_str, problem_str)
         elif engine == "bfs":
             result = _solve_with_bfs(domain_str, problem_str)
         else:
             result = {
                 "success": False,
-                "error": f"未知 engine: {engine}",
+                "error": f"unknown planning engine: {engine}",
                 "engine": engine,
                 "plan": [],
                 "raw": "",
@@ -259,21 +281,200 @@ def solve_pddl(
         "engine": last_engine,
         "plan": [],
         "raw": "",
-        "error": last_error or "所有引擎都失败",
+        "error": last_error or "no planning engine could solve it",
     }
+
+
+# 带代价的问题（分层规划的上层）用的搜索：FF 启发式的 A*（w=1），看代价、通常就是最省的。上层要比"做 / 拿 / 买"
+# 哪个省，w=2 会挑错（6 跳外拿现成的 8 vs 自己做 5：差不到一倍它就接受）。最优搜索（lmcut）一样对，
+# 但一堆一模一样的东西时更慢（交 6 根木头：上层 2.9 秒，w=1 1.8 秒，w=2 0.5 秒）。
+_UPPER_SEARCH = os.environ.get("AITOWN3_UPPER_SEARCH", "eager_wastar([ff()],w=1)")
+
+
+def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+    """带 action cost 的问题求代价小的计划（分层规划的上层）。默认 lama-first 不看代价，所以点名搜索方式；
+    AITOWN3_UPPER_SEARCH 为空就用最优搜索。结果按 domain + problem 文本缓存。"""
+    if _UPPER_SEARCH:
+        return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
+                                                    planner_name="fast-downward", search=_UPPER_SEARCH)
+    return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
+                                                planner_name="fast-downward-opt")
+
+
+# ---------- 常驻 ENHSP（数值问题） ----------
+#
+# 每次新起一个 JVM 解一个问题要 0.3 秒左右，绝大部分是 JVM 启动和冷代码，真正规划只要十几毫秒。
+# 这里让一个 JVM 常驻（planner/enhsp_service/EnhspServer.java），一次启动、反复求解：之后每次十几到几十毫秒。
+# 编译器生成的 PDDL 直接交给它，不经过 unified-planning 的解析（那一步就要 0.1 秒）。
+# 服务起不来就报错（日志 + 规划失败的原因里写清楚），不悄悄退回每次新起 JVM。AITOWN3_ENHSP_SERVICE=0 关掉。
+
+_ENHSP_SERVICE = os.environ.get("AITOWN3_ENHSP_SERVICE", "1") != "0"
+_SERVICE_START_TIMEOUT = float(os.environ.get("AITOWN3_ENHSP_SERVICE_START", "20"))
+_SERVICE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "enhsp_service")
+
+
+class EnhspServiceError(RuntimeError):
+    """常驻 ENHSP 起不来（没有 Java、没装 up-enhsp、程序没编译……）。"""
+
+
+class _EnhspService:
+    def __init__(self) -> None:
+        self.proc: Optional[subprocess.Popen] = None
+        self.lines: "queue.Queue[Optional[str]]" = queue.Queue()
+        self.lock = threading.Lock()
+
+    def _jar(self) -> str:
+        try:
+            import up_enhsp
+        except ImportError as e:
+            raise EnhspServiceError(f"up-enhsp is not installed ({e})") from e
+        jar = os.path.join(os.path.dirname(up_enhsp.__file__), "ENHSP", "enhsp.jar")
+        if not os.path.exists(jar):
+            raise EnhspServiceError(f"ENHSP jar not found at {jar}")
+        return jar
+
+    def _start(self) -> None:
+        jar = self._jar()
+        if not os.path.exists(os.path.join(_SERVICE_DIR, "EnhspServer.class")):
+            raise EnhspServiceError(f"EnhspServer.class is missing in {_SERVICE_DIR} (build it with javac, see the .java)")
+        cmd = ["java", "-cp", _SERVICE_DIR, "EnhspServer", jar]  # ENHSP 由服务每次用新的类加载器装
+        # 每次起 JVM 用的类归档（AppCDS）是按 java -jar enhsp.jar 的类路径做的，这里用不上，还会让 JVM 打警告
+        env = dict(os.environ)
+        env["JAVA_TOOL_OPTIONS"] = " ".join(
+            o for o in env.get("JAVA_TOOL_OPTIONS", "").split()
+            if not o.startswith(("-XX:SharedArchiveFile=", "-XX:+AutoCreateSharedArchive", "-XX:+IgnoreUnrecognizedVMOptions")))
+        try:
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         text=True, encoding="utf-8", bufsize=1, env=env)
+        except OSError as e:
+            raise EnhspServiceError(f"could not run java ({e})") from e
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read, args=(self.proc, self.lines), daemon=True).start()
+        try:
+            first = self.lines.get(timeout=_SERVICE_START_TIMEOUT)
+        except queue.Empty:
+            first = None
+        if first != "READY":
+            err = self._stderr_tail()
+            self._kill()
+            raise EnhspServiceError(f"ENHSP service didn't start: {first or 'no answer'} {err}".strip())
+
+    @staticmethod
+    def _read(proc: subprocess.Popen, lines: "queue.Queue[Optional[str]]") -> None:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            line = line.rstrip("\n")
+            if line == "READY" or line.startswith("DONE\t"):  # 只认协议行；JVM 自己打的提示不算
+                lines.put(line)
+        lines.put(None)  # 进程没了
+
+    def _stderr_tail(self) -> str:
+        if self.proc is None or self.proc.poll() is None:
+            return ""
+        try:
+            err = (self.proc.stderr.read() or "") if self.proc.stderr else ""
+        except Exception:  # noqa: BLE001
+            err = ""
+        err = " ".join(l for l in err.splitlines() if not l.startswith("Picked up"))
+        return f"({err[-300:]})" if err else ""
+
+    def _kill(self) -> None:
+        if self.proc is not None:
+            try:
+                self.proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        self.proc = None
+
+    def solve(self, domain_str: str, problem_str: str, params: str, timeout: float) -> Dict[str, Any]:
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+            with tempfile.TemporaryDirectory() as tmp:
+                d, p, plan = (os.path.join(tmp, n) for n in ("domain.pddl", "problem.pddl", "plan.txt"))
+                with open(d, "w", encoding="utf-8") as f:
+                    f.write(domain_str)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(problem_str)
+                argv = ["-o", d, "-f", p, "-sp", plan, "-npm"] + params.split()
+                try:
+                    self.proc.stdin.write("\t".join(argv) + "\n")  # type: ignore[union-attr]
+                    self.proc.stdin.flush()  # type: ignore[union-attr]
+                    reply = self.lines.get(timeout=timeout)
+                except queue.Empty:
+                    self._kill()  # 卡住了：杀掉，下次重起
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                            "error": f"the planner {TIMEOUT_MARK} (over {timeout:.0f}s)"}
+                except (OSError, ValueError) as e:
+                    self._kill()
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                            "error": f"planner error: the ENHSP service stopped ({e})"}
+                if reply is None:
+                    err = self._stderr_tail()
+                    self._kill()
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                            "error": f"planner error: the ENHSP service stopped {err}".strip()}
+                parts = reply.split("\t")
+                status = parts[2] if len(parts) > 2 else ""
+                raw = parts[3] if len(parts) > 3 else ""
+                if not status.startswith("ok"):
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": raw,
+                            "error": f"planner error: {status[6:] or status}"}
+                if not os.path.exists(plan):
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": raw,
+                            "error": "no plan found"}
+                case_map = _build_case_map(problem_str)
+                steps: List[PlanStep] = []
+                with open(plan, encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line.startswith("("):
+                            continue
+                        toks = line.strip("()").split()
+                        steps.append((_restore_case(toks[0], case_map), [_restore_case(t, case_map) for t in toks[1:]]))
+                return {"success": True, "engine": "enhsp-service", "plan": steps, "raw": raw, "error": None}
+
+    def close(self) -> None:
+        with self.lock:
+            self._kill()
+
+
+_SERVICE = _EnhspService()
+atexit.register(_SERVICE.close)
+
+
+def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+    """数值问题交给常驻 ENHSP；结果跟别的求解一样按 domain + problem 缓存（超时的不缓存）。"""
+    key = hashlib.sha1(f"enhsp-service\0{_ENHSP_PARAMS}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+    with _up_cache_lock:
+        hit = _UP_CACHE.get(key)
+        if hit is not None:
+            _UP_CACHE.move_to_end(key)
+            return copy.deepcopy(hit)
+    try:
+        result = _SERVICE.solve(domain_str, problem_str, _ENHSP_PARAMS, timeout_sec)
+    except EnhspServiceError as e:
+        logger.error("ENHSP service failed to start: %s", e)
+        return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                "error": f"planner error: the ENHSP service failed to start: {e}"}
+    if TIMEOUT_MARK not in str(result.get("error") or "") and "service" not in str(result.get("error") or ""):
+        with _up_cache_lock:
+            _UP_CACHE[key] = copy.deepcopy(result)
+            while len(_UP_CACHE) > _UP_CACHE_MAX:
+                _UP_CACHE.popitem(last=False)
+    return result
 
 
 # ---------- unified-planning ----------
 
 def _solve_with_unified_planning(
-    domain_str: str, problem_str: str, timeout: Optional[float] = None
+    domain_str: str, problem_str: str, timeout: Optional[float] = None, planner_name: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> Dict[str, Any]:
     try:
         from unified_planning.environment import Environment
-        from unified_planning.io import PDDLReader
     except ImportError as e:
         return {"success": False, "engine": "unified_planning", "plan": [],
-                "raw": "", "error": f"unified-planning 未安装: {e}"}
+                "raw": "", "error": f"unified-planning is not installed: {e}"}
 
     domain_path: Optional[str] = None
     problem_path: Optional[str] = None
@@ -292,43 +493,23 @@ def _solve_with_unified_planning(
         problem_fd.close()
         problem_path = problem_fd.name
 
-        # 每次求解用独立 Environment：UP 全局环境的表达式管理器不是线程安全的
-        env = Environment()
-        env.credits_stream = None
-        reader = PDDLReader(environment=env)
-        problem = reader.parse_problem(domain_path, problem_path)
+        # 每次求解用独立 Environment：UP 全局环境的表达式管理器不是线程安全的。
+        # 例外：带 :metric 的问题（action cost）UP 的 PDDLReader 只能用全局环境
+        # （它建 MinimizeActionCosts 时不传 environment），只好用全局环境、加锁一次一个。
+        lock = _global_env_lock if ":metric" in problem_str else None
+        if lock is not None:
+            from unified_planning.shortcuts import get_environment
 
-        # 让 unified-planning 自己挑可用引擎；找不到就抛 UPNoRequestedEngineAvailableException
-        if ":numeric-fluents" in domain_str:
-            # ENHSP 默认 hadd+gbfs 计划绕路很多；WAStar 基本同速但计划短一半
-            planner_ctx = env.factory.OneshotPlanner(name="enhsp", params={"params": _ENHSP_PARAMS})
+            lock.acquire()
+            env = get_environment()
         else:
-            planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
-        with planner_ctx as planner:
-            result = planner.solve(problem, timeout=timeout)
-            engine_used = getattr(planner, "name", "auto")
-
-        if result.plan is None:
-            if "TIMEOUT" in str(result.status):
-                return {"success": False, "engine": f"up:{engine_used}", "plan": [],
-                        "raw": str(result), "error": f"unified_planning 超时（>{timeout:.0f}s）"}
-            return {"success": False, "engine": f"up:{engine_used}", "plan": [],
-                    "raw": str(result), "error": "未找到可行计划"}
-
-        case_map = _build_case_map(problem_str)
-        steps: List[PlanStep] = []
-        for action_inst in result.plan.actions:
-            name = action_inst.action.name
-            args = [_restore_case(str(p), case_map) for p in action_inst.actual_parameters]
-            steps.append((name, args))
-
-        return {
-            "success": True,
-            "engine": f"up:{engine_used}",
-            "plan": steps,
-            "raw": str(result.plan),
-            "error": None,
-        }
+            env = Environment()
+        env.credits_stream = None
+        try:
+            return _solve_parsed(env, domain_path, problem_path, domain_str, problem_str, timeout, planner_name, search)
+        finally:
+            if lock is not None:
+                lock.release()
     except SystemExit as e:
         # Fast Downward driver 以 sys.exit(code) 结束；若被误导入到同进程则在此吞掉
         code = e.code
@@ -337,11 +518,11 @@ def _solve_with_unified_planning(
             "engine": "unified_planning",
             "plan": [],
             "raw": "",
-            "error": f"规划器 SystemExit({code!r})（常见于 Fast Downward；已改回退）",
+            "error": f"the planner exited unexpectedly ({code!r})",  # 常见于 Fast Downward；调用方会回退
         }
     except Exception as e:
         return {"success": False, "engine": "unified_planning", "plan": [],
-                "raw": "", "error": f"求解异常: {e}"}
+                "raw": "", "error": f"planner error: {e}"}
     finally:
         _restore_env()
         for p in (domain_path, problem_path):
@@ -350,6 +531,95 @@ def _solve_with_unified_planning(
                     os.unlink(p)
                 except OSError:
                     pass
+
+
+_global_env_lock = threading.Lock()
+
+
+def _enhsp_class_cache() -> Optional[str]:
+    """第一次用 ENHSP 前：给之后起的 JVM 加上 AppCDS 参数（JAVA_TOOL_OPTIONS，只加一次）。
+    实测（营地买斧头 / 工地要 6 根木头）：334→297ms、1055→996ms。只用 C1 编译器对小问题更快、
+    对大问题慢很多（996→1743ms），所以不用。返回归档路径；没开或找不到 ENHSP 就 None。"""
+    global _cds_ready
+    if not _ENHSP_CDS:
+        return None
+    with _env_lock:
+        if _cds_ready:
+            return os.environ.get("AITOWN3_ENHSP_CDS_FILE")
+        _cds_ready = True
+        try:
+            from pathlib import Path
+
+            import up_enhsp
+
+            jar = Path(up_enhsp.__file__).parent / "ENHSP" / "enhsp.jar"
+            st = jar.stat()
+            cache = Path(os.environ.get("AITOWN3_CACHE_DIR") or (Path.home() / ".cache" / "aitown3"))
+            cache.mkdir(parents=True, exist_ok=True)
+            archive = str(cache / f"enhsp-{st.st_size}-{int(st.st_mtime)}.jsa")
+        except Exception:  # noqa: BLE001
+            return None
+        old = os.environ.get("JAVA_TOOL_OPTIONS", "")
+        if "SharedArchiveFile" not in old:
+            # 自动生成 / 过期自动重建（JDK 19+）；更老的 JDK 认不出这些参数，忽略掉而不是起不来
+            flags = f"-XX:+IgnoreUnrecognizedVMOptions -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile={archive}"
+            os.environ["JAVA_TOOL_OPTIONS"] = f"{old} {flags}".strip()
+        os.environ["AITOWN3_ENHSP_CDS_FILE"] = archive
+        return archive
+
+
+def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, problem_str: str,
+                  timeout: Optional[float], planner_name: Optional[str], search: Optional[str] = None) -> Dict[str, Any]:
+    from unified_planning.io import PDDLReader
+
+    reader = PDDLReader(environment=env)
+    problem = reader.parse_problem(domain_path, problem_path)
+
+    # 让 unified-planning 自己挑可用引擎；找不到就抛 UPNoRequestedEngineAvailableException
+    if planner_name:
+        params = {"fast_downward_search_config": search} if search else {}
+        planner_ctx = env.factory.OneshotPlanner(name=planner_name, params=params)
+    elif ":numeric-fluents" in domain_str:
+        # ENHSP 默认 hadd+gbfs 计划绕路很多；WAStar 基本同速但计划短一半
+        _enhsp_class_cache()
+        planner_ctx = env.factory.OneshotPlanner(name="enhsp", params={"params": _ENHSP_PARAMS})
+    elif _FD_SEARCH:
+        try:
+            planner_ctx = env.factory.OneshotPlanner(
+                name="fast-downward", params={"fast_downward_search_config": _FD_SEARCH})
+        except Exception:  # noqa: BLE001  （没装 Fast Downward / 不支持这种问题：交给 UP 挑）
+            planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
+    else:
+        planner_ctx = env.factory.OneshotPlanner(problem_kind=problem.kind)
+    import warnings
+
+    with planner_ctx as planner, warnings.catch_warnings():
+        # 点名规划器时，UP 判断不了带 (dist ?l) 这种代价函数的问题它能不能解，会警告；实际能解
+        warnings.simplefilter("ignore", UserWarning)
+        result = planner.solve(problem, timeout=timeout)
+        engine_used = getattr(planner, "name", "auto")
+
+    if result.plan is None:
+        if "TIMEOUT" in str(result.status):
+            return {"success": False, "engine": f"up:{engine_used}", "plan": [],
+                    "raw": str(result), "error": f"the planner {TIMEOUT_MARK} (over {timeout:.0f}s)"}
+        return {"success": False, "engine": f"up:{engine_used}", "plan": [],
+                "raw": str(result), "error": "no plan found"}
+
+    case_map = _build_case_map(problem_str)
+    steps: List[PlanStep] = []
+    for action_inst in result.plan.actions:
+        name = action_inst.action.name
+        args = [_restore_case(str(p), case_map) for p in action_inst.actual_parameters]
+        steps.append((name, args))
+
+    return {
+        "success": True,
+        "engine": f"up:{engine_used}",
+        "plan": steps,
+        "raw": str(result.plan),
+        "error": None,
+    }
 
 
 # ---------- 内置 BFS（兜底） ----------
@@ -367,13 +637,13 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
     """
     if "move" not in domain_str:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": "BFS 兜底仅支持 move-only domain"}
+                "error": "the fallback search only handles walking"}
 
     # 当前位置
     at_facts = _AT_RE.findall(problem_str)
     if not at_facts:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": "init 中找不到 (at ...) 事实"}
+                "error": "the fallback search found no starting place"}
 
     # 邻接表
     adjacency: Dict[str, List[str]] = {}
@@ -383,7 +653,7 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
     goal_match = _GOAL_AT_RE.search(problem_str)
     if not goal_match:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": "BFS 兜底仅支持 (:goal (at ?p ?l)) 形式"}
+                "error": "the fallback search only handles getting somewhere"}
     goal_person, goal_loc = goal_match.group(1), goal_match.group(2)
 
     start_loc: Optional[str] = None
@@ -393,7 +663,7 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
             break
     if start_loc is None:
         return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-                "error": f"init 中没有 {goal_person} 的位置"}
+                "error": f"the fallback search doesn't know where {goal_person} is"}
 
     if start_loc == goal_loc:
         return {"success": True, "engine": "bfs", "plan": [], "raw": "(empty)",
@@ -419,7 +689,7 @@ def _solve_with_bfs(domain_str: str, problem_str: str) -> Dict[str, Any]:
             queue.append((nxt, new_path))
 
     return {"success": False, "engine": "bfs", "plan": [], "raw": "",
-            "error": f"BFS 无法从 {start_loc} 到 {goal_loc}"}
+            "error": f"no way from {start_loc} to {goal_loc}"}
 
 
 # ---------- 计划执行 ----------

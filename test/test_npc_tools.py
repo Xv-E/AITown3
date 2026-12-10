@@ -502,7 +502,7 @@ def _quiet_dialogue(monkeypatch):
     import llm_router
 
     monkeypatch.setattr(llm_router, "primary_available", lambda: True)
-    monkeypatch.setattr(ds, "situation_brief", lambda w, n: "")
+    monkeypatch.setattr(ds, "situation_brief", lambda w, n, topic="": "")
     monkeypatch.setattr(ds, "earlier_block", lambda a, b: "")
     monkeypatch.setattr(ds, "_heart_blocks", lambda *a, **k: ("", ""))
     monkeypatch.setattr(ds, "_record_dialogue_trace", lambda **k: "trace-dialogue")

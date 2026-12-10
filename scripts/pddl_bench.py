@@ -117,7 +117,7 @@ def run(scale: int, mode: str, goal: str, timeout: float, dump: bool):
         "actions": len(comp.schemas),
         "init": compiled.problem.count("\n    ("),
         "compile": f"{compile_s:.2f}s",
-        "solve": f"{solve_s:.1f}s" if result.get("success") else ("timeout" if "超时" in str(result.get("error")) else "FAIL"),
+        "solve": f"{solve_s:.1f}s" if result.get("success") else ("timeout" if "timed out" in str(result.get("error")) else "FAIL"),
         "engine": str(result.get("engine") or "").replace("up:", ""),
         "steps": len(plan),
     }

@@ -2322,6 +2322,9 @@ pub struct MemoryView {
 
 #[derive(Deserialize, Clone, Default)]
 pub struct KnowsView {
+    /// What they mean to do but can't yet, and what's missing ("I don't know how to make stew").
+    #[serde(default)]
+    pub stuck: Vec<StuckView>,
     /// How they feel about people ("Likes Sage (4) [ally] - gave me berries").
     #[serde(default)]
     pub relations: Vec<String>,
@@ -2339,6 +2342,14 @@ pub struct KnowsView {
     pub trust: Option<i32>,
     #[serde(default, deserialize_with = "lenient_string")]
     pub player: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct StuckView {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub goal: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub missing: String,
 }
 
 #[derive(Deserialize, Clone, Default)]

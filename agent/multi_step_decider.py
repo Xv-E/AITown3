@@ -90,6 +90,7 @@ class SynthesisResult:
     confidence: float                    # 决策信心 (0.0-1.0)
     contributing_factors: Dict[str, float]  # 各因素贡献度
     args: List[str] = field(default_factory=list)  # Perform action 点名的东西（如 read 的 Cookbook）
+    method: str = ""  # 点名的办法（动作名，如 buy）：计划里一定用它；空 = 规划器按代价挑
 
 
 @dataclass
@@ -110,6 +111,12 @@ class DecisionProcess:
             "environment": asdict(self.environment_analysis),
             "synthesis": asdict(self.synthesis_result)
         }
+
+
+def _method(raw: Any) -> str:
+    """决策里点名的办法：一个动作名；null / none / 空都当没点名。"""
+    m = str(raw or "").strip()
+    return "" if m.lower() in ("", "null", "none", "-", "any") else m
 
 
 class MultiStepDecider:
@@ -241,6 +248,8 @@ Last action result: {last_action_result or "None"}
 7. You may keep, refine, or replace the current goal when the situation changes.
 8. If Temporary Actions are listed (e.g. OakTree.chop), prefer final_goal="Interact with"
    with that target_entity and interact_action id (chop), not a vague interact.
+9. Leave "method" null and the planner picks the easiest way (make it, buy it, pick it up...).
+   Name a method only when you have a reason to insist (e.g. "buy" because you'd rather not spend the time).
 
 === Response Format ===
 Respond with a single JSON object:
@@ -249,6 +258,7 @@ Respond with a single JSON object:
     "target_entity": "exact entity name or null",
     "interact_action": "temporary action id when Interact with (e.g. chop), else null",
     "args": "list of names for Perform action (e.g. [\"Cookbook\"] for read), else []",
+    "method": "optional: the action you insist on using to get it (e.g. buy, or a craft_ action), else null",
     "reasoning": "brief why this is the best next step",
     "confidence": 0.0-1.0,
     "contributing_factors": {{
@@ -292,6 +302,8 @@ Respond with a single JSON object:
         }
         if synthesis.args and final_goal in ARG_GOALS:
             goal_data["args"] = list(synthesis.args)
+        if synthesis.method:
+            goal_data["method"] = synthesis.method
         if isinstance(response, dict):
             ia = str(response.get("interact_action") or "").strip()
             if ia and ia.lower() not in ("null", "none", "-"):
@@ -1020,6 +1032,7 @@ Respond with a JSON object:
             final_goal=goal,
             target_entity=target,
             args=args if goal in ARG_GOALS else [],
+            method=_method(data.get("method")),
             reasoning=data.get("reasoning", ""),
             confidence=float(data.get("confidence", 0.5)),
             contributing_factors=data.get("contributing_factors", {

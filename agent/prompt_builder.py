@@ -11,6 +11,10 @@ if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
 
 
+FACTS_LIMIT = 8  # 已知事实 / 传闻最多放几条；不超过就全放
+FACTS_FALLBACK = 4  # 一条都跟眼下的事对不上时留几条
+
+
 class PromptBuilder:
     def __init__(self, world: Optional["Neo4jWorld"] = None, memory=None):
         if world is None:
@@ -558,7 +562,26 @@ Respond with a JSON object:
                     lines.append(f"- [rumor] {r.get('text') or r.get('name')}")
         except Exception as e:
             return f"(could not load clues: {e})"
-        return "\n".join(lines) if lines else "(no known facts yet — ask people)"
+        if not lines:
+            return "(no known facts yet — ask people)"
+        if len(lines) <= FACTS_LIMIT:
+            return "\n".join(lines)
+        # 知道的多了：只放跟眼下想做的、卡住的、刚听到的有关的（recall：关键词 / 语义）
+        import recall
+
+        picked = recall.rank(self._recall_query(agent), [(i, ln) for i, ln in enumerate(lines)],
+                             limit=FACTS_LIMIT, fallback=FACTS_FALLBACK)
+        rest = len(lines) - len(picked)
+        out = [lines[i] for i in sorted(picked)]
+        if rest:
+            out.append(f"(and {rest} more you know that don't seem to bear on this)")
+        return "\n".join(out)
+
+    def _recall_query(self, agent: "AgentProfile") -> str:
+        """眼下在想的事：目标、上一级目标、卡住的打算、触发原因、刚听到的话。"""
+        bits = [getattr(agent, k, "") or "" for k in ("goal", "parent_goal", "_trigger_context", "_recent_talk")]
+        bits.append(self._get_intents_text(agent))
+        return " ".join(str(b) for b in bits if b)
 
     def _get_environment_state(self, agent: "AgentProfile") -> str:
         return self._get_local_graph_text(agent)
