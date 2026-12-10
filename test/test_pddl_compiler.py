@@ -203,7 +203,7 @@ def test_drop_selectors_and_hand_written_override():
     })
     c = compile_pddl(_village(), "Kai", [{"op": "person_at", "person": "@self", "location": "Forest"}], config=cfg)
     report = c.report.text()
-    assert "effects[1] set_prop: dropped by planning.json" in report
+    assert "effects[6] set_prop: dropped by planning.json" in report  # use_item: the mood effect, after the survival ones
     assert "hand-written PDDL from planning.json" in report
     _, plan = _solve(c)
     assert plan == [("move", ["Kai", "Village", "Forest"])]

@@ -81,6 +81,20 @@ def _ctx(
     }
 
 
+_LABELS = ("Location", "Person", "Item", "Faction", "Quest")
+
+
+def node_label(world, name: str, default: str = "Location") -> str:
+    """A condition that names no label (a quest's has_rel between two people, say): use what the node
+    actually is. Unknown names fall back to `default` (the old behaviour: places)."""
+    try:
+        rows = world.run_query("MATCH (n {name: $n}) RETURN labels(n) AS ls LIMIT 4", n=name) or []
+    except Exception:  # noqa: BLE001
+        return default
+    found = {label for r in rows for label in (r.get("ls") or [])}
+    return next((label for label in _LABELS if label in found), default)
+
+
 def check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[bool, str]:
     """条件可带 "message"（失败时的说明，支持 @占位符）。"""
     ctx = _with_world(world, ctx)
@@ -173,8 +187,8 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
         if op == "has_rel":
             a = resolve_token(cond["a"], ctx)
             b = resolve_token(cond["b"], ctx)
-            a_label = cond.get("a_label") or "Location"
-            b_label = cond.get("b_label") or "Location"
+            a_label = cond.get("a_label") or node_label(world, a)
+            b_label = cond.get("b_label") or node_label(world, b)
             rel = cond.get("rel") or "ADJACENT_TO"
             has = world.has_directed_relationship if cond.get("directed") else world.has_relationship
             if not has(a, a_label, b, b_label, rel):
@@ -260,8 +274,8 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
         if op == "not_has_rel":
             a = resolve_token(cond["a"], ctx)
             b = resolve_token(cond["b"], ctx)
-            a_label = cond.get("a_label") or "Location"
-            b_label = cond.get("b_label") or "Location"
+            a_label = cond.get("a_label") or node_label(world, a)
+            b_label = cond.get("b_label") or node_label(world, b)
             rel = cond.get("rel") or "ADJACENT_TO"
             if world.has_relationship(a, a_label, b, b_label, rel):
                 return False, f"Relationship should not exist {a}-[{rel}]->{b}"
@@ -540,6 +554,9 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
             props["footprint_w"], props["footprint_h"] = spatial.footprint_of(op_spec)
         import json
 
+        for k, v in (op_spec.get("props") or {}).items():
+            if isinstance(v, (str, int, float, bool)):
+                props.setdefault(k, v)
         for key in ("effects_on", "accepts_from", "script"):
             if op_spec.get(key) is not None:
                 raw = op_spec[key]
@@ -645,6 +662,7 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         )
         if label == "Item":
             world.run_query("MATCH (:Person)-[r:HAS_ITEM]->(i:Item {name: $n}) DELETE r", n=entity)
+            world.run_query("MATCH (:Item)-[r:CONTAINS]->(i:Item {name: $n}) DELETE r", n=entity)  # 从容器里拿出来
         world.link_entities(entity, label, to, "Location", "LOCATED_AT")
         return
 
@@ -667,13 +685,23 @@ def check_all(world, conditions: List[Dict[str, Any]], ctx: Dict[str, str]) -> T
 
 
 def apply_all(world, ops: List[Dict[str, Any]], ctx: Dict[str, str]) -> None:
-    """依次执行；带 "when": [条件...] 的操作只在条件全部成立时执行。"""
+    """依次执行；带 "when": [条件...] 的操作只在条件全部成立时执行；
+    带 "chance"（0–1，可写 "@i.risk"）的操作按概率执行。"""
+    import random
+
     ctx = _with_world(world, ctx)
     applied = []
     for op_spec in ops or []:
         when = op_spec.get("when")
         if when and not check_all(world, when, ctx)[0]:
             continue
+        if op_spec.get("chance") is not None:
+            try:
+                chance = float(resolve_token(op_spec["chance"], ctx))
+            except (KeyError, TypeError, ValueError):
+                chance = 0.0
+            if random.random() >= chance:
+                continue
         apply_op(world, op_spec, ctx)
         applied.append(op_spec)
     _sync_map(world, applied, ctx)

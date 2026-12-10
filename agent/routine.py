@@ -370,7 +370,13 @@ def pick_social_target(
 ) -> Optional[str]:
     if not location:
         return None
-    others = people_around(world, character, location)
+    from inner_life import is_player_name, knows_player
+
+    # 玩家是陌生人就不去搭话：要聊让玩家自己过来
+    others = [
+        n for n in people_around(world, character, location)
+        if not is_player_name(world, n) or knows_player(world, character, n)
+    ]
     if not others:
         return None
     recent = set(recent_talk_targets or [])

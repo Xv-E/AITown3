@@ -1,7 +1,7 @@
 //! World map overlay (M): the whole seamless world to scale — regions, who is where.
 //! Click a region and the player walks there on their own (right-click / any move key stops it).
 
-use bevy::{math::Isometry2d, prelude::*};
+use bevy::prelude::*;
 use std::collections::HashSet;
 
 use crate::net::{RegionView, WorldSnapshot};
@@ -11,7 +11,7 @@ use crate::ui::UiState;
 
 const MAP_BOX: Vec2 = Vec2::new(900.0, 470.0);
 const MAP_CENTER: Vec2 = Vec2::new(0.0, -30.0);
-const MAP_Z: f32 = 40.0;
+const MAP_Z: f32 = 950.0;
 /// Walk to somewhere this close to the region's centre.
 const ARRIVE_RADIUS: i32 = 3;
 
@@ -317,7 +317,12 @@ pub fn draw_world_map_gizmos(
     let frame = MapFrame::of(&world);
     let offset = camera.translation.truncate();
     if let Some(region) = world.region(&view.selected) {
+        // The map is drawn face-on (children of the camera); gizmos go through the angled
+        // view, so turn the outline's screen corners back into world points first.
         let (center, size) = frame.region_rect(region);
-        gizmos.rect_2d(Isometry2d::from_translation(center + offset), size, Color::srgb(0.98, 0.80, 0.30));
+        let half = size * 0.5;
+        let corners = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0), Vec2::new(-1.0, -1.0)]
+            .map(|c| offset + crate::iso::from_screen(center + c * half));
+        gizmos.linestrip_2d(corners, Color::srgb(0.98, 0.80, 0.30));
     }
 }

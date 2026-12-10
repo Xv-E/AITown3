@@ -130,6 +130,15 @@
       text = JSON.stringify(current.parsed ?? null, null, 2);
     else if (tab === "gbnf")
       text = JSON.stringify(current.gbnf ?? {}, null, 2);
+    else if (tab === "tools") {
+      // NPC 说话前调用过的工具：第几轮 / 工具(参数) / 结果
+      const steps = (current.gbnf || {}).tools || (current.meta || {}).tools || [];
+      text = steps.length
+        ? steps
+            .map((s) => `[round ${s.round}] ${s.name}(${s.args}) · ${s.ms}ms\n${s.result}`)
+            .join("\n\n")
+        : "(no tool calls)";
+    }
     $("panel").textContent = text;
   }
 

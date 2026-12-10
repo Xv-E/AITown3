@@ -62,7 +62,17 @@ Password must match your Neo4j instance or you will get `Unauthorized`.
 
 ## Run the play client
 
-From the project root:
+One step (Windows): double-click `play.cmd`, or from the project root
+
+```powershell
+.\scripts\play.ps1            # server on 8765 in its own window + Bevy client
+.\scripts\play.ps1 -Port 8766 -Release -StopServer
+```
+
+It reuses a server that already answers on the port, waits for it, builds and starts the client.
+Neo4j settings come from `.env` (in a git worktree without one, the main checkout's `.env`).
+
+Or by hand, from the project root:
 
 ```bash
 python web/server.py --host 127.0.0.1 --port 8765
@@ -259,6 +269,14 @@ Residents of a homestead (a group of kind `homestead`) live by their needs, jobs
 - **Romance** (`romance.pl`): fondness grows between compatible residents who spend time together. It can lead to sweethearts, jealousy, weddings (a new family group inside the homestead) and break-ups.
 - **Ambitions** (`ambitions.pl`): each resident wants something long-term. Achieving it brings pride and loyalty; failing for too long makes them restless, and they may leave.
 - All rule panels reach the client in the player state as `panels` (name → content).
+
+## Story runs (`agent/street_arc.py`)
+
+A world JSON may carry an `arc` section: a short run of game days with daily survival needs, actions shown as
+buttons, timed scenes that open choice cards, a showdown that stops time until the player chooses, and endings.
+`agent/street_arc.py` executes it and keeps its progress on an `(:Arc {name: 'Run'})` node, so saves carry it.
+No world in `worlds/` uses it at the moment (the Neon Streets world it was written for was removed with the other
+worlds). API: `GET /api/arc`, `POST /api/arc/choose {scene, option}`, `POST /api/arc/act {action}`.
 
 ## Project layout
 

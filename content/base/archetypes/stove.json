@@ -4,7 +4,10 @@
   "portable": false,
   "value": 0,
   "description": "An iron stove. Turns ingredients into hot meals.",
-  "accepts_from": ["kind:ingredient"],
+  "accepts_from": [
+    "kind:ingredient",
+    "kind:dirty_water"
+  ],
   "script": {
     "lore": "Put an ingredient on the stove to cook a meal."
   }

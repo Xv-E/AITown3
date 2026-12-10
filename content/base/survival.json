@@ -1,0 +1,82 @@
+{
+  "_doc": "Survival rules (agent/survival.py). Rates are per in-game hour. Only active in worlds that set \"survival\": true.",
+  "needs": {
+    "satiety": {
+      "label": "Hunger",
+      "start": 80,
+      "max": 100,
+      "decay_per_hour": 2.5,
+      "sleep_scale": 0.6,
+      "low": 35,
+      "critical": 12,
+      "low_text": "hungry",
+      "critical_text": "starving",
+      "damage_per_hour": 2,
+      "eat_kinds_hint": "food"
+    },
+    "hydration": {
+      "label": "Thirst",
+      "start": 80,
+      "max": 100,
+      "decay_per_hour": 3.5,
+      "sleep_scale": 0.6,
+      "low": 35,
+      "critical": 12,
+      "low_text": "thirsty",
+      "critical_text": "dehydrated",
+      "damage_per_hour": 3
+    }
+  },
+  "regen": {
+    "hp_per_hour": 1.5,
+    "min_needs": 50
+  },
+  "goal_priority": {
+    "low": 0.82,
+    "critical": 0.96
+  },
+  "diseases": {
+    "food_poisoning": {
+      "label": "Food Poisoning",
+      "description": "Cramps and nausea from bad food.",
+      "start": 40,
+      "hp_per_hour": 1.5,
+      "satiety_per_hour": 1.0,
+      "hydration_per_hour": 2.0,
+      "recover_per_hour": 2.5,
+      "worsen_per_hour": 2.0
+    },
+    "dysentery": {
+      "label": "Dysentery",
+      "description": "Dirty water has upset the gut; you lose water fast.",
+      "start": 55,
+      "hp_per_hour": 2.0,
+      "hydration_per_hour": 5.0,
+      "recover_per_hour": 1.2,
+      "worsen_per_hour": 2.5
+    },
+    "cold": {
+      "label": "Common Cold",
+      "description": "Chills from a night in the open without a fire.",
+      "start": 30,
+      "hp_per_hour": 0.5,
+      "satiety_per_hour": 0.5,
+      "recover_per_hour": 2.0,
+      "worsen_per_hour": 1.5,
+      "exposure": {
+        "chance_per_hour": 0.04,
+        "night_only": true,
+        "safe_tags": ["home", "rest", "shelter"],
+        "safe_if_lit": true
+      }
+    },
+    "infection": {
+      "label": "Wound Infection",
+      "description": "An untreated wound has gone bad.",
+      "start": 45,
+      "hp_per_hour": 2.0,
+      "recover_per_hour": 0.8,
+      "worsen_per_hour": 2.0
+    }
+  }
+}

@@ -10,12 +10,34 @@
       "target": "kind:campfire",
       "consume": true,
       "preconditions": [
-        { "op": "prop_gte", "entity": "@target", "label": "Item", "prop": "fuel", "value": 1 }
+        {
+          "op": "prop_gte",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "fuel",
+          "value": 1
+        }
       ],
       "ops": [
-        { "op": "add_prop", "entity": "@target", "label": "Item", "prop": "fuel", "delta": -2 },
-        { "op": "spawn_item", "archetype": "roast", "held_by": "@actor" }
+        {
+          "op": "add_prop",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "fuel",
+          "delta": -2
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "roast",
+          "held_by": "@actor"
+        }
       ]
     }
-  ]
+  ],
+  "props": {
+    "satiety": 8,
+    "hydration": 3,
+    "risk": 0.08,
+    "disease": "food_poisoning"
+  }
 }

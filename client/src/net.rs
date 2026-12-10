@@ -204,6 +204,16 @@ impl NetBridge {
         self.send(NetRequestKind::FactionOp { name: name.to_string(), join });
     }
 
+    /// The run: answer the open choice card (`scene`, `option`).
+    pub fn arc_choose(&self, scene: &str, option: &str) {
+        self.send(NetRequestKind::ArcChoose { scene: scene.to_string(), option: option.to_string() });
+    }
+
+    /// The run: do one of the things you can do here (haul crates, rent a bed...).
+    pub fn arc_act(&self, action: &str) {
+        self.send(NetRequestKind::ArcAct { action: action.to_string() });
+    }
+
     /// Template worlds the server can build (worlds/*.json).
     pub fn fetch_worlds(&self) {
         self.send(NetRequestKind::FetchWorlds);
@@ -296,6 +306,13 @@ enum NetRequestKind {
         name: String,
         join: bool,
     },
+    ArcChoose {
+        scene: String,
+        option: String,
+    },
+    ArcAct {
+        action: String,
+    },
     FetchCrafting,
     FetchRequests,
     Social {
@@ -363,6 +380,8 @@ enum NetResponse {
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
     FactionDone(Result<String, String>),
+    /// A choice made / an action done in the run: what happened (and to whom).
+    ArcDone(Result<String, String>),
     Draft(Result<DraftSummary, String>),
     Applied(Result<String, String>),
 }
@@ -521,6 +540,13 @@ fn handle_request(request: NetRequest) -> NetResponse {
                 }
             }))
         }
+        NetRequestKind::ArcChoose { scene, option } => NetResponse::ArcDone(
+            http_json(server, "POST", "/api/arc/choose", Some(json!({ "scene": scene, "option": option }).to_string()))
+                .map(|v| arc_outcome(&v)),
+        ),
+        NetRequestKind::ArcAct { action } => NetResponse::ArcDone(
+            http_json(server, "POST", "/api/arc/act", Some(json!({ "action": action }).to_string())).map(|v| arc_outcome(&v)),
+        ),
         NetRequestKind::FetchWorlds => NetResponse::Worlds(
             http_json(server, "GET", "/api/worlds", None).and_then(|v| {
                 serde_json::from_value::<Vec<WorldInfo>>(v.get("worlds").cloned().unwrap_or(Value::Array(Vec::new())))
@@ -658,6 +684,11 @@ pub struct PlanNow {
 pub struct HistoryEntry {
     #[serde(default, deserialize_with = "lenient_string")]
     pub clock: String,
+    /// The same thing logged several times in a row is one entry: how many times, and since when.
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub first_clock: String,
     /// The goal this entry served ("get Wood1"), and why it was chosen at the time.
     #[serde(default, rename = "for", deserialize_with = "lenient_string")]
     pub for_goal: String,
@@ -848,6 +879,13 @@ pub fn receive_network_messages(
             NetResponse::Worlds(Ok(list)) => ui.open_worlds_menu(list),
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
+            NetResponse::ArcDone(result) => {
+                net.refresh_now();
+                match result {
+                    Ok(msg) => ui.toast(msg),
+                    Err(err) => ui.toast(format!("Can't: {err}")),
+                }
+            }
             NetResponse::FactionDone(result) => {
                 net.refresh_now();
                 match result {
@@ -981,6 +1019,16 @@ pub fn receive_network_messages(
                     view.in_flight = false;
                     match result {
                         Ok(data) => {
+                            // Scrolled down? Keep the entry being read in place while new ones arrive on top.
+                            let top = view
+                                .data
+                                .as_ref()
+                                .and_then(|d| crate::ui::listed_keys(d).into_iter().nth(view.scroll));
+                            if let Some(i) = top.filter(|_| view.scroll > 0).and_then(|key| {
+                                crate::ui::listed_keys(&data).iter().position(|k| *k == key)
+                            }) {
+                                view.scroll = i;
+                            }
                             view.data = Some(data);
                             view.error.clear();
                         }
@@ -1003,8 +1051,12 @@ pub struct WorldSnapshot {
     pub current_location: Location,
     pub adjacent: Vec<String>,
     pub inventory: Vec<String>,
-    /// Kind / archetype / description of each thing in the bag (picks its icon in the bag grid).
-    pub inventory_detail: Vec<BagItem>,
+    /// What the player carries, with kind / value / owner (bag and container panels).
+    pub inventory_detail: Vec<ItemInfo>,
+    /// Containers here (chests...) and what is in them.
+    pub containers: Vec<ContainerInfo>,
+    /// What each person here carries (give / buy / loot by dragging).
+    pub person_items: HashMap<String, Vec<ItemInfo>>,
     pub people_here: Vec<Actor>,
     pub items_here: Vec<Thing>,
     pub use_on_by_target: HashMap<String, Vec<String>>,
@@ -1012,6 +1064,8 @@ pub struct WorldSnapshot {
     pub simulation: Simulation,
     /// The seamless world: regions, everything on the ground and everyone, in world cells.
     pub world: WorldView,
+    /// The run (three nights): today's needs, choices, "because of you", the ending.
+    pub arc: ArcView,
     pub online: bool,
     pub revision: u64,
 }
@@ -1037,6 +1091,8 @@ impl WorldSnapshot {
             adjacent: vec!["Clinic".to_string(), "Forest Path".to_string()],
             inventory: Vec::new(),
             inventory_detail: Vec::new(),
+            containers: Vec::new(),
+            person_items: HashMap::new(),
             people_here: vec![Actor {
                 name: "Mira".to_string(),
                 location: Some("Town Square".to_string()),
@@ -1055,6 +1111,7 @@ impl WorldSnapshot {
             characters: Vec::new(),
             simulation: Simulation::default(),
             world: WorldView::default(),
+            arc: ArcView::default(),
             online: false,
             revision: 0,
         }
@@ -1083,6 +1140,7 @@ impl WorldSnapshot {
         out
     }
 
+
     pub fn person_here(&self, name: &str) -> Option<&Actor> {
         self.people_here.iter().find(|p| p.name == name)
     }
@@ -1093,6 +1151,21 @@ impl WorldSnapshot {
 
     pub fn activity(&self, name: &str) -> Option<&NpcActivity> {
         self.simulation.npc_activity.iter().find(|a| a.name == name)
+    }
+
+    pub fn container(&self, name: &str) -> Option<&ContainerInfo> {
+        self.containers.iter().find(|c| c.name == name)
+    }
+
+    /// The player's things with details; names the detail list lacks still show up.
+    pub fn bag(&self) -> Vec<ItemInfo> {
+        let mut out = self.inventory_detail.clone();
+        for name in self.held_items() {
+            if !out.iter().any(|i| i.name == name) {
+                out.push(ItemInfo { name, ..default() });
+            }
+        }
+        out
     }
 
     pub fn recommended_tools(&self, target: &str) -> &[String] {
@@ -1150,6 +1223,8 @@ impl From<PlayState> for WorldSnapshot {
             adjacent: state.adjacent.unwrap_or_default(),
             inventory: state.inventory.unwrap_or_default(),
             inventory_detail: state.inventory_detail.unwrap_or_default(),
+            containers: state.containers.unwrap_or_default(),
+            person_items: state.person_items.unwrap_or_default(),
             people_here: here
                 .persons
                 .into_iter()
@@ -1164,6 +1239,7 @@ impl From<PlayState> for WorldSnapshot {
             characters: state.characters.unwrap_or_default(),
             simulation: state.simulation.unwrap_or_default(),
             world: state.world.unwrap_or_default(),
+            arc: state.arc.unwrap_or_default(),
             online: true,
             revision: 0,
         }
@@ -1187,7 +1263,11 @@ struct PlayState {
     #[serde(default)]
     inventory: Option<Vec<String>>,
     #[serde(default)]
-    inventory_detail: Option<Vec<BagItem>>,
+    inventory_detail: Option<Vec<ItemInfo>>,
+    #[serde(default)]
+    containers: Option<Vec<ContainerInfo>>,
+    #[serde(default)]
+    person_items: Option<HashMap<String, Vec<ItemInfo>>>,
     #[serde(default)]
     use_on_by_target: Value,
     #[serde(default)]
@@ -1196,6 +1276,161 @@ struct PlayState {
     simulation: Option<Simulation>,
     #[serde(default)]
     world: Option<WorldView>,
+    #[serde(default)]
+    arc: Option<ArcView>,
+}
+
+// ---------------------------------------------------------------------------
+// The run (agent/street_arc.py): survive three nights, choose, reach an ending
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcView {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub day: i32,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub days: i32,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub cash: i32,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub hp: i32,
+    /// Today: eat, a bed tonight (done / not yet, and how).
+    #[serde(default)]
+    pub needs: Vec<ArcNeed>,
+    /// Ways to get by: who each pleases and angers, and where you stand.
+    #[serde(default)]
+    pub paths: Vec<ArcPath>,
+    /// What you can do right here (available or not, and why).
+    #[serde(default)]
+    pub actions: Vec<ArcOption>,
+    #[serde(default)]
+    pub debts: Vec<ArcDebt>,
+    /// A choice card waiting for the player (the night-three showdown is one too).
+    #[serde(default)]
+    pub choice: Option<ArcChoice>,
+    /// Time is stopped until the player chooses.
+    #[serde(default)]
+    pub held: bool,
+    /// "Because of you", newest first.
+    #[serde(default)]
+    pub log: Vec<ArcLogEntry>,
+    #[serde(default)]
+    pub ending: Option<ArcEnding>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub showdown_at: String,
+    /// Template world to rebuild for "Play again".
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub world: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcNeed {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub hint: String,
+    #[serde(default)]
+    pub urgent: bool,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcPath {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub how: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub pleases: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub angers: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status: String,
+}
+
+/// An option on a choice card, or a thing you can do here.
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcOption {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub reason: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcDebt {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub owed: i32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub due: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcChoice {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub scene: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub who: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub prompt: String,
+    #[serde(default)]
+    pub options: Vec<ArcOption>,
+    #[serde(default)]
+    pub showdown: bool,
+    /// Showdown only: how strong each side is, and why.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub odds: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcLogEntry {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub clock: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    /// Who it affected: "Big Ma +2 trust (now 6)", "Silver Dragons -0.25 standing"...
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub effects: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ArcEnding {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub reason: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub epilogue: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub clock: String,
+}
+
+/// Toast text for a choice / action result: what happened, then who it touched.
+fn arc_outcome(v: &Value) -> String {
+    let text = v.get("text").and_then(Value::as_str).unwrap_or("Done.").to_string();
+    let effects: Vec<String> = v
+        .get("effects")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    if effects.is_empty() { text } else { format!("{text}\n{}", effects.join(" · ")) }
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -1215,6 +1450,10 @@ pub struct WorldView {
     /// floor, '+' doorway, '#' wall, '%' fence / hedge, '~' water, ' ' wilderness.
     #[serde(default)]
     pub tiles: Vec<String>,
+    /// Ground decoration, same size as `tiles`: '=' dirt path, 'c' cobbles, 'p' planks,
+    /// 'w' wheat, 'v' vegetables, 'f' flowers, 'g' gravel, 's' stall ground, ' ' none.
+    #[serde(default)]
+    pub decor: Vec<String>,
 }
 
 impl WorldView {
@@ -1315,25 +1554,86 @@ pub struct Actor {
     /// Why this person treats the player as an enemy ("" = they don't).
     #[serde(default, deserialize_with = "lenient_string")]
     pub hostile: String,
+    /// Hunger / thirst / disease; None when the world has no survival rules.
+    #[serde(default)]
+    pub survival: Option<Survival>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct Survival {
+    #[serde(default)]
+    pub satiety: f32,
+    #[serde(default = "hundred")]
+    pub satiety_max: f32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub satiety_level: String,
+    #[serde(default)]
+    pub hydration: f32,
+    #[serde(default = "hundred")]
+    pub hydration_max: f32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub hydration_level: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub max_hp: i32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub disease: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub disease_label: String,
+    #[serde(default)]
+    pub disease_severity: f32,
+    #[serde(default)]
+    pub status: Vec<StatusBadge>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct StatusBadge {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    /// "warn" | "danger"
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub level: String,
+}
+
+fn hundred() -> f32 {
+    100.0
 }
 
 impl Actor {
     pub fn cell(&self) -> Option<IVec2> {
         Some(IVec2::new(self.x?, self.y?))
     }
-}
 
-/// One thing in the player's bag, as the server describes it.
-#[derive(Deserialize, Clone, Default, Debug)]
-pub struct BagItem {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub name: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub item_kind: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub archetype: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub description: String,
+    pub fn max_hp(&self) -> i32 {
+        self.survival
+            .as_ref()
+            .map(|s| s.max_hp)
+            .filter(|m| *m > 0)
+            .unwrap_or(100)
+            .max(self.hp)
+    }
+
+    /// "Hungry, Food Poisoning" style summary of active status effects.
+    pub fn status_line(&self) -> String {
+        self.survival
+            .as_ref()
+            .map(|s| s.status.iter().map(|b| b.label.clone()).collect::<Vec<_>>().join(", "))
+            .unwrap_or_default()
+    }
+
+    /// " food 40 water 70 Dysentery(55)" for the debug panel.
+    pub fn survival_debug(&self) -> String {
+        match &self.survival {
+            Some(sv) => {
+                let disease = if sv.disease.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}({:.0})", sv.disease_label, sv.disease_severity)
+                };
+                format!(" food {:.0} water {:.0}{disease}", sv.satiety, sv.hydration)
+            }
+            None => String::new(),
+        }
+    }
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -1369,6 +1669,94 @@ pub struct Thing {
     /// Whose it is ("" = nobody's: finders keepers). Taking someone else's is stealing.
     #[serde(default, deserialize_with = "lenient_string")]
     pub owner: String,
+    /// A chest / box: things can be put in and taken out (opens the container panel).
+    #[serde(default)]
+    pub container: bool,
+}
+
+/// One carried or stored item (bag, chest, someone's pockets).
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct ItemInfo {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub item_kind: String,
+    /// Content archetype (picks its icon in the bag grid).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub archetype: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub description: String,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub value: i32,
+    /// Whose it is ("" = nobody's). Taking someone else's is stealing.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub owner: String,
+    /// A trader's goods: for sale at this price.
+    #[serde(default)]
+    pub for_sale: bool,
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub price: i32,
+    /// Taking it (out of a chest / off a body) is stealing - decided by the server's rules.
+    #[serde(default)]
+    pub stealing: bool,
+    /// What the rules say before you take it ("taking it is stealing", "then Tom would turn hostile (...)").
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub forecast: Vec<String>,
+    /// What eating / drinking it does (survival worlds).
+    #[serde(default)]
+    pub satiety: Option<f32>,
+    #[serde(default)]
+    pub hydration: Option<f32>,
+    #[serde(default)]
+    pub risk: Option<f32>,
+    #[serde(default)]
+    pub cure_power: Option<f32>,
+}
+
+impl ItemInfo {
+    pub fn consume_verb(&self) -> Option<&'static str> {
+        let pos = |v: Option<f32>| v.is_some_and(|x| x > 0.0);
+        if pos(self.cure_power) {
+            Some("Take")
+        } else if pos(self.satiety) {
+            Some("Eat")
+        } else if pos(self.hydration) {
+            Some("Drink")
+        } else {
+            None
+        }
+    }
+
+    /// "Food +22  Water +5  Risk 35%".
+    pub fn effect_summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(v) = self.satiety.filter(|v| *v > 0.0) {
+            parts.push(format!("Food +{v:.0}"));
+        }
+        if let Some(v) = self.hydration.filter(|v| *v > 0.0) {
+            parts.push(format!("Water +{v:.0}"));
+        }
+        if let Some(v) = self.cure_power.filter(|v| *v > 0.0) {
+            parts.push(format!("Cure {v:.0}"));
+        }
+        if let Some(v) = self.risk.filter(|v| *v > 0.0) {
+            parts.push(format!("Risk {:.0}%", v * 100.0));
+        }
+        parts.join("  ")
+    }
+}
+
+/// A container here and what is in it.
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct ContainerInfo {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub owner: String,
+    #[serde(default)]
+    pub items: Vec<ItemInfo>,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -1384,6 +1772,7 @@ pub struct ThingAction {
 }
 
 impl Thing {
+    /// Verb for consuming it, or None when it isn't food / drink / medicine.
     pub fn cell(&self) -> Option<IVec2> {
         Some(IVec2::new(self.x?, self.y?))
     }

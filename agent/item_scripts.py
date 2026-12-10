@@ -365,6 +365,11 @@ def _run_tick_op(
                 "item_kind": kind,
                 "description": str(spawn_spec.get("description") or ""),
             }
+            for k, v in (spawn_spec.get("props") or {}).items():
+                if isinstance(v, (str, int, float, bool)):
+                    props.setdefault(k, v)
+            if spawn_spec.get("archetype"):
+                props["archetype"] = str(spawn_spec["archetype"])
             for key in ("effects_on", "accepts_from"):
                 if spawn_spec.get(key) is not None:
                     props[key] = json.dumps(spawn_spec[key], ensure_ascii=False)

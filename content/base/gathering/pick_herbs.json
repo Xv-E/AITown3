@@ -1,0 +1,12 @@
+{
+  "id": "pick_herbs",
+  "label": "Pick herbs",
+  "node": "herb_patch",
+  "stock": "stock",
+  "yield": {
+    "archetype": "herbs"
+  },
+  "duration": 2,
+  "narrative": "@c picks a bundle of herbs from @node.",
+  "empty_message": "@node has been picked bare; herbs take a while to grow back"
+}

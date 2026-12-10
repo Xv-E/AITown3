@@ -43,6 +43,16 @@ AITOWN_CONTENT_PACKS=base,my_mod
 
 ---
 
+### 容器（箱子）
+
+原型写 `"container": true` 就是容器（base 包的 `chest`）。装着的东西：`(容器:Item)-[:CONTAINS]->(:Item)`，
+既不在地上也不在谁手里。世界文件里物品写 `"in": "<容器名>"` 就开局装在里面。
+base 包的动作 `put_in`（放进去）/ `take_out`（拿出来）/ `loot`（从尸体上拿），参数来源
+`containers_here` / `contained_here` / `dead_here` / `corpse_items`。东西放进箱子主人不变；
+拿别人的东西算偷，和从地上捡一样（`social.pl` 的 `taking/3`）。
+
+---
+
 ## 1. 引擎与内容的边界
 
 | 引擎负责 | 内容负责 |
@@ -101,6 +111,7 @@ AITOWN_CONTENT_PACKS=base,my_mod
 | `effects` | 操作列表，按顺序执行 |
 | `duration` | 游戏内耗时（分钟单位与引擎时钟一致） |
 | `enter_state` | 执行后让执行者进入该状态（只能用于单参数动作） |
+| `planning` | 写 `false` 时自动编译的 PDDL 规划不用这个动作（玩家、LLM、routine 照常能用；如 `loot`：免得 NPC 为了搜身去杀人；`put_in` / `take_out` 目前也不进规划） |
 | `narrative` | 可选，执行成功时的叙述文本，支持 `@` 占位符 |
 | `talk` | 可选，`true`：开了工具的 LLM NPC（`AITOWN3_NPC_TOOLS`，见 `agent/npc_tools.py`）在对话里回话时可以亲手做这个动作，工具名 `do_<name>`。`self` / `here` 参数自动填，唯一的 `Person` 参数不给就是正在说话的人，其余参数由模型给名字。照常过 `requires` 和规则检查，后果同计划里执行（`after/2`、委托）。只标做起来快、在聊天当中做也说得通的动作 |
 | `pddl_*` | 可选，只给旧的寻路规划用；新的规划从 `requires` / `effects` 自动编译（见第 5 节） |

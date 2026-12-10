@@ -110,8 +110,15 @@ explain(war(GA, GB), A, B, T) :- format(atom(T), "~w's ~w is hostile to ~w's ~w"
 theft(Taker, Item, Owner) :-
     owner(Item, Owner), Owner \== Taker, alive(Owner), \+ ally(Owner, Taker).
 
-% 拿走（take 能力）之后：看见的人记下来、好感下降、告诉做的人
-after(take(A, I, _), E) :- theft(A, I, V), now(T), stolen(A, I, V, T, E).
+% 「拿走」的几种做法：从地上捡（take 能力）、从箱子里取（take_out）、从尸体上搜（loot）。
+% 东西归谁不看它放在哪：箱子里别人的东西照样是别人的，拿了就是偷。
+:- discontiguous taking/3.
+taking(take(A, I, _), A, I).
+taking(take_out(A, I, _, _), A, I).
+taking(loot(A, I, _, _), A, I).
+
+% 拿走之后：看见的人记下来、好感下降、告诉做的人
+after(Ev, E) :- taking(Ev, A, I), theft(A, I, V), now(T), stolen(A, I, V, T, E).
 
 stolen(A, I, V, T, _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person', rel: 'WITNESSED',
                      props: _{crime: theft, victim: V, item: I, at: T}}) :-
@@ -132,10 +139,10 @@ stolen(A, _, V, _, _{op: note, text: Text}) :-
     ).
 
 % 拿之前：算不算偷、谁会因此翻脸
-forecast(take(A, I, _), "taking it is stealing") :- theft(A, I, _).
-forecast(take(A, I, _), "you may take it (not stealing)") :- owner(I, O), O \== A, \+ theft(A, I, _).
-forecast(take(A, I, L), Text) :-
-    theft(A, I, _), sees(W, A), \+ hostile(W, A, _),
-    if_done(take(A, I, L), hostility(W, A, Why)),
+forecast(Ev, "taking it is stealing") :- taking(Ev, A, I), theft(A, I, _).
+forecast(Ev, "you may take it (not stealing)") :- taking(Ev, A, I), owner(I, O), O \== A, \+ theft(A, I, _).
+forecast(Ev, Text) :-
+    taking(Ev, A, I), theft(A, I, _), sees(W, A), \+ hostile(W, A, _),
+    if_done(Ev, hostility(W, A, Why)),
     explain(Why, W, A, E),
     format(atom(Text), "then ~w would turn hostile (~w)", [W, E]).

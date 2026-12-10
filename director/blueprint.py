@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import re
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Dict, List, Optional, Tuple
@@ -246,6 +248,11 @@ class ItemSpec:
     archetype: str = ""
     # 这件东西能教的（书、信、地图）：{"actions": [...], "places": [...], "facts": [...]}，和原型的合起来
     teaches: Optional[Dict[str, Any]] = None
+    # 容器（箱子……）：别的物品可以放进去；contained_in = 一开始装在哪个容器里
+    container: bool = False
+    contained_in: Optional[str] = None
+    # 额外的标量属性（饱食度、水分、风险……），原样写到物品上
+    props: Dict[str, Any] = field(default_factory=dict)
 
     def normalized(self) -> "ItemSpec":
         kind = (self.item_kind or "").strip().lower()
@@ -313,6 +320,12 @@ class ItemSpec:
             footprint=_num_pair(self.footprint, int),
             archetype=(self.archetype or "").strip(),
             teaches=dict(self.teaches) if isinstance(self.teaches, dict) else None,
+            container=bool(self.container),
+            contained_in=_clean_name(self.contained_in) if self.contained_in else None,
+            props={
+                k: v for k, v in (self.props or {}).items()
+                if isinstance(v, (str, int, float, bool))
+            },
         )
 
 
@@ -770,6 +783,8 @@ def ensure_story_consistency(bp: "EventBlueprint") -> "EventBlueprint":
         terrain=getattr(bp, "terrain", None),
         factions=list(bp.factions),
         packs=list(getattr(bp, "packs", []) or []),
+        arc=getattr(bp, "arc", None),
+        survival=bp.survival,
     )
 
 
@@ -810,6 +825,10 @@ class EventBlueprint:
     factions: List[FactionSpec] = field(default_factory=list)
     # 这个世界用哪些内容包（content/<包>；依赖自动补上，base 总在）。空 = 默认加载全部
     packs: List[str] = field(default_factory=list)
+    # 可选：一局的玩法（生存、场景、对决、结局；见 agent/street_arc.py），原样写进图
+    arc: Optional[Dict[str, Any]] = None
+    # 生存数值（饱食度 / 水分 / 疾病，见 agent/survival.py）
+    survival: bool = False
 
     def normalized(self) -> "EventBlueprint":
         locs = [x.normalized() for x in self.locations]
@@ -872,44 +891,40 @@ class EventBlueprint:
         person_names = {p.name for p in fixed_persons}
         items = [x.normalized() for x in self.items]
         fixed_items: List[ItemSpec] = []
+        container_names = {it.name for it in items if it.container}
         for it in items:
             located = it.located_at if it.located_at in loc_names else None
             held = it.held_by if it.held_by in person_names else None
             owned = it.owned_by if it.owned_by in person_names else None
-            if not held and not located:
+            inside = it.contained_in if (it.contained_in in container_names and it.contained_in != it.name) else None
+            if inside:
+                held, located = None, None
+            elif not held and not located:
                 located = default_loc
             connects = it.connects_to if it.connects_to in loc_names else ""
             # 门 / 固定物不可被持有
             if it.item_kind == "door" or it.portable is False:
                 held = None
-                if not located:
+                if not located and not inside:
                     located = default_loc
             respawn = it.respawn_at if getattr(it, "respawn_at", "") in loc_names else ""
             fixed_items.append(
-                ItemSpec(
-                    name=it.name,
-                    value=it.value,
+                dataclasses.replace(
+                    it,
                     located_at=None if held else located,
                     held_by=held,
                     owned_by=owned,
-                    quest_flag=it.quest_flag,
-                    description=it.description,
-                    item_kind=it.item_kind,
-                    locked=it.locked,
-                    key_item=it.key_item,
                     connects_to=connects,
-                    portable=it.portable,
                     effects_on=list(it.effects_on or []),
                     accepts_from=list(it.accepts_from or []),
                     stamped=bool(it.stamped),
-                    fuel=it.fuel,
-                    lit=it.lit,
                     respawn_at=respawn,
                     script=dict(it.script) if isinstance(getattr(it, "script", None), dict) else None,
                     pos=it.pos,
                     footprint=it.footprint,
                     archetype=it.archetype,
                     teaches=it.teaches,
+                    contained_in=inside,
                 )
             )
         item_names_set = {i.name for i in fixed_items}
@@ -973,6 +988,8 @@ class EventBlueprint:
             terrain=self.terrain,
             factions=factions,
             packs=list(self.packs),
+            arc=self.arc,
+            survival=bool(self.survival),
         )
         # 故事一致性：悬空 involves / 文案中的剧情物件等
         return ensure_story_consistency(bp)
@@ -991,6 +1008,7 @@ class EventBlueprint:
             "title": bp.title,
             "premise": bp.premise,
             "source": bp.source,
+            "survival": bp.survival,
             "locations": [asdict(x) for x in bp.locations],
             "adjacencies": adj_out,
             "persons": [asdict(x) for x in bp.persons],
@@ -1001,6 +1019,7 @@ class EventBlueprint:
             "social": [{"a": a, "rel": r, "b": b} for a, r, b in bp.social],
             **({"terrain": bp.terrain} if bp.terrain else {}),
             **({"packs": list(bp.packs)} if bp.packs else {}),
+            **({"arc": bp.arc} if bp.arc else {}),
             "factions": [asdict(x) for x in bp.factions],
             "counts": {
                 "locations": len(bp.locations),
@@ -1099,6 +1118,9 @@ class EventBlueprint:
                 footprint=x.get("footprint"),
                 archetype=str(x.get("archetype") or ""),
                 teaches=dict(x["teaches"]) if isinstance(x.get("teaches"), dict) else None,
+                container=bool(x.get("container", False)),
+                contained_in=x.get("in") or x.get("contained_in") or None,
+                props=dict(x["props"]) if isinstance(x.get("props"), dict) else {},
             )
             for x in raw_items
         ]
@@ -1168,6 +1190,7 @@ class EventBlueprint:
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
             packs=[str(p).strip() for p in data.get("packs") or [] if str(p).strip()],
+            arc=data.get("arc") if isinstance(data.get("arc"), dict) else None,
             factions=[
                 FactionSpec(
                     name=str(x.get("name", "")),
@@ -1190,4 +1213,5 @@ class EventBlueprint:
                 for x in (data.get("factions") or [])
                 if isinstance(x, dict) and x.get("name")
             ],
+            survival=bool(data.get("survival", False)),
         ).normalized()

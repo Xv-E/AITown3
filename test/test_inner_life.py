@@ -56,7 +56,7 @@ class TestInnerLifeBlock(unittest.TestCase):
 
     def test_secret_hidden_from_stranger(self):
         text = inner_life_block(self.inner, listener="Traveler", rels=["KNOWS"], trust=2)
-        self.assertIn("keep it hidden", text)
+        self.assertIn("NEVER tell Traveler", text)
         self.assertIn("the dark", text)
         self.assertIn("Others on your mind", text)
 

@@ -1,7 +1,12 @@
 {
   "exclude_actions": [],
   "actions": {},
-  "drop_props": [],
+  "drop_props": [
+    "satiety",
+    "hydration",
+    "disease",
+    "disease_severity"
+  ],
   "drop_relations": [],
   "exclude_items": [],
   "exclude_kinds": [],

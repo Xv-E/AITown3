@@ -1,0 +1,12 @@
+{
+  "id": "scoop_water",
+  "label": "Scoop murky water",
+  "node": "murky_water",
+  "stock": "stock",
+  "yield": {
+    "archetype": "dirty_water"
+  },
+  "duration": 1,
+  "narrative": "@c scoops a flask of murky water from @node.",
+  "empty_message": "@node is too churned up to scoop right now"
+}

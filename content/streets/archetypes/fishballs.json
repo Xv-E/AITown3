@@ -4,5 +4,8 @@
   "item_kind": "food",
   "portable": true,
   "value": 8,
-  "description": "A skewer of curry fish balls."
+  "description": "A skewer of curry fish balls.",
+  "props": {
+    "satiety": 25
+  }
 }

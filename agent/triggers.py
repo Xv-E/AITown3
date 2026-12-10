@@ -3,7 +3,7 @@
 
 两类来源：
   routine  日程换段（起床 / 上班 / 吃饭 / 回家）
-  event    突发事件：需求信号出现、有人来到身边、收到东西、受伤、计划失败、闲太久
+  event    突发事件：需求信号出现、有人来到身边、有人跟你说话、收到东西、受伤、计划失败、闲太久
 
 检测只比较「上次看到的世界」与「现在的世界」，不含任何具体玩法。
 """
@@ -29,7 +29,7 @@ ALERT_PRIORITY = {"critical": 1.0, "urgent": 0.85, "info": 0.5}
 @dataclass
 class Trigger:
     source: str  # routine | event
-    kind: str  # routine_slot | alert | person_arrived | received_item | hurt | plan_failed | idle | start
+    kind: str  # routine_slot | alert | person_arrived | spoken_to | received_item | hurt | plan_failed | idle | start
     text: str
     priority: float = 0.5
     at: float = 0.0
@@ -58,6 +58,8 @@ class Observation:
     people: frozenset = frozenset()
     inventory: frozenset = frozenset()
     hp: Optional[int] = None
+    # 生存信号：{"satiety:low", "disease:cold", ...}
+    needs: frozenset = frozenset()
 
 
 def held_items(world: "Neo4jWorld", person: str) -> frozenset:
@@ -79,6 +81,7 @@ def observe(
     """返回 (Observation, {alert_key: alert}, slot)。"""
     from item_scripts import alert_applies_to
     from routine import current_slot, load_person_routine, people_around
+    from survival import need_signals
 
     slots = load_person_routine(world, character)
     slot = current_slot(slots, sim_time) if slots else None
@@ -94,6 +97,7 @@ def observe(
         people=people,
         inventory=held_items(world, character),
         hp=hp,
+        needs=need_signals(world, character),
     )
     return obs, mine, slot
 
@@ -133,7 +137,16 @@ def diff_triggers(
     for item in sorted(cur.inventory - prev.inventory):
         out.append(Trigger("event", "received_item", f"You received {item}.",
                            0.7, sim_time, {"item": item}))
-    if prev.hp is not None and cur.hp is not None and cur.hp < prev.hp:
+    from survival import signal_text
+
+    for sig in sorted(cur.needs - prev.needs):
+        text, prio = signal_text(sig)
+        out.append(Trigger("event", "need", text, prio, sim_time, {"signal": sig}))
+    # 饿 / 渴 / 病导致的慢慢掉血不算「受伤」，否则每扫一次都会叫醒决策
+    wasting = any(s.endswith((":critical", ":empty")) or s.startswith("disease:") for s in cur.needs)
+    if prev.hp is not None and cur.hp is not None and cur.hp < prev.hp and not (
+        wasting and prev.hp - cur.hp < 5
+    ):
         out.append(Trigger("event", "hurt", f"You lost {prev.hp - cur.hp} HP (now {cur.hp}).",
                            0.95, sim_time))
     return out

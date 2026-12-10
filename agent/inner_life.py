@@ -22,6 +22,8 @@ from typing import Any, Dict, List, Optional
 
 # 亲近到可以吐露秘密：互为朋友，或对玩家信任达到这个值
 CONFIDE_TRUST = 6
+# 熟到会主动去找玩家说事：有交情（朋友 / 家人 / 盟友），或信任达到这个值（聊过几次就有了）
+FAMILIAR_TRUST = 3
 MAX_OPEN_FAVORS_PER_GIVER = 1
 _FAVOR_TEXT_MAX = 240
 
@@ -98,6 +100,41 @@ def graph_relations(world, a: str, b: str) -> List[str]:
     return sorted({str(r["rel"]) for r in rows if r.get("rel")})
 
 
+def is_player_name(world, name: str) -> bool:
+    if world is None or not name:
+        return False
+    try:
+        rows = world.run_query(
+            "MATCH (p:Person {name: $n}) RETURN coalesce(p.is_player, false) AS pl, coalesce(p.role, '') AS role",
+            n=name,
+        ) or []
+    except Exception:
+        return False
+    return bool(rows) and (bool(rows[0].get("pl")) or rows[0].get("role") == "player")
+
+
+def knows_player(world, npc: str, player: str) -> bool:
+    """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。"""
+    if world is None or not npc or not player:
+        return False
+    try:
+        rows = world.run_query(
+            """
+            MATCH (n:Person {name: $n})
+            OPTIONAL MATCH (n)-[r]-(:Person {name: $p})
+            WHERE type(r) IN ['FRIENDS_WITH', 'FAMILY_OF', 'ALLY']
+            RETURN coalesce(n.trust_toward_player, 0) AS trust, count(r) AS ties
+            """,
+            n=npc,
+            p=player,
+        ) or []
+    except Exception:
+        return False
+    if not rows:
+        return False
+    return int(rows[0].get("ties") or 0) > 0 or int(float(rows[0].get("trust") or 0)) >= FAMILIAR_TRUST
+
+
 def is_close(rels: List[str], trust: Optional[int] = None) -> bool:
     if any(r in ("FRIENDS_WITH", "FAMILY_OF") for r in rels):
         return True
@@ -144,8 +181,8 @@ def inner_life_block(
             )
         else:
             lines.append(
-                f"Your secret: {inner.secret} (keep it hidden from {listener}; "
-                "it only shows as hesitation, deflection, or a change of subject)"
+                f"Your secret (NEVER tell {listener}: don't state it, don't hint at what it is about, don't admit "
+                f"to hiding anything; at most hesitate or change the subject): {inner.secret}"
             )
     lines.append(relationship_line(inner, listener, rels))
     others = others_in_heart(inner, exclude=listener)
@@ -164,9 +201,11 @@ DIALOGUE_CRAFT = """How to speak:
 def favor_prompt_block(item_options: List[str]) -> str:
     opts = ", ".join(item_options[:16]) if item_options else "(none)"
     return (
-        "Optional favor: only if you genuinely ask the listener for something in your lines, add\n"
+        "Favor: whenever any of your lines asks the listener to bring, give or find something, you MUST add\n"
         '"favor":{"item":"<one of: ' + opts + '>","why":"the personal reason, one sentence",'
-        '"reward":"what you offer or promise"}. Otherwise omit "favor".'
+        '"reward":"what you offer or promise"}. Otherwise omit "favor".\n'
+        "Only these things exist to be brought: never ask the listener to bring, fetch or find any other "
+        "object (no lanterns, tools or keys that aren't in that list)."
     )
 
 

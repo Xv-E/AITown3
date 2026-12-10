@@ -1,0 +1,25 @@
+{
+  "name": "take_out",
+  "category": "container",
+  "description": "Take an item out of a container (chest, box...) here",
+  "duration": 0.5,
+  "planning": false,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "i", "type": "Item", "source": "contained_here" },
+    { "name": "box", "type": "Item", "source": "containers_here" },
+    { "name": "l", "type": "Location", "source": "here" }
+  ],
+  "requires": [
+    { "op": "person_at", "person": "@c", "location": "@l" },
+    { "op": "item_at", "entity": "@box", "location": "@l", "message": "@box is not here" },
+    { "op": "prop_neq", "entity": "@box", "prop": "locked", "value": true, "strict": true, "message": "@box is locked" },
+    { "op": "has_rel", "a": "@box", "a_label": "Item", "b": "@i", "b_label": "Item", "rel": "CONTAINS",
+      "directed": true, "message": "@i is not in @box" }
+  ],
+  "effects": [
+    { "op": "unlink", "a": "@box", "a_label": "Item", "b": "@i", "b_label": "Item", "rel": "CONTAINS" },
+    { "op": "link", "a": "@c", "a_label": "Person", "b": "@i", "b_label": "Item", "rel": "HAS_ITEM" }
+  ],
+  "narrative": "@c takes @i out of @box."
+}

@@ -1,7 +1,7 @@
 {
   "name": "use_item",
   "capability": "consume",
-  "description": "Use up a held item yourself (food and potions restore HP by their value)",
+  "description": "Use up a held item yourself: eat, drink, or take medicine (food and potions restore HP by their value)",
   "duration": 1.0,
   "params": [
     { "name": "c", "type": "Person", "source": "self" },
@@ -19,6 +19,19 @@
         { "op": "prop_in", "entity": "@i", "prop": "item_kind", "values": ["food", "meal", "cooked", "potion"] },
         { "op": "prop_in", "entity": "@i", "prop": "name", "values": ["potion"], "prefix": true }
       ] } ] },
+    { "op": "add_prop", "entity": "@c", "label": "Person", "prop": "satiety", "delta": "@i.satiety", "min": 0, "max": 100,
+      "when": [ { "op": "prop_gte", "entity": "@i", "prop": "satiety", "value": 0.01 } ] },
+    { "op": "add_prop", "entity": "@c", "label": "Person", "prop": "hydration", "delta": "@i.hydration", "min": 0, "max": 100,
+      "when": [ { "op": "prop_gte", "entity": "@i", "prop": "hydration", "value": 0.01 } ] },
+    { "op": "add_prop", "entity": "@c", "label": "Person", "prop": "disease_severity", "delta": "@i.cure_power",
+      "scale": -1, "min": 0,
+      "when": [ { "op": "prop_gte", "entity": "@i", "prop": "cure_power", "value": 1 } ] },
+    { "op": "set_prop", "entity": "@c", "label": "Person", "prop": "disease", "value": "",
+      "when": [ { "op": "prop_gte", "entity": "@i", "prop": "cure_power", "value": 1 },
+                { "op": "prop_lte", "entity": "@c", "label": "Person", "prop": "disease_severity", "value": 0 } ] },
+    { "op": "set_prop", "entity": "@c", "label": "Person", "prop": "disease", "value": "@i.disease", "chance": "@i.risk",
+      "when": [ { "op": "prop_gte", "entity": "@i", "prop": "risk", "value": 0.01 },
+                { "op": "prop_lte", "entity": "@c", "label": "Person", "prop": "disease_severity", "value": 0 } ] },
     { "op": "set_prop", "entity": "@c", "label": "Person", "prop": "mood", "value": "content",
       "when": [ { "op": "prop_in", "entity": "@i", "prop": "item_kind", "values": ["food", "meal", "cooked"] } ] },
     { "op": "add_prop", "entity": "@c", "label": "Person", "prop": "hunger", "delta": "@i.value", "scale": -3, "min": 0,

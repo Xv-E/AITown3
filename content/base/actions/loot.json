@@ -1,0 +1,29 @@
+{
+  "name": "loot",
+  "category": "container",
+  "description": "Take an item from a dead body here",
+  "duration": 1.0,
+  "planning": false,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "i", "type": "Item", "source": "corpse_items" },
+    { "name": "body", "type": "Person", "source": "dead_here" },
+    { "name": "l", "type": "Location", "source": "here" }
+  ],
+  "requires": [
+    { "op": "neq", "a": "@c", "b": "@body", "message": "Cannot loot yourself" },
+    { "op": "person_at", "person": "@c", "location": "@l" },
+    { "op": "person_at", "person": "@body", "location": "@l", "message": "@body is not here" },
+    { "op": "any", "message": "@body is still alive",
+      "of": [
+        { "op": "prop_eq", "entity": "@body", "label": "Person", "prop": "dead", "value": true },
+        { "op": "prop_lte", "entity": "@body", "label": "Person", "prop": "hp", "value": 0 }
+      ] },
+    { "op": "has_item", "person": "@body", "item": "@i", "message": "@body doesn't have @i" }
+  ],
+  "effects": [
+    { "op": "unlink", "a": "@body", "a_label": "Person", "b": "@i", "b_label": "Item", "rel": "HAS_ITEM" },
+    { "op": "link", "a": "@c", "a_label": "Person", "b": "@i", "b_label": "Item", "rel": "HAS_ITEM" }
+  ],
+  "narrative": "@c takes @i from @body's body."
+}

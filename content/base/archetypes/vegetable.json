@@ -10,8 +10,18 @@
       "target": "kind:stove",
       "consume": true,
       "ops": [
-        { "op": "spawn_item", "archetype": "meal", "held_by": "@actor" }
+        {
+          "op": "spawn_item",
+          "archetype": "meal",
+          "held_by": "@actor"
+        }
       ]
     }
-  ]
+  ],
+  "props": {
+    "satiety": 6,
+    "hydration": 4,
+    "risk": 0.15,
+    "disease": "food_poisoning"
+  }
 }

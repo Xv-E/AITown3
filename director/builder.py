@@ -166,6 +166,7 @@ def build_from_blueprint(
             source=bp.source,
             event_title=bp.title,
             content_packs=",".join(content.packs) if bp.packs else "",
+            survival=bool(bp.survival),
         )
     except Exception:
         # Meta 标签可选；失败不阻断
@@ -296,6 +297,10 @@ def build_from_blueprint(
             props["footprint_w"], props["footprint_h"] = item.footprint
         if item.pos:
             props["x"], props["y"] = item.pos
+        if getattr(item, "container", False):
+            props["container"] = True
+        for k, v in (getattr(item, "props", None) or {}).items():
+            props.setdefault(k, v)
         world.add_entity(item.name, entity_type="Item", **props)
         # script.initial_state → 物品属性（facing/steps/solved 等）
         init = {}
@@ -313,7 +318,9 @@ def build_from_blueprint(
                     )
                 except Exception:
                     pass
-        if item.held_by and item.item_kind != "door" and item.portable is not False:
+        if getattr(item, "contained_in", None):
+            pass  # 装在容器里：等容器都建好再连（见下面）
+        elif item.held_by and item.item_kind != "door" and item.portable is not False:
             world.link_entities(item.held_by, "Person", item.name, "Item", "HAS_ITEM")
         elif item.located_at:
             world.link_entities(item.name, "Item", item.located_at, "Location", "LOCATED_AT")
@@ -323,7 +330,19 @@ def build_from_blueprint(
             # 一开始就拿在手上的东西是他自己的
             world.link_entities(item.held_by, "Person", item.name, "Item", "OWNS")
 
+    # 一开始就装在容器里的东西
+    for item in bp.items:
+        if getattr(item, "contained_in", None):
+            world.link_entities(item.contained_in, "Item", item.name, "Item", "CONTAINS")
+
     _doors_for_locked_edges(world, bp)
+
+    # 一局的玩法（agent/street_arc.py 读它）：规则原样存进图，进度从空开始
+    if bp.arc:
+        world.run_query(
+            "MERGE (a:Arc {name: 'Run'}) SET a.config = $c, a.state = '{}'",
+            c=json.dumps(bp.arc, ensure_ascii=False),
+        )
 
     # Quests
     for quest in bp.quests:

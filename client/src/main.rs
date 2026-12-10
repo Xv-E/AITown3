@@ -1,8 +1,13 @@
 mod adapter;
+mod container;
+mod arc_ui;
+mod hud;
 mod icons;
+mod iso;
 mod mutter;
 mod net;
 mod scene;
+mod skin;
 mod speech;
 mod terrain;
 mod ui;
@@ -27,6 +32,7 @@ fn main() {
         .insert_resource(SceneState::default())
         .insert_resource(terrain::RegionImages::default())
         .insert_resource(terrain::StructureImage::default())
+        .insert_resource(terrain::DecorImage::default())
         .insert_resource(icons::PersonIcons::default())
         .insert_resource(ClearColor(terrain::WILDERNESS))
         .insert_resource(WalkGrid::default())
@@ -37,6 +43,7 @@ fn main() {
         .insert_resource(NpcDirector::default())
         .insert_resource(NearbyInteract::default())
         .insert_resource(UiState::default())
+        .insert_resource(container::ItemWindows::default())
         .insert_resource(WorldMapState::default())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -46,7 +53,8 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, ui::setup_ui))
+        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, arc_ui::setup_arc_ui, hud::setup_hud))
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, container::setup_item_windows).chain())
         .add_systems(
             Update,
             (
@@ -69,9 +77,11 @@ fn main() {
                 scene::camera_follow,
                 ui::detect_nearby,
                 ui::interaction_input,
+                container::item_windows_input,
             )
                 .chain(),
         )
+        .add_systems(Update, terrain::sync_decor_image.before(scene::render_scene))
         .add_systems(
             Update,
             (
@@ -89,7 +99,6 @@ fn main() {
                 ui::update_prompt,
                 ui::update_toast,
                 ui::update_menu_panel,
-                ui::update_bag_panel,
                 ui::update_toolbar,
                 ui::button_hover,
                 ui::update_dialogue_panel,
@@ -107,8 +116,20 @@ fn main() {
                 ui::poll_mind,
                 scene::player_look,
                 ui::mind_search_typing,
+                container::update_item_windows,
+                arc_ui::update_arc_panel,
+                arc_ui::update_choice_panel,
+                arc_ui::update_ending_panel,
+                hud::update_vitals,
+                hud::update_status_effects,
+                hud::update_danger_overlay,
             )
-                .after(ui::interaction_input),
+                .after(container::item_windows_input),
+        )
+        .add_systems(
+            PostUpdate,
+            (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),
         )
         .run();
 }
+

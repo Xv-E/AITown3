@@ -115,6 +115,15 @@ def clear_errand(world, who: str) -> None:
     world.run_query("MATCH (p:Person {name: $n}) REMOVE p.story_errand", n=who)
 
 
+def _mutter_text(topic: str, ask: Optional[Dict[str, Any]]) -> str:
+    """把剧情差事变成一句自言自语（不是对谁说的）。"""
+    if ask and ask.get("item"):
+        return f"If only someone could find me some {str(ask['item']).replace('_', ' ')}..."
+    inner = re.search(r"\(([^()]{8,})\)", topic or "")
+    gist = (inner.group(1) if inner else topic or "").strip().rstrip(".")
+    return f"...{gist[:100]}..." if gist else "..."
+
+
 def set_concern(world, who: str, text: str) -> None:
     world.run_query("MATCH (p:Person {name: $n}) SET p.story_concern = $c", n=who, c=str(text)[:MAX_TEXT])
 
@@ -127,7 +136,11 @@ def format_story_context(concern: str, errand: Optional[Dict[str, Any]], other: 
         lines.append(f"On your mind lately: {concern}")
     if errand and other and errand.get("to") == other:
         topic = str(errand.get("topic") or "").strip()
-        if topic and topic != concern:
+        if errand.get("wait"):
+            # 没专程去找：对方主动来聊时，合适就提，不合适就不提
+            if topic:
+                lines.append(f"{other} came to you. If the talk allows, you might bring this up: {topic}")
+        elif topic and topic != concern:
             lines.append(f"You came to talk to {other} about this: {topic}")
         elif topic:
             lines.append(f"You came to talk to {other} about this.")
@@ -236,10 +249,12 @@ class Storyteller:
                     continue
                 opened = self.open_threads()
                 if len(opened) >= MAX_OPEN_THREADS:
-                    oldest = min(opened, key=lambda x: x.get("updated", 0.0))
+                    # 一局的主线（pinned）不会被挤掉
+                    fadable = [x for x in opened if not x.get("pinned")] or opened
+                    oldest = min(fadable, key=lambda x: x.get("updated", 0.0))
                     oldest["status"] = "faded"
                 th = {"id": tid, "title": u.get("title") or tid, "stakes": "", "people": [], "status": "open",
-                      "opened": clock, "updated": t, "notes": [], "questline": ""}
+                      "opened": clock, "updated": t, "notes": [], "questline": "", "pinned": bool(u.get("pinned"))}
                 self.threads.append(th)
             if u.get("title"):
                 th["title"] = u["title"]
@@ -478,6 +493,7 @@ class Storyteller:
         from action import get_property, set_property
         from routine import format_clock
         from triggers import Trigger
+        from inner_life import knows_player
 
         world = loop.world
         clock = format_clock(loop.sim_time)
@@ -517,10 +533,24 @@ class Storyteller:
                     topic = f"ask {to} for {beat['item']}: {beat['why']}"
                 else:
                     topic = beat["topic"]
+                # 玩家对他来说还是陌生人：不专程跑去找，心事挂着——玩家来搭话时才说，平时只是自言自语
+                wait = to == player and not beat.get("seek") and not knows_player(world, who, player)
                 try:
                     set_errand(world, who, {"to": to, "topic": topic, "thread": tid, "ask": ask,
-                                            "set_at": loop.sim_time})
+                                            "set_at": loop.sim_time, "wait": wait})
                 except Exception:  # noqa: BLE001
+                    continue
+                if wait:
+                    try:
+                        from mutter import mutter_aloud
+
+                        mutter_aloud(loop, who, _mutter_text(topic, ask))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    loop._log(state, "story", f"On your mind if {to} comes to talk: {topic}")
+                    rec.update({"to": to, "waits": True})
+                    self.note(tid, f"{who} has something to tell {to} if they talk: {topic}", clock, loop.sim_time)
+                    applied.append(rec)
                     continue
                 text = f"You want to talk to {to}: {topic}"
                 loop._push_triggers(state, [Trigger("event", "story", text, TALK_PRIORITY, loop.sim_time)])
@@ -707,9 +737,19 @@ def _world_story_signals(world, npcs: List[str], now: float) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        from inner_life import favor_item_options
+        from local_subgraph import local_subgraph
 
-        out["favor_items"] = favor_item_options(world)
+        # 每个 NPC 身边够得着的东西合起来；世界再大清单也只随在场的人增长
+        items: List[str] = []
+        for n in npcs[:12]:
+            for it in local_subgraph(world, n).options(8):
+                if it not in items:
+                    items.append(it)
+        if not items:
+            from inner_life import favor_item_options
+
+            items = favor_item_options(world)
+        out["favor_items"] = items[:24]
     except Exception:  # noqa: BLE001
         pass
     for n in npcs:

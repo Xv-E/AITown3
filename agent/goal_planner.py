@@ -417,6 +417,10 @@ def _plan_gain_information(
     persons = [p for p in world.list_entities("Person") if p != character]
 
     if not target:
+        from inner_life import is_player_name, knows_player
+
+        # 自己挑人聊：不去找还不认识的玩家（玩家想聊会自己过来）
+        persons = [p for p in persons if not is_player_name(world, p) or knows_player(world, character, p)]
         for p in persons:
             if not _already_knows(world, character, p):
                 target = p
@@ -1180,7 +1184,7 @@ def _plan_for_goal_impl(
         ))
 
     if goal_term == "Use item":
-        from item_chain import kind_ref, load_world_view, plan_use_self
+        from item_chain import kind_ref, load_world_view, parse_kind_ref, plan_use_self
 
         ref = target or (kind_ref(goal_data["item_kind"]) if goal_data.get("item_kind") else "")
         if not ref:
@@ -1188,6 +1192,17 @@ def _plan_for_goal_impl(
         steps, err = plan_use_self(
             load_world_view(world, viewer=character), character, str(ref), craft=bool(goal_data.get("craft"))
         )
+        kind = parse_kind_ref(str(ref))
+        if steps is None and goal_data.get("craft") and kind:
+            # 规则链只认现成的物品和交互配方；采集（打水、摘浆果……）要靠编译 PDDL 先弄到手再用
+            from rpg_content import gather_yield_kinds
+
+            if kind in gather_yield_kinds():
+                got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": str(ref)}], buf)
+                if got.success:
+                    got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
+                    return _finalize(got)
+                err = f"{err}; {got.error}"
         if steps is None:
             return PlanResult(success=False, error=_as_far_as_known(err), used_rule_based=True)
         return _finalize(PlanResult(
@@ -1318,6 +1333,15 @@ def _plan_for_goal_impl(
         )
 
     if goal_term == "Gain information":
+        if target and goal_data.get("source") != "story":
+            from inner_life import is_player_name, knows_player
+
+            if is_player_name(world, str(target)) and not knows_player(world, character, str(target)):
+                return PlanResult(
+                    success=False,
+                    error=f"{target} is still a stranger; wait for them to come and talk",
+                    used_rule_based=True,
+                )
         return _finalize(_plan_gain_information(world, character, target))
 
     if goal_term == "Perform action":

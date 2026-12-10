@@ -33,7 +33,12 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
                coalesce(p.coins, 0) AS coins,
                coalesce(p.trader, false) AS trader,
                coalesce(p.follows, '') AS follows,
-               [(p)-[:ALLY]->(o:Person) | o.name] AS allies
+               [(p)-[:ALLY]->(o:Person) | o.name] AS allies,
+               p.satiety AS satiety, p.hydration AS hydration,
+               coalesce(p.disease, '') AS disease,
+               coalesce(p.disease_severity, 0) AS severity,
+               p.max_hp AS max_hp,
+               coalesce(p.state, '') AS state
         """,
         name=name,
     )
@@ -66,7 +71,22 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
         "trader": bool(r.get("trader")),
         "follows": r.get("follows") or "",
         "allies": sorted(x for x in (r.get("allies") or []) if x),
+        "state": r.get("state") or "",
+        "survival": _survival_of(world, r),
     }
+
+
+def _survival_of(world, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Survival needs (satiety / hydration / disease) when the world uses them."""
+    try:
+        from survival import survival_enabled, survival_from_row
+
+        return survival_from_row(row) if survival_enabled(world) else None
+    except Exception:
+        return None
+
+
+_CONSUMABLE_PROPS = ("satiety", "hydration", "risk", "disease", "cure_power")
 
 
 def _adjacent_locations(world, loc: str) -> List[str]:
@@ -113,7 +133,10 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
                coalesce(p.personality, '') AS personality,
                coalesce(p.trust_toward_player, 0) AS trust_toward_player,
                coalesce(p.speech_style, '') AS speech_style,
-               coalesce(p.secret_policy, 'share_gossip') AS secret_policy
+               coalesce(p.secret_policy, 'share_gossip') AS secret_policy,
+               p.satiety AS satiety, p.hydration AS hydration,
+               coalesce(p.disease, '') AS disease,
+               coalesce(p.disease_severity, 0) AS severity, p.max_hp AS max_hp
         ORDER BY name
         """,
         loc=loc,
@@ -140,6 +163,7 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
             "trust_toward_player": int(r.get("trust_toward_player") or 0),
             "speech_style": r.get("speech_style") or "",
             "secret_policy": r.get("secret_policy") or "share_gossip",
+            "survival": _survival_of(world, r),
         })
     return out
 
@@ -197,12 +221,15 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
                coalesce(i.key_item, '') AS key_item,
                coalesce(i.connects_to, '') AS connects_to,
                coalesce(i.portable, true) AS portable,
+               coalesce(i.container, false) AS container,
                i.script AS script,
                i.x AS x, i.y AS y,
                coalesce(i.footprint_w, 1) AS w, coalesce(i.footprint_h, 1) AS h,
                coalesce(i.archetype, '') AS archetype,
                [k IN keys(i) WHERE k STARTS WITH 'need_' AND i[k] > 0 | substring(k, 5) + ' ' + toString(i[k])] AS needs,
-               i.stock AS stock
+               i.stock AS stock,
+               i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
+               i.disease AS disease, i.cure_power AS cure_power
         ORDER BY name
         """,
         loc=loc,
@@ -234,6 +261,7 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
             "key_item": r.get("key_item") or "",
             "connects_to": r.get("connects_to") or "",
             "portable": False if r.get("portable") is False else True,
+            "container": bool(r.get("container")),
             "script": script_obj,
             "x": r.get("x"),
             "y": r.get("y"),
@@ -242,9 +270,118 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
             "archetype": r.get("archetype") or "",
             "_loc": loc,
         }
+        for k in _CONSUMABLE_PROPS:
+            if r.get(k) not in (None, ""):
+                item[k] = r[k]
         out.append(_enrich_item_interaction(item))
     return out
 
+
+
+_ITEM_DETAIL = """
+               i.name AS name,
+               coalesce(i.item_kind, '') AS item_kind,
+               coalesce(i.archetype, '') AS archetype,
+               coalesce(i.description, '') AS description,
+               coalesce(i.value, 0) AS value,
+               coalesce(i.for_sale, false) AS for_sale,
+               i.price AS price,
+               [(o:Person)-[:OWNS]->(i) | o.name][0] AS owner,
+               i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
+               i.disease AS disease, i.cure_power AS cure_power
+"""
+
+
+def _item_detail(r: Dict[str, Any]) -> Dict[str, Any]:
+    d = {
+        "name": r["name"],
+        "item_kind": r.get("item_kind") or "",
+        "archetype": r.get("archetype") or "",
+        "description": r.get("description") or "",
+        "value": int(float(r.get("value") or 0)),
+        "owner": r.get("owner") or "",  # "" = 没主，谁拿归谁
+    }
+    if r.get("for_sale"):
+        d["for_sale"] = True
+        d["price"] = int(float(r.get("price") or 0))
+    # Eating / drinking it (survival HUD hotbar)
+    for k in _CONSUMABLE_PROPS:
+        if r.get(k) not in (None, ""):
+            d[k] = r[k]
+    return d
+
+
+def held_item_details(world, person: str) -> List[Dict[str, Any]]:
+    """某人身上的东西，带类别、价值、主人（以及在卖的标价）。"""
+    rows = world.run_query(
+        "MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item) RETURN " + _ITEM_DETAIL + " ORDER BY name",
+        p=person,
+    ) or []
+    return [_item_detail(r) for r in rows if r.get("name")]
+
+
+def containers_at_location(world, loc: str) -> List[Dict[str, Any]]:
+    """这里的容器（箱子……）和里面装的东西：(:Item {container: true})-[:CONTAINS]->(:Item)。"""
+    if not loc:
+        return []
+    rows = world.run_query(
+        """
+        MATCH (b:Item)-[:LOCATED_AT]->(:Location {name: $loc})
+        WHERE coalesce(b.container, false) = true
+        OPTIONAL MATCH (b)-[:CONTAINS]->(i:Item)
+        WITH b, i ORDER BY i.name
+        RETURN b.name AS box, coalesce(b.locked, false) AS locked,
+               [(o:Person)-[:OWNS]->(b) | o.name][0] AS box_owner,
+               collect(CASE WHEN i IS NULL THEN NULL ELSE {
+                   name: i.name, item_kind: coalesce(i.item_kind, ''),
+                   description: coalesce(i.description, ''), value: coalesce(i.value, 0),
+                   for_sale: coalesce(i.for_sale, false), price: i.price,
+                   owner: [(o:Person)-[:OWNS]->(i) | o.name][0]
+               } END) AS items
+        ORDER BY box
+        """,
+        loc=loc,
+    ) or []
+    out = []
+    for r in rows:
+        if not r.get("box"):
+            continue
+        out.append({
+            "name": r["box"],
+            "locked": bool(r.get("locked")),
+            "owner": r.get("box_owner") or "",
+            "items": [_item_detail(x) for x in (r.get("items") or []) if x and x.get("name")],
+        })
+    return out
+
+
+def taking_forecasts(world, me: str, loc: str, takes: List[Tuple[str, str, str]]) -> Dict[str, Dict[str, Any]]:
+    """内容包规则对「me 拿走这件东西」怎么看：{物品: {"stealing": 算不算偷, "forecast": [规则的提示句]}}。
+
+    takes：[(动作, 物品, 从哪拿)]，动作是 take_out（箱子）或 loot（尸体）。算偷、谁会翻脸都由
+    content/*/rules 决定（social.pl 的 taking/3、theft/3、forecast/2），客户端只照着显示。"""
+    if not takes or not me or not loc:
+        return {}
+    try:
+        from prolog_engine import atom
+        from rulebook import ask
+
+        events = [f"{act}({atom(me)}, {atom(i)}, {atom(src)}, {atom(loc)})" for act, i, src in takes]
+        names = [i for _, i, _ in takes]
+        # 两次问：每件东西算不算偷；以及做之前的提示句（谁会翻脸……）
+        stolen = ask(world, "I", f"member(I, {atom(names)}), theft({atom(me)}, I, _)")
+        lines = ask(world, "[I, T]", f"member(I-Ev, [{', '.join(f'{atom(i)}-{e}' for i, e in zip(names, events))}]), forecast(Ev, T)")
+    except Exception as e:  # noqa: BLE001  规则出问题时不挡着出 play state
+        print(f"[WARN] taking forecasts: {e}")
+        return {}
+    out: Dict[str, Dict[str, Any]] = {i: {"stealing": False, "forecast": []} for i in names}
+    for i in stolen:
+        if i in out:
+            out[i]["stealing"] = True
+    for i, text in lines:
+        if i in out and str(text) not in out[i]["forecast"]:
+            out[i]["forecast"].append(str(text))
+    return out
 
 
 def _item_names_at_location(world, loc: str) -> List[str]:
@@ -372,6 +509,11 @@ def _build_action_entries(world, person: str, state: Dict[str, Any]) -> List[Dic
         {x["name"] for x in (_items_at_location(world, loc) if loc else [])}
         | set(alive_here)
     )
+    boxes = containers_at_location(world, loc) if loc else []
+    dead_here = [p["name"] for p in people_here if not p["alive"]]
+    corpse_items: List[str] = []
+    for body in dead_here:
+        corpse_items += [x["name"] for x in held_item_details(world, body)]
     entries: List[Dict[str, Any]] = []
     sources: Dict[str, List[str]] = {
         "self": [person],
@@ -380,6 +522,10 @@ def _build_action_entries(world, person: str, state: Dict[str, Any]) -> List[Dic
         "held": list(held),
         "ground": items_here,
         "people_here": alive_here,
+        "containers_here": [b["name"] for b in boxes if not b["locked"]],
+        "contained_here": [x["name"] for b in boxes if not b["locked"] for x in b["items"]],
+        "dead_here": dead_here,
+        "corpse_items": corpse_items,
     }
 
     for action in reg.all():
@@ -493,6 +639,10 @@ _SOURCE_MISSING = {
     "held": "Not holding any items",
     "ground": "No pickable items at current location",
     "people_here": "No other living characters at this location",
+    "containers_here": "No open container here",
+    "contained_here": "Nothing in the containers here",
+    "dead_here": "No bodies here",
+    "corpse_items": "Nothing to take from the bodies here",
 }
 
 
@@ -560,6 +710,8 @@ def list_characters(world) -> List[Dict[str, Any]]:
                 "held_items": state["held_items"],
                 "is_player": state["is_player"],
                 "role": state["role"],
+                "state": state["state"],
+                "survival": state["survival"],
             })
     return out
 
@@ -767,7 +919,7 @@ def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
         for it in _items_at_location(world, name):
             if it.get("x") is None or it.get("y") is None:
                 continue
-            entry = {k: it.get(k) for k in ("name", "item_kind", "portable", "locked", "description", "w", "h")}
+            entry = {k: it.get(k) for k in ("name", "item_kind", "portable", "locked", "description", "w", "h", "container")}
             # 工地还缺什么（"3 log, 2 stone"）、采集点还剩多少
             entry["needs"] = ", ".join(it.get("needs") or [])
             if it.get("stock") is not None:
@@ -806,26 +958,6 @@ def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
             "tiles": tiles, "decor": decor}
 
 
-def _inventory_detail(world, name: str) -> List[Dict[str, Any]]:
-    """背包格子用：手上每件东西的种类和说明（客户端按它挑图标）。"""
-    try:
-        rows = world.run_query(
-            """
-            MATCH (p:Person {name: $name})-[:HAS_ITEM]->(i:Item)
-            RETURN i.name AS name,
-                   coalesce(toString(i.item_kind), '') AS item_kind,
-                   coalesce(toString(i.archetype), '') AS archetype,
-                   coalesce(toString(i.description), '') AS description
-            ORDER BY name
-            """,
-            name=name,
-        )
-        return [dict(r) for r in rows or []]
-    except Exception as e:  # noqa: BLE001
-        print(f"[INVENTORY] {e}")
-        return []
-
-
 def get_play_state(world) -> Dict[str, Any]:
     """Fetch full play state in one call."""
     player = get_player(world)
@@ -843,16 +975,21 @@ def get_play_state(world) -> Dict[str, Any]:
     loc_info = get_location_info(world, loc) if loc else None
     quests = []
     try:
+        # Only the player's own quests: the world's goals, favors / trials the player was asked to do,
+        # and questlines the player has come across. Dormant questlines and favors between NPCs stay hidden.
         qrows = world.run_query(
             """
             MATCH (q:Quest)
+            WHERE coalesce(q.state, '') <> 'dormant'
+              AND (NOT coalesce(q.kind, '') IN ['favor', 'trial'] OR coalesce(q.helper, '') = $me)
             RETURN q.name AS name,
                    coalesce(q.description, '') AS description,
                    coalesce(q.stage, '') AS stage,
                    coalesce(q.state, '') AS state,
                    coalesce(q.objective, '') AS objective
             ORDER BY name
-            """
+            """,
+            me=name,
         )
         quests = [
             {
@@ -901,6 +1038,26 @@ def get_play_state(world) -> Dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         print(f"[PANEL] {e}")
         panels, economy = {}, {}
+    try:
+        import street_arc
+        from world_simulator import get_world_simulator
+
+        arc = street_arc.view(world, get_world_simulator().sim_time)
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARN] arc view: {e}")
+        arc = None
+
+    containers = containers_at_location(world, loc) if loc else []
+    people = [p for p in (context.get("people_here") or []) if p.get("name")]
+    person_items = {p["name"]: held_item_details(world, p["name"]) for p in people}
+    # 拿走箱子里 / 尸体上的东西之前，规则怎么说（算不算偷、谁会翻脸）：附在每件东西上
+    takes = [("take_out", it["name"], box["name"]) for box in containers if not box["locked"] for it in box["items"]]
+    takes += [("loot", it["name"], p["name"]) for p in people if not p.get("alive", True)
+              for it in person_items.get(p["name"], [])]
+    told = taking_forecasts(world, name, loc, takes)
+    for it in [x for box in containers for x in box["items"]] + [x for items in person_items.values() for x in items]:
+        if it["name"] in told:
+            it.update(told[it["name"]])
 
     return {
         "found": True,
@@ -915,7 +1072,12 @@ def get_play_state(world) -> Dict[str, Any]:
             "interactables": context.get("interactables_here") or [],
         },
         "inventory": player.get("held_items") or [],
-        "inventory_detail": _inventory_detail(world, name),
+        # 身上东西的详情（类别 / 价值 / 主人），容器面板和背包用
+        "inventory_detail": held_item_details(world, name),
+        # 这里的容器和里面装的东西（放入 put_in / 取出 take_out）
+        "containers": containers,
+        # 这里的人身上带着什么（送 give / 买 buy / 搜尸体 loot）
+        "person_items": person_items,
         "use_on_by_target": _use_on_catalog_safe(),
         "known_clues": known_clues,
         "available_actions": [
@@ -927,6 +1089,7 @@ def get_play_state(world) -> Dict[str, Any]:
         "faction_chronicle": faction_chronicle,
         "economy": economy,
         "panels": panels,
+        "arc": arc,
         "map": list_locations_graph(world),
         "world": world_view(world, name),
         "simulation": _play_simulation_snapshot(world),

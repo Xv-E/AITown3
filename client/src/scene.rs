@@ -8,7 +8,8 @@ use std::cmp::Reverse;
 use std::time::{Duration, Instant};
 
 use crate::icons::{icon_for, IconAtlas};
-use crate::terrain::{RegionImages, StructureImage};
+use crate::iso::{self, BlockImages, DepthSorted, Upright};
+use crate::terrain::{DecorImage, RegionImages, StructureImage};
 use crate::net::{NetBridge, Thing, WorldSnapshot};
 use crate::ui::{NearbyInteract, UiState};
 
@@ -296,15 +297,23 @@ pub struct SceneState {
     revision: Option<u64>,
 }
 
+/// Where on a person's sprite (fraction of its height, from the bottom) their feet are.
+pub const PERSON_FEET: f32 = 0.15;
+/// Things and fixtures stand on their cell with their base a little above the bottom.
+const THING_FEET: f32 = 0.2;
+
 pub fn setup_scene(mut commands: Commands) {
-    commands.spawn(Camera2d);
+    commands.spawn((Camera2d, iso::camera_transform()));
     commands.spawn((
         Sprite {
             color: Color::srgb(0.25, 0.72, 1.0),
             custom_size: Some(Vec2::splat(TILE * 1.0)),
             ..default()
         },
+        iso::feet(PERSON_FEET),
         Transform::from_xyz(0.0, 0.0, 10.0),
+        Upright,
+        DepthSorted(0.2),
         PlayerAvatar,
     ));
 }
@@ -316,6 +325,8 @@ pub fn render_scene(
     icons: Res<IconAtlas>,
     ground: Res<RegionImages>,
     structures: Res<StructureImage>,
+    decor: Res<DecorImage>,
+    blocks: Res<BlockImages>,
     existing: Query<Entity, With<SceneEntity>>,
 ) {
     if scene.revision == Some(world.revision) {
@@ -332,21 +343,28 @@ pub fn render_scene(
     }
 
     for (i, region) in world.world.regions.iter().enumerate() {
-        let (r, g, b) = if region.indoor {
-            FLOOR_COLORS[i % FLOOR_COLORS.len()]
-        } else {
-            REGION_COLORS[i % REGION_COLORS.len()]
-        };
         let size = Vec2::new(region.w as f32, region.h as f32) * TILE;
         let center = Vec2::new(region.x as f32 * TILE, -(region.y as f32) * TILE) + Vec2::new(size.x, -size.y) * 0.5;
+        // Textured grass / wooden floor; the flat tint only while the texture is not there yet.
+        let (image, color) = match ground.textured(&region.name) {
+            Some(image) => (image, Color::WHITE),
+            None => {
+                let (r, g, b) = if region.indoor {
+                    FLOOR_COLORS[i % FLOOR_COLORS.len()]
+                } else {
+                    REGION_COLORS[i % REGION_COLORS.len()]
+                };
+                (Handle::default(), Color::srgb(r, g, b))
+            }
+        };
         commands.spawn((
             Sprite {
-                image: ground.get(&region.name).unwrap_or_default(),
-                color: Color::srgb(r, g, b),
+                image,
+                color,
                 custom_size: Some(size),
                 ..default()
             },
-            Transform::from_xyz(center.x, center.y, -4.0),
+            Transform::from_xyz(center.x, center.y, iso::GROUND_Z),
             SceneEntity,
         ));
         // Name in the middle of the place's own ground (a nested building's rooms have their own).
@@ -358,13 +376,23 @@ pub fn render_scene(
                 ..default()
             },
             TextColor(Color::srgba(0.85, 0.90, 0.85, 0.55)),
-            Transform::from_xyz(label.x, label.y + TILE * 0.5, -3.0),
+            Transform::from_xyz(label.x, label.y, iso::GROUND_LABEL_Z),
+            Upright,
             SceneEntity,
         ));
     }
 
-    // Walls, fences, water and doorways over the ground.
-    if let Some(image) = structures.get() {
+    // Paths, cobbles, fields: painted over the ground.
+    if let Some(image) = decor.get() {
+        let size = Vec2::new(world.world.width as f32, world.world.height as f32) * TILE;
+        commands.spawn((
+            Sprite { image, custom_size: Some(size), ..default() },
+            Transform::from_xyz(size.x * 0.5, -size.y * 0.5, iso::DECOR_Z),
+            SceneEntity,
+        ));
+    }
+    // Water and doorways lie on the ground.
+    if let Some(image) = structures.flat() {
         let size = Vec2::new(world.world.width as f32, world.world.height as f32) * TILE;
         commands.spawn((
             Sprite {
@@ -372,9 +400,24 @@ pub fn render_scene(
                 custom_size: Some(size),
                 ..default()
             },
-            Transform::from_xyz(size.x * 0.5, -size.y * 0.5, -3.5),
+            Transform::from_xyz(size.x * 0.5, -size.y * 0.5, iso::GROUND_DETAIL_Z),
             SceneEntity,
         ));
+    }
+    // Walls, hedges and trees stand up, one block per cell.
+    for (y, row) in world.world.tiles.iter().enumerate() {
+        for (x, kind) in row.bytes().enumerate() {
+            let Some(block) = blocks.for_tile(kind) else { continue };
+            let at = cell_center(IVec2::new(x as i32, y as i32));
+            commands.spawn((
+                Sprite { image: block.image, custom_size: Some(block.size), ..default() },
+                block.anchor,
+                Transform::from_xyz(at.x, at.y, iso::depth_z(at)),
+                Upright,
+                DepthSorted(0.0),
+                SceneEntity,
+            ));
+        }
     }
 
     let mut items = world.world.items.clone();
@@ -400,7 +443,7 @@ fn render_offline_room(commands: &mut Commands, world: &WorldSnapshot, icons: &I
             custom_size: Some(size),
             ..default()
         },
-        Transform::from_xyz(0.0, 0.0, -4.0),
+        Transform::from_xyz(0.0, 0.0, iso::GROUND_Z),
         SceneEntity,
     ));
     for (i, thing) in world.items_here.iter().enumerate() {
@@ -421,36 +464,42 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
     if let Some(color) = footing {
         commands.spawn((
             Sprite { color, custom_size: Some(size), ..default() },
-            Transform::from_xyz(position.x, position.y, 2.9),
+            Transform::from_xyz(position.x, position.y, iso::SHADOW_Z),
             SceneEntity,
         ));
     }
     let side = if thing.is_fixture() { size.min_element().min(TILE * 2.0).max(TILE * 0.9) } else { TILE * 0.85 };
-    commands.spawn((
-        Sprite {
-            image: icons.get(icon_for(thing)),
-            custom_size: Some(Vec2::splat(side)),
-            ..default()
-        },
-        Transform::from_xyz(position.x, position.y, 3.0),
-        SceneEntity,
-        Interactive {
-            kind: TargetKind::Item { thing: thing.clone() },
-            prompt: thing.name.clone(),
-            name: thing.name.clone(),
-            radius: size.max_element() * 0.5 + TILE * 1.3,
-        },
-    ));
-    commands.spawn((
-        Text2d::new(item_label(thing)),
-        TextFont {
-            font_size: 11.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.92, 0.95, 0.92)),
-        Transform::from_xyz(position.x, position.y - size.y * 0.5 - 10.0, 3.2),
-        SceneEntity,
-    ));
+    commands
+        .spawn((
+            Sprite {
+                image: icons.get(icon_for(thing)),
+                custom_size: Some(Vec2::splat(side)),
+                ..default()
+            },
+            iso::feet(THING_FEET),
+            Transform::from_xyz(position.x, position.y, iso::depth_z(position)),
+            Upright,
+            DepthSorted(0.0),
+            SceneEntity,
+            Interactive {
+                kind: TargetKind::Item { thing: thing.clone() },
+                prompt: thing.name.clone(),
+                name: thing.name.clone(),
+                radius: size.max_element() * 0.5 + TILE * 1.3,
+            },
+        ))
+        .with_children(|parent| {
+            // The name just under its feet (offsets of an upright thing's children are screen pixels).
+            parent.spawn((
+                Text2d::new(item_label(thing)),
+                TextFont {
+                    font_size: 11.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.92, 0.95, 0.92)),
+                Transform::from_xyz(0.0, -side * THING_FEET - 7.0, iso::LABEL_LIFT),
+            ));
+        });
 }
 
 fn item_label(thing: &Thing) -> String {
@@ -575,6 +624,8 @@ pub fn player_input(
         direction.y -= 1.0;
     }
     if direction != Vec2::ZERO {
+        // Keys mean screen directions: up is up the screen, i.e. diagonally across the grid.
+        direction = iso::from_screen(direction);
         ui.cancel_travel();
     } else if let Some(next) = ui.auto_walk.first().copied() {
         let target = cell_center(next);

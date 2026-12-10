@@ -16,6 +16,9 @@ LOCATION_GOALS = frozenset({
 PERSON_GOALS = frozenset({
     "Gain information",
     "Defeat enemy",
+    # target_entity = who to ally with / whose request to fulfil (agent/goal_terms.py)
+    "Form alliance",
+    "Fulfil request",
 })
 ITEM_GOALS = frozenset({
     "Collect item",

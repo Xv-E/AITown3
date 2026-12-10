@@ -1081,6 +1081,9 @@ class Compiler:
     def _excluded(self, name: str) -> bool:
         from fnmatch import fnmatchcase
 
+        spec = self.content.actions.get(name) if hasattr(self.content, "actions") else None
+        if isinstance(spec, dict) and spec.get("planning") is False:
+            return True  # 动作自己声明不给规划器用（如 loot：别为了搜身去杀人）
         return any(fnmatchcase(name, pat) for pat in self.cfg.exclude_actions)
 
     def _compile_action(self, spec: Dict[str, Any]) -> None:
@@ -1625,7 +1628,43 @@ class Compiler:
         def fail(var: str) -> None:
             bad.add(pick[var])
 
+        def uses(text: str) -> List[str]:
+            return [v for v in pick if re.search(re.escape(v) + r"(?![\w-])", text)]
+
+        def item_values(text: str) -> str:
+            """`(satiety ?i)` → 这一类东西的那个数（同类东西都一样）。"""
+            def one(m: "re.Match[str]") -> str:
+                f, var = m.group(1), m.group(2)
+                if var not in pick or f not in self.fluents:
+                    return m.group(0)
+                raw = rep_obj[var].props.get(self.fluents[f][1])
+                try:
+                    return _num(raw if raw not in (None, "") else 0)
+                except (TypeError, ValueError):
+                    return m.group(0)
+            return re.sub(r"\(([^\s()]+) (\?[\w-]+)\)", one, text)
+
         for lit in sch.pre:
+            nested = uses(lit.text)
+            if lit.numeric and nested and not [a for a in lit.args() if a in pick]:
+                # 数值条件里用到这件东西自己的数（饱食度……）：换成这一类的数；两边都是数就当场算
+                text = item_values(lit.pddl())
+                if uses(text):
+                    fail(nested[0])
+                    return None
+                m = re.fullmatch(r"\(\s*(>=|<=|>|<|=)\s+(\S+)\s+(\S+)\s*\)", text)
+                if m:
+                    try:
+                        a, b = float(m.group(2)), float(m.group(3))
+                    except ValueError:
+                        pre.append(Lit(text, lit.sym, numeric=True))
+                        continue
+                    ok = {">=": a >= b, "<=": a <= b, ">": a > b, "<": a < b, "=": a == b}[m.group(1)]
+                    if not ok:
+                        return None  # 这一类东西不满足：这一份做不了
+                    continue
+                pre.append(Lit(text, lit.sym, numeric=True))
+                continue
             args = lit.args()
             mine = [a for a in args if a in pick]
             if not mine:
@@ -1665,6 +1704,14 @@ class Compiler:
             args = _atom_args(e.text)
             mine = [a for a in args if a in pick]
             if not mine:
+                nested = uses(e.text)
+                if nested:
+                    # `(increase (satiety Kai) (satiety ?i))`：加的是这一类东西的数
+                    text = item_values(e.text)
+                    if uses(text):
+                        fail(nested[0])
+                        return None
+                    e = replace(e, text=text)
                 eff.append(e)
                 continue
             v = mine[0]

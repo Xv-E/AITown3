@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::adapter::thought_line;
-use crate::icons::{icon_for_text, IconAtlas};
+use crate::container::{open_container, ContainerView, Other};
 use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
@@ -34,6 +34,8 @@ pub struct UiState {
     pub debug_visible: bool,
     pub toast: String,
     pub toast_at: Instant,
+    /// What NPCs came over to say, kept until the player talks to them (the chat never pops open by itself).
+    pub waiting_chats: HashMap<String, Vec<(String, String)>>,
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
@@ -59,8 +61,20 @@ pub struct UiState {
     pub trading_with: Option<String>,
     /// The Craft panel is open (refreshed after each craft).
     pub crafting_open: bool,
-    /// The bag grid is open; the number is the selected slot.
-    pub bag: Option<usize>,
+    /// Container panel: your bag next to a chest / someone's pockets (drag between them).
+    pub container: Option<ContainerView>,
+    /// The bag window (I / Tab) is open.
+    pub bag_open: bool,
+    /// The item windows were opened this frame (the key / click that opened them is spent).
+    pub item_windows_fresh: bool,
+    /// The run: the journal (ways to get by, full "because of you") is open (J).
+    pub arc_journal: bool,
+    /// The run: the choice card the player put off ("Decide later").
+    pub arc_later: Option<String>,
+    /// The run: a choice card is on screen (the player stands still while deciding).
+    pub arc_card_open: bool,
+    /// The run: the ending screen was closed to keep watching the street.
+    pub arc_ending_hidden: bool,
 }
 
 impl Default for UiState {
@@ -69,6 +83,7 @@ impl Default for UiState {
             debug_visible: false,
             toast: String::new(),
             toast_at: Instant::now(),
+            waiting_chats: HashMap::new(),
             dialogue: None,
             menu: None,
             history: None,
@@ -85,7 +100,13 @@ impl Default for UiState {
             menu_anchor: None,
             trading_with: None,
             crafting_open: false,
-            bag: None,
+            container: None,
+            bag_open: false,
+            item_windows_fresh: false,
+            arc_journal: false,
+            arc_later: None,
+            arc_card_open: false,
+            arc_ending_hidden: false,
         }
     }
 }
@@ -173,11 +194,12 @@ impl UiState {
 
     pub fn blocks_movement(&self) -> bool {
         self.menu.is_some()
+            || self.container.is_some()
             || self.dialogue.is_some()
             || self.history.is_some()
             || self.director.is_some()
             || self.world_map.is_some()
-            || self.bag.is_some()
+            || self.arc_card_open
     }
 
     pub fn travelling(&self) -> bool {
@@ -193,6 +215,42 @@ impl UiState {
     /// Where a building being placed goes: under the mouse, else at the player.
     pub fn build_anchor(&self, player: Vec2) -> Vec2 {
         self.cursor_world.unwrap_or(player)
+    }
+
+    /// Open the container panel (closes any menu; nothing else is in the way then).
+    pub fn open_container_panel(&mut self, other: Other) {
+        self.menu = None;
+        self.trading_with = None;
+        self.crafting_open = false;
+        self.cancel_travel();
+        let was_open = self.bag_open || self.container.as_ref().is_some_and(|v| v.bag_was_open);
+        self.container = Some(ContainerView::new(other, was_open));
+        self.bag_open = true;
+        self.item_windows_fresh = true;
+    }
+
+    /// I / Tab / the Bag button: open or close the bag window (with a chest open, close both).
+    pub fn toggle_bag(&mut self) {
+        self.menu = None;
+        if self.container.is_some() {
+            self.container = None;
+            self.bag_open = false;
+        } else {
+            self.bag_open = !self.bag_open;
+            self.item_windows_fresh = true;
+        }
+    }
+
+    /// Clicked / pressed E at something: a chest opens its panel, anything else its menu.
+    fn open_target(&mut self, world: &WorldSnapshot, target: &Interactive, anchor: Option<Vec2>) {
+        if let TargetKind::Item { thing } = &target.kind {
+            if thing.container {
+                open_container(self, world, thing);
+                return;
+            }
+        }
+        let menu = target_menu(world, target, &self.waiting_chats);
+        self.open_menu(menu, anchor);
     }
 
     fn open_menu(&mut self, menu: Menu, anchor: Option<Vec2>) {
@@ -485,6 +543,8 @@ enum Command {
         name: String,
         join: bool,
     },
+    /// Open the drag-and-drop panel on a chest or a person.
+    OpenItems(Other),
     Submenu(Box<Menu>),
     Back,
     Close,
@@ -516,7 +576,7 @@ fn act(action: &'static str, params: &[(&'static str, &str)]) -> Command {
     }
 }
 
-fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
+fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<String, Vec<(String, String)>>) -> Menu {
     let me = world.player.name.as_str();
     let here = world.current_location.name.as_str();
     let held = world.held_items();
@@ -535,6 +595,11 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                 if a.allies.iter().any(|x| x == me) {
                     subtitle.push_str("  ·  your ally");
                 }
+                let status = a.status_line();
+                if a.alive && !status.is_empty() {
+                    subtitle.push_str(&format!("
+{status}"));
+                }
                 if a.follows == me {
                     subtitle.push_str("  ·  in your party");
                 }
@@ -550,7 +615,8 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
             }
             let mut menu = Menu::new(name.clone(), subtitle);
             if alive {
-                menu.add("Talk", Command::Talk { person: name.clone() });
+                let label = if waiting.contains_key(name) { "Talk  (they have something to tell you)" } else { "Talk" };
+                menu.add(label, Command::Talk { person: name.clone() });
                 if actor.is_some_and(|a| a.trader) {
                     menu.add("Trade", Command::Trade { person: name.clone() });
                 }
@@ -579,7 +645,10 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                 menu.add(format!("Use {} on {name}  *", group.base), use_on(me, &group.first, name, here));
             }
             if alive {
+                menu.add("Their things (drag to give / trade)", Command::OpenItems(Other::Person(name.clone())));
                 menu.add("Attack", act("attack", &[("attacker", me), ("target", name), ("l", here)]));
+            } else {
+                menu.add("Search the body", Command::OpenItems(Other::Person(name.clone())));
             }
             let text = match actor {
                 Some(a) if !a.personality.is_empty() => {
@@ -612,6 +681,9 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive) -> Menu {
                 subtitle = format!("{subtitle}  ·  yours").trim().to_string();
             }
             let mut menu = Menu::new(name, subtitle);
+            if thing.container {
+                menu.add("Open", Command::OpenItems(Other::Container(name.to_string())));
+            }
             if thing.can_pick_up() {
                 // Someone else's: taking it is stealing (anyone who sees it will remember).
                 let label = if theirs { format!("Steal ({}'s)", thing.owner) } else { "Pick up".to_string() };
@@ -728,85 +800,6 @@ fn use_on(me: &str, tool: &str, target: &str, here: &str) -> Command {
     )
 }
 
-/// Bag grid: columns per row, and the fewest slots shown (more appear as the bag fills).
-const BAG_COLUMNS: usize = 6;
-const BAG_MIN_SLOTS: usize = 24;
-
-/// What fills the bag's slots: one slot per kind of thing ("Berry x3").
-fn bag_groups(world: &WorldSnapshot) -> Vec<ItemGroup> {
-    group_items(&world.held_items())
-}
-
-fn bag_slots(groups: usize) -> usize {
-    groups.max(BAG_MIN_SLOTS).div_ceil(BAG_COLUMNS) * BAG_COLUMNS
-}
-
-/// Words that pick a bag slot's icon and its tooltip line: (icon text, "kind - description").
-fn bag_item_info(world: &WorldSnapshot, name: &str) -> (String, String) {
-    let Some(d) = world.inventory_detail.iter().find(|d| d.name == name) else {
-        return (name.to_string(), String::new());
-    };
-    let mut kind = if d.archetype.is_empty() { d.item_kind.replace('_', " ") } else { d.archetype.replace('_', " ") };
-    if kind.replace(' ', "").eq_ignore_ascii_case(item_base(name)) {
-        kind.clear(); // "Stew" is a stew: say so once
-    }
-    let about = match (kind.is_empty(), d.description.is_empty()) {
-        (false, false) => format!("{kind} - {}", d.description),
-        (false, true) => kind,
-        (true, _) => d.description.clone(),
-    };
-    (format!("{} {} {}", d.name, d.item_kind, d.archetype), about)
-}
-
-/// What you can do with the thing in a bag slot.
-fn bag_slot_menu(world: &WorldSnapshot, slot: usize) -> Option<Menu> {
-    let groups = bag_groups(world);
-    let group = groups.get(slot)?;
-    let me = world.player.name.as_str();
-    let here = world.current_location.name.as_str();
-    let (_, about) = bag_item_info(world, &group.first);
-    let mut menu = Menu::new(group.label(), if about.is_empty() { "In your bag".to_string() } else { about });
-    menu.add("Use one", act("use_item", &[("c", me), ("i", &group.first)]));
-    menu.add("Drop one", act("drop", &[("c", me), ("i", &group.first), ("l", here)]));
-    menu.add("Close", Command::Close);
-    Some(menu)
-}
-
-fn open_bag_slot(world: &WorldSnapshot, slot: usize, ui: &mut UiState) {
-    ui.bag = Some(slot);
-    match bag_slot_menu(world, slot) {
-        Some(menu) => ui.open_menu(menu, None),
-        None => ui.menu = None,
-    }
-}
-
-/// Keys while the bag is open: arrows / WASD pick a slot, E / Enter acts on it, I / Tab / Esc close it.
-fn bag_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiState) {
-    let Some(selected) = ui.bag else { return };
-    if [KeyCode::Escape, KeyCode::KeyI, KeyCode::Tab].iter().any(|k| keys.just_pressed(*k)) {
-        ui.bag = None;
-        return;
-    }
-    let slots = bag_slots(bag_groups(world).len());
-    let step: isize = if keys.just_pressed(KeyCode::KeyA) || keys.just_pressed(KeyCode::ArrowLeft) {
-        -1
-    } else if keys.just_pressed(KeyCode::KeyD) || keys.just_pressed(KeyCode::ArrowRight) {
-        1
-    } else if keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::ArrowUp) {
-        -(BAG_COLUMNS as isize)
-    } else if keys.just_pressed(KeyCode::KeyS) || keys.just_pressed(KeyCode::ArrowDown) {
-        BAG_COLUMNS as isize
-    } else {
-        0
-    };
-    if step != 0 {
-        ui.bag = Some((selected as isize + step).rem_euclid(slots as isize) as usize);
-    }
-    if [KeyCode::KeyE, KeyCode::Enter, KeyCode::Space].iter().any(|k| keys.just_pressed(*k)) {
-        open_bag_slot(world, selected, ui);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------
@@ -864,6 +857,12 @@ pub fn interaction_input(
         ui.debug_visible = !ui.debug_visible;
     }
 
+    // The container panel has the mouse and keys (see container::container_input);
+    // clicks there or the click that closes it never walk the player anywhere.
+    if ui.container.is_some() {
+        return;
+    }
+
     if ui.dialogue.is_some() {
         let key = [KeyCode::Escape, KeyCode::Space, KeyCode::KeyE, KeyCode::Enter]
             .iter()
@@ -887,15 +886,6 @@ pub fn interaction_input(
         }
         // Clicked somewhere else: close the menu and handle the click below.
         ui.menu = None;
-    }
-
-    if ui.bag.is_some() {
-        if left || right {
-            ui.bag = None; // clicked outside the bag (clicks on its slots are buttons)
-            return;
-        }
-        bag_input(&keys, &world, &mut ui);
-        return;
     }
 
     if ui.director.is_some() {
@@ -938,7 +928,7 @@ pub fn interaction_input(
     if ui.world_map.is_some() {
         let here = player_pos.map(cell_at);
         let hovered_region = match (ui.cursor_world, camera_at.single()) {
-            (Some(cursor), Ok(cam)) => crate::world_map::region_at(&world, cursor - cam.translation.truncate()),
+            (Some(cursor), Ok(cam)) => crate::world_map::region_at(&world, crate::iso::to_screen(cursor - cam.translation.truncate())),
             _ => None,
         };
         if let (Some(name), Some(view)) = (hovered_region.as_ref(), ui.world_map.as_mut()) {
@@ -999,6 +989,10 @@ pub fn interaction_input(
         run_ui_action(UiAction::Bag, &world, &nearby, &mut ui, &mut net);
         return;
     }
+    if keys.just_pressed(KeyCode::Escape) && ui.bag_open {
+        ui.bag_open = false;
+        return;
+    }
 
     let Some(player_pos) = player_pos else { return };
 
@@ -1017,8 +1011,7 @@ pub fn interaction_input(
         ui.cancel_travel();
         match hit {
             Some((_, pos, interactive)) if player_pos.distance(pos) <= interactive.radius => {
-                let menu = target_menu(&world, interactive);
-                ui.open_menu(menu, screen_cursor);
+                ui.open_target(&world, interactive, screen_cursor);
             }
             Some((_, pos, interactive)) => {
                 ui.approach = Some(interactive.name.clone());
@@ -1053,8 +1046,7 @@ pub fn interaction_input(
                         .single()
                         .ok()
                         .and_then(|(cam, gt)| cam.world_to_viewport(gt, pos.extend(0.0)).ok());
-                    let menu = target_menu(&world, interactive);
-                    ui.open_menu(menu, anchor);
+                    ui.open_target(&world, interactive, anchor);
                 } else if (ui.auto_walk.is_empty()
                     || ui.approach_path_at.is_none_or(|t| t.elapsed() >= APPROACH_REPATH))
                     && !walk_toward(&grid, player_pos, pos, interactive.radius, &mut ui)
@@ -1069,8 +1061,8 @@ pub fn interaction_input(
     if keys.just_pressed(KeyCode::KeyE) {
         match &nearby.target {
             Some(target) => {
-                let menu = target_menu(&world, target);
-                ui.open_menu(menu, None);
+                let target = target.clone();
+                ui.open_target(&world, &target, None);
             }
             None => ui.toast("Click someone or something (or walk up to it and press E)."),
         }
@@ -1120,6 +1112,9 @@ fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridg
     }
     if keys.just_pressed(KeyCode::KeyT) {
         net.advance_time(if shift { 6.0 } else { 1.0 });
+    }
+    if keys.just_pressed(KeyCode::KeyJ) {
+        ui.arc_journal = !ui.arc_journal;
     }
 }
 
@@ -1268,6 +1263,16 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
     let command = menu.options[selected].command.clone();
     match command {
         Command::Close => ui.menu = None,
+        Command::OpenItems(other) => {
+            if let Other::Container(name) = &other {
+                if world.container(name).is_some_and(|c| c.locked) {
+                    ui.menu = None;
+                    ui.toast(format!("{name} is locked."));
+                    return;
+                }
+            }
+            ui.open_container_panel(other);
+        }
         Command::Do { action, target, other } => {
             // Shops and the craft panel stay open and refresh after the deal.
             if ensure_online(world, ui) {
@@ -1353,8 +1358,10 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             if !ensure_online(world, ui) {
                 return;
             }
-            // Open the chat box; nothing is said until the player types something.
-            ui.dialogue = Some(DialogueView::chat(person));
+            // Open the chat box; whatever they came over to say is waiting at the top.
+            let mut view = DialogueView::chat(person.clone());
+            view.lines = ui.waiting_chats.remove(&person).unwrap_or_default();
+            ui.dialogue = Some(view);
         }
         Command::Act { action, params } => {
             ui.menu = None;
@@ -1468,9 +1475,6 @@ pub struct ToastText;
 pub struct MenuPanel;
 
 #[derive(Component)]
-pub struct BagPanel;
-
-#[derive(Component)]
 pub struct DialoguePanel;
 
 #[derive(Component)]
@@ -1485,7 +1489,7 @@ pub struct HistoryPanel;
 #[derive(Component)]
 pub struct DirectorPanel;
 
-pub fn setup_ui(mut commands: Commands) {
+pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -1589,35 +1593,15 @@ pub fn setup_ui(mut commands: Commands) {
             right: percent(8),
             width: px(MENU_WIDTH),
             flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(10)),
-            border: UiRect::all(px(2)),
+            padding: crate::skin::UiSkin::window_padding(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.96)),
-        BorderColor::all(Color::srgb(0.55, 0.70, 0.85)),
+        skin.window_node(),
         Interaction::default(),
         FocusPolicy::Block,
         GlobalZIndex(10),
         Visibility::Hidden,
         MenuPanel,
-    ));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            top: percent(16),
-            left: percent(18),
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(12)),
-            border: UiRect::all(px(2)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.07, 0.06, 0.05, 0.96)),
-        BorderColor::all(Color::srgb(0.70, 0.56, 0.34)),
-        Interaction::default(),
-        FocusPolicy::Block,
-        GlobalZIndex(9),
-        Visibility::Hidden,
-        BagPanel,
     ));
     commands.spawn((
         Text::new(""),
@@ -1636,8 +1620,8 @@ pub fn setup_ui(mut commands: Commands) {
             border: UiRect::all(px(2)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.92)),
-        BorderColor::all(Color::srgb(0.85, 0.68, 0.30)),
+        BackgroundColor(Color::srgba(0.10, 0.07, 0.05, 0.94)),
+        BorderColor::all(Color::srgb(0.72, 0.55, 0.26)),
         Button,
         UiButton(UiAction::CloseDialogue),
         GlobalZIndex(8),
@@ -1995,10 +1979,14 @@ pub fn update_debug_hud(
             } else {
                 format!("{}({})", a.pending_action, a.pending_args.join(", "))
             };
+            let body = world
+                .character(&a.name)
+                .map(|c| format!("  [HP {}{}]", c.hp, c.survival_debug()))
+                .unwrap_or_default();
             let mut line = if a.reason.is_empty() {
-                format!("  {}: {doing}", a.name)
+                format!("  {}: {doing}{body}", a.name)
             } else {
-                format!("  {}: {doing} — {}", a.name, trim_line(&a.reason, 60))
+                format!("  {}: {doing}{body} — {}", a.name, trim_line(&a.reason, 60))
             };
             if !a.trigger.is_empty() {
                 line.push_str(&format!("\n      because: {}", trim_line(&a.trigger, 70)));
@@ -2016,7 +2004,7 @@ pub fn update_debug_hud(
         .collect::<Vec<_>>()
         .join("\n");
     let value = format!(
-        "AITown3 [{mode}]  sim {sim}  tick {tick}  {clock}\n{player} @ {loc}  HP {hp}\n{desc}\n\nPeople: {people}\nItems: {items}\nBag: {bag}\nExits: {exits}\n\nNPC activity:\n{activity}\n\nVillage news:\n{news}\n\nClick: walk / interact | Right-click: cancel | WASD walk | E interact | I bag | P sim (Shift+P: LLM) | T +1h (Shift+T: +6h) | R refresh | ~ debug\n{message}",
+        "AITown3 [{mode}]  sim {sim}  tick {tick}  {clock}\n{player} @ {loc}  HP {hp}{body}\n{desc}\n\nPeople: {people}\nItems: {items}\nBag: {bag}\nExits: {exits}\n\nNPC activity:\n{activity}\n\nVillage news:\n{news}\n\nClick: walk / interact | Right-click: cancel | WASD walk | E interact | I bag | P sim (Shift+P: LLM) | T +1h (Shift+T: +6h) | R refresh | ~ debug\n{message}",
         mode = if world.online { "online" } else { "offline" },
         sim = if ui.sim_running { "running" } else { "paused" },
         tick = world.simulation.tick,
@@ -2024,6 +2012,7 @@ pub fn update_debug_hud(
         player = world.player.name,
         loc = world.current_location.name,
         hp = world.player.hp,
+        body = world.player.survival_debug(),
         desc = trim_line(&world.current_location.description, 100),
         bag = world.held_items().join(", "),
         exits = world.adjacent.join(", "),
@@ -2038,17 +2027,15 @@ pub fn update_debug_hud(
 // Mouse UI: buttons, toolbar, click-to-expand history
 // ---------------------------------------------------------------------------
 
-const TEXT: Color = Color::srgb(0.94, 0.95, 0.92);
-const MUTED: Color = Color::srgb(0.66, 0.72, 0.74);
-const TITLE: Color = Color::srgb(0.98, 0.88, 0.60);
+pub(crate) const TEXT: Color = Color::srgb(0.94, 0.95, 0.92);
+pub(crate) const MUTED: Color = Color::srgb(0.66, 0.72, 0.74);
+pub(crate) const TITLE: Color = Color::srgb(0.98, 0.88, 0.60);
 const SAID: Color = Color::srgb(0.98, 0.86, 0.55);
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum UiAction {
     MenuOption(usize),
     Bag,
-    /// A slot in the bag grid was clicked.
-    BagSlot(usize),
     Craft,
     Requests,
     SaveMenu,
@@ -2080,6 +2067,14 @@ pub enum UiAction {
     ApplyQuestline,
     DiscardDraft,
     CloseDialogue,
+    /// The run: answer a choice card (scene, option).
+    ArcChoose(String, String),
+    /// The run: do something you can do here (haul crates, rent a bed...).
+    ArcAct(String),
+    ArcLater,
+    ArcReopen,
+    ArcRestart,
+    ArcHideEnding,
 }
 
 #[derive(Component, Clone)]
@@ -2094,12 +2089,13 @@ pub struct ButtonColors {
 #[derive(Component)]
 pub struct Toolbar;
 
-fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
-    let base = if highlighted { Color::srgb(0.20, 0.28, 0.38) } else { Color::srgb(0.11, 0.14, 0.18) };
+pub(crate) fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
+    // Wooden buttons to match the window frames (crate::skin).
+    let base = if highlighted { Color::srgb(0.40, 0.27, 0.14) } else { Color::srgb(0.20, 0.14, 0.09) };
     p.spawn((
         Button,
         UiButton(action),
-        ButtonColors { base, hover: Color::srgb(0.28, 0.40, 0.54) },
+        ButtonColors { base, hover: Color::srgb(0.52, 0.36, 0.18) },
         Node {
             padding: UiRect::axes(px(10), px(6)),
             margin: UiRect::vertical(px(2)),
@@ -2139,11 +2135,24 @@ pub fn ui_buttons(
 fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInteract, ui: &mut UiState, net: &mut NetBridge) {
     match action {
         UiAction::MenuOption(i) => choose_menu_option(i, world, ui, net),
-        UiAction::Bag => {
-            ui.menu = None;
-            ui.bag = if ui.bag.is_some() { None } else { Some(0) };
+        UiAction::ArcChoose(scene, option) => {
+            ui.arc_later = None;
+            net.arc_choose(&scene, &option);
         }
-        UiAction::BagSlot(slot) => open_bag_slot(world, slot, ui),
+        UiAction::ArcAct(id) => net.arc_act(&id),
+        UiAction::ArcLater => ui.arc_later = world.arc.choice.as_ref().map(|c| c.scene.clone()),
+        UiAction::ArcReopen => ui.arc_later = None,
+        UiAction::ArcHideEnding => ui.arc_ending_hidden = true,
+        UiAction::ArcRestart => {
+            ui.cancel_travel();
+            if world.arc.world.is_empty() {
+                net.fetch_worlds();
+            } else {
+                net.load_world(&world.arc.world);
+                ui.toast("Starting a new run...");
+            }
+        }
+        UiAction::Bag => ui.toggle_bag(),
         UiAction::Requests => {
             if ensure_online(world, ui) {
                 net.fetch_requests();
@@ -2372,107 +2381,6 @@ pub fn update_toolbar(
     });
 }
 
-const BAG_SLOT: f32 = 56.0;
-
-/// The bag as a grid of slots, an icon each (several of a kind stack with a count).
-pub fn update_bag_panel(
-    mut commands: Commands,
-    ui: Res<UiState>,
-    world: Res<WorldSnapshot>,
-    atlas: Res<IconAtlas>,
-    mut panel: Query<(Entity, &mut Visibility), With<BagPanel>>,
-    mut shown: Local<String>,
-) {
-    let Ok((entity, mut vis)) = panel.single_mut() else {
-        return;
-    };
-    let Some(selected) = ui.bag else {
-        set_visible(&mut vis, false);
-        if !shown.is_empty() {
-            shown.clear();
-            commands.entity(entity).despawn_related::<Children>();
-        }
-        return;
-    };
-    set_visible(&mut vis, true);
-    let groups = bag_groups(&world);
-    let labels: Vec<String> = groups.iter().map(|g| g.label()).collect();
-    let signature = format!("{selected}|{}|{}", labels.join("|"), world.inventory_detail.len());
-    if *shown == signature {
-        return;
-    }
-    *shown = signature;
-
-    let slots = bag_slots(groups.len());
-    let total: usize = groups.iter().map(|g| g.count).sum();
-    commands.entity(entity).despawn_related::<Children>();
-    commands.entity(entity).with_children(|p| {
-        p.spawn((Text::new("Bag"), TextFont { font_size: 19.0, ..default() }, TextColor(TITLE)));
-        p.spawn((
-            Text::new(format!("{total} item(s), {} kind(s)", groups.len())),
-            TextFont { font_size: 13.0, ..default() },
-            TextColor(MUTED),
-        ));
-        p.spawn(Node {
-            display: Display::Grid,
-            grid_template_columns: RepeatedGridTrack::px(BAG_COLUMNS as u16, BAG_SLOT),
-            row_gap: px(4),
-            column_gap: px(4),
-            margin: UiRect::vertical(px(8)),
-            ..default()
-        })
-        .with_children(|grid| {
-            for slot in 0..slots {
-                let group = groups.get(slot);
-                let base = if group.is_some() { Color::srgb(0.17, 0.14, 0.11) } else { Color::srgb(0.10, 0.09, 0.08) };
-                let border = if slot == selected { Color::srgb(0.98, 0.84, 0.45) } else { Color::srgb(0.30, 0.25, 0.19) };
-                grid.spawn((
-                    Button,
-                    UiButton(UiAction::BagSlot(slot)),
-                    ButtonColors { base, hover: Color::srgb(0.30, 0.24, 0.16) },
-                    Node {
-                        width: px(BAG_SLOT),
-                        height: px(BAG_SLOT),
-                        border: UiRect::all(px(2)),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(base),
-                    BorderColor::all(border),
-                ))
-                .with_children(|cell| {
-                    let Some(group) = group else { return };
-                    let (words, _) = bag_item_info(&world, &group.first);
-                    cell.spawn((ImageNode::new(atlas.get(icon_for_text(&words))), Node { width: px(36), height: px(36), ..default() }));
-                    if group.count > 1 {
-                        cell.spawn((
-                            Text::new(group.count.to_string()),
-                            TextFont { font_size: 13.0, ..default() },
-                            TextColor(TEXT),
-                            Node { position_type: PositionType::Absolute, right: px(3), bottom: px(1), ..default() },
-                        ));
-                    }
-                });
-            }
-        });
-        let detail = match groups.get(selected) {
-            Some(group) => {
-                let (_, about) = bag_item_info(&world, &group.first);
-                if about.is_empty() { group.label() } else { format!("{}\n{about}", group.label()) }
-            }
-            None => "(empty slot)".to_string(),
-        };
-        p.spawn((Text::new(detail), TextFont { font_size: 15.0, ..default() }, TextColor(TEXT), Node { max_width: px(BAG_COLUMNS as f32 * (BAG_SLOT + 4.0)), ..default() }));
-        p.spawn((
-            Text::new("Click a slot / E: use or drop   Arrows: move   I / Esc: close"),
-            TextFont { font_size: 12.0, ..default() },
-            TextColor(MUTED),
-            Node { margin: UiRect::top(px(6)), ..default() },
-        ));
-    });
-}
-
 pub fn update_menu_panel(
     mut commands: Commands,
     ui: Res<UiState>,
@@ -2531,13 +2439,25 @@ pub fn update_menu_panel(
 }
 
 fn entry_key(e: &HistoryEntry) -> String {
-    format!("{}|{}|{}", e.clock, e.kind, e.text)
+    // A repeated entry keeps its first time, so its key (and whether it is open) survives the repeats.
+    let when = if e.first_clock.is_empty() { &e.clock } else { &e.first_clock };
+    format!("{}|{}|{}", when, e.kind, e.text)
+}
+
+/// Keys of the listed entries, in display order (for keeping the scroll position).
+pub fn listed_keys(data: &History) -> Vec<String> {
+    listed_entries(data).into_iter().map(entry_key).collect()
 }
 
 /// One plain sentence for the list.
 fn entry_summary(e: &HistoryEntry) -> String {
     let text = if e.line.is_empty() { e.text.as_str() } else { e.line.as_str() };
-    format!("{}   {}", short_clock(&e.clock), trim_line(text, 140))
+    let times = if e.count > 1 {
+        format!("   (x{}, since {})", e.count, short_clock(&e.first_clock))
+    } else {
+        String::new()
+    };
+    format!("{}   {}{times}", short_clock(&e.clock), trim_line(text, 140))
 }
 
 /// What opens up when the entry is clicked: what was said, why, the plan, the raw step.
@@ -2582,6 +2502,7 @@ fn listed_entries(data: &History) -> Vec<&HistoryEntry> {
 pub fn update_history_panel(
     mut commands: Commands,
     mut ui: ResMut<UiState>,
+    world: Res<WorldSnapshot>,
     mut panel: Query<(Entity, &mut Visibility), With<HistoryPanel>>,
     mut shown: Local<String>,
 ) {
@@ -2600,7 +2521,8 @@ pub fn update_history_panel(
     if view.page != NpcPage::History {
         let rows = view.mind.as_ref().map_or(0, |d| d.memories.len().max(d.knows.seen.len()));
         view.scroll = view.scroll.min(rows.saturating_sub(1));
-        let signature = mind_signature(view);
+        let body = world.character(&view.name).cloned();
+        let signature = format!("{}|{}", mind_signature(view), body.as_ref().map(body_signature).unwrap_or_default());
         if *shown == signature {
             return;
         }
@@ -2611,7 +2533,7 @@ pub fn update_history_panel(
             tab_row(p, false);
             npc_header(p, &view.name, view.page);
             match view.page {
-                NpcPage::Profile => profile_page(p, view),
+                NpcPage::Profile => profile_page(p, view, body.as_ref()),
                 NpcPage::Memories => memories_page(p, view),
                 _ => knows_page(p, view),
             }
@@ -2939,15 +2861,13 @@ pub fn npc_chat_requests(
         }
         match ui.dialogue.as_mut() {
             Some(view) if view.chat && view.partner == convo.a => view.lines.extend(lines),
-            Some(_) => ui.toast(format!("{} wants to talk to you.", convo.a)),
-            None => {
-                ui.menu = None;
-                ui.history = None;
-                ui.world_map = None;
-                ui.cancel_travel();
-                let mut view = DialogueView::chat(convo.a.clone());
-                view.lines = lines;
-                ui.dialogue = Some(view);
+            _ => {
+                // Don't pop the chat open: the player finds out what they want by going over and talking.
+                let first = !ui.waiting_chats.contains_key(&convo.a);
+                ui.waiting_chats.entry(convo.a.clone()).or_default().extend(lines);
+                if first {
+                    ui.toast(format!("{} wants to talk to you - walk over and talk to them.", convo.a));
+                }
             }
         }
     }
@@ -3018,7 +2938,7 @@ pub fn director_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiStat
     }
 }
 
-fn section(p: &mut ChildSpawnerCommands, title: &str) {
+pub(crate) fn section(p: &mut ChildSpawnerCommands, title: &str) {
     p.spawn((
         Text::new(title.to_string()),
         TextFont { font_size: 16.0, ..default() },
@@ -3027,7 +2947,7 @@ fn section(p: &mut ChildSpawnerCommands, title: &str) {
     ));
 }
 
-fn line(p: &mut ChildSpawnerCommands, text: String, color: Color, size: f32) {
+pub(crate) fn line(p: &mut ChildSpawnerCommands, text: String, color: Color, size: f32) {
     p.spawn((Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color)));
 }
 
@@ -3569,7 +3489,59 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
 }
 
 /// Profile page: who they are (as written), how they are now, and their day.
-fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+/// Whole numbers only, so the profile redraws when a need drops a point, not every tick.
+fn body_signature(a: &crate::net::Actor) -> String {
+    match &a.survival {
+        Some(s) => format!(
+            "{}|{}|{:.0}|{:.0}|{}|{:.0}",
+            a.hp, a.max_hp(), s.satiety, s.hydration, s.disease, s.disease_severity
+        ),
+        None => format!("{}", a.hp),
+    }
+}
+
+fn stat_bar(p: &mut ChildSpawnerCommands, label: &str, cur: f32, max: f32, color: Color) {
+    let ratio = (cur / max.max(1.0)).clamp(0.0, 1.0);
+    p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::axes(px(8), px(2)), ..default() })
+        .with_children(|row| {
+            row.spawn((Text::new(label.to_string()), TextFont { font_size: 13.0, ..default() }, TextColor(MUTED), Node { width: px(56), ..default() }));
+            row.spawn((
+                Node { width: px(200), height: px(10), border: UiRect::all(px(1)), ..default() },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+            ))
+            .with_children(|track| {
+                track.spawn((Node { width: percent(ratio * 100.0), height: percent(100), ..default() }, BackgroundColor(color)));
+            });
+            row.spawn((Text::new(format!("{cur:.0}/{max:.0}")), TextFont { font_size: 13.0, ..default() }, TextColor(TEXT)));
+        });
+}
+
+/// HP, hunger, thirst and illness (survival worlds); just HP elsewhere.
+fn body_section(p: &mut ChildSpawnerCommands, a: &crate::net::Actor) {
+    section(p, "Body");
+    if !a.alive {
+        line(p, "  Dead.".into(), MUTED, 14.0);
+        return;
+    }
+    stat_bar(p, "HP", a.hp.max(0) as f32, a.max_hp() as f32, Color::srgb(0.82, 0.22, 0.20));
+    let Some(s) = &a.survival else {
+        return;
+    };
+    stat_bar(p, "Food", s.satiety, s.satiety_max, Color::srgb(0.86, 0.58, 0.20));
+    stat_bar(p, "Water", s.hydration, s.hydration_max, Color::srgb(0.25, 0.58, 0.90));
+    if !s.disease.is_empty() {
+        line(p, format!("  Ill: {} (severity {:.0}/100)", s.disease_label, s.disease_severity), Color::srgb(0.95, 0.45, 0.40), 14.0);
+    }
+    let status = a.status_line();
+    if status.is_empty() {
+        line(p, "  Healthy.".into(), MUTED, 14.0);
+    } else {
+        line(p, format!("  {status}"), Color::srgb(0.96, 0.74, 0.30), 14.0);
+    }
+}
+
+fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&crate::net::Actor>) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
         line(p, text, MUTED, 15.0);
@@ -3593,6 +3565,9 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
                 row.spawn((Text::new(what.to_string()), TextFont { font_size: 14.0, ..default() }, TextColor(TEXT)));
                 button(row, label, UiAction::SetBrain(other.to_string()), 13.0, false, false);
             });
+    }
+    if let Some(a) = body {
+        body_section(p, a);
     }
     section(p, "Character");
     if data.profile.fields.is_empty() {
@@ -3647,13 +3622,6 @@ mod menu_tests {
         let labels: Vec<String> = groups.iter().map(ItemGroup::label).collect();
         assert_eq!(labels, vec!["Berry x3", "Wood", "Key"]);
         assert_eq!(groups[0].first, "Berry1", "the first one stands in for the group");
-    }
-
-    #[test]
-    fn the_bag_grid_has_whole_rows_and_grows_when_full() {
-        assert_eq!(bag_slots(0), BAG_MIN_SLOTS);
-        assert_eq!(bag_slots(BAG_MIN_SLOTS + 1), BAG_MIN_SLOTS + BAG_COLUMNS);
-        assert_eq!(bag_slots(BAG_MIN_SLOTS + 1) % BAG_COLUMNS, 0);
     }
 
     #[test]

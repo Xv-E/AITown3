@@ -10,7 +10,8 @@
   "description": "A cha chaan teng counter: milk tea and pineapple buns, one dollar.",
   "accepts_from": [
     "kind:cash",
-    "kind:supplies"
+    "kind:supplies",
+    "kind:dirty_water"
   ],
   "script": {
     "lore": "Pay a dollar for milk tea and a bun; the money goes to the owner. When it runs out, its owner restocks with supplies bought at the wharf.",
