@@ -154,12 +154,14 @@ def test_numeric_goal_without_unrolling_goes_to_enhsp():
     assert len([s for s in plan if s[0] == "use_on" and s[1][2] == "Site"]) == 2
 
 
-def test_counters_too_big_or_not_whole_stay_numbers():
+def test_counters_are_unrolled_as_far_as_needed_up_to_a_safety_limit():
+    goal = [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}]
     big = _village()
-    big.objects["Site"] = _item("house_site", need_log=40)  # 超过 max_levels（12）
-    c = compile_pddl(big, "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
-                     config=PlanningConfig())
-    assert ":numeric-fluents" in c.domain
+    big.objects["Site"] = _item("house_site", need_log=40)  # 要多少建多少：40 也展开
+    assert ":numeric-fluents" not in compile_pddl(big, "Kai", goal, config=PlanningConfig()).domain
+    huge = _village()
+    huge.objects["Site"] = _item("house_site", need_log=60)  # 超过安全上限 max_levels（50）：照旧是数值
+    assert ":numeric-fluents" in compile_pddl(huge, "Kai", goal, config=PlanningConfig()).domain
 
 
 def test_spawned_items_decode_to_kind_placeholders():
@@ -393,7 +395,8 @@ NO_LOGS_NEEDED = [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "valu
 def test_alike_items_are_counted_not_listed():
     # 14 根一样的木头、要交 12 根：一根根算时 20 秒都解不出（先捡哪根的组合太多），按数量算一秒内
     c = compile_pddl(_logs_needed(12, 14), "Kai", NO_LOGS_NEEDED, config=PlanningConfig())
-    assert "(cnt-k-log-at Forest n12)" in c.problem and "Log1" not in c.problem  # 超过 12 的按 12 算
+    assert "(cnt-k-log-at Forest n14)" in c.problem and "Log1" not in c.problem  # 有几根算几根
+    assert "(succ n13 n14)" in c.problem and "n15" not in c.problem  # 档位要多少建多少
     assert "interchangeable items counted instead of listed" in c.report.text()
     _, plan = _solve(c)
     names = [a for a, _ in plan]
@@ -407,6 +410,14 @@ def test_a_counted_tool_is_only_needed_not_used_up():
     fell = [args for a, args in plan if a == "gather_fell_log"]
     assert len(fell) == 3 and all(args[2] == "kind:axe" for args in fell)  # 斧头砍三次还在
     assert [a for a, _ in plan].count("use_on") == 4
+
+
+def test_a_count_bigger_than_the_kind_cap_still_sees_enough_items():
+    # 每类只留最近 12 件（max_per_kind），但工地缺 20 根：以前只看得到 12 根，以为做不到
+    c = compile_pddl(_logs_needed(20, 25), "Kai", NO_LOGS_NEEDED, config=PlanningConfig.from_dict({"max_per_kind": 12}))
+    assert "(cnt-k-log-at Forest n20)" in c.problem
+    _, plan = _solve(c)
+    assert [a for a, _ in plan].count("use_on") == 20
 
 
 def test_counting_can_be_turned_off():

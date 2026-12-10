@@ -102,7 +102,7 @@ class PlanningConfig:
     unroll_counters: bool = True  # 小整数计数器（缺几根木头、树上还有几根）展开成档位，问题变回经典规划
     count_items: bool = True  # 一模一样的东西（同类、没有区别、没被点名）只记"某处有几个"，不一个个算
     count_min: int = 3  # 至少几个才按数量算
-    max_levels: int = 12  # 计数器最多展开到几（初始值超过就不展开）
+    max_levels: int = 50  # 安全上限：数量 / 计数器最多表示到几。实际建到几按问题算（要多少建多少），超过才不展开
     people: Any = "all"
     spawn_pool: int = 2
     spawn_pool_by: Dict[str, int] = field(default_factory=dict)
@@ -134,7 +134,7 @@ class PlanningConfig:
             unroll_counters=bool(d.get("unroll_counters", True)),
             count_items=bool(d.get("count_items", True)),
             count_min=int(d.get("count_min", 3)),
-            max_levels=int(d.get("max_levels", 12)),
+            max_levels=int(d.get("max_levels", 50)),
             people=d.get("people", "all"),
             spawn_pool=int(d.get("spawn_pool", 2)),
             spawn_pool_by={str(k).lower(): int(v) for k, v in (d.get("spawn_pool_by") or {}).items()},
@@ -482,6 +482,7 @@ class Compiler:
         self._add_world_objects()
         self._discover(goal)
         self._pool_floor = self._count_needed(goal)
+        self._supply = 0  # 计数器展开时记下：生成东西的来源一共还能出几个（树上的木头）
         self._add_pool_objects()
         self._collect_entries()
         for spec in list(self.content.actions.values()) + self.extra_actions:
@@ -1434,7 +1435,6 @@ class Compiler:
         用到它们的动作改成"从哪儿少一个、到哪儿多一个"；要两个就少两个；只是用一下（斧头）就只要求至少一个。
         8 根一样的木头不会再有"先捡哪根"的组合，也不用再预留生成的空位：交 12 根木头从 60 秒解不出到 0.2 秒。
         计划里这些东西写成 kind:<类>，执行时绑定到真的那件（item_chain.resolve_step_args）。"""
-        self._count_cap = int(self.cfg.max_levels)
         dynamic = {e.sym for sch in self.all_schemas() for e in sch.eff}
         named: Set[str] = set()
         for sch in self.all_schemas():
@@ -1466,6 +1466,7 @@ class Compiler:
             if not classes:
                 return
         self._count_classes = {cls: members for cls, members in classes.items()}
+        self._count_cap = self._levels_needed(classes, out_schemas + out_goals)
         self._count_start = self._count_places(classes)
         for cls, members in classes.items():
             for m in members:
@@ -1480,6 +1481,23 @@ class Compiler:
         if not self.goals:
             raise ValueError("Goal is impossible in this world")
         self._fact_cache.clear()
+
+    def _levels_needed(self, classes: Dict[str, List[Obj]], schemas: List[Schema]) -> int:
+        """数量档位建到几：要多少建多少——目标还差几个、每类现有的总数再加上来源最多能生成的
+        （树上还有几根；没有已知来源就按目标要几个）、一个动作一次要几个；max_levels 只是安全上限。"""
+        need = max(1, getattr(self, "_pool_floor", 0))
+        supply = getattr(self, "_supply", 0) or need
+        top = need
+        made = getattr(self, "_spawned", set())
+        for cls, members in classes.items():
+            real = len([m for m in members if not m.pool])
+            top = max(top, real + (supply if cls in made else 0))  # 有动作会生成它，才加上能生成的
+        for sch in schemas:
+            for lit in sch.pre:
+                m = re.match(r"\(not \(cnt-\S+ \S+ n(\d+)\)\)", lit.pddl())
+                if m:
+                    top = max(top, int(m.group(1)) + 1)
+        return min(int(self.cfg.max_levels), top)
 
     def _uniform(self, members: List[Obj], dynamic: Set[str]) -> bool:
         """这一类东西能不能互换：会变的谓词只有"在哪"那几个；不变的谓词对每一件都一样（预留池的标记除外）。"""
@@ -1614,6 +1632,7 @@ class Compiler:
                 start_of[v] = ("held", args[0])
             elif sym == "unspawned" and not lit.neg:
                 start_of[v] = ("pool", "")
+                self._spawned = getattr(self, "_spawned", set()) | {pick[v]}
             elif sym == "held":
                 continue  # 跟"在谁手上"一致，数量里已经有了
             elif sym.startswith("pool-"):
@@ -1744,6 +1763,9 @@ class Compiler:
         if not ok:
             return
         grows: Set[str] = set()
+        step: Dict[str, int] = {}
+        bound: Dict[str, int] = {}
+        spawns: Set[str] = set()
         for s in schemas:
             for e in s.eff:
                 syms = {e.sym} | set(e.reads)
@@ -1757,6 +1779,9 @@ class Compiler:
                     continue
                 if m.group(1) == "increase" or (m.group(1) == "assign"):
                     grows.add(m.group(2))
+                    step[m.group(2)] = max(step.get(m.group(2), 0), abs(_int_value(m.group(4)) or 0))
+                if m.group(1) == "decrease" and any(x.text.startswith("(not (unspawned") for x in s.eff):
+                    spawns.add(m.group(2))  # 生成东西时减它：它就是来源（树上还有几根）
             for lit in s.pre:
                 if not lit.numeric:
                     continue
@@ -1765,9 +1790,16 @@ class Compiler:
                 if not m or m.group(2) not in ok or len(named) > 1:
                     for f in named:
                         ok.pop(f, None)
+                    continue
+                bound[m.group(2)] = max(bound.get(m.group(2), 0), int(abs(float(m.group(4)))) + 1)
         if not ok:
             return
-        cap = {f: (cap_all if f in grows else top) for f, top in ok.items()}
+        # 要多少建多少：只会减的，最多就是开局的数；会加的，最多到它要比的那个数（或开局的数）再加一步
+        cap = {f: (min(cap_all, max(top, bound.get(f, 0)) + step.get(f, 1)) if f in grows else top)
+               for f, top in ok.items()}
+        for f in spawns & set(ok):
+            typ, prop = self.fluents[f]
+            self._supply += sum(_int_value(o.props.get(prop)) or 0 for o in self._of_type(typ))
 
         def slots(sch: Schema) -> List[Tuple[str, str]]:
             out: List[Tuple[str, str]] = []
@@ -2087,7 +2119,7 @@ class Compiler:
                     groups.setdefault(o.ptype, []).append(o)
             for items in groups.values():
                 items.sort(key=lambda o: (item_dist(o), o.name))
-                for o in items[cfg.max_per_kind:]:
+                for o in items[max(cfg.max_per_kind, getattr(self, "_pool_floor", 0)):]:  # 目标要几个至少留几个
                     drop[o.id] = "cap"
         before = len(self.objs)
         for oid in drop:
