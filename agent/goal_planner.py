@@ -757,11 +757,18 @@ def resolve_item_kind(world: Optional["Neo4jWorld"], word: str) -> str:
     已经是种类名就原样返回；否则依次比物品名、原型名、描述（世界里的物品优先于内容包里的原型），
     找到唯一一个种类就用它；对不上原样返回，交给规划器去报"做不到"。"""
     word = str(word or "").strip().lower().removeprefix("kind:")
+    return item_kind_of(world, word) or word
+
+
+def item_kind_of(world: Optional["Neo4jWorld"], word: str, *, descriptions: bool = True) -> Optional[str]:
+    """一个说法确定是哪种物品就返回那个 item_kind，对不上或有歧义返回 None。
+    descriptions=False：只认种类名、物品名、原型名，不看描述（查台词里"我有 X"时用，宁可漏不可错）。"""
+    word = str(word or "").strip().lower().removeprefix("kind:")
     import re as _re
 
     words = [w for w in _re.split(r"[^a-z]+", word) if w and w not in _FILLER_WORDS]  # 保持原句顺序
     if not words:
-        return word
+        return None
     head = words[-1]  # "some tins of beans" 里要的是最后那个词
     forms = _word_forms(head)
 
@@ -794,14 +801,15 @@ def resolve_item_kind(world: Optional["Neo4jWorld"], word: str) -> str:
     if exact:
         return sorted(exact)[0]
     # 名字 / 原型名里有这个词，比只在描述里提到更可信
-    for fields in (("name", "archetype"), ("description",)):
+    layers = (("name", "archetype"), ("description",)) if descriptions else (("name", "archetype"),)
+    for fields in layers:
         found = {c["kind"].lower() for c in candidates
                  if c["kind"] and any(forms & _name_tokens(c[f]) for f in fields)}
         if len(found) == 1:
             return found.pop()
         if found:  # 好几种都沾边：说不准要哪种，不替他猜
-            return word
-    return word
+            return None
+    return None
 
 
 def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[str],
