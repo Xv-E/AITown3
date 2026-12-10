@@ -1407,6 +1407,12 @@ class Compiler:
                 alive = True
                 for lit in s.pre:
                     args = lit.args()
+                    if lit.sym == "=" and len(args) == 2 and not any(a.startswith("?") for a in args):
+                        # 两个常量相不相等编译时就知道（ENHSP 读到 (not (= Kai Reed)) 会把整个问题判成无解）
+                        if (args[0] == args[1]) == lit.neg:
+                            alive = False
+                            break
+                        continue
                     if (
                         lit.numeric or lit.sym in changed or lit.sym not in self.preds
                         or any(a.startswith("?") for a in args)

@@ -16,8 +16,12 @@ solve_pddl() 返回结构化结果：
 
 from __future__ import annotations
 
+import atexit
+import logging
 import os
 import copy
+import queue
+import subprocess
 import hashlib
 import re
 import tempfile
@@ -26,6 +30,8 @@ import time
 from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 PlanStep = Tuple[str, List[str]]
@@ -240,7 +246,9 @@ def solve_pddl(
     last_engine = engines[-1] if engines else ""
     for attempt, engine in enumerate(engines, start=1):
         t0 = time.perf_counter()
-        if engine == "unified_planning":
+        if engine == "unified_planning" and _ENHSP_SERVICE and ":numeric-fluents" in domain_str:
+            result = _solve_numeric_service(domain_str, problem_str)
+        elif engine == "unified_planning":
             result = _solve_with_unified_planning_timeout(domain_str, problem_str)
         elif engine == "bfs":
             result = _solve_with_bfs(domain_str, problem_str)
@@ -291,6 +299,163 @@ def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _U
                                                     planner_name="fast-downward", search=_UPPER_SEARCH)
     return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
                                                 planner_name="fast-downward-opt")
+
+
+# ---------- 常驻 ENHSP（数值问题） ----------
+#
+# 每次新起一个 JVM 解一个问题要 0.3 秒左右，绝大部分是 JVM 启动和冷代码，真正规划只要十几毫秒。
+# 这里让一个 JVM 常驻（planner/enhsp_service/EnhspServer.java），一次启动、反复求解：之后每次十几到几十毫秒。
+# 编译器生成的 PDDL 直接交给它，不经过 unified-planning 的解析（那一步就要 0.1 秒）。
+# 服务起不来就报错（日志 + 规划失败的原因里写清楚），不悄悄退回每次新起 JVM。AITOWN3_ENHSP_SERVICE=0 关掉。
+
+_ENHSP_SERVICE = os.environ.get("AITOWN3_ENHSP_SERVICE", "1") != "0"
+_SERVICE_START_TIMEOUT = float(os.environ.get("AITOWN3_ENHSP_SERVICE_START", "20"))
+_SERVICE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "enhsp_service")
+
+
+class EnhspServiceError(RuntimeError):
+    """常驻 ENHSP 起不来（没有 Java、没装 up-enhsp、程序没编译……）。"""
+
+
+class _EnhspService:
+    def __init__(self) -> None:
+        self.proc: Optional[subprocess.Popen] = None
+        self.lines: "queue.Queue[Optional[str]]" = queue.Queue()
+        self.lock = threading.Lock()
+
+    def _jar(self) -> str:
+        try:
+            import up_enhsp
+        except ImportError as e:
+            raise EnhspServiceError(f"up-enhsp is not installed ({e})") from e
+        jar = os.path.join(os.path.dirname(up_enhsp.__file__), "ENHSP", "enhsp.jar")
+        if not os.path.exists(jar):
+            raise EnhspServiceError(f"ENHSP jar not found at {jar}")
+        return jar
+
+    def _start(self) -> None:
+        jar = self._jar()
+        if not os.path.exists(os.path.join(_SERVICE_DIR, "EnhspServer.class")):
+            raise EnhspServiceError(f"EnhspServer.class is missing in {_SERVICE_DIR} (build it with javac, see the .java)")
+        _enhsp_class_cache()
+        cmd = ["java", "-cp", jar + os.pathsep + _SERVICE_DIR, "EnhspServer"]
+        try:
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         text=True, encoding="utf-8", bufsize=1)
+        except OSError as e:
+            raise EnhspServiceError(f"could not run java ({e})") from e
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read, args=(self.proc, self.lines), daemon=True).start()
+        try:
+            first = self.lines.get(timeout=_SERVICE_START_TIMEOUT)
+        except queue.Empty:
+            first = None
+        if first != "READY":
+            err = self._stderr_tail()
+            self._kill()
+            raise EnhspServiceError(f"ENHSP service didn't start: {first or 'no answer'} {err}".strip())
+
+    @staticmethod
+    def _read(proc: subprocess.Popen, lines: "queue.Queue[Optional[str]]") -> None:
+        for line in proc.stdout:  # type: ignore[union-attr]
+            lines.put(line.rstrip("\n"))
+        lines.put(None)  # 进程没了
+
+    def _stderr_tail(self) -> str:
+        if self.proc is None or self.proc.poll() is None:
+            return ""
+        try:
+            err = (self.proc.stderr.read() or "") if self.proc.stderr else ""
+        except Exception:  # noqa: BLE001
+            err = ""
+        err = " ".join(l for l in err.splitlines() if not l.startswith("Picked up"))
+        return f"({err[-300:]})" if err else ""
+
+    def _kill(self) -> None:
+        if self.proc is not None:
+            try:
+                self.proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        self.proc = None
+
+    def solve(self, domain_str: str, problem_str: str, params: str, timeout: float) -> Dict[str, Any]:
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+            with tempfile.TemporaryDirectory() as tmp:
+                d, p, plan = (os.path.join(tmp, n) for n in ("domain.pddl", "problem.pddl", "plan.txt"))
+                with open(d, "w", encoding="utf-8") as f:
+                    f.write(domain_str)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(problem_str)
+                argv = ["-o", d, "-f", p, "-sp", plan, "-npm"] + params.split()
+                try:
+                    self.proc.stdin.write("\t".join(argv) + "\n")  # type: ignore[union-attr]
+                    self.proc.stdin.flush()  # type: ignore[union-attr]
+                    reply = self.lines.get(timeout=timeout)
+                except queue.Empty:
+                    self._kill()  # 卡住了：杀掉，下次重起
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                            "error": f"the planner {TIMEOUT_MARK} (over {timeout:.0f}s)"}
+                except (OSError, ValueError) as e:
+                    self._kill()
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                            "error": f"planner error: the ENHSP service stopped ({e})"}
+                if reply is None:
+                    err = self._stderr_tail()
+                    self._kill()
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                            "error": f"planner error: the ENHSP service stopped {err}".strip()}
+                parts = reply.split("\t")
+                status = parts[2] if len(parts) > 2 else ""
+                raw = parts[3] if len(parts) > 3 else ""
+                if not status.startswith("ok"):
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": raw,
+                            "error": f"planner error: {status[6:] or status}"}
+                if not os.path.exists(plan):
+                    return {"success": False, "engine": "enhsp-service", "plan": [], "raw": raw,
+                            "error": "no plan found"}
+                case_map = _build_case_map(problem_str)
+                steps: List[PlanStep] = []
+                with open(plan, encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line.startswith("("):
+                            continue
+                        toks = line.strip("()").split()
+                        steps.append((_restore_case(toks[0], case_map), [_restore_case(t, case_map) for t in toks[1:]]))
+                return {"success": True, "engine": "enhsp-service", "plan": steps, "raw": raw, "error": None}
+
+    def close(self) -> None:
+        with self.lock:
+            self._kill()
+
+
+_SERVICE = _EnhspService()
+atexit.register(_SERVICE.close)
+
+
+def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+    """数值问题交给常驻 ENHSP；结果跟别的求解一样按 domain + problem 缓存（超时的不缓存）。"""
+    key = hashlib.sha1(f"enhsp-service\0{_ENHSP_PARAMS}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+    with _up_cache_lock:
+        hit = _UP_CACHE.get(key)
+        if hit is not None:
+            _UP_CACHE.move_to_end(key)
+            return copy.deepcopy(hit)
+    try:
+        result = _SERVICE.solve(domain_str, problem_str, _ENHSP_PARAMS, timeout_sec)
+    except EnhspServiceError as e:
+        logger.error("ENHSP service failed to start: %s", e)
+        return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
+                "error": f"planner error: the ENHSP service failed to start: {e}"}
+    if TIMEOUT_MARK not in str(result.get("error") or "") and "service" not in str(result.get("error") or ""):
+        with _up_cache_lock:
+            _UP_CACHE[key] = copy.deepcopy(result)
+            while len(_UP_CACHE) > _UP_CACHE_MAX:
+                _UP_CACHE.popitem(last=False)
+    return result
 
 
 # ---------- unified-planning ----------

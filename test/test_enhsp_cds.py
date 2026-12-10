@@ -19,6 +19,7 @@ def fresh(monkeypatch, tmp_path):
     monkeypatch.delenv("AITOWN3_ENHSP_CDS_FILE", raising=False)
     monkeypatch.setattr(solver, "_cds_ready", False)
     monkeypatch.setattr(solver, "_ENHSP_CDS", True)
+    monkeypatch.setattr(solver, "_ENHSP_SERVICE", False)  # 测的是每次新起 JVM 时的归档（常驻服务只起一次）
     solver._UP_CACHE.clear()
     return tmp_path
 
