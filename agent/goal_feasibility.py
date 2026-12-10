@@ -296,7 +296,9 @@ def is_goal_satisfied(
         if any(r["poster"] == target_entity for r in open_requests(world)):
             return False
         # 没挂委托、只是当面要过：他手上有了那类东西才算办成
-        asked = str((args or [""])[0]).strip().lower().removeprefix("kind:")
+        from goal_planner import asked_kind
+
+        asked = asked_kind({"args": list(args or [])}, world)
         return not asked or _holds_kind(world, target_entity, asked)
     if goal == "Form alliance" and target_entity:
         from relations import are_allies

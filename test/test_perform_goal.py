@@ -120,7 +120,8 @@ def test_fulfil_an_unposted_ask_plans_to_hand_it_over(homestead, monkeypatch):
     monkeypatch.setattr(goal_planner, "_maybe_prepend_heal", lambda w, c, plan: plan)
     res = goal_planner._plan_for_goal_impl(Lab(), "Ada", {"goal": "Fulfil request", "target_entity": "Keeper",
                                                           "args": ["kind:stew"]})
-    assert res.success and seen["want"] == [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}]
+    # homestead 里炖菜的种类是 meal（stew 是原型名），按真的种类去办
+    assert res.success and seen["want"] == [{"op": "has_item", "person": "Keeper", "item": "kind:meal"}]
     # 没委托也没说要什么：照旧办不了
     res = goal_planner._plan_for_goal_impl(Lab(), "Ada", {"goal": "Fulfil request", "target_entity": "Keeper"})
     assert not res.success
@@ -131,7 +132,7 @@ def test_unposted_ask_is_done_once_they_hold_it(homestead, monkeypatch):
 
     _no_requests(monkeypatch)
     holds = {"v": False}
-    monkeypatch.setattr(goal_feasibility, "_holds_kind", lambda w, p, k: holds["v"] and (p, k) == ("Keeper", "stew"))
+    monkeypatch.setattr(goal_feasibility, "_holds_kind", lambda w, p, k: holds["v"] and (p, k) == ("Keeper", "meal"))
     assert not goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper", args=["stew"])
     holds["v"] = True
     assert goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper", args=["stew"])
@@ -158,3 +159,64 @@ def test_an_action_that_would_change_nothing_is_nothing_to_do(homestead, monkeyp
     assert goal_feasibility.idle_note(Lab(), "Ada", "tend", ["Plot1"]) == ""
     # 没说在哪块地上：说不准，不拦
     assert goal_feasibility.idle_note(Lab(), "Ada", "tend", []) == ""
+
+
+class Survival:
+    """箱子里有一罐豆子（种类 canned），Keeper 手上一瓶水，院里一个水龙头。"""
+
+    ITEMS = [
+        {"name": "Beans1", "kind": "canned", "archetype": "canned_food",
+         "description": "A dented tin of beans scavenged from the old world. Safe and filling."},
+        {"name": "Water", "kind": "water", "archetype": "water", "description": "A flask of clean, boiled water."},
+        {"name": "WaterTap", "kind": "water_tap", "archetype": "water_tap",
+         "description": "A tap or well with clean drinking water."},
+    ]
+
+    def run_query(self, q, **k):
+        if "MATCH (i:Item) WHERE coalesce(i.item_kind" in q:
+            return list(self.ITEMS)
+        if "MATCH (p:Person {name: $n})-[:LOCATED_AT]" in q:
+            return [{"loc": "Yard"}]
+        return []
+
+
+@pytest.mark.parametrize("said, kind", [
+    ("beans", "canned"),        # 玩家说的是东西本身，不是种类名
+    ("bean", "canned"),
+    ("some beans", "canned"),
+    ("kind:beans", "canned"),
+    ("a tin of beans", "canned"),  # 多个词：要的是最后那个
+    ("canned", "canned"),       # 已经是种类名
+    ("water", "water"),         # 种类名优先，不会因为水龙头的描述里也有 water 而含糊
+    ("tap", "water_tap"),
+    ("unicorn", "unicorn"),     # 对不上：原样交给规划器去说做不到
+])
+def test_what_was_asked_for_maps_to_an_item_kind(homestead, said, kind):
+    import goal_planner
+
+    assert goal_planner.resolve_item_kind(Survival(), said) == kind
+
+
+def test_asking_for_beans_plans_to_hand_over_a_tin(homestead, monkeypatch):
+    import goal_planner
+
+    _no_requests(monkeypatch)
+    seen = {}
+
+    def fake_compiled(world, character, want, buf, goal_data):
+        seen["want"] = want
+        return goal_planner.PlanResult(success=True, plan=[], engine="test")
+
+    monkeypatch.setattr(goal_planner, "_plan_compiled", fake_compiled)
+    monkeypatch.setattr(goal_planner, "_maybe_prepend_heal", lambda w, c, plan: plan)
+    res = goal_planner._plan_for_goal_impl(Survival(), "Ada", {"goal": "Fulfil request", "target_entity": "Keeper",
+                                                               "args": ["beans"]})
+    assert res.success and seen["want"] == [{"op": "has_item", "person": "Keeper", "item": "kind:canned"}]
+
+
+def test_asked_for_beans_is_done_once_they_hold_a_tin(homestead, monkeypatch):
+    import goal_feasibility
+
+    _no_requests(monkeypatch)
+    monkeypatch.setattr(goal_feasibility, "_holds_kind", lambda w, p, k: (p, k) == ("Keeper", "canned"))
+    assert goal_feasibility.is_goal_satisfied(Survival(), "Ada", "Fulfil request", "Keeper", args=["beans"])
