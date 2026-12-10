@@ -13,7 +13,7 @@ for sub in ("actions", "planner", "agent"):
         sys.path.insert(0, p)
 
 from compiler import PlanningConfig, Snapshot, compile_pddl  # noqa: E402
-from content import apply_archetype  # noqa: E402
+from content import apply_archetype, use_packs  # noqa: E402
 from solver import solve_pddl  # noqa: E402
 
 
@@ -233,6 +233,10 @@ def test_unchanging_ground_conditions_are_folded_away():
 # ----- RPG systems: gathering, crafting, trading are planned like any other action
 
 def _camp() -> Snapshot:
+    # 和 adventurer_town 一样只加载 rpg 包（及其依赖）。全部包一起加载时 homestead 把
+    # firewood 改成 item_kind=firewood，就不再是石斧配方要的 wood 了；没有世界同时用这两个包。
+    # conftest 的 default_content_packs 在测试结束后换回默认。
+    use_packs(["rpg"])
     snap = Snapshot()
     snap.objects.update(
         Forest=("Location", {}),
