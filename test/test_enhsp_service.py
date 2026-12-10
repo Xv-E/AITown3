@@ -55,3 +55,35 @@ def test_when_the_service_cannot_start_planning_fails_loudly(monkeypatch, caplog
     assert any("ENHSP service failed to start" in r.message for r in caplog.records)
     # 没有悄悄换成每次新起 JVM
     assert res["engine"] == "enhsp-service"
+
+
+def test_different_problems_in_a_row_dont_leak_into_each_other():
+    # ENHSP 有静态状态：同一个类加载器里先解别的问题，再解这个，会解错（"no plan found"）。
+    # 服务每次重新装 ENHSP 自己的类，所以连着解不同的问题也对。
+    pytest.importorskip("up_enhsp")
+    import solver
+    from test_pddl_compiler import _camp, _item
+
+    def village():
+        return _numeric()
+
+    def oren_wants_a_log():
+        return compile_pddl(_village(), "Oren", [{"op": "has_item", "person": "@self", "item": "kind:log"}],
+                            config=PlanningConfig.from_dict({"drop_props": ["hp"]}))
+
+    def camp_buy():
+        s = _camp()
+        for k in ("Rock", "Stick"):
+            del s.objects[k]
+            s.location.pop(k)
+        s.objects["Kai"] = ("Person", {"hp": 100, "coins": 20})
+        s.objects["Axe1"] = _item("axe", for_sale=True, price=8)
+        s.holder["Axe1"] = "Reed"
+        return compile_pddl(s, "Kai", [{"op": "has_item", "person": "@self", "item": "kind:axe"}],
+                            config=PlanningConfig())
+
+    for make in (village, camp_buy, oren_wants_a_log, village, camp_buy, oren_wants_a_log):
+        c = make()
+        solver._UP_CACHE.clear()
+        res = solver.solve_pddl(c.domain, c.problem, engines=["unified_planning"])
+        assert res["success"], (make.__name__, res.get("error"))

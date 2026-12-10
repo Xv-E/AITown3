@@ -102,6 +102,7 @@ class PlanningConfig:
     unroll_counters: bool = True  # 小整数计数器（缺几根木头、树上还有几根）展开成档位，问题变回经典规划
     count_items: bool = True  # 一模一样的东西（同类、没有区别、没被点名）只记"某处有几个"，不一个个算
     count_min: int = 3  # 至少几个才按数量算
+    count_as: str = "numbers"  # numbers：数量是数值变量（交常驻 ENHSP，要 Java）；levels：档位对象（经典规划，Fast Downward）
     max_levels: int = 50  # 安全上限：数量 / 计数器最多表示到几。实际建到几按问题算（要多少建多少），超过才不展开
     people: Any = "all"
     spawn_pool: int = 2
@@ -134,6 +135,7 @@ class PlanningConfig:
             unroll_counters=bool(d.get("unroll_counters", True)),
             count_items=bool(d.get("count_items", True)),
             count_min=int(d.get("count_min", 3)),
+            count_as=str(d.get("count_as", "numbers")),
             max_levels=int(d.get("max_levels", 50)),
             people=d.get("people", "all"),
             spawn_pool=int(d.get("spawn_pool", 2)),
@@ -499,8 +501,8 @@ class Compiler:
                 self._prune()
         else:
             self.schemas = [s for s in self.schemas if s.eff]
-        if self.cfg.unroll_counters:
-            self._unroll_counters()
+        if self.cfg.unroll_counters and not self._counts_as_numbers():
+            self._unroll_counters()  # 数量按数值算时计数器也留着数值：ENHSP 直接算，不用拆成档位
         self._fold_ground_statics()
         if self.cfg.prune_objects:
             self._prune_objects()
@@ -667,6 +669,9 @@ class Compiler:
                 props[k] = v
         props["name"] = str(spec.get("name") or key)
         return key, props
+
+    def _counts_as_numbers(self) -> bool:
+        return bool(self.cfg.count_items) and str(self.cfg.count_as).lower() == "numbers"
 
     def _count_needed(self, goal: List[Dict[str, Any]]) -> int:
         """目标是计数类（工地还缺 6 根）时还差几个（最多 max_levels）：要生成的东西至少预留这么多个，
@@ -1480,9 +1485,10 @@ class Compiler:
                 if not m.pool:
                     self.by_name.pop(m.name, None)
             self.report.add(cls, "", f"{len(members)} interchangeable items counted instead of listed")
-        for i in range(self._count_cap + 1):
-            self.objs[f"n{i}"] = Obj(f"n{i}", f"n{i}", "num", {}, "", "num")
-        self._declare("succ", ["num", "num"], ("succ",))
+        if not self._counts_as_numbers():
+            for i in range(self._count_cap + 1):
+                self.objs[f"n{i}"] = Obj(f"n{i}", f"n{i}", "num", {}, "", "num")
+            self._declare("succ", ["num", "num"], ("succ",))
         self.schemas, self.goals = out_schemas, out_goals
         if not self.goals:
             raise ValueError("Goal is impossible in this world")
@@ -1710,9 +1716,19 @@ class Compiler:
                 # 预留池当作取之不尽：能生成几个由来源决定（树上还有几根），不再多一个"池里剩几个"的参数
                 continue
             pred = f"cnt-{cls}-{where}"
+            d, r = delta.get(place, 0), need.get(place, 0)
+            if self._counts_as_numbers():
+                # 数量就是数值：至少有几个、加几减几，都直接写（不用档位、不多参数）
+                self.fluents[pred] = ("location" if where == "at" else "person", f"#count:{cls}:{where}")
+                fl = f"({pred} {arg})"
+                low = max(r, -d if d < 0 else 0)
+                if low:
+                    pre.append(Lit(f"(>= {fl} {low})", pred, numeric=True))
+                if d:
+                    eff.append(Eff(f"({'increase' if d > 0 else 'decrease'} {fl} {abs(d)})", pred))
+                continue
             self._declare(pred, ["location" if where == "at" else "person", "num"], ("count", cls, where))
             head = f"({pred} {arg} "
-            d, r = delta.get(place, 0), need.get(place, 0)
             # 至少 r 个：每处只有一个档位成立，"不是 n0 … n(r-1)" 就是至少 r 个，不用多一个参数
             # （只是用一下的工具：斧头"不是 n0" 就行；以前多一个 0..12 的参数，砍树的动作被展开成上万个）
             for i in range(r if d == 0 else 0):
@@ -2251,6 +2267,11 @@ class Compiler:
                 init += [f"({p} {' '.join(args)})" for args in self._facts(p)]
         for f, (typ, prop) in sorted(self.fluents.items()):
             if f not in used:
+                continue
+            if str(prop).startswith("#count:"):  # 按数量算的东西：开局某处有几个
+                _, cls, where = str(prop).split(":", 2)
+                for o in self._of_type(typ):
+                    init.append(f"(= ({f} {o.id}) {self._count_start.get((cls, where, o.id), 0)})")
                 continue
             for o in self._of_type(typ):
                 try:

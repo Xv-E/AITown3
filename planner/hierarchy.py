@@ -350,6 +350,7 @@ def _upper(snap: Snapshot, character: str, goal: Any, hidden: Set[str],
 
     cfg = load_config(overrides)
     cfg.exclude_actions = {p for p in cfg.exclude_actions if p not in hidden}
+    cfg.count_as = "levels"  # 上层要经典规划（Fast Downward 按代价求最省）：数量用档位，计数器展开
     try:
         compiled = compile_pddl(snap, character, one_step(goal, snap, character), config=cfg, content=content)
     except ValueError as e:

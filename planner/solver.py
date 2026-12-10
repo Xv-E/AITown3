@@ -337,11 +337,15 @@ class _EnhspService:
         jar = self._jar()
         if not os.path.exists(os.path.join(_SERVICE_DIR, "EnhspServer.class")):
             raise EnhspServiceError(f"EnhspServer.class is missing in {_SERVICE_DIR} (build it with javac, see the .java)")
-        _enhsp_class_cache()
-        cmd = ["java", "-cp", jar + os.pathsep + _SERVICE_DIR, "EnhspServer"]
+        cmd = ["java", "-cp", _SERVICE_DIR, "EnhspServer", jar]  # ENHSP 由服务每次用新的类加载器装
+        # 每次起 JVM 用的类归档（AppCDS）是按 java -jar enhsp.jar 的类路径做的，这里用不上，还会让 JVM 打警告
+        env = dict(os.environ)
+        env["JAVA_TOOL_OPTIONS"] = " ".join(
+            o for o in env.get("JAVA_TOOL_OPTIONS", "").split()
+            if not o.startswith(("-XX:SharedArchiveFile=", "-XX:+AutoCreateSharedArchive", "-XX:+IgnoreUnrecognizedVMOptions")))
         try:
             self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                         text=True, encoding="utf-8", bufsize=1)
+                                         text=True, encoding="utf-8", bufsize=1, env=env)
         except OSError as e:
             raise EnhspServiceError(f"could not run java ({e})") from e
         self.lines = queue.Queue()
@@ -358,7 +362,9 @@ class _EnhspService:
     @staticmethod
     def _read(proc: subprocess.Popen, lines: "queue.Queue[Optional[str]]") -> None:
         for line in proc.stdout:  # type: ignore[union-attr]
-            lines.put(line.rstrip("\n"))
+            line = line.rstrip("\n")
+            if line == "READY" or line.startswith("DONE\t"):  # 只认协议行；JVM 自己打的提示不算
+                lines.put(line)
         lines.put(None)  # 进程没了
 
     def _stderr_tail(self) -> str:

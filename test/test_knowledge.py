@@ -128,4 +128,4 @@ def test_compiled_pddl_only_sees_known_world():
     counted = PlanningConfig()
     counted.count_items = True  # 木头按数量算：她以为 Hills 有一根，就是 Hills 有一根
     c = compile_pddl(snap, "Kai", goal, config=counted)
-    assert "(cnt-k-log-at Hills n1)" in c.problem and "Log2" not in c.problem
+    assert "(= (cnt-k-log-at Hills) 1)" in c.problem and "Log2" not in c.problem
