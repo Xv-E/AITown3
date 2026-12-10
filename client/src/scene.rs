@@ -305,6 +305,13 @@ const THING_FEET: f32 = 0.2;
 /// grid neighbouring cells are only half a diamond apart, so anything bigger runs into them.
 const LOOSE_ITEM_SIDE: f32 = iso::CELL_W * 0.55;
 
+/// Screen size of a fixture's icon: a little over a loose item for one cell, growing slowly
+/// with its footprint so a 2x2 stockpile does not tower over the cells behind it.
+fn fixture_side(footprint: IVec2) -> f32 {
+    let cells = footprint.min_element().max(1) as f32;
+    (iso::CELL_W * (0.7 + 0.2 * (cells - 1.0))).min(iso::CELL_W * 1.1)
+}
+
 /// The name written under an item. Loose items sit a cell apart, which on the diamond grid
 /// leaves no room for their names side by side, so theirs shows only while the player is
 /// at that item; fixtures, set apart by their footprints, always show theirs.
@@ -480,7 +487,7 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
             SceneEntity,
         ));
     }
-    let side = if thing.is_fixture() { size.min_element().min(TILE * 2.0).max(TILE * 0.9) } else { LOOSE_ITEM_SIDE };
+    let side = if thing.is_fixture() { fixture_side(thing.footprint()) } else { LOOSE_ITEM_SIDE };
     commands
         .spawn((
             Sprite {
