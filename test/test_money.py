@@ -72,8 +72,10 @@ def camp(every_pack, monkeypatch):
     pytest.importorskip("up_enhsp")
     import compiler
     import knowledge
+    from content import use_packs
     from test_pddl_compiler import _camp, _item
 
+    use_packs(["rpg"])  # _camp() 也换成 rpg 包：先换好，测试里改的内容才是规划时用的那份
     state = {"coins": 2, "held": {}}
 
     def snap(world):
@@ -114,8 +116,11 @@ def test_short_of_coins_she_sells_something_first(camp):
                         ("buy", ["Kai", "Axe1", "Reed", "River"])]  # 一趟办完，木柴留着
 
 
-def test_earning_is_not_only_selling(camp, every_pack, monkeypatch):
+def test_earning_is_not_only_selling(camp, monkeypatch):
     import goal_planner
+    from content import get_content
+
+    every_pack = get_content()  # camp 用的包（rpg）
 
     # 一个不卖东西、每次挣 3 枚的动作（打零工、卖艺……）：内容里有就会被认出来，按需要做几次
     monkeypatch.setitem(every_pack.actions, "busk", {

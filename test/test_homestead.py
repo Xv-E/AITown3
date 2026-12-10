@@ -53,9 +53,14 @@ def home(**wren):
 # 需求
 # ---------------------------------------------------------------------
 
+# 天气按日子定（seasons.pl：term_hash(weather(D))）。第 0 天是暴风雨：户外更累、户外的活停下。
+# 只看需求的测试放在第 1 天（晴天，T = 300 是第 1 天早上 6 点）。
+FAIR_DAY = 300.0
+
+
 def test_only_people_who_track_needs_get_hungry_and_tired():
     facts = home() + person("Stranger") + at("Stranger", "Yard")
-    effs = phase(facts, "needs", 20.0, 30.0)
+    effs = phase(facts, "needs", FAIR_DAY + 20.0, FAIR_DAY + 30.0)
     assert ops(effs, "Wren") == [("add_prop", "hunger", 3), ("add_prop", "fatigue", 5)]
     assert ops(effs, "Stranger") == [] and wants(facts, "Stranger", 30.0) == []
 
@@ -73,9 +78,20 @@ def test_a_proper_bed_rests_faster_and_the_rested_wake_with_the_sun():
 
 def test_the_hungry_put_down_their_work_only_if_there_is_food():
     working = home(state="working", hunger=65)
-    assert ("set_state", "", None) not in ops(phase(working, "needs", 45.0, 55.0), "Wren"), "nothing to eat: keep going"
+    t0, t1 = FAIR_DAY + 45.0, FAIR_DAY + 55.0
+    assert ("set_state", "", None) not in ops(phase(working, "needs", t0, t1), "Wren"), "nothing to eat: keep going"
     fed = working + node("Item", "Turnip1", item_kind="food", value=6) + at("Turnip1", "Yard")
-    assert ("set_state", "", None) in ops(phase(fed, "needs", 45.0, 55.0), "Wren")
+    assert ("set_state", "", None) in ops(phase(fed, "needs", t0, t1), "Wren")
+
+
+def test_a_storm_tires_people_outdoors_and_stops_outdoor_work():
+    working = home(state="working")
+    assert answers(working, "W", "weather(W)", now=30.0) == ["storm"]
+    effs = ops(phase(working, "needs", 20.0, 30.0), "Wren")  # 第 0 天，Wren 在地里
+    assert ("add_prop", "fatigue", 2) in effs and ("set_state", "", None) in effs
+    indoors = [f for f in working if f != at("Wren", "Fields")[0]] + at("Wren", "House")
+    effs = ops(phase(indoors, "needs", 20.0, 30.0), "Wren")
+    assert ("add_prop", "fatigue", 2) not in effs and ("set_state", "", None) not in effs
 
 
 def test_bedless_residents_claim_a_free_bed_on_their_own_ground():

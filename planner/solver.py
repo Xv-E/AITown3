@@ -294,11 +294,69 @@ _UPPER_SEARCH = os.environ.get("AITOWN3_UPPER_SEARCH", "eager_wastar([ff()],w=1)
 def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
     """带 action cost 的问题求代价小的计划（分层规划的上层）。默认 lama-first 不看代价，所以点名搜索方式；
     AITOWN3_UPPER_SEARCH 为空就用最优搜索。结果按 domain + problem 文本缓存。"""
-    if _UPPER_SEARCH:
-        return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
-                                                    planner_name="fast-downward", search=_UPPER_SEARCH)
-    return _solve_with_unified_planning_timeout(domain_str, problem_str, timeout_sec=timeout_sec,
-                                                planner_name="fast-downward-opt")
+    search = _UPPER_SEARCH or "astar(lmcut())"
+    key = hashlib.sha1(f"fd-direct\0{search}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+    with _up_cache_lock:
+        hit = _UP_CACHE.get(key)
+        if hit is not None:
+            _UP_CACHE.move_to_end(key)
+            return copy.deepcopy(hit)
+    result = _solve_fast_downward_direct(domain_str, problem_str, search=search, timeout_sec=timeout_sec)
+    if TIMEOUT_MARK not in str(result.get("error") or ""):
+        with _up_cache_lock:
+            _UP_CACHE[key] = copy.deepcopy(result)
+            while len(_UP_CACHE) > _UP_CACHE_MAX:
+                _UP_CACHE.popitem(last=False)
+    return result
+
+
+def _fast_downward_driver() -> str:
+    import up_fast_downward
+
+    return os.path.join(os.path.dirname(up_fast_downward.__file__), "downward", "fast-downward.py")
+
+
+def _solve_fast_downward_direct(domain_str: str, problem_str: str, *, search: str,
+                                timeout_sec: float) -> Dict[str, Any]:
+    """PDDL 原文直接交给 Fast Downward，不经过 unified-planning。
+
+    unified-planning 1.2 把按参数取值的代价函数（(cost-0 ?l)）读成一般的数值函数，交给 Fast Downward 时
+    写成 :numeric-fluents，Fast Downward 不认（只认 :action-costs），上层就一律"no plan found"。"""
+    import sys
+
+    engine = "fast-downward"
+    try:
+        driver = _fast_downward_driver()
+    except ImportError as e:
+        return {"success": False, "engine": engine, "plan": [], "raw": "",
+                "error": f"planner error: up-fast-downward is not installed ({e})"}
+    # Fast Downward 把名字都变成小写；换回 PDDL 里原来的写法
+    names = {tok.lower(): tok for tok in re.findall(r"[A-Za-z][\w-]*", domain_str + "\n" + problem_str)}
+    with tempfile.TemporaryDirectory(prefix="aitown3-fd-") as tmp:
+        dom, prob = os.path.join(tmp, "domain.pddl"), os.path.join(tmp, "problem.pddl")
+        with open(dom, "w", encoding="utf-8") as f:
+            f.write(domain_str)
+        with open(prob, "w", encoding="utf-8") as f:
+            f.write(problem_str)
+        try:
+            proc = subprocess.run([sys.executable, driver, dom, prob, "--search", search],
+                                  cwd=tmp, capture_output=True, text=True, timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            return {"success": False, "engine": engine, "plan": [], "raw": "",
+                    "error": f"the planner {TIMEOUT_MARK} (over {timeout_sec:.0f}s)"}
+        plan_file = os.path.join(tmp, "sas_plan")
+        if not os.path.exists(plan_file):
+            tail = (proc.stdout or "")[-1500:] + (proc.stderr or "")[-500:]
+            unsolvable = "Search stopped without finding a solution" in (proc.stdout or "") or proc.returncode == 12
+            return {"success": False, "engine": engine, "plan": [], "raw": tail,
+                    "error": "no plan found" if unsolvable else f"planner error: Fast Downward exit {proc.returncode}"}
+        with open(plan_file, encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f if ln.strip().startswith("(")]
+    plan: List[Tuple[str, List[str]]] = []
+    for ln in lines:
+        toks = ln.strip("()").split()
+        plan.append((names.get(toks[0], toks[0]), [names.get(t, t) for t in toks[1:]]))
+    return {"success": True, "engine": engine, "plan": plan, "raw": "\n".join(lines), "error": None}
 
 
 # ---------- 常驻 ENHSP（数值问题） ----------

@@ -88,7 +88,9 @@ def test_relevance_keeps_only_what_the_goal_can_use():
     c = compile_pddl(snap, "Kai", [{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 0}],
                      config=_levels())
     names = {n.split("--")[0] for n in c.action_names()}
-    assert names <= {"move", "pick_up", "drop", "gather_fell_log", "use_on"}, names
+    # craft_stone_axe 留着没错：砍树要斧头，石斧配方的木料也认 firewood（能捡能砍），多做一把也算一条路
+    assert names <= {"move", "pick_up", "drop", "gather_fell_log", "use_on", "craft_stone_axe"}, names
+    assert not names & {"craft_spear", "craft_pack_crate", "craft_fishing_rod", "use_item"}, names
     assert ":numeric-fluents" not in c.domain
     _, plan = _solve(c)
     names = [a for a, _ in plan]
