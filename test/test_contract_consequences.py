@@ -55,3 +55,47 @@ def test_the_engine_reports_the_facts(monkeypatch):
     task = {"type": "task", "for": "Keeper", "goal": {"goal": "Go to location", "target_entity": "Ford"}, "text": "go Ford"}
     todos.settle(None, "Ada", task, "dropped")
     assert seen[-1] == ("contract", "dropped", "Ada", "Keeper", "task", 0.0, 0.0, "go Ford")
+
+
+def _ended(by):
+    from rulebook import pure
+
+    return pure("E", f"after(arrangement_ended('{by}', 'Ada', 'Mara', 'pick apples at Orchard', 'always late'), E)")
+
+
+def test_being_let_go_and_quitting():
+    fired = _ended("Mara")
+    assert [(e["a"], e["b"], e["delta"]) for e in fired if e["op"] == "feel"] == [("Ada", "Mara", -2)]
+    assert sorted(e["who"] for e in fired if e["op"] == "remember") == ["Ada", "Mara"]
+    assert "Mara let me go from the work (pick apples at Orchard) (always late)" in [e.get("text") for e in fired]
+    quit_ = _ended("Ada")
+    assert [(e["a"], e["b"], e["delta"]) for e in quit_ if e["op"] == "feel"] == [("Mara", "Ada", -1)]
+    assert "Ada quit working for me (pick apples at Orchard) (always late)" in [e.get("text") for e in quit_]
+
+
+def test_the_loop_ends_it_at_once_and_tells_the_other_side(monkeypatch):
+    from unittest.mock import MagicMock
+
+    import todos
+    from game_loop import AgentState, GameLoop
+
+    class P:
+        def __init__(self, n):
+            self.name = n
+
+    loop = GameLoop(MagicMock(), verbose=False)
+    mara, ada = AgentState(agent=P("Mara")), AgentState(agent=P("Ada"))
+    loop.agents = [mara, ada]
+    loop.get_agent_state = lambda n: {"Mara": mara, "Ada": ada}.get(n)
+    logs = []
+    loop._log = lambda state, kind, text, **k: logs.append((state.agent.name, kind, text, k.get("reason")))
+    monkeypatch.setattr(todos, "load", lambda *a, **k: [])
+    monkeypatch.setattr(todos, "end_arrangement", lambda w, me, other, now=None: (
+        {"debtor": other, "owner": me, "by": me, "fired": True, "work": "pick apples at Orchard"}, ""))
+    monkeypatch.setattr(todos, "announce_end", lambda w, info, why: ["Mara let Ada go"])
+    out = loop._todo_from_llm(mara, [{"goal": "End arrangement", "args": ["Ada"], "reason": "always late"},
+                                     {"goal": "Go to location", "target_entity": "Lane"}])
+    assert [c["goal"] for c in out] == ["Go to location"]  # 不进候选
+    assert ("Mara", "todo", "Let Ada go (pick apples at Orchard)", "always late") in logs
+    assert [t.kind for t in ada.pending_triggers] == ["arrangement_ended"]
+    assert "let you go" in ada.pending_triggers[0].text and "always late" in ada.pending_triggers[0].text

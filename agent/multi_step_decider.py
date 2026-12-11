@@ -244,7 +244,8 @@ Last action result: {last_action_result or "None"}
    "Perform action", where it is the action name and what it acts on goes in "args"
    (and "Fulfil request", where "args" names what that person asked you for: only what
    THEY asked for, never something you mentioned yourself; and "Do to-do" / "Drop to-do", where
-   "args" is the number of the item on Your To-Do List, e.g. ["2"]).
+   "args" is the number of the item on Your To-Do List, e.g. ["2"]; and "End arrangement", where
+   "args" is the person you stop working with: someone you employ, or someone you work for).
 4. Decide from Nearby Graph + Known Facts + Recent Memories; persona only colors how
    you choose, it is not a fixed quest script.
 5. Do not invent entities, facts, or goal terms.

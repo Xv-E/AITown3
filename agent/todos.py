@@ -474,6 +474,7 @@ def _shift_for(slot: Any, start_t: float, *, now: float) -> Dict[str, Any]:
     words = f"be at {slot.location}" + (f" ({what})" if what else "")
     return {"type": "shift", "key": f"{slot.key}|day{day_index(start_t)}", "text": words,
             "location": slot.location, "activity": what, "for": str(getattr(slot, "for_whom", "") or ""),
+            "pay": int(getattr(slot, "pay", 0) or 0),
             "goal": shift_goal(slot), "start_t": float(start_t), "end_t": float(start_t) + _hours(_span(slot)),
             "since": float(now), "source": "routine"}
 
@@ -628,7 +629,8 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
         label = text(t)
         head = f"{n}. {label[0].upper()}{label[1:]}"
         if is_shift(t):
-            tail = f" ({shift_when(t, now)}" + (f"; you told {t['for']} you'd be there" if t.get("for") else "") + ")"
+            tail = (f" ({shift_when(t, now)}" + (f"; you told {t['for']} you'd be there" if t.get("for") else "")
+                    + (f"; pays {t['pay']} coins" if t.get("pay") else "") + ")")
         elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
         else:
@@ -701,8 +703,17 @@ def asked_for(world: Any, me: str, target: str, what: str, heard: Iterable[str])
 
 # ---------- 别人欠我的（我请人办的事、雇的人的班）：进我的决策提示词 ----------
 
+def _ended_text(t: Dict[str, Any]) -> str:
+    when = f" at {_clock(float(t['ended_t']))}" if t.get("ended_t") is not None else ""
+    if t.get("ended_by") and t.get("ended_by") == t.get("for"):
+        return f"you let them go{when}: they no longer work for you"
+    return f"they quit{when}: they no longer work for you"
+
+
 def _shift_progress(t: Dict[str, Any], now: Optional[float]) -> str:
     status = t.get("status")
+    if status == "ended":
+        return _ended_text(t)
     if status == "dropped":
         why = t.get("dropped_why")
         return "said they would not come" + (f" ({why})" if why else "")
@@ -713,6 +724,8 @@ def _shift_progress(t: Dict[str, Any], now: Optional[float]) -> str:
             return "not due yet"
         return "not there yet"
     out = f"came {_clock(float(t['arrived_t']))} ({lateness(t)})"
+    if t.get("paid") is not None:
+        out += f", paid {t['paid']}"
     for what, at in t.get("log") or []:
         out += f", {what} {_clock(float(at))}"
     if t.get("away_t") is not None and status == "open":
@@ -740,7 +753,8 @@ def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]
     for t in contracts.owed_to(world, me):
         who = t.get("owed_by") or "someone"
         if is_shift(t):
-            what = f"{who}: {t.get('text') or 'be at ' + str(t.get('location'))} ({shift_when(t, None)})"
+            pay = f", pays {t['pay']}" if t.get("pay") else ""
+            what = f"{who}: {t.get('text') or 'be at ' + str(t.get('location'))} ({shift_when(t, None)}{pay})"
             out.append(f"- {what} — {_shift_progress(t, now)}")
         elif is_task(t):
             age = _age(t.get("since"), now)
@@ -761,8 +775,104 @@ def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str
         late = max(0.0, (float(todo["arrived_t"]) - float(todo["start_t"])) / _hours(1))
     away = float(todo.get("away_h") or 0) if is_shift(todo) else 0.0
     what = str(todo.get("text") or goal_key(todo.get("goal") or {}))
+    notes = []
+    if outcome == "kept" and int(todo.get("pay") or 0) > 0:
+        notes.append(_pay(world, str(todo["for"]), who, int(todo["pay"]), todo))
     from rulebook import happen
 
     got = happen(world, "contract", outcome, who, str(todo["for"]), str(todo.get("type")),
                  round(late, 2), round(away, 2), what)
+    return notes + [str(n) for n in got.get("notes") or [] if n]
+
+
+def _coins(world: Any, who: str) -> int:
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN coalesce(p.coins, 0) AS c", n=who) or []
+    try:
+        return int(float((rows[0] or {}).get("c") or 0)) if rows else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pay(world: Any, frm: str, to: str, amount: int, todo: Dict[str, Any]) -> str:
+    """说好的工钱：frm 付给 to，最多付他手上有的（钱只是转手）。付了多少记在契约上（对方看得到）。"""
+    paid = max(0, min(int(amount), _coins(world, frm)))
+    if paid:
+        world.run_query(
+            "MATCH (a:Person {name: $f}), (b:Person {name: $t}) "
+            "SET a.coins = coalesce(a.coins, 0) - $n, b.coins = coalesce(b.coins, 0) + $n",
+            f=frm, t=to, n=paid,
+        )
+    todo["paid"] = paid
+    if todo.get("cid"):
+        import contracts
+
+        contracts.put(world, to, todo, key=key(todo), status=contracts.closed_status(todo))
+    if paid < amount:
+        return f"{frm} paid {to} {paid} of the {amount} coins agreed (that is all {frm} had)"
+    return f"{frm} paid {to} {paid} coins"
+
+
+# ---------- 不干了 / 辞掉：结束一份雇佣（日程里写给某人的那几段） ----------
+
+END_WORK = "End arrangement"
+
+
+def _routine_raw(world: Any, who: str) -> List[Dict[str, Any]]:
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.routine AS r", n=who) or []
+    raw = rows[0].get("r") if rows else None
+    try:
+        items = json.loads(raw) if isinstance(raw, str) else (raw or [])
+    except (TypeError, ValueError):
+        return []
+    return [s for s in items if isinstance(s, dict)] if isinstance(items, list) else []
+
+
+def _owed_slots(world: Any, debtor: str, owner: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    slots = _routine_raw(world, debtor)
+    mine = [s for s in slots if str(s.get("for") or "").strip().lower() == owner.lower()]
+    return mine, [s for s in slots if s not in mine]
+
+
+def workers_of(world: Any, me: str) -> List[str]:
+    """谁的日程里有写给 me 的段（me 雇着的人）。"""
+    rows = world.run_query(
+        "MATCH (p:Person) WHERE p.routine CONTAINS $m RETURN p.name AS n", m=f'"{me}"',
+    ) or []
+    return sorted({str(r.get("n")) for r in rows if r.get("n") and _owed_slots(world, str(r["n"]), me)[0]})
+
+
+def end_arrangement(world: Any, me: str, other: str, *, now: Optional[float] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+    """me 结束和 other 之间的雇佣：other 的日程里有写给 me 的段 → me 辞掉 other；
+    me 的日程里有写给 other 的段 → me 不干了。那几段从日程里拿掉，还没上完的班作废（ended）。
+    返回 ({debtor, owner, by, fired, work}, "") 或 (None, 为什么不行)。"""
+    import contracts
+
+    other = str(other or "").strip()
+    if not other or other == me:
+        return None, "name who you stop working with"
+    for debtor, owner in ((other, me), (me, other)):
+        ended, keep = _owed_slots(world, debtor, owner)
+        if ended:
+            break
+    else:
+        return None, f"you have no work arrangement with {other}"
+    world.run_query("MATCH (p:Person {name: $n}) SET p.routine = $r", n=debtor,
+                    r=json.dumps(keep, ensure_ascii=False))
+    for t in load(world, debtor):
+        if is_shift(t) and str(t.get("for") or "").lower() == owner.lower():
+            t["ended"], t["ended_by"] = True, me
+            if now is not None:
+                t["ended_t"] = float(now)
+            contracts.put(world, debtor, t, key=key(t), status="ended")
+    work = ", ".join(sorted({str(s.get("activity") or s.get("action") or "work") + " at " + str(s.get("location"))
+                             for s in ended}))
+    return {"debtor": debtor, "owner": owner, "by": me, "fired": me == owner, "work": work}, ""
+
+
+def announce_end(world: Any, info: Dict[str, Any], why: str = "") -> List[str]:
+    """雇佣结束了：问规则 after(arrangement_ended(By, Debtor, Owner, Work, Why))（好感、双方记住）。返回 note。"""
+    from rulebook import happen
+
+    got = happen(world, "arrangement_ended", info["by"], info["debtor"], info["owner"], info["work"],
+                 str(why or "").strip().rstrip("."))
     return [str(n) for n in got.get("notes") or [] if n]

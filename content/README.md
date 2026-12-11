@@ -308,6 +308,13 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 （Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：准时 +1、迟到超过 15 分钟 / 离岗超过 1 小时各再 -2（来了但迟到净 -1）、
 没来 -4、说了不来 -1（被欠的人对欠的人的好感），被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
 数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果（如扣工钱）。
+
+工钱：日程那一段写 `"pay": N`（要有 `for`），这一班到过岗、收工时 `for` 的人付 N（`Person.coins`，最多付他手上有的），
+双方都看得到（她的清单上写 pays N，对方那边写 paid N）。没去的不付。
+
+不干了 / 辞人：决策目标 `End arrangement`（args = [对方名字]，reason 写为什么）。雇主选就是辞掉她，她选就是不干了：
+她日程里写给对方的那几段拿掉、没上完的班作废（契约 `ended`），对方马上收到消息。后果由规则
+`after(arrangement_ended(By, Debtor, Owner, Work, Why), E)` 定（base：被辞的人对雇主 -2，雇主对不干了的人 -1，双方都记住）。
 `brain: routine` 的背景 NPC 和规则模式照旧直接照日程走。
 
 ---

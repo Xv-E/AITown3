@@ -86,6 +86,8 @@ class RoutineSlot:
     action: str = ""
     # 这一段是答应谁的（雇主等）；空 = 自己的安排
     for_whom: str = ""
+    # 这一班到过岗，for_whom 付多少钱（coins）
+    pay: float = 0.0
 
     @property
     def key(self) -> str:
@@ -160,6 +162,13 @@ def _in_slot(hour: float, start: float, end: float) -> bool:
     return hour >= start or hour < end
 
 
+def _number(v: Any) -> float:
+    try:
+        return max(0.0, float(v or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def parse_routine(raw: Any) -> List[RoutineSlot]:
     if not raw:
         return []
@@ -191,6 +200,7 @@ def parse_routine(raw: Any) -> List[RoutineSlot]:
                 social=bool(item.get("social", False)),
                 action=str(item.get("action") or "").strip(),
                 for_whom=str(item.get("for") or "").strip(),
+                pay=_number(item.get("pay")),
             )
         )
     return slots

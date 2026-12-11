@@ -48,3 +48,33 @@ after(contract(Out, D, O, Kind, Late, Away, What), E) :-
     ;   format(atom(N), "~w: ~w", [O, Story]), E = _{op: note, text: N}
     ;   W =\= 0, deed_effects(D, O, W, Story, '', Es), member(E, Es)
     ).
+
+% ---------------------------------------------------------------------
+% 雇佣结束（End arrangement）：after(arrangement_ended(By, Debtor, Owner, Work, Why), E)
+%   By = Owner：辞掉了她；By = Debtor：她不干了。Work = 那份活（"pick apples at Orchard"）
+% ---------------------------------------------------------------------
+
+const(dismissed_feel, -2).   % 被辞的人对辞她的人
+const(quit_feel, -1).        % 雇主对不干了的人
+
+ended_why('', '') :- !.
+ended_why(W, T) :- format(atom(T), " (~w)", [W]).
+
+after(arrangement_ended(O, D, O, Work, Why), E) :-        % 辞掉
+    D \== O, ended_why(Why, W), now(Now),
+    format(atom(ToD), "~w let me go from the work (~w)~w", [O, Work, W]),
+    format(atom(ToO), "I let ~w go from the work (~w)~w", [D, Work, W]),
+    (   \+ player(D), const(dismissed_feel, F), E = _{op: feel, a: D, b: O, delta: F, reason: ToD, at: Now}
+    ;   E = _{op: remember, who: D, text: ToD, type: contract, actor: O, target: O}
+    ;   E = _{op: remember, who: O, text: ToO, type: contract, actor: D, target: D}
+    ;   format(atom(N), "~w let ~w go (~w)~w", [O, D, Work, W]), E = _{op: note, text: N}
+    ).
+after(arrangement_ended(D, D, O, Work, Why), E) :-        % 不干了
+    D \== O, ended_why(Why, W), now(Now),
+    format(atom(ToO), "~w quit working for me (~w)~w", [D, Work, W]),
+    format(atom(ToD), "I quit working for ~w (~w)~w", [O, Work, W]),
+    (   \+ player(O), const(quit_feel, F), E = _{op: feel, a: O, b: D, delta: F, reason: ToO, at: Now}
+    ;   E = _{op: remember, who: O, text: ToO, type: contract, actor: D, target: D}
+    ;   E = _{op: remember, who: D, text: ToD, type: contract, actor: O, target: O}
+    ;   format(atom(N), "~w quit working for ~w (~w)~w", [D, O, Work, W]), E = _{op: note, text: N}
+    ).
