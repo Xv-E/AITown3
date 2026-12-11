@@ -796,6 +796,10 @@ Respond with a JSON object:
                 ("Item", "Items"),
             ):
                 names = self.world.list_entities(label)
+                if label == "Item":  # 钞票不一张张列（agent/money.py）
+                    cash = {r.get("n") for r in self.world.run_query(
+                        "MATCH (i:Item {item_kind: 'cash'}) RETURN i.name AS n") or []}
+                    names = [n for n in names if n not in cash]
                 if names:
                     lines.append(f"{title}: {', '.join(names)}")
             return "\n".join(lines) if lines else "No entities available."

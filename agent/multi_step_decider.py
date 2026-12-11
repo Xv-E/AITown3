@@ -1081,6 +1081,12 @@ Respond with a JSON object:
                 lines.append(f"NPCs: {', '.join(npcs)}")
             
             items = self.world.get_all_names("Item")
+            try:  # 钞票不一张张列（agent/money.py）
+                cash = {r.get("n") for r in self.world.run_query(
+                    "MATCH (i:Item {item_kind: 'cash'}) RETURN i.name AS n") or []}
+                items = [i for i in items if i not in cash]
+            except Exception:
+                pass
             if items:
                 lines.append(f"Items: {', '.join(items)}")
             
