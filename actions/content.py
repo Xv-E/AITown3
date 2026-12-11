@@ -71,6 +71,9 @@ class StateDef:
     wake_priority: float = 1.0
     # 日程换段时自动结束
     ends_on_routine_change: bool = True
+    # 没有日程管着（这个钟头不在任何一段里）时，最多持续几个游戏小时就结束（0 = 不限）：
+    # 不然没写日程的人开工 / 睡下就再也不结束
+    max_hours: float = 0.0
     # 结束时执行的图操作（@actor = 该角色）
     on_exit: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -83,6 +86,7 @@ class StateDef:
             targetable=bool(data.get("targetable", True)),
             wake_priority=float(data.get("wake_priority", 1.0)),
             ends_on_routine_change=bool(data.get("ends_on_routine_change", True)),
+            max_hours=float(data.get("max_hours", 0) or 0),
             on_exit=[dict(o) for o in data.get("on_exit") or [] if isinstance(o, dict)],
         )
 

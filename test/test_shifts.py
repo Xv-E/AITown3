@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from fake_contracts import contract_query, contracts_of  # noqa: F401
+
 from routine import DAY_LENGTH_SECONDS, RoutineSlot
 
 HOUR = DAY_LENGTH_SECONDS / 24.0
@@ -22,6 +24,9 @@ class World:
         self.props = {}
 
     def run_query(self, q, **k):
+        got = contract_query(self, q, k)
+        if got is not None:
+            return got
         if "RETURN p.todos AS v" in q:
             return [{"v": self.props.get(k["n"])}]
         if "SET p.todos = $v" in q:
@@ -40,7 +45,12 @@ def world():
 
 
 def _items(world):
-    return json.loads(world.props.get("Ada") or "[]")
+    """还欠着的班（契约里 open 的）。"""
+    return [c for c in contracts_of(world) if c["status"] == "open"]
+
+
+def _statuses(world):
+    return [c["status"] for c in contracts_of(world)]
 
 
 def test_a_shift_goes_on_the_list_an_hour_before_it_starts(world):
@@ -76,6 +86,7 @@ def test_arriving_late_is_noted_and_the_shift_leaves_the_list(world):
     # 收工：算到过岗，拿掉
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.1), here="Square")
     assert len(got["kept"]) == 1 and got["missed"] == [] and _items(world) == []
+    assert _statuses(world) == ["done"]
 
 
 def test_on_time_when_she_is_there_before_it_starts(world):
@@ -91,7 +102,7 @@ def test_a_shift_she_never_went_to_is_missed(world):
     todos.sync_shifts(world, "Ada", [TAVERN], now=at(9), here="Home")
     assert "started 1 h ago" in todos.lines(world, "Ada", now=at(9))[0]
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.2), here="Home")
-    assert len(got["missed"]) == 1
+    assert len(got["missed"]) == 1 and _statuses(world) == ["broken"]
     note = todos.memory_note(got["missed"][0], done=False)
     assert note == "I didn't go to Tavern to run the tavern as I told Mara I would."
     # 第二天照样记上新的一班
@@ -110,6 +121,7 @@ def test_she_can_say_she_is_not_going_and_it_does_not_come_back(world):
     assert todos.sync_shifts(world, "Ada", [TAVERN], now=at(8), here="Home")["new"] == []
     assert todos.lines(world, "Ada", now=at(8)) == [] and todos.candidates(world, "Ada") == []
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.1), here="Home")
+    assert _statuses(world) == ["dropped"]
     assert got["missed"] == [] and _items(world) == []  # 说过不去：收工时悄悄拿掉，不再记「没去」
 
 
@@ -126,3 +138,62 @@ def test_shifts_across_midnight_and_numbering_skips_hidden_ones(world):
     # 第二天 6 点收工
     got = todos.sync_shifts(world, "Ada", [HOME], now=at(6.2, day=1), here="Home")
     assert len(got["kept"]) == 1
+
+
+# ---------- 契约：请她的人看得到 ----------
+
+def test_leaving_the_post_is_recorded_for_whoever_she_owes(world):
+    import todos
+
+    todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5), here="Home")
+    assert todos.owed_lines(world, "Mara", now=at(7.5)) == [
+        "- Ada: be at Tavern (run the tavern) (08:00–17:00) — not due yet"]
+    todos.sync_shifts(world, "Ada", [TAVERN], now=at(8.5), here="Tavern")
+    got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(10.5), here="Field")
+    assert len(got["left"]) == 1
+    assert todos.owed_lines(world, "Mara", now=at(10.5)) == [
+        "- Ada: be at Tavern (run the tavern) (08:00–17:00) — came 08:30 (30 min late), left 10:30"
+        " — away from the post right now"]
+    got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(11.5), here="Tavern")
+    assert len(got["back"]) == 1
+    todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.1), here="Tavern")
+    assert todos.owed_lines(world, "Mara", now=at(17.1)) == [
+        "- Ada: be at Tavern (run the tavern) (08:00–17:00) — came 08:30 (30 min late), left 10:30, back 11:30"
+        " — away 1 h in all; shift over"]
+    assert todos.owed_lines(world, "Ada", now=at(17.1)) == []  # 她自己不欠自己
+
+
+def test_a_missed_or_refused_shift_shows_on_the_other_side(world):
+    import todos
+
+    todos.sync_shifts(world, "Ada", [TAVERN], now=at(9), here="Home")
+    assert todos.owed_lines(world, "Mara", now=at(9))[0].endswith("— not there yet")
+    todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.2), here="Home")
+    assert todos.owed_lines(world, "Mara", now=at(17.2))[0].endswith("— never came")
+    todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5, day=1), here="Home")
+    todos.drop(world, "Ada", ["1"], why="my mother is ill")
+    assert todos.owed_lines(world, "Mara", now=at(8, day=1))[-1].endswith("— said they would not come (my mother is ill)")
+
+
+def test_a_promise_shows_on_the_side_of_whoever_was_promised(world):
+    import todos
+
+    goal = {"goal": "Go to location", "target_entity": "Ford"}
+    todos.add_task(world, "Ada", "Keeper", goal, now=at(9), text_="go Ford")
+    assert todos.owed_lines(world, "Keeper", now=at(11)) == ["- Ada promised to go Ford (2 hours ago) — not done yet"]
+    todos.on_action(world, "Ada", "move", ["Ada", "Lane", "Ford"], capability="travel")
+    assert todos.review(world, "Ada")  # 她这边记了「办成」
+    assert todos.owed_lines(world, "Keeper", now=at(12)) == ["- Ada promised to go Ford (3 hours ago) — done"]
+    assert _statuses(world) == ["done"]
+
+
+def test_old_saves_move_their_promises_into_contracts(world):
+    import todos
+
+    old = {"type": "task", "for": "Keeper", "goal": {"goal": "Go to location", "target_entity": "Ford"},
+           "text": "go Ford", "since": at(9)}
+    world.props["Ada"] = json.dumps([old])
+    assert [t["text"] for t in todos.load(world, "Ada")] == ["go Ford"]
+    todos.save(world, "Ada", todos.load(world, "Ada"))
+    assert json.loads(world.props["Ada"]) == [] and _statuses(world) == ["open"]
+    assert [t["text"] for t in todos.load(world, "Ada")] == ["go Ford"]  # 搬过去了，不会读出两份

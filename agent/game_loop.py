@@ -586,6 +586,10 @@ class GameLoop:
             return {}
         for t in got["arrived"]:
             self._log(state, "todo", f"Arrived: {todos.text(t)}", reason=todos.lateness(t))
+        for t in got.get("left", []):
+            self._log(state, "todo", f"Left the post: {todos.text(t)}")
+        for t in got.get("back", []):
+            self._log(state, "todo", f"Back at the post: {todos.text(t)}")
         for t in got["kept"]:
             self._log(state, "todo", f"Done: {todos.text(t)}")
         for t in got["missed"]:
@@ -607,7 +611,8 @@ class GameLoop:
 
         name = state.agent.name
         try:
-            t, why_not = todos.drop(self.world, name, list(cand.get("args") or []), shown=shown)
+            t, why_not = todos.drop(self.world, name, list(cand.get("args") or []), shown=shown,
+                                    why=str(cand.get("reason") or "").strip())
         except Exception as e:  # noqa: BLE001
             t, why_not = None, str(e)
         if t is None:
@@ -2107,6 +2112,7 @@ class GameLoop:
         """角色处于持续状态时暂停决策；日程换段 / 足够紧急的触发器会结束状态。返回是否仍被挡住。"""
         from action import get_property
         from content import get_content
+        from routine import DAY_LENGTH_SECONDS
 
         name = get_property(self.world, state.agent.name, "Person", "state")
         sdef = get_content().state(name)
@@ -2123,6 +2129,10 @@ class GameLoop:
         reason = None
         if sdef.ends_on_routine_change and self._current_slot_key(state) != state.state_slot:
             reason = "the routine moved on"
+        elif (sdef.max_hours and state.state_slot is None
+              and self.sim_time - state.state_since >= sdef.max_hours * DAY_LENGTH_SECONDS / 24.0):
+            # 没有日程管着：到了内容包写的时长就结束，不然开工 / 睡下就再也不结束
+            reason = f"{sdef.max_hours:g} hours have passed"
         else:
             urgent = [t for t in state.pending_triggers if t.priority >= sdef.wake_priority]
             if urgent:

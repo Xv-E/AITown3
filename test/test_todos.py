@@ -8,6 +8,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from fake_contracts import contract_query, contracts_of  # noqa: F401
+
 
 class Town:
     """够 todos 用的假世界：人身上的 todos、谁手上有什么、物品种类、委托板。"""
@@ -29,6 +31,9 @@ class Town:
         return {k.lower(), a.lower()} - {""}
 
     def run_query(self, q, **k):
+        got = contract_query(self, q, k)
+        if got is not None:
+            return got
         if "RETURN p.todos AS v" in q:
             return [{"v": self.props.get(k["n"])}]
         if "SET p.todos = $v" in q:

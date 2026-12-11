@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from fake_contracts import contract_query, contracts_of  # noqa: F401
+
 
 class Town:
     """够 todos 用的假世界：人身上的 todos、有哪些地方 / 东西、谁站在哪、手上有什么。"""
@@ -22,6 +24,9 @@ class Town:
         return list(self.entities.get(label, []))
 
     def run_query(self, q, **k):
+        got = contract_query(self, q, k)
+        if got is not None:
+            return got
         if "RETURN p.todos AS v" in q:
             return [{"v": self.props.get(k["n"])}]
         if "SET p.todos = $v" in q:

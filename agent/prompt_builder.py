@@ -83,6 +83,15 @@ class PromptBuilder:
                 "it is up to you whether you go, and late or not at all is remembered.",
                 "",
             ]
+        owed = self._get_owed_text(agent, sim_time=sim_time)
+        if owed:
+            parts += [
+                "=== What Others Owe You (promises made to you, shifts owed to you) ===",
+                owed,
+                "These are facts: who came when, who left, who gave up and why. How you take it is up to you "
+                "(say something, let it go, stop counting on them).",
+                "",
+            ]
         stuck = self._get_intents_text(agent)
         if stuck:
             parts += [
@@ -237,6 +246,19 @@ Respond with a JSON object:
             from intents import lines
 
             return "\n".join(lines(self.world, agent.name))
+        except Exception:
+            return ""
+
+    def _get_owed_text(self, agent: "AgentProfile", *, sim_time: Optional[float] = None) -> str:
+        """别人欠她的（契约，contracts.py）：答应了她什么、该来上班的来没来。"""
+        if self.world is None:
+            return ""
+        try:
+            from todos import owed_lines
+
+            if sim_time is None:
+                sim_time = getattr(agent, "_sim_time", None)
+            return "\n".join(owed_lines(self.world, agent.name, now=sim_time))
         except Exception:
             return ""
 
