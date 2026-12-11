@@ -68,6 +68,16 @@ class PromptBuilder:
         asks = self._get_requests_text(agent)
         if asks:
             parts += ["=== Requests From Others ===", asks, ""]
+        todo = self._get_todos_text(agent)
+        if todo:
+            parts += [
+                "=== Your To-Do List (things you said you would do) ===",
+                todo,
+                "These stay on your list until the thing is in their hands. Choose the goal as written "
+                "(the planner works out the walking, fetching and making); pick something else only if it "
+                "matters more right now, and come back to these after.",
+                "",
+            ]
         stuck = self._get_intents_text(agent)
         if stuck:
             parts += [
@@ -220,6 +230,17 @@ Respond with a JSON object:
             return ""
         try:
             from intents import lines
+
+            return "\n".join(lines(self.world, agent.name))
+        except Exception:
+            return ""
+
+    def _get_todos_text(self, agent: "AgentProfile") -> str:
+        """答应了还没办的事（todos.py）。"""
+        if self.world is None:
+            return ""
+        try:
+            from todos import lines
 
             return "\n".join(lines(self.world, agent.name))
         except Exception:
@@ -581,6 +602,7 @@ Respond with a JSON object:
         """眼下在想的事：目标、上一级目标、卡住的打算、触发原因、刚听到的话。"""
         bits = [getattr(agent, k, "") or "" for k in ("goal", "parent_goal", "_trigger_context", "_recent_talk")]
         bits.append(self._get_intents_text(agent))
+        bits.append(self._get_todos_text(agent))
         return " ".join(str(b) for b in bits if b)
 
     def _get_environment_state(self, agent: "AgentProfile") -> str:

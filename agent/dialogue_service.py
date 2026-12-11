@@ -2116,6 +2116,14 @@ def _keep_promise(world, memory, dialogue: Dict[str, Any], speaker_a: str, speak
     except Exception as e:  # noqa: BLE001
         logger.debug("promise failed: %s", e)
         return
+    try:
+        import todos
+
+        # 委托一天没人办会撤下；待办记在她身上，办成或放弃都有个交代
+        todos.add(world, speaker_b, speaker_a, what, now=now(world), why=f"I promised {speaker_a} at {location}",
+                  source="promise")
+    except Exception as e:  # noqa: BLE001
+        logger.debug("promise todo failed: %s", e)
     if not req:
         return
     dialogue["promised"] = what
