@@ -25,6 +25,7 @@ class GoalTerm(Enum):
     FORM_ALLIANCE = "Form alliance"
     FULFIL_REQUEST = "Fulfil request"
     DO_TODO = "Do to-do"
+    DROP_TODO = "Drop to-do"
 
 
 @dataclass
@@ -146,6 +147,12 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
         pddl_predicates=[],
         example="Do to-do 2",
     ),
+    GoalTerm.DROP_TODO: GoalDefinition(
+        term=GoalTerm.DROP_TODO,
+        description="不再办自己待办清单上答应别人的一件（args=[序号]，reason 写为什么）：放不放弃由你定，不会自己过期；分内的活不能放下",
+        pddl_predicates=[],
+        example="Drop to-do 1",
+    ),
 }
 
 
@@ -164,7 +171,7 @@ def goal_term_exists(term: str) -> bool:
     return get_goal_definition(term) is not None
 
 
-ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do")  # 决策里可以带 args 的目标
+ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do", "Drop to-do")  # 决策里可以带 args 的目标
 # 没有 target_entity 就没法办的目标（Use item 写了 item_kind 也行）
 NEEDS_TARGET = ("Use item", "Collect item", "Go to location", "Fulfil request", "Defeat enemy", "Form alliance")
 

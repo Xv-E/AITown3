@@ -4,6 +4,7 @@
   答应别人的事（task）：替他做一件事，任何决策能选的目标（去哪、读什么、照料地、用什么……）（for / goal）
   分内的杂务（chore）：职业在乎的事没做到（储物处没饭、地要照料），由内容规则 chore/2 列出来
 清单不排轻重：先办哪件、要不要先顾自己，由大模型决策时看着清单自己定（"Do to-do" + 序号）。
+放不放弃也由它定（"Drop to-do" + 序号，说为什么）：代码不设期限，清单上写着每件答应了多久。
 
 大模型一拍只选一个目标，选了小步骤（先去 Cottage、先拿豆子）时大目标只在它脑子里；
 记忆被挤掉、想岔了就忘了。待办是代码记着的那份：
@@ -14,12 +15,13 @@
   add_task    对话里答应了做一件事（will_do）：记一条 task
   on_action   做成一个动作时核销对得上的 task（走到了那里、读了那本书……）
   memory_note 办成 / 放下时记进记忆的那句话
-  review      每次做决定前过一遍：办成的、过期的拿掉，交给调用方写记忆 / 日志
+  review      每次做决定前过一遍：办成的拿掉，交给调用方写记忆 / 日志
   candidates  还没办的，当候选目标排进去：大模型这拍没选它，代码兜底也会接着办
   lines       决策提示词里的一段
   asked_for   Fulfil request 点名的东西对方真要过没有（委托板上挂着，或他自己说过）
   sync_chores 按规则这一刻列出的杂务更新：新的记上，不再列出的算办成
   pick        决策里的 "Do to-do"（args = 清单上的序号）换成那条的目标
+  drop        决策里的 "Drop to-do"：大模型决定不办了，拿掉那条（分内的活不能放下）
 
 存在 Person.todos（JSON 列表）。办没办成由代码判定（东西到了对方手上），不由大模型说了算。
 """
@@ -31,9 +33,9 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 MAX_TODOS = 8
-KEEP_HOURS = 24.0      # 答应的事一天没办成就算了（记一笔「没办成」）；杂务不过期，做到了才拿掉
 GOAL = "Fulfil request"
 DO_TODO = "Do to-do"
+DROP_TODO = "Drop to-do"
 # 物品是不是这类：item_kind 或 archetype（同 job_board.IS_KIND）
 IS_KIND = "(toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)"
 
@@ -89,14 +91,17 @@ def text(todo: Dict[str, Any]) -> str:
     return f"get {todo.get('what') or todo.get('kind')} for {todo.get('for')}"
 
 
-def memory_note(todo: Dict[str, Any], *, done: bool) -> str:
-    """办成 / 放下一条答应别人的事时，记进自己记忆的那句话。"""
+def memory_note(todo: Dict[str, Any], *, done: bool, why: str = "") -> str:
+    """办成 / 放下一条答应别人的事时，记进自己记忆的那句话（放下时带上她说的理由）。"""
     who = todo.get("for")
     if is_task(todo):
         what = todo.get("text") or goal_key(todo["goal"])
-        return f"I did what I told {who} I would: {what}." if done else f"I never did what I told {who} I would: {what}."
-    what = todo.get("what") or todo.get("kind")
-    return f"I got {who} the {what} I said I would." if done else f"I never got {who} the {what} I said I would."
+        line = f"I did what I told {who} I would: {what}." if done else f"I gave up on what I told {who} I would do: {what}."
+    else:
+        what = todo.get("what") or todo.get("kind")
+        line = f"I got {who} the {what} I said I would." if done else f"I gave up on getting {who} the {what} I said I would."
+    why = str(why or "").strip().rstrip(".")
+    return f"{line[:-1]}, because {why}." if why and not done else line
 
 
 def load(world: Any, who: str) -> List[Dict[str, Any]]:
@@ -320,32 +325,26 @@ def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capabil
     return done
 
 
-def review(world: Any, who: str, *, now: float) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """过一遍：返回 (办成的, 过期放下的)，都从待办里拿掉。
-    办成 = 交过去了（on_give 记的），或者对方手上那类东西比记下时多了（别的路子送到的）。"""
+def review(world: Any, who: str) -> List[Dict[str, Any]]:
+    """过一遍：返回办成的，从待办里拿掉。办成由代码判定：
+    task 做成了那个动作（on_action 记的）；弄东西的交过去了（on_give 记的），或者对方手上那类东西比记下时多了。
+    没办成的一直留着，放不放弃由大模型决定（drop）。"""
     items = load(world, who)
     if not items:
-        return [], []
-    keep, done, gone = [], [], []
+        return []
+    keep, done = [], []
     for t in items:
         if is_chore(t):
             keep.append(t)  # 杂务由 sync_chores 管
-        elif is_task(t) and t.get("done"):
-            done.append(t)
         elif is_task(t):
-            if t.get("since") is not None and now - float(t["since"]) > _hours(KEEP_HOURS):
-                gone.append(t)
-            else:
-                keep.append(t)
+            (done if t.get("done") else keep).append(t)
         elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
             done.append(t)
-        elif t.get("since") is not None and now - float(t["since"]) > _hours(KEEP_HOURS):
-            gone.append(t)
         else:
             keep.append(t)
-    if done or gone:
+    if done:
         save(world, who, keep)
-    return done, gone
+    return done
 
 
 def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: float) -> List[Dict[str, Any]]:
@@ -402,21 +401,40 @@ def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
     return out
 
 
-def pick(world: Any, who: str, args: List[Any]) -> Optional[Dict[str, Any]]:
-    """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。"""
-    items = load(world, who)
+def _numbered(items: List[Dict[str, Any]], args: List[Any]) -> Optional[Dict[str, Any]]:
+    """args=[序号]（"2" / "#2"）对到清单上那一条；对不上返回 None。"""
     try:
         n = int(str((args or [""])[0]).strip().lstrip("#"))
     except ValueError:
         return None
-    if not 1 <= n <= len(items):
+    return items[n - 1] if 1 <= n <= len(items) else None
+
+
+def pick(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
+    """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。
+    shown：大模型看到的那份清单（序号按它算；同一拍里先放下了一条，后面的序号也不会错位）。"""
+    t = _numbered(shown if shown is not None else load(world, who), args)
+    if t is None or not any(key(x) == key(t) for x in load(world, who)):
         return None
-    t = items[n - 1]
     return dict(goal_of(t), todo_key=key(t), reason=f"To do: {text(t)}")
 
 
-def lines(world: Any, who: str) -> List[str]:
-    """决策提示词：清单上的事，带序号。"""
+def _age(since: Any, now: Optional[float]) -> str:
+    """答应了多久（模拟时间）：just now / 3 hours ago / 2 days ago。"""
+    if since is None or now is None:
+        return ""
+    hours = max(0.0, float(now) - float(since)) / _hours(1)
+    if hours < 1:
+        return "just now"
+    if hours < 24:
+        n = int(hours)
+        return f"{n} hour{'s' if n > 1 else ''} ago"
+    n = int(hours // 24)
+    return f"{n} day{'s' if n > 1 else ''} ago"
+
+
+def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
+    """决策提示词：清单上的事，带序号；答应别人的写上答应了多久（放不放弃她自己看着办）。"""
     out = []
     for n, t in enumerate(load(world, who), 1):
         label = text(t)
@@ -424,9 +442,24 @@ def lines(world: Any, who: str) -> List[str]:
         if is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
         else:
-            tail = f" (you promised {t['for']})"
+            age = _age(t.get("since"), now)
+            tail = f" (you promised {t['for']}{', ' + age if age else ''})"
         out.append(head + tail)
     return out
+
+
+def drop(world: Any, who: str, args: List[Any], *,
+         shown: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+    """决策里的 "Drop to-do"、args=[序号]：她决定不办了，拿掉那条。返回 (拿掉的那条, 拿不掉的原因)。
+    序号按 shown（大模型看到的那份清单）算。分内的活不能放下：做到了自己会从清单上下来。"""
+    items = load(world, who)
+    t = _numbered(shown if shown is not None else items, args)
+    if t is None or not any(key(x) == key(t) for x in items):
+        return None, f"no such to-do: {args}"
+    if is_chore(t):
+        return None, f"{text(t)} is your work: it leaves the list once it is seen to"
+    save(world, who, [x for x in items if key(x) != key(t)])
+    return t, ""
 
 
 # ---------- 对方真要过没有 ----------

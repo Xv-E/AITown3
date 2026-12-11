@@ -1,5 +1,5 @@
 """对话里答应替人做一件事（will_do）：不只是递一样东西，去哪、读什么、照料什么都能答应，
-记成待办（task），做成那个动作就核销，一天没做就放下。前面几组不连 Neo4j，最后一组在真的库上跑。"""
+记成待办（task），做成那个动作就核销；不会自己过期，放不放弃由大模型定。前面几组不连 Neo4j，最后一组在真的库上跑。"""
 
 from __future__ import annotations
 
@@ -109,18 +109,20 @@ def test_doing_it_ticks_it_off(town):
     assert done["goal"]["target_entity"] == "OldRuin"
     assert [c["goal"] for c in todos.candidates(town, "Ada")] == ["Perform action"]  # 办成的不再当候选
     todos.on_action(town, "Ada", "read", ["Ada", "TornLetter", "Cabin"])
-    finished, gone = todos.review(town, "Ada", now=1)
-    assert len(finished) == 2 and gone == [] and todos.load(town, "Ada") == []
+    finished = todos.review(town, "Ada")
+    assert len(finished) == 2 and todos.load(town, "Ada") == []
     assert todos.memory_note(finished[0], done=True) == "I did what I told Keeper I would: go to OldRuin."
 
 
-def test_undone_task_is_dropped_after_a_day(town):
+def test_undone_task_stays_until_she_drops_it(town):
     import todos
 
     todos.add_task(town, "Ada", "Keeper", {"goal": "Go to location", "target_entity": "Ford"}, now=0, text_="go to Ford")
-    finished, gone = todos.review(town, "Ada", now=todos._hours(todos.KEEP_HOURS) + 1)
-    assert finished == [] and [t["goal"]["target_entity"] for t in gone] == ["Ford"]
-    assert todos.memory_note(gone[0], done=False) == "I never did what I told Keeper I would: go to Ford."
+    assert todos.review(town, "Ada") == [] and len(todos.load(town, "Ada")) == 1  # 过多久都还在
+    t, _ = todos.drop(town, "Ada", ["1"])
+    assert todos.load(town, "Ada") == []
+    assert todos.memory_note(t, done=False, why="the ford is flooded") == \
+        "I gave up on what I told Keeper I would do: go to Ford, because the ford is flooded."
 
 
 def test_old_promise_todos_still_work_next_to_tasks(town):
@@ -179,5 +181,5 @@ def test_promise_to_read_the_letter_is_kept_when_she_reads_it(expedition):
     for action, args in plan.plan:
         ok, why, _ = perform_action(expedition, "Ada", action, args)
         assert ok, why
-    done, _ = todos.review(expedition, "Ada", now=1)
+    done = todos.review(expedition, "Ada")
     assert [t["text"] for t in done] == [said]

@@ -243,8 +243,8 @@ Last action result: {last_action_result or "None"}
 3. target_entity MUST be an EXACT name from Valid Entity Names, or null — except for
    "Perform action", where it is the action name and what it acts on goes in "args"
    (and "Fulfil request", where "args" names what that person asked you for: only what
-   THEY asked for, never something you mentioned yourself; and "Do to-do", where "args" is
-   the number of the item on Your To-Do List, e.g. ["2"]).
+   THEY asked for, never something you mentioned yourself; and "Do to-do" / "Drop to-do", where
+   "args" is the number of the item on Your To-Do List, e.g. ["2"]).
 4. Decide from Nearby Graph + Known Facts + Recent Memories; persona only colors how
    you choose, it is not a fixed quest script.
 5. Do not invent entities, facts, or goal terms.
@@ -257,6 +257,7 @@ Last action result: {last_action_result or "None"}
    Name a method only when you have a reason to insist (e.g. "buy" because you'd rather not spend the time).
 10. If you have a To-Do List, you decide what comes first: an item on it ("Do to-do"), or something
    for yourself (you are thirsty, tired...). Weigh who is waiting and how much it matters to them.
+   Promises never lapse on their own: to give one up, choose "Drop to-do" and say why in "reason".
 
 === Response Format ===
 Respond with a single JSON object:

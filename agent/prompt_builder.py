@@ -68,15 +68,17 @@ class PromptBuilder:
         asks = self._get_requests_text(agent)
         if asks:
             parts += ["=== Requests From Others ===", asks, ""]
-        todo = self._get_todos_text(agent)
+        todo = self._get_todos_text(agent, sim_time=sim_time)
         if todo:
             parts += [
                 "=== Your To-Do List (promises you made, and your work) ===",
                 todo,
-                "These stay on your list until they are done: a promise until the thing is in their hands, "
-                "work until it is seen to. To do one, choose final_goal \"Do to-do\" with args [its number] "
-                "(the planner works out the walking, fetching and making). Which comes first, and whether something "
-                "of your own comes before them, is up to you.",
+                "These stay on your list until they are done: a promise until the thing is in their hands or the "
+                "deed is done, work until it is seen to. To do one, choose final_goal \"Do to-do\" with args "
+                "[its number] (the planner works out the walking, fetching and making). Which comes first, and "
+                "whether something of your own comes before them, is up to you. Nothing drops off by itself: if you "
+                "won't keep a promise any more (too long ago, it no longer matters, it can't be done), choose "
+                "\"Drop to-do\" with args [its number] and say why in reason. Your work can't be dropped.",
                 "",
             ]
         stuck = self._get_intents_text(agent)
@@ -236,14 +238,16 @@ Respond with a JSON object:
         except Exception:
             return ""
 
-    def _get_todos_text(self, agent: "AgentProfile") -> str:
-        """答应了还没办的事（todos.py）。"""
+    def _get_todos_text(self, agent: "AgentProfile", *, sim_time: Optional[float] = None) -> str:
+        """答应了还没办的事（todos.py），带答应了多久。"""
         if self.world is None:
             return ""
         try:
             from todos import lines
 
-            return "\n".join(lines(self.world, agent.name))
+            if sim_time is None:
+                sim_time = getattr(agent, "_sim_time", None)
+            return "\n".join(lines(self.world, agent.name, now=sim_time))
         except Exception:
             return ""
 

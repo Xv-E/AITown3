@@ -559,19 +559,37 @@ class GameLoop:
             if self.verbose:
                 print(f"[WARN] chores {name}: {e}")
         try:
-            done, gone = todos.review(self.world, name, now=self.sim_time)
+            done = todos.review(self.world, name)
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] todos {name}: {e}")
             return
-        for t, word, note in [(t, "Done", todos.memory_note(t, done=True)) for t in done] + \
-                             [(t, "Gave up on", todos.memory_note(t, done=False)) for t in gone]:
-            self._log(state, "todo", f"{word}: {todos.text(t)}")
-            if self.memory is not None:
-                try:
-                    self.memory.add(name, note, type="todo", actor=t["for"], target=t["for"])
-                except Exception:  # noqa: BLE001
-                    pass
+        for t in done:
+            self._log(state, "todo", f"Done: {todos.text(t)}")
+            self._remember_todo(name, t, todos.memory_note(t, done=True))
+
+    def _remember_todo(self, name: str, todo: Dict[str, Any], note: str) -> None:
+        if self.memory is not None:
+            try:
+                self.memory.add(name, note, type="todo", actor=todo["for"], target=todo["for"])
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _drop_todo(self, state: AgentState, cand: Dict[str, Any], shown: Optional[List[Dict[str, Any]]] = None) -> None:
+        """大模型选了 "Drop to-do"（args=[序号]，reason=为什么）：拿掉那条，日志和记忆里各记一笔。"""
+        import todos
+
+        name = state.agent.name
+        try:
+            t, why_not = todos.drop(self.world, name, list(cand.get("args") or []), shown=shown)
+        except Exception as e:  # noqa: BLE001
+            t, why_not = None, str(e)
+        if t is None:
+            self._log(state, "decision", f"Can't drop that to-do: {why_not}")
+            return
+        why = str(cand.get("reason") or "").strip()
+        self._log(state, "todo", f"Gave up on: {todos.text(t)}", reason=why or None)
+        self._remember_todo(name, t, todos.memory_note(t, done=False, why=why))
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
@@ -598,6 +616,10 @@ class GameLoop:
         import todos
 
         name = state.agent.name
+        try:
+            shown = todos.load(self.world, name)  # 序号按大模型看到的那份算：同一拍先放下一条，后面的不错位
+        except Exception:  # noqa: BLE001
+            shown = []
         out = []
         for c in cands:
             term = str(c.get("goal") or c.get("final_goal") or "")
@@ -606,11 +628,14 @@ class GameLoop:
                 # 一次要了几样（豆子和水）：一样一件，每件都核对、都记进待办，先办第一件，其余空闲时接着办
                 out.extend(dict(c, args=[a], also_asked=[x for x in args if x != a]) for a in args)
                 continue
+            if term == todos.DROP_TODO:
+                self._drop_todo(state, c, shown)  # 放下一件不是这拍要做的事：拿掉就完，不进候选
+                continue
             if term != todos.DO_TODO:
                 out.append(c)
                 continue
             try:
-                goal = todos.pick(self.world, name, list(c.get("args") or []))
+                goal = todos.pick(self.world, name, list(c.get("args") or []), shown=shown)
             except Exception:  # noqa: BLE001
                 goal = None
             if goal is None:
