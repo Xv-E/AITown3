@@ -207,11 +207,14 @@ class AgentState:
     survival_check_at: float = 0.0
     # 规划失败的吃喝目标 -> 到这个仿真时刻之前不再试（PDDL 一次要一两秒，别每拍重算）
     survival_failed: Dict[str, float] = field(default_factory=dict)
+    # 跟谁聊过 -> 聊完的仿真时刻（兜底时不反复去找同一个人）
+    talked_at: Dict[str, float] = field(default_factory=dict)
     # 行为日志：决策 / 动作开始与结果 / 打断（最近 HISTORY_LIMIT 条）
     history: List[Dict[str, Any]] = field(default_factory=list)
 
 
 HISTORY_LIMIT = 120
+TALK_AGAIN_HOURS = 3.0  # 兜底找人聊天：这么久之内聊过的人不再去找
 
 
 def _goal_text(goal_data: Optional[Dict[str, Any]]) -> str:
@@ -752,8 +755,17 @@ class GameLoop:
         state = self.get_agent_state(agent.name)
         return self.force_mock if state is None else self._rule_based(state)
 
+    def _talked_lately(self, state: AgentState) -> set:
+        """TALK_AGAIN_HOURS 游戏小时内聊过的人：兜底找事做时不再专门去找他们。"""
+        from routine import DAY_LENGTH_SECONDS
+
+        cutoff = self.sim_time - TALK_AGAIN_HOURS * DAY_LENGTH_SECONDS / 24.0
+        return {who for who, t in state.talked_at.items() if t >= cutoff}
+
     def _story_errand_goal(self, state: AgentState) -> Optional[Dict[str, Any]]:
-        """Storyteller 交代的差事：去找某人当面说件事（或开口求助）。过期 / 没有返回 None。"""
+        """Storyteller 交代的差事：去找某人当面说件事（或开口求助）。过期 / 没有 / 剧情关了返回 None。"""
+        if self.storyteller is None:
+            return None  # 剧情关着：世界里留下的旧差事不再驱使人
         try:
             from storyteller import ERRAND_HOURS, _hours, read_errand
 
@@ -774,6 +786,8 @@ class GameLoop:
 
     def _story_talk(self, a: str, b: str) -> bool:
         """这段话是剧情差事（一方专门来找另一方）：规则模式下也用大模型写台词。"""
+        if self.storyteller is None:
+            return False
         try:
             from storyteller import read_errand
 
@@ -1591,6 +1605,11 @@ class GameLoop:
                 talker = self.get_agent_state(name)
                 if talker is not None and talker.engaged_by in args[:2]:
                     talker.engaged_by, talker.engaged_until = None, 0.0
+        if action_name == act("converse") and action_result.success and len(args) >= 2:
+            for me, other in ((args[0], args[1]), (args[1], args[0])):
+                st = self.get_agent_state(me)
+                if st is not None:
+                    st.talked_at[other] = self.sim_time
         if action_name == act("converse") and action_result.success and len(args) >= 2 and lines:
             self.record_conversation(args[0], args[1], args[2] if len(args) > 2 else "", lines)
             if pending.duration > 0:  # instant 模式（旧回合 API）不等
@@ -2932,7 +2951,8 @@ class GameLoop:
             from profile_planner import profile_aware_pick_goal
 
             # 有日程的人：日程满足后就待在原地，不随机找事做
-            fallback = [] if has_routine else [profile_aware_pick_goal(self.world, agent)]
+            fallback = [] if has_routine else [profile_aware_pick_goal(
+                self.world, agent, avoid_people=self._talked_lately(state))]
             candidates = list(routine_cands) + list(ephemeral_cands) + fallback
             state.decision_mode = "mock"
             state.decision_process = {
@@ -2962,14 +2982,18 @@ class GameLoop:
             )
             llm_cands = [dict(c or {}, source=(c or {}).get("source") or "llm") for c in candidates or []]
             llm_cands = self._todo_from_llm(state, llm_cands)
-            # 替人办事只办他要过的东西：大模型点名的东西对方没要过，这拍不用，下次决策时告诉她为什么
+            # 替人办事只办他要过的东西：大模型点名的东西对方没要过，这拍不用，下次决策时告诉她为什么；
+            # 没写对象的目标（"Use item" 没说用什么）同样退回
+            from goal_terms import missing_target
+
             kept_cands = []
             for c in llm_cands:
-                why_not = self._unasked(state, c)
+                why_not = missing_target(c) or self._unasked(state, c)
                 if not why_not:
                     kept_cands.append(c)
                     continue
-                self._log(state, "decision", f"Not asked for: {_goal_text(dict(c, goal=c.get('goal') or c.get('final_goal')))}",
+                label = "No target" if missing_target(c) else "Not asked for"
+                self._log(state, "decision", f"{label}: {_goal_text(dict(c, goal=c.get('goal') or c.get('final_goal')))}",
                           reason=why_not)
                 from triggers import Trigger
 
@@ -3137,7 +3161,7 @@ class GameLoop:
             try:
                 from profile_planner import profile_aware_pick_goal
 
-                fallback = profile_aware_pick_goal(self.world, agent)
+                fallback = profile_aware_pick_goal(self.world, agent, avoid_people=self._talked_lately(state))
                 state.decision_mode = "profile"
                 state.decision_process = {
                     "planner": "profile_aware",

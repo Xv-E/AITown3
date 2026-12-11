@@ -50,7 +50,11 @@ def load(world: Any, who: str) -> List[Dict[str, Any]]:
         items = json.loads(raw) if raw else []
     except (TypeError, ValueError):
         return []
-    return [i for i in items if isinstance(i, dict) and isinstance(i.get("goal_data"), dict)]
+    from goal_terms import missing_target
+
+    # 没写对象的目标（"Use item" 没说用什么）不是缺线索，是本来就办不了：不留着反复试
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("goal_data"), dict)
+            and not missing_target(i["goal_data"])]
 
 
 def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
@@ -63,7 +67,9 @@ def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: 
     """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是新记的。
     gaps：缺的那几环的结构化版本（goal_planner.PlanResult.gaps），界面和对话用。"""
     goal = {k: goal_data[k] for k in KEYS if goal_data.get(k)}
-    if str(goal.get("goal") or "") in SKIP_GOALS:
+    from goal_terms import missing_target
+
+    if str(goal.get("goal") or "") in SKIP_GOALS or missing_target(goal):
         return False
     items = load(world, who)
     k = key(goal)

@@ -165,6 +165,22 @@ def goal_term_exists(term: str) -> bool:
 
 
 ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do")  # 决策里可以带 args 的目标
+# 没有 target_entity 就没法办的目标（Use item 写了 item_kind 也行）
+NEEDS_TARGET = ("Use item", "Collect item", "Go to location", "Fulfil request", "Defeat enemy", "Form alliance")
+
+
+def missing_target(goal: Dict[str, Any]) -> str:
+    """目标没写对象、自己又补不上（"Use item" 却没说用什么）：返回告诉决策者的话；没问题返回 ""。"""
+    term = str(goal.get("goal") or goal.get("final_goal") or "")
+    if term not in NEEDS_TARGET:
+        return ""
+    target = str(goal.get("target_entity") or "").strip()
+    if target and target.lower() not in ("null", "none"):
+        return ""
+    if term == "Use item" and str(goal.get("item_kind") or "").strip():
+        return ""
+    return (f'"{term}" needs a target_entity (what or who it is about); you gave none. '
+            "If there is nothing you need right now, choose something else to do.")
 
 
 def auto_param(p: Dict[str, Any]) -> bool:

@@ -224,6 +224,7 @@ def test_an_errand_comes_first_and_expires(monkeypatch):
     from game_loop import GameLoop
 
     loop = GameLoop(MagicMock(), verbose=False)
+    loop.storyteller = stmod.Storyteller()  # 剧情开着才有差事
     state = SimpleNamespace(agent=SimpleNamespace(name="BigMa"))
     monkeypatch.setattr(stmod, "read_errand", lambda world, who: {"to": "AhLok", "topic": "the debt", "set_at": 0.0})
     loop.sim_time = 10.0

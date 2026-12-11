@@ -1029,7 +1029,7 @@ def _checked_favor(world, favor: Optional[Dict[str, str]], speaker: str, listene
         return favor
     want = favor.get("item") or ""
     item = local_subgraph(world, speaker, listener).option_for(want)
-    if not item:
+    if not item and os.environ.get("AITOWN3_STORYTELLER", "1") != "0":
         try:
             from storyteller import story_context
 
