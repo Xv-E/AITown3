@@ -1194,14 +1194,16 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
             OPTIONAL MATCH (p)-[s:SAW]->(a:Item)
             WITH p, collect({i: a, at: s.loc, by: s.holder}) AS seen
             OPTIONAL MATCH (p)-[:HAS_ITEM]->(h:Item)
-            WITH seen + collect({i: h, at: null, by: $n}) AS all
-            UNWIND all AS x
+            WITH seen, collect({i: h, at: null, by: $n}) AS held
+            UNWIND seen + held AS x
             WITH x WHERE x.i IS NOT NULL
             RETURN DISTINCT x.i.name AS n, properties(x.i) AS p, x.at AS at, x.by AS by
             """,
             n=name,
         ) or []
     except Exception:  # noqa: BLE001
+        # 查不了就当什么都会、什么都读过：提示词里会少几句，但要看得见（这里曾经一直静默地失败）
+        logger.warning("learning lookup failed for %s", name, exc_info=True)
         return set(), []
     import recall
 
@@ -1218,6 +1220,46 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
     picked = recall.rank(topic, [(n, txt) for n, (_, txt) in cands.items()],
                          limit=UNREAD_LIMIT, fallback=UNREAD_LIMIT, keep_all=UNREAD_LIMIT)
     return unknown_actions(me, content), [cands[n][0] for n in picked]
+
+
+READ_CHARS = 300  # 读过的东西上写的，最多带多长
+
+
+def _read_things(world, name: str, topic: str = "") -> List[str]:
+    """她读过的东西和上面写着什么（物品说明），多了只留跟话题有关的几样。
+    问起来照这个说，不现编内容。"""
+    try:
+        from content import get_content
+        from knowledge import teaches
+
+        import recall
+
+        content = get_content()
+        rows = world.run_query(
+            # 写成 type(r) = 'READ'：还没人读过东西时库里没这种关系，直接写 [:READ] 每次都会报警告
+            "MATCH (:Person {name: $n})-[r]->(i:Item) WHERE type(r) = 'READ' "
+            "RETURN i.name AS n, properties(i) AS p ORDER BY n",
+            n=name,
+        ) or []
+    except Exception:  # noqa: BLE001
+        logger.warning("read lookup failed for %s", name, exc_info=True)
+        return []
+    by_name = {str(r["n"]): dict(r.get("p") or {}) for r in rows if r.get("n")}
+    picked = recall.rank(topic, [(n, recall.item_text(n, p, content)) for n, p in by_name.items()],
+                         limit=UNREAD_LIMIT, fallback=UNREAD_LIMIT, keep_all=UNREAD_LIMIT)
+    out = []
+    for n in picked:
+        props = by_name[n]
+        text = recall.description(props, content).strip()
+        if len(text) > READ_CHARS:
+            text = text[: READ_CHARS - 1].rsplit(" ", 1)[0] + "…"
+        taught = teaches(props, content)
+        about = [*taught["places"], *taught["facts"]]
+        line = f"You have read {n}. All it says: {text}" if text else f"You have read {n}."
+        if about:
+            line += f" (From it you learned of: {', '.join(about)}.)"
+        out.append(line + " Don't add anything it doesn't say.")
+    return out
 
 
 def surroundings_brief(world, name: str, topic: str = "") -> str:
@@ -1274,6 +1316,8 @@ def surroundings_brief(world, name: str, topic: str = "") -> str:
     recipes = _known_recipes(stations, unknown)
     for thing in unread:
         lines.append(f"You know of {thing}, but you haven't read it, so you don't know what it teaches yet.")
+    for thing in _read_things(world, name, topic):
+        lines.append(thing)
     if recipes:
         # 说成她自己会做的：只写「这里能做」时模型会说成「你要是有灶台……」
         lines.append("Recipes you know (you can make these yourself: get the ingredients, go to the station): "
