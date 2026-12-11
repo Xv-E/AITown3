@@ -243,7 +243,8 @@ Last action result: {last_action_result or "None"}
 3. target_entity MUST be an EXACT name from Valid Entity Names, or null — except for
    "Perform action", where it is the action name and what it acts on goes in "args"
    (and "Fulfil request", where "args" names what that person asked you for: only what
-   THEY asked for, never something you mentioned yourself).
+   THEY asked for, never something you mentioned yourself; and "Do to-do", where "args" is
+   the number of the item on Your To-Do List, e.g. ["2"]).
 4. Decide from Nearby Graph + Known Facts + Recent Memories; persona only colors how
    you choose, it is not a fixed quest script.
 5. Do not invent entities, facts, or goal terms.
@@ -254,6 +255,9 @@ Last action result: {last_action_result or "None"}
    with that target_entity and interact_action id (chop), not a vague interact.
 9. Leave "method" null and the planner picks the easiest way (make it, buy it, pick it up...).
    Name a method only when you have a reason to insist (e.g. "buy" because you'd rather not spend the time).
+10. If you have a To-Do List, you may re-rate how much items on it matter (1 = can wait, 5 = urgent)
+   in "todo_importance", e.g. {{"2": 5}} because the person is starving. When you are free, the most
+   important doable item is what you do next.
 
 === Response Format ===
 Respond with a single JSON object:
@@ -263,6 +267,7 @@ Respond with a single JSON object:
     "interact_action": "temporary action id when Interact with (e.g. chop), else null",
     "args": "list of names for Perform action (e.g. [\"Cookbook\"] for read), else []",
     "method": "optional: the action you insist on using to get it (e.g. buy, or a craft_ action), else null",
+    "todo_importance": "optional: {{\"<to-do number>\": 1-5}} for items whose importance you want to change, else {{}}",
     "reasoning": "brief why this is what you want now",
     "confidence": 0.0-1.0,
     "contributing_factors": {{
@@ -308,6 +313,9 @@ Respond with a single JSON object:
             goal_data["args"] = list(synthesis.args)
         if synthesis.method:
             goal_data["method"] = synthesis.method
+        marks = response.get("todo_importance") if isinstance(response, dict) else None
+        if isinstance(marks, dict) and marks:
+            goal_data["todo_importance"] = dict(marks)
         if isinstance(response, dict):
             ia = str(response.get("interact_action") or "").strip()
             if ia and ia.lower() not in ("null", "none", "-"):

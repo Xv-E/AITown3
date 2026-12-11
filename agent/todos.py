@@ -1,5 +1,9 @@
 """
-待办：答应了别人的事（替他弄一样东西交给他），记在自己身上，直到办成或者明确放弃。
+待办：NPC 手上该办的事，记在自己身上，直到办成或者明确放弃。两种：
+  答应别人的（promise）：替他弄一样东西交给他（for / kind）
+  分内的杂务（chore）：职业在乎的事没做到（储物处没饭、地要照料），由内容规则 chore/2 列出来
+每条有重要程度 importance（1–5）：答应别人的默认 4、杂务按规则给的（默认 3）；大模型决策时可以改（todo_importance）。
+空闲时（刚做完一件、没别的事）按重要程度挑下一件，不用再问大模型。
 
 大模型一拍只选一个目标，选了小步骤（先去 Cottage、先拿豆子）时大目标只在它脑子里；
 记忆被挤掉、想岔了就忘了。待办是代码记着的那份：
@@ -10,6 +14,9 @@
   candidates  还没办的，当候选目标排进去：大模型这拍没选它，代码兜底也会接着办
   lines       决策提示词里的一段
   asked_for   Fulfil request 点名的东西对方真要过没有（委托板上挂着，或他自己说过）
+  sync_chores 按规则这一刻列出的杂务更新：新的记上，不再列出的算办成
+  set_importance  大模型给第几条标的重要程度
+  pick        决策里的 "Do to-do"（args = 清单上的序号）换成那条的目标
 
 存在 Person.todos（JSON 列表）。办没办成由代码判定（东西到了对方手上），不由大模型说了算。
 """
@@ -20,10 +27,24 @@ import json
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-MAX_TODOS = 5
-KEEP_HOURS = 24.0      # 一天没办成就算了（记一笔「没办成」）
-PRIORITY = 0.79        # 同 promises.pl 的 promise_priority：比干活、闲逛高，比吃饭睡觉、逃命低
+MAX_TODOS = 8
+KEEP_HOURS = 24.0      # 答应的事一天没办成就算了（记一笔「没办成」）；杂务不过期，做到了才拿掉
 GOAL = "Fulfil request"
+DO_TODO = "Do to-do"
+PROMISE_IMPORTANCE = 4
+CHORE_IMPORTANCE = 3
+
+
+def priority(importance: Any) -> float:
+    """重要程度 1–5 → 候选优先级 0.69–0.81：都比吃饭睡觉、逃命（≥ 0.85）低，5 比答应过的事的老优先级（0.79）还高。"""
+    return round(0.66 + 0.03 * _level(importance, CHORE_IMPORTANCE), 3)
+
+
+def _level(v: Any, default: int) -> int:
+    try:
+        return max(1, min(5, int(round(float(v)))))
+    except (TypeError, ValueError):
+        return default
 # 物品是不是这类：item_kind 或 archetype（同 job_board.IS_KIND）
 IS_KIND = "(toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)"
 
@@ -49,12 +70,22 @@ def _held(world: Any, person: str, kind: str) -> int:
     return int((rows[0] or {}).get("n") or 0) if rows else 0
 
 
+def is_chore(todo: Dict[str, Any]) -> bool:
+    return todo.get("type") == "chore"
+
+
 def key(todo: Dict[str, Any]) -> str:
-    return f"{todo.get('for')}|{todo.get('kind')}"
+    return f"chore|{todo.get('key')}" if is_chore(todo) else f"{todo.get('for')}|{todo.get('kind')}"
 
 
 def text(todo: Dict[str, Any]) -> str:
+    if is_chore(todo):
+        return str(todo.get("text") or todo.get("key"))
     return f"get {todo.get('what') or todo.get('kind')} for {todo.get('for')}"
+
+
+def importance(todo: Dict[str, Any]) -> int:
+    return _level(todo.get("importance"), CHORE_IMPORTANCE if is_chore(todo) else PROMISE_IMPORTANCE)
 
 
 def load(world: Any, who: str) -> List[Dict[str, Any]]:
@@ -64,7 +95,8 @@ def load(world: Any, who: str) -> List[Dict[str, Any]]:
         items = json.loads(raw) if raw else []
     except (TypeError, ValueError):
         return []
-    return [t for t in items if isinstance(t, dict) and t.get("for") and t.get("kind")]
+    return [t for t in items if isinstance(t, dict) and (
+        (t.get("for") and t.get("kind")) or (is_chore(t) and t.get("key") and isinstance(t.get("goal"), dict)))]
 
 
 def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
@@ -84,7 +116,8 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
     if not kind or not known_kind(world, kind):
         return None  # 世界里没有这类东西：答应不了，也就不记
     todo = {"for": for_whom, "kind": kind, "what": what, "why": str(why or "")[:200],
-            "since": float(now), "source": source, "had": _held(world, for_whom, kind)}
+            "since": float(now), "source": source, "had": _held(world, for_whom, kind),
+            "importance": PROMISE_IMPORTANCE}
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
         return None
@@ -141,7 +174,9 @@ def review(world: Any, who: str, *, now: float) -> Tuple[List[Dict[str, Any]], L
         return [], []
     keep, done, gone = [], [], []
     for t in items:
-        if t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
+        if is_chore(t):
+            keep.append(t)  # 杂务由 sync_chores 管
+        elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
             done.append(t)
         elif t.get("since") is not None and now - float(t["since"]) > _hours(KEEP_HOURS):
             gone.append(t)
@@ -152,23 +187,106 @@ def review(world: Any, who: str, *, now: float) -> Tuple[List[Dict[str, Any]], L
     return done, gone
 
 
+def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: float) -> List[Dict[str, Any]]:
+    """规则这一刻列出的杂务（[{key, text, goal, now, importance}]）：新的记上，已有的更新（能不能现在做、目标），
+    不再列出的拿掉（做到了）。返回做到了的那些。重要程度大模型改过的不覆盖。"""
+    items = load(world, who)
+    fresh = {str(c.get("key")): c for c in chores if isinstance(c, dict) and c.get("key") and isinstance(c.get("goal"), dict)}
+    keep, done, changed = [], [], False
+    for t in items:
+        if not is_chore(t):
+            keep.append(t)
+            continue
+        c = fresh.pop(str(t["key"]), None)
+        if c is None:
+            done.append(t)
+            changed = True
+            continue
+        upd = {"goal": dict(c["goal"]), "text": str(c.get("text") or t.get("text") or ""), "now": bool(c.get("now", True))}
+        if any(t.get(k) != v for k, v in upd.items()):
+            t.update(upd)
+            changed = True
+        keep.append(t)
+    for k, c in fresh.items():
+        keep.append({"type": "chore", "key": k, "text": str(c.get("text") or k), "goal": dict(c["goal"]),
+                     "now": bool(c.get("now", True)), "since": float(now),
+                     "importance": _level(c.get("importance"), CHORE_IMPORTANCE), "source": "chore"})
+        changed = True
+    if changed:
+        save(world, who, keep)
+    return done
+
+
+def set_importance(world: Any, who: str, marks: Dict[Any, Any]) -> List[Tuple[Dict[str, Any], int]]:
+    """大模型给的 {"清单上的序号": 1–5}：改那几条的重要程度。返回改了的 (待办, 新程度)。"""
+    items = load(world, who)
+    changed = []
+    for raw_n, raw_level in (marks or {}).items():
+        try:
+            n = int(str(raw_n).strip().lstrip("#"))
+        except ValueError:
+            continue
+        if not 1 <= n <= len(items):
+            continue
+        t, level = items[n - 1], _level(raw_level, 0)
+        if level and importance(t) != level:
+            t["importance"] = level
+            changed.append((t, level))
+    if changed:
+        save(world, who, items)
+    return changed
+
+
 def goal_of(todo: Dict[str, Any]) -> Dict[str, Any]:
+    if is_chore(todo):
+        return dict(todo["goal"])
     return {"goal": GOAL, "target_entity": todo["for"], "args": [todo["kind"]]}
 
 
+def doable_now(todo: Dict[str, Any]) -> bool:
+    return not is_chore(todo) or bool(todo.get("now", True))
+
+
 def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
-    """还没办的待办，当候选目标（先记的先办）。"""
+    """现在能办的待办当候选目标：重要的先办，一样重要的先记的先办。"""
+    items = [t for t in load(world, who) if doable_now(t)]
+    items.sort(key=lambda t: -importance(t))  # 稳定排序：同级保持记下的先后
     out = []
-    for t in load(world, who):
-        why = f"I said I'd {text(t)}" + (f" ({t['why']})" if t.get("why") else "")
-        out.append(dict(goal_of(t), reason=why[:240], priority=PRIORITY, confidence=0.9, source="todo"))
+    for t in items:
+        if is_chore(t):
+            why = f"To do: {text(t)}"
+        else:
+            why = f"I said I'd {text(t)}" + (f" ({t['why']})" if t.get("why") else "")
+        out.append(dict(goal_of(t), reason=why[:240], priority=priority(importance(t)), confidence=0.9,
+                        source="todo", todo_key=key(t)))
     return out
 
 
+def pick(world: Any, who: str, args: List[Any]) -> Optional[Dict[str, Any]]:
+    """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。"""
+    items = load(world, who)
+    try:
+        n = int(str((args or [""])[0]).strip().lstrip("#"))
+    except ValueError:
+        return None
+    if not 1 <= n <= len(items):
+        return None
+    t = items[n - 1]
+    return dict(goal_of(t), todo_key=key(t), reason=f"To do: {text(t)}")
+
+
 def lines(world: Any, who: str) -> List[str]:
-    """决策提示词：答应了还没办的事。"""
-    return [f"- {text(t)[0].upper()}{text(t)[1:]}: goal Fulfil request, target {t['for']}, args [\"{t['kind']}\"]"
-            for t in load(world, who)]
+    """决策提示词：清单上的事，带序号和重要程度。"""
+    out = []
+    for n, t in enumerate(load(world, who), 1):
+        label = text(t)
+        head = f"{n}. [importance {importance(t)}/5] {label[0].upper()}{label[1:]}"
+        if is_chore(t):
+            tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
+        else:
+            tail = f" (you promised {t['for']})"
+        out.append(head + tail)
+    return out
 
 
 # ---------- 对方真要过没有 ----------

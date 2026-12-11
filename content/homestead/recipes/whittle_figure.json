@@ -1,0 +1,17 @@
+{
+  "id": "whittle_figure",
+  "label": "Whittle a figure",
+  "inputs": [
+    {
+      "kind": "firewood",
+      "count": 1
+    }
+  ],
+  "station": "whittling_bench",
+  "output": {
+    "archetype": "carving"
+  },
+  "duration": 2,
+  "skill": "crafting",
+  "description": "Whittle a little wooden figure from a piece of firewood at the whittling bench."
+}

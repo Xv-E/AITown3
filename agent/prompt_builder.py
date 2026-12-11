@@ -71,11 +71,12 @@ class PromptBuilder:
         todo = self._get_todos_text(agent)
         if todo:
             parts += [
-                "=== Your To-Do List (things you said you would do) ===",
+                "=== Your To-Do List (promises you made, and your work) ===",
                 todo,
-                "These stay on your list until the thing is in their hands. Choose the goal as written "
-                "(the planner works out the walking, fetching and making); pick something else only if it "
-                "matters more right now, and come back to these after.",
+                "These stay on your list until they are done: a promise until the thing is in their hands, "
+                "work until it is seen to. To do one, choose final_goal \"Do to-do\" with args [its number] "
+                "(the planner works out the walking, fetching and making). Pick something else only if it "
+                "matters more right now; when you are free, the most important one is what you do next.",
                 "",
             ]
         stuck = self._get_intents_text(agent)

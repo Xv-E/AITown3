@@ -133,7 +133,8 @@ def test_plots_say_when_they_need_care_and_a_farmer_tends_from_the_stockpile():
     assert {(e["entity"], e["value"]) for e in flags} == {("Plot1", True), ("Plot2", False)}, "seed to sow; watered today"
     assert not find(phase(facts, "fields", t(1, 9.5), t(1, 10.1)), op="delete_entity"), "nobody tends on their own"
     # 农夫在乎的是地都照料好了 → 只点名要干活的那块
-    (want,) = [w for w in wants(facts, "Wren", t(1, 10)) if w.get("source") == "work"]
+    (chore,) = answers(facts, "C", "chore('Wren', C)", now=t(1, 10))
+    want = chore["goal"]
     assert want["conditions"] == [{"op": "prop_eq", "entity": "Plot1", "prop": "needs_care", "value": False}]
     # 她自己的 tend 用储物处的种子；没种子就没活
     effs = answers(facts, "E", "after(tend('Wren', 'Plot1', 'Fields'), E)", now=t(1, 10))
@@ -217,8 +218,11 @@ def test_rations_and_rest_days_and_work_songs():
     assert ("add_prop", "hunger", -1) in ops(phase(rations, "needs", t(1, 9.5), t(1, 10.1)), "Wren")
     assert answers(rations, "E", "efficiency('Wren', work, E)") == [1.11], "1.17 × 0.95"
     rest = home() + edict("E1", "rest_day")
-    assert all(w.get("source") != "work" for w in wants(rest, "Wren", t(6, 9))), "day 6: the seventh day"
-    assert any(w.get("source") == "work" for w in wants(rest, "Wren", t(5, 9)))
+    def now(facts, when):
+        return [c["now"] for c in answers(facts, "C", "chore('Wren', C)", now=when)]
+
+    assert now(rest, t(6, 9)) == [False], "day 6: the seventh day"
+    assert now(rest, t(5, 9)) == [True]
     songs = home() + edict("E1", "work_songs")
     assert answers(songs, "E", "efficiency('Wren', work, E)") == [1.29]
 

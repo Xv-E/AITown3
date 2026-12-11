@@ -510,13 +510,21 @@ class GameLoop:
         self._log(state, "intent", f"Picking it back up: {intents.text(it) if it else _goal_text(res.goal_data)}",
                   reason=f"Earlier it couldn't be done ({it.get('missing') or 'something was missing'}); now it can")
 
-    # ---------- 待办（todos.py）：答应了的事代码记着，办成 / 放弃都有个交代 ----------
+    # ---------- 待办（todos.py）：答应了的事、分内的活，代码记着，办成 / 放弃都有个交代 ----------
 
     def _review_todos(self, state: AgentState) -> None:
-        """做决定前过一遍待办：办成的、过期的拿掉，各记一笔（日志 + 自己的记忆）。"""
+        """做决定前过一遍待办：按规则更新分内的活（chore/2），办成的、过期的拿掉，各记一笔（日志 + 自己的记忆）。"""
         import todos
 
         name = state.agent.name
+        try:
+            from rulebook import chores
+
+            for t in todos.sync_chores(self.world, name, chores(self.world, name, at=self.sim_time), now=self.sim_time):
+                self._log(state, "todo", f"Done: {todos.text(t)}")
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] chores {name}: {e}")
         try:
             done, gone = todos.review(self.world, name, now=self.sim_time)
         except Exception as e:  # noqa: BLE001
@@ -533,7 +541,8 @@ class GameLoop:
                     pass
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """待办排进候选：急事（吃喝、火情、物品告警）之后，日程之前。"""
+        """待办排进候选：急事（吃喝、火情、物品告警）之后；其余按优先级插（困得要睡、饿了要吃的规则
+        比一般的待办急），日程之前。"""
         import todos
 
         try:
@@ -546,7 +555,60 @@ class GameLoop:
         n = 0
         while n < len(cands) and (cands[n] or {}).get("source") in urgent:
             n += 1
-        return list(cands[:n]) + mine + list(cands[n:])
+        rest = list(cands[n:])
+        for todo in mine:
+            p = float(todo.get("priority") or 0)
+            at = next((i for i, c in enumerate(rest) if (c or {}).get("source") == "routine"
+                       or float((c or {}).get("priority") or 0) < p), len(rest))
+            rest.insert(at, todo)
+        return list(cands[:n]) + rest
+
+    def _todo_from_llm(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """大模型这拍的回答里跟待办有关的：给哪几条标了重要程度（todo_importance），
+        选了 "Do to-do"（args=[序号]）就换成清单上那条的目标；序号对不上的这拍不用。"""
+        import todos
+
+        name = state.agent.name
+        out = []
+        for c in cands:
+            marks = c.get("todo_importance")
+            if isinstance(marks, dict) and marks:
+                try:
+                    for t, level in todos.set_importance(self.world, name, marks):
+                        self._log(state, "todo", f"Importance {level}/5: {todos.text(t)}")
+                except Exception:  # noqa: BLE001
+                    pass
+            if str(c.get("goal") or c.get("final_goal") or "") != todos.DO_TODO:
+                out.append(c)
+                continue
+            try:
+                goal = todos.pick(self.world, name, list(c.get("args") or []))
+            except Exception:  # noqa: BLE001
+                goal = None
+            if goal is None:
+                self._log(state, "decision", f"No such to-do: {c.get('args')}")
+                continue
+            merged = dict(c)
+            merged.update(goal)
+            merged.update(source=c.get("source") or "llm", reason=c.get("reason") or goal.get("reason") or "")
+            merged.pop("final_goal", None)
+            if "args" not in goal:
+                merged.pop("args", None)  # "Do to-do" 的序号不是目标的参数
+            out.append(merged)
+        return out
+
+    def _idle_with_todos(self, state: AgentState, triggers: List[Any], in_plan: bool) -> bool:
+        """空闲（刚做完一件 / 闲着、没有别的事找上门）而清单上有现在能办的事：按重要程度挑下一件，不用问大模型。"""
+        if in_plan or self._is_player(state):
+            return False
+        if any(getattr(t, "kind", "") not in ("plan_done", "idle") for t in triggers):
+            return False
+        import todos
+
+        try:
+            return bool(todos.candidates(self.world, state.agent.name))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _add_todo(self, state: AgentState, goal_data: Dict[str, Any]) -> None:
         """决定去办一个 Fulfil request：记成待办（已经记着就不重复）。"""
@@ -2847,6 +2909,9 @@ class GameLoop:
         resumed = None
         if not routine_only and not in_plan and not self._is_player(state):
             resumed = self._resume_intent(state)
+        # 空闲、清单上有事：照清单办下一件（重要的先办），这拍不问大模型
+        todo_next = (not routine_only and not self.force_mock and resumed is None
+                     and self._idle_with_todos(state, triggers, in_plan))
         if routine_only:
             candidates = list(routine_cands)
             state.decision_mode = "routine"
@@ -2854,6 +2919,14 @@ class GameLoop:
                 "planner": "routine",
                 "note": "Background NPC: follows the daily routine only (no LLM decisions)",
                 "routine": routine_cands[0] if routine_cands else None,
+            }
+        elif todo_next:
+            candidates = list(routine_cands)
+            state.decision_mode = "todo"
+            state.decision_process = {
+                "planner": "todo",
+                "note": "Idle: doing the next thing on the to-do list (most important first), no LLM call",
+                "todo": next((c for c in routine_cands if (c or {}).get("source") == "todo"), None),
             }
         elif self.force_mock:
             from profile_planner import profile_aware_pick_goal
@@ -2888,6 +2961,7 @@ class GameLoop:
                 verbose=self.verbose,
             )
             llm_cands = [dict(c or {}, source=(c or {}).get("source") or "llm") for c in candidates or []]
+            llm_cands = self._todo_from_llm(state, llm_cands)
             # 替人办事只办他要过的东西：大模型点名的东西对方没要过，这拍不用，下次决策时告诉她为什么
             kept_cands = []
             for c in llm_cands:

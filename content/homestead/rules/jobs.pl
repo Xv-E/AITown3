@@ -12,14 +12,15 @@
 % 做饭靠 recipes/ 的配方，柴靠劈木头的配方，地靠 tend。这里不凭空产出任何东西，技能也是做事时长的。
 % 要开始干活：住在据点上；自己有一张屋檐下的床；有储物处；不能饿坏、累垮。
 %
-% 爱好（hobby/2）还是老样子：晚上在设施旁消遣（pastime），每样写：
-%   skill / facility / product（原型，放到储物处旁）/ rate（效率为 1 时每小时多少）/ cheer（在场的人心情好）
+% 爱好（hobby/2）是她喜欢怎么消磨晚上：在哪类设施旁（facility，没有就在家）消遣（pastime），每样写：
+%   skill（消遣一小时长多少：skill_per_hour × 效率）/ facility / cheer（奏乐：在场的人心情好）
+% 爱好不凭空产出东西：想要木雕、药草，得有做它的动作或配方（如 recipes/whittle_figure.json），由她自己决定去做。
 % 效率 = (1 + 技能/10) × 床（0.7 + 0.1 × 品质）× 对当家人的好感（0.9 + 0.04 × 好感，夹在 0.5..1.3）× 士气（morale/2，默认 1）
 % 别的规则可以加：day_off(P)（今天放假：不上工，白天也做爱好）、morale(P, M)（士气系数）
 % 作息（没有写日程的居民）：8–17 点干活，17–21 点做爱好，夜里睡觉（needs.pl）。
 % =====================================================================
 
-:- discontiguous tick/2, want/2, context/2, panel/3, job/2, hobby/2.
+:- discontiguous tick/2, want/2, chore/2, context/2, panel/3, job/2, hobby/2.
 :- multifile job/2, hobby/2, day_off/1, morale/2.
 :- dynamic day_off/1, morale/2.
 
@@ -28,8 +29,8 @@ kind_traits(homestead, [household, landed, homebound, enduring, close_knit, entr
 job(farmer,     _{skill: farming,     cares: [plots],           text: "keep the plots tended"}).   % 见 farming.pl
 job(woodcutter, _{skill: woodcutting, cares: [stock(firewood)], text: "keep firewood in the stockpile"}).
 job(cook,       _{skill: cooking,     cares: [stock(meal)],     text: "keep a meal ready in the stockpile"}).
-hobby(gardening, _{skill: gardening, facility: herb_bed,        product: herb,    rate: 0.12, text: "potter about the herb bed"}).
-hobby(whittling, _{skill: crafting,  facility: whittling_bench, product: carving, rate: 0.08, text: "whittle little wooden figures"}).
+hobby(gardening, _{skill: gardening, facility: herb_bed,        text: "potter about the herb bed"}).
+hobby(whittling, _{skill: crafting,  facility: whittling_bench, text: "whittle at the bench"}).
 hobby(music,     _{skill: music, cheer: true, text: "play music for whoever is around"}).
 
 const(work_from, 8).
@@ -51,8 +52,6 @@ task(P, work, J, D) :- prop(P, work, J), J \== '', job(J, D).
 task(P, hobby, H, D) :- prop(P, hobby, H), H \== '', hobby(H, D).
 task_state(work, working).
 task_state(hobby, at_leisure).
-progress_key(work, work_progress).
-progress_key(hobby, hobby_progress).
 
 skill(P, S, V) :-
     (   prop(P, skills, Raw), atom(Raw), catch(atom_json_dict(Raw, D, []), _, fail), get_dict(S, D, V0), number(V0)
@@ -70,8 +69,7 @@ leader_feeling(_, 0).
 blocker(P, _, _, B) :- \+ household(P, _), B = "does not live on a homestead".
 blocker(P, _, _, "has no bed of their own under a roof") :- \+ proper_bed(P).
 blocker(P, hobby, D, B) :- get_dict(facility, D, Fac), \+ facility_at(P, Fac, _, _), format(atom(B), "no ~w on the homestead", [Fac]).
-blocker(P, Kind, D, "no stockpile to put things in") :-
-    once(( Kind == work ; get_dict(product, D, _) )), \+ stockpile(P, _, _).
+blocker(P, work, _, "no stockpile to put things in") :- \+ stockpile(P, _, _).
 blocker(P, _, _, "too hungry or worn out") :-
     hunger(P, H), fatigue(P, F), const(starving_at, S), const(exhausted_at, X), ( H >= S ; F >= X ).
 
@@ -122,12 +120,17 @@ scheduled(P) :- \+ ( prop(P, routine, R), R \== '', R \== '[]' ).
 % 想做的事：到点去干活 / 做爱好
 % ---------------------------------------------------------------------
 
-% 上工：她在乎的事哪样没做到，就去把它办到（怎么办由规划器找）
-want(P, _{goal: 'Achieve', conditions: Cs, reason: R, priority: 0.74, source: work}) :-
-    has_needs(P), scheduled(P), hours(P, work), \+ asleep(P),
-    task(P, work, Id, D), active(P, work), unmet(P, D, Cs), Cs \== [],
-    unmet_words(P, D, Ws), atomic_list_concat(Ws, '; ', What),
-    format(atom(R), "work: ~w (~w): ~w", [Id, D.text, What]).
+% 分内的杂务（chore/2）：她在乎的事哪样没做到，就是待办清单上的一条（todos.py）。
+% 上工时间里 now = true，可以去办；下了工还挂着，只是现在不办。怎么办由规划器找。
+chore(P, _{key: Key, text: Text, goal: _{goal: 'Achieve', conditions: Cs, reason: Text, source: work},
+           now: Now, importance: 3}) :-
+    has_needs(P), task(P, work, Id, D), active(P, work),
+    member(Care, D.cares), care_conds(P, Care, Cs), Cs \== [],
+    care_key(Care, Key), care_word(Care, W), format(atom(Text), "~w (~w): ~w", [D.text, Id, W]),
+    ( scheduled(P), hours(P, work), \+ asleep(P) -> Now = true ; Now = false ).
+
+care_key(stock(K), Key) :- format(atom(Key), "work:stock:~w", [K]).
+care_key(plots, 'work:plots').
 
 % 晚上：做爱好
 want(P, _{goal: 'Perform action', target: pastime, at_location: L, reason: R, priority: 0.6, source: hobby}) :-
@@ -142,7 +145,7 @@ want(P, _{goal: 'Perform action', target: wait, at_location: L, reason: "Nothing
     ( stockpile(P, _, L) -> true ; once(home_place(P, L)) ).
 
 % ---------------------------------------------------------------------
-% 每小时：收工、爱好的产出、长技能（职业的活由规划出来的动作做，长的技能也在那些动作里）
+% 每小时：收工；消遣的人长技能、奏乐让在场的人高兴（职业的活由规划出来的动作做，长的技能也在那些动作里）
 % ---------------------------------------------------------------------
 
 tick(jobs, _{op: set_state, entity: P, state: null}) :-        % 到点收工 / 爱好时间过了
@@ -151,22 +154,13 @@ tick(jobs, _{op: set_state, entity: P, state: null}) :-        % 到点收工 / 
 tick(jobs, E) :-
     every_hour, has_needs(P), in_state(P, at_leisure), task(P, hobby, _, D), active(P, hobby),
     workplace(P, hobby, L), location(P, L),
-    produce(P, hobby, D, L, E).
+    leisure(P, D, L, E).
 
-produce(P, _, D, _, E) :-                                        % 技能
-    const(skill_per_hour, G), skill_json(P, D.skill, G, J),
+leisure(P, D, _, E) :-                                           % 技能：心情好、睡得好的人学得快
+    const(skill_per_hour, G), efficiency(P, hobby, Eff), Gain is round(G * Eff * 1000) / 1000,
+    skill_json(P, D.skill, Gain, J),
     E = _{op: set_prop, entity: P, label: 'Person', prop: skills, value: J}.
-produce(P, Kind, D, _, E) :-                                     % 攒进度，够一件出一件
-    get_dict(product, D, Arch), get_dict(rate, D, Rate),
-    efficiency(P, Kind, Eff), progress_key(Kind, K),
-    ( prop(P, K, Old), number(Old) -> true ; Old = 0 ),
-    New is Old + Rate * Eff, N0 is floor(New),
-    stockpile(P, S, SL), N = N0,
-    Rest is round((New - N) * 1000) / 1000,
-    (   E = _{op: set_prop, entity: P, label: 'Person', prop: K, value: Rest}
-    ;   N > 0, between(1, N, _), E = _{op: spawn_item, archetype: Arch, located_at: SL, near: S}
-    ).
-produce(P, _, D, L, _{op: set_prop, entity: O, label: 'Person', prop: mood, value: cheerful}) :-   % 奏乐：在场的人心情好
+leisure(P, D, L, _{op: set_prop, entity: O, label: 'Person', prop: mood, value: cheerful}) :-   % 奏乐：在场的人心情好
     get_dict(cheer, D, true), rel('LOCATED_AT', O, L), O \== P, node('Person', O), living(O).
 
 skill_json(P, S, Gain, J) :-
@@ -193,8 +187,8 @@ context(P, T) :-
 context(P, T) :-
     has_needs(P), task(P, hobby, Id, D),
     (   active(P, hobby)
-    ->  efficiency(P, hobby, E), workplace(P, hobby, L),
-        format(atom(T), "Your hobby: ~w — you ~w at ~w (efficiency ~2f).", [Id, D.text, L, E])
+    ->  workplace(P, hobby, L),
+        format(atom(T), "Your hobby: ~w — in the evening you like to ~w (at ~w).", [Id, D.text, L])
     ;   blockers(P, hobby, [B|_]),
         format(atom(T), "You cannot get on with your hobby (~w) yet: ~w.", [Id, B])
     ).

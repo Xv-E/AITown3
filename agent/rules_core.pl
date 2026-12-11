@@ -52,9 +52,9 @@
 :- use_module(library(lists)).
 
 :- dynamic g_node/2, g_prop/3, g_rel/4, g_now/1, g_tick/2, g_sees/2, g_day_length/1, g_day_start/1, busy_since/2, hyp/1, memo_/2.
-:- multifile reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
-:- dynamic reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
-:- discontiguous reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
+:- multifile reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
+:- dynamic reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
+:- discontiguous reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
 
 load_facts(Facts) :-
     retractall(g_node(_, _)), retractall(g_prop(_, _, _)), retractall(g_rel(_, _, _, _)),

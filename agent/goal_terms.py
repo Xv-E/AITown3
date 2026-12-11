@@ -24,6 +24,7 @@ class GoalTerm(Enum):
     PERFORM_ACTION = "Perform action"
     FORM_ALLIANCE = "Form alliance"
     FULFIL_REQUEST = "Fulfil request"
+    DO_TODO = "Do to-do"
 
 
 @dataclass
@@ -139,6 +140,12 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
         pddl_predicates=[],
         example="Fulfil request of Reed",
     ),
+    GoalTerm.DO_TODO: GoalDefinition(
+        term=GoalTerm.DO_TODO,
+        description="做自己待办清单上的一件（args=[序号]，如 [\"2\"]）：答应别人的事、分内的活；具体条件代码记着，规划器排步骤",
+        pddl_predicates=[],
+        example="Do to-do 2",
+    ),
 }
 
 
@@ -157,7 +164,7 @@ def goal_term_exists(term: str) -> bool:
     return get_goal_definition(term) is not None
 
 
-ARG_GOALS = ("Perform action", "Fulfil request")  # 决策里可以带 args 的目标
+ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do")  # 决策里可以带 args 的目标
 
 
 def auto_param(p: Dict[str, Any]) -> bool:
