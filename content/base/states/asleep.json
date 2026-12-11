@@ -5,5 +5,6 @@
   "targetable": false,
   "wake_priority": 1.0,
   "ends_on_routine_change": true,
+  "max_hours": 9,
   "on_exit": []
 }

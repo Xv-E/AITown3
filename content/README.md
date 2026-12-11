@@ -177,6 +177,7 @@ base 包的动作 `put_in`（放进去）/ `take_out`（拿出来）/ `loot`（�
 
 - 处于状态中的人**不做决策、不响应普通 trigger**；
 - `ends_on_routine_change`：routine 时段切换时结束状态；
+- `max_hours`：这个钟头没有日程段管着的人（没写日程、或在日程的空档里），进入状态满这么多游戏小时就结束（0 = 不限）；
 - `wake_priority`：优先级 ≥ 该值的 trigger 会打断状态（1.0 = 只有最紧急的事件）；
 - `targetable: false`：别人不能对他执行动作（交谈、给东西……），也不会出现在"在场的人"里；
 - `on_exit`：结束时执行的操作列表（如恢复体力）；
