@@ -359,7 +359,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 | `spawn_pool` / `spawn_pool_by` | 每种可生成物品预留几个对象（需要 4 块木板就至少给 4） |
 | `max_variants` | `any` / `when` 拆分变体的上限，超出时丢掉该效果 |
 | `relevance` | 是否按目标做相关性剪枝 |
-| `fallback` | 规则规划失败后改用编译 PDDL 重试的目标（目前支持 `Collect item` 的 `kind:` 目标） |
+| `fallback` | 规则规划失败后改用编译 PDDL 重试的目标。支持 `Collect item` / `Accumulate items`（`kind:` 或点名的物品）、`Use item` 和 `Use item on`（编译 PDDL 只负责把工具拿到手，最后走过去用还是规则排）；base 默认四个都开。规则只会捡地上的东西，箱子里的、要买、要先做或先采集的靠这一步。列表整个覆盖前面包的，不是追加 |
 | `narrow_types` | 物品类别变成 PDDL 子类型（`k-log` 等），参数能收窄时自动收窄；只有一个可选对象（例如规划者本人）时直接代入常量 |
 | `negative_needs` | `"initial"`：删除效果只有在初始状态里有对应事实时，才算对否定前提有帮助（能剪掉大量无关动作）；`"all"`：保守，全部保留 |
 | `prune_objects` | 去掉与剩余动作无关类别的物品 |
