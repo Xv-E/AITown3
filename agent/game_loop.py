@@ -2007,11 +2007,20 @@ class GameLoop:
             # 快开工的班记进清单，叫她想一想（去不去、什么时候动身由她定）
             import todos
 
-            for t in (self._sync_shifts(state) or {}).get("new", []):
+            got = self._sync_shifts(state) or {}
+            for t in got.get("new", []):
                 new.append(Trigger(
                     "routine", "shift",
                     f"{clock}: on your to-do list now: {todos.text(t)} ({todos.shift_when(t, self.sim_time)}).",
                     0.6, self.sim_time,
+                ))
+            for t in got.get("kept", []) + got.get("missed", []):
+                # 收工了要说一声：不然她以为还在班上，接着干
+                new.append(Trigger(
+                    "routine", "shift_over",
+                    f"{clock}: your shift is over ({todos.text(t)}, until {todos.shift_when(t, None)[-5:]}); "
+                    "the time is yours again.",
+                    0.85, self.sim_time,
                 ))
         held = self._held_state_def(state)
         if held is not None and state.observation is not None:
