@@ -75,8 +75,8 @@ class PromptBuilder:
                 todo,
                 "These stay on your list until they are done: a promise until the thing is in their hands, "
                 "work until it is seen to. To do one, choose final_goal \"Do to-do\" with args [its number] "
-                "(the planner works out the walking, fetching and making). Pick something else only if it "
-                "matters more right now; when you are free, the most important one is what you do next.",
+                "(the planner works out the walking, fetching and making). Which comes first, and whether something "
+                "of your own comes before them, is up to you.",
                 "",
             ]
         stuck = self._get_intents_text(agent)

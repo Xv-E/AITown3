@@ -123,7 +123,7 @@ scheduled(P) :- \+ ( prop(P, routine, R), R \== '', R \== '[]' ).
 % 分内的杂务（chore/2）：她在乎的事哪样没做到，就是待办清单上的一条（todos.py）。
 % 上工时间里 now = true，可以去办；下了工还挂着，只是现在不办。怎么办由规划器找。
 chore(P, _{key: Key, text: Text, goal: _{goal: 'Achieve', conditions: Cs, reason: Text, source: work},
-           now: Now, importance: 3}) :-
+           now: Now}) :-
     has_needs(P), task(P, work, Id, D), active(P, work),
     member(Care, D.cares), care_conds(P, Care, Cs), Cs \== [],
     care_key(Care, Key), care_word(Care, W), format(atom(Text), "~w (~w): ~w", [D.text, Id, W]),

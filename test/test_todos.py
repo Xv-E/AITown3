@@ -66,7 +66,7 @@ def test_a_todo_is_kept_once_and_shown_as_the_goal_to_choose(town):
     assert todos.add(town, "Ada", "Keeper", "kind:canned", now=5) is None  # 同一件不重复
     assert todos.add(town, "Ada", "Keeper", "pot", now=5) is None  # 世界里没有锅：答应不了
     assert todos.add(town, "Ada", "Ada", "beans", now=5) is None  # 不给自己记
-    assert todos.lines(town, "Ada") == ["1. [importance 4/5] Get beans for Keeper (you promised Keeper)"]
+    assert todos.lines(town, "Ada") == ["1. Get beans for Keeper (you promised Keeper)"]
     [c] = todos.candidates(town, "Ada")
     assert c["goal"] == "Fulfil request" and c["target_entity"] == "Keeper" and c["args"] == ["canned"]
     assert c["source"] == "todo" and "I said I'd get beans for Keeper" in c["reason"]
@@ -216,11 +216,11 @@ def test_the_decision_prompt_asks_for_the_outcome_not_a_step():
 
 MEAL = {"key": "work:stock:meal", "text": "keep a meal ready (cook): no meal in the stockpile",
         "goal": {"goal": "Achieve", "conditions": [{"op": "item_at", "entity": "kind:meal", "location": "Yard"}]},
-        "now": True, "importance": 3}
+        "now": True}
 PLOTS = {"key": "work:plots", "text": "keep the plots tended (farmer): plots need tending",
          "goal": {"goal": "Achieve", "conditions": [{"op": "prop_eq", "entity": "Plot1", "prop": "needs_care",
                                                      "value": False}]},
-         "now": False, "importance": 2}
+         "now": False}
 
 
 def test_work_comes_onto_the_list_and_off_it_once_seen_to(town):
@@ -230,52 +230,32 @@ def test_work_comes_onto_the_list_and_off_it_once_seen_to(town):
     assert todos.sync_chores(town, "Ada", [MEAL, PLOTS], now=10) == []
     assert [todos.text(t) for t in todos.load(town, "Ada")] == [
         "get beans for Keeper", MEAL["text"], PLOTS["text"]]
-    # 能办的、重要的先办；下了工的活不进候选
+    # 清单不排轻重：按记下的先后；下了工的活不进候选
     assert [c.get("todo_key") for c in todos.candidates(town, "Ada")] == ["Keeper|canned", "chore|work:stock:meal"]
     meal = todos.candidates(town, "Ada")[1]
     assert meal["goal"] == "Achieve" and meal["conditions"] == MEAL["goal"]["conditions"]
-    assert meal["priority"] == todos.priority(3) < todos.priority(4)
-    # 大模型说第 3 条很要紧：改了就留着，规则下次列出来不覆盖
-    assert [(todos.text(t), n) for t, n in todos.set_importance(town, "Ada", {"3": 5, "9": 1, "x": 2})] == \
-        [(PLOTS["text"], 5)]
-    todos.sync_chores(town, "Ada", [MEAL, dict(PLOTS, now=True)], now=20)
-    assert [c.get("todo_key") for c in todos.candidates(town, "Ada")] == [
-        "chore|work:plots", "Keeper|canned", "chore|work:stock:meal"]
+    assert "priority" not in meal and all("importance" not in t for t in todos.load(town, "Ada"))
     # 做好了饭：规则不再列它 → 办成，拿掉
-    (done,) = todos.sync_chores(town, "Ada", [dict(PLOTS, now=True)], now=30)
+    (done,) = todos.sync_chores(town, "Ada", [PLOTS], now=30)
     assert done["key"] == "work:stock:meal" and len(todos.load(town, "Ada")) == 2
     # "Do to-do" + 序号 → 那条的目标
     assert todos.pick(town, "Ada", ["2"])["conditions"] == PLOTS["goal"]["conditions"]
     assert todos.pick(town, "Ada", ["7"]) is None
-    assert todos.lines(town, "Ada")[1] == f"2. [importance 5/5] {PLOTS['text'][0].upper()}{PLOTS['text'][1:]} (your work)"
+    assert todos.lines(town, "Ada") == [
+        "1. Get beans for Keeper (you promised Keeper)",
+        f"2. {PLOTS['text'][0].upper()}{PLOTS['text'][1:]} (your work) — not now: outside your working hours"]
 
 
-def test_the_llm_can_rate_and_pick_a_todo_by_number(loop):
+def test_the_llm_picks_a_todo_by_number(loop):
     import todos
 
     lp, state = loop
     todos.add(lp.world, "Ada", "Keeper", "beans", now=0)
     todos.sync_chores(lp.world, "Ada", [MEAL], now=0)
-    got = lp._todo_from_llm(state, [{"goal": "Do to-do", "args": ["2"], "todo_importance": {"1": 2},
-                                     "reason": "the hearth is cold", "source": "llm"},
+    got = lp._todo_from_llm(state, [{"goal": "Do to-do", "args": ["2"], "reason": "the hearth is cold", "source": "llm"},
                                     {"goal": "Do to-do", "args": ["5"], "source": "llm"}])
     assert len(got) == 1 and got[0]["goal"] == "Achieve" and got[0]["reason"] == "the hearth is cold"
-    assert ("todo", "Importance 2/5: get beans for Keeper") in lp.logged
     assert ("decision", "No such to-do: ['5']") in lp.logged
-
-
-def test_when_idle_she_does_the_next_thing_on_her_list_without_asking_the_llm(loop):
-    import todos
-    from triggers import Trigger
-
-    lp, state = loop
-    done = [Trigger("event", "plan_done", "You finished.", 0.4, 0.0)]
-    assert not lp._idle_with_todos(state, done, False), "nothing on the list"
-    todos.sync_chores(lp.world, "Ada", [MEAL], now=0)
-    assert lp._idle_with_todos(state, done, False) and lp._idle_with_todos(state, [], False)
-    assert not lp._idle_with_todos(state, done, True), "still busy"
-    talk = [Trigger("event", "spoken_to", "Keeper spoke to you.", 0.8, 0.0)]
-    assert not lp._idle_with_todos(state, done + talk, False), "someone wants something: think it over"
 
 
 def test_the_list_is_synced_from_the_rules_before_deciding(loop, monkeypatch):
@@ -291,16 +271,15 @@ def test_the_list_is_synced_from_the_rules_before_deciding(loop, monkeypatch):
     assert ("todo", f"Done: {MEAL['text']}") in lp.logged and todos.load(lp.world, "Ada") == []
 
 
-def test_tiredness_and_hunger_rules_come_before_an_ordinary_todo(loop):
+def test_todos_wait_behind_urgent_needs_and_go_before_the_routine(loop):
     import todos
 
     lp, state = loop
     todos.sync_chores(lp.world, "Ada", [MEAL], now=0)
     cands = [{"goal": "Use item", "source": "survival"},
              {"goal": "Perform action", "target_entity": "sleep", "priority": 0.8, "source": "needs"},
-             {"goal": "Perform action", "target_entity": "pastime", "priority": 0.6, "source": "hobby"},
              {"goal": "Go to location", "source": "routine"}]
-    assert [c["source"] for c in lp._with_todos(state, cands)] == ["survival", "needs", "todo", "hobby", "routine"]
+    assert [c["source"] for c in lp._with_todos(state, cands)] == ["survival", "needs", "todo", "routine"]
 
 
 # ---------- 一次要了几样 ----------

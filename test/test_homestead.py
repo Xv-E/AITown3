@@ -160,7 +160,7 @@ def work_wants(facts, now=30.0):
 
 def test_residents_keep_hours_on_their_own():
     (morning,) = chores(home())
-    assert morning["key"] == "work:plots" and morning["now"] is True and morning["importance"] == 3
+    assert morning["key"] == "work:plots" and morning["now"] is True
     assert morning["goal"]["goal"] == "Achieve" and morning["goal"]["conditions"] == [
         {"op": "prop_eq", "entity": "Plot1", "prop": "needs_care", "value": False}], "the field lies fallow"
     (night,) = chores(home(), now=200.0)

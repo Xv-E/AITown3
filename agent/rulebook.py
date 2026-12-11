@@ -337,7 +337,7 @@ def want(world, me: str, *, at: Optional[float] = None) -> List[Dict[str, Any]]:
 
 
 def chores(world, me: str, *, at: Optional[float] = None) -> List[Dict[str, Any]]:
-    """这个 NPC 分内的杂务（规则 chore/2）：[{"key", "text", "goal", "now", "importance"}, ...]，进待办清单（todos.py）。"""
+    """这个 NPC 分内的杂务（规则 chore/2）：[{"key", "text", "goal", "now"}, ...]，进待办清单（todos.py）。"""
     out = []
     for c in ask(world, "C", f"chore({atom(me)}, C)", at=at):
         if isinstance(c, dict) and c.get("key") and isinstance(c.get("goal"), dict):

@@ -541,8 +541,8 @@ class GameLoop:
                     pass
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """待办排进候选：急事（吃喝、火情、物品告警）之后；其余按优先级插（困得要睡、饿了要吃的规则
-        比一般的待办急），日程之前。"""
+        """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
+        按记下的先后。哪件先办由大模型看清单决定，这里不排轻重。"""
         import todos
 
         try:
@@ -556,28 +556,17 @@ class GameLoop:
         while n < len(cands) and (cands[n] or {}).get("source") in urgent:
             n += 1
         rest = list(cands[n:])
-        for todo in mine:
-            p = float(todo.get("priority") or 0)
-            at = next((i for i, c in enumerate(rest) if (c or {}).get("source") == "routine"
-                       or float((c or {}).get("priority") or 0) < p), len(rest))
-            rest.insert(at, todo)
-        return list(cands[:n]) + rest
+        at = next((i for i, c in enumerate(rest) if (c or {}).get("source") == "routine"), len(rest))
+        return list(cands[:n]) + rest[:at] + mine + rest[at:]
 
     def _todo_from_llm(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """大模型这拍的回答里跟待办有关的：给哪几条标了重要程度（todo_importance），
-        选了 "Do to-do"（args=[序号]）就换成清单上那条的目标；序号对不上的这拍不用。"""
+        """大模型选了 "Do to-do"（args=[序号]）就换成清单上那条的目标；序号对不上的这拍不用。
+        一次点名几样东西的 Fulfil request 拆成一样一件。"""
         import todos
 
         name = state.agent.name
         out = []
         for c in cands:
-            marks = c.get("todo_importance")
-            if isinstance(marks, dict) and marks:
-                try:
-                    for t, level in todos.set_importance(self.world, name, marks):
-                        self._log(state, "todo", f"Importance {level}/5: {todos.text(t)}")
-                except Exception:  # noqa: BLE001
-                    pass
             term = str(c.get("goal") or c.get("final_goal") or "")
             args = [a for a in c.get("args") or [] if str(a).strip()]
             if term == "Fulfil request" and len(args) > 1:
@@ -602,19 +591,6 @@ class GameLoop:
                 merged.pop("args", None)  # "Do to-do" 的序号不是目标的参数
             out.append(merged)
         return out
-
-    def _idle_with_todos(self, state: AgentState, triggers: List[Any], in_plan: bool) -> bool:
-        """空闲（刚做完一件 / 闲着、没有别的事找上门）而清单上有现在能办的事：按重要程度挑下一件，不用问大模型。"""
-        if in_plan or self._is_player(state):
-            return False
-        if any(getattr(t, "kind", "") not in ("plan_done", "idle") for t in triggers):
-            return False
-        import todos
-
-        try:
-            return bool(todos.candidates(self.world, state.agent.name))
-        except Exception:  # noqa: BLE001
-            return False
 
     def _add_todo(self, state: AgentState, goal_data: Dict[str, Any]) -> None:
         """决定去办一个 Fulfil request：记成待办（已经记着就不重复）。"""
@@ -2919,9 +2895,6 @@ class GameLoop:
         resumed = None
         if not routine_only and not in_plan and not self._is_player(state):
             resumed = self._resume_intent(state)
-        # 空闲、清单上有事：照清单办下一件（重要的先办），这拍不问大模型
-        todo_next = (not routine_only and not self.force_mock and resumed is None
-                     and self._idle_with_todos(state, triggers, in_plan))
         if routine_only:
             candidates = list(routine_cands)
             state.decision_mode = "routine"
@@ -2929,14 +2902,6 @@ class GameLoop:
                 "planner": "routine",
                 "note": "Background NPC: follows the daily routine only (no LLM decisions)",
                 "routine": routine_cands[0] if routine_cands else None,
-            }
-        elif todo_next:
-            candidates = list(routine_cands)
-            state.decision_mode = "todo"
-            state.decision_process = {
-                "planner": "todo",
-                "note": "Idle: doing the next thing on the to-do list (most important first), no LLM call",
-                "todo": next((c for c in routine_cands if (c or {}).get("source") == "todo"), None),
             }
         elif self.force_mock:
             from profile_planner import profile_aware_pick_goal
