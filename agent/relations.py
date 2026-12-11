@@ -234,6 +234,12 @@ def after_action(world, actor: str, action: str, params: Dict[str, str], *, at: 
                 pass
     if world is None:
         return {}
+    try:
+        import todos
+
+        todos.on_action(world, actor, action, list(params.values()), capability=cap)  # 答应做的事做成了：待办核销
+    except Exception:  # noqa: BLE001
+        pass
     return consequences(world, actor, action, params, at=at)  # 有人买 → 更抢手、上架……都是规则
 
 

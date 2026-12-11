@@ -564,8 +564,8 @@ class GameLoop:
             if self.verbose:
                 print(f"[WARN] todos {name}: {e}")
             return
-        for t, word, note in [(t, "Done", f"I got {t['for']} the {t['what']} I said I would.") for t in done] + \
-                             [(t, "Gave up on", f"I never got {t['for']} the {t['what']} I said I would.") for t in gone]:
+        for t, word, note in [(t, "Done", todos.memory_note(t, done=True)) for t in done] + \
+                             [(t, "Gave up on", todos.memory_note(t, done=False)) for t in gone]:
             self._log(state, "todo", f"{word}: {todos.text(t)}")
             if self.memory is not None:
                 try:
