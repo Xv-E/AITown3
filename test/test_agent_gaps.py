@@ -14,7 +14,7 @@ from test_intents import STEW, People
 AXE = {"goal": "Collect item", "target_entity": "kind:axe", "reason": "to fell the oak"}
 MONEY_GAP = {"kind": "money", "what": 6,
              "next": [{"goal": "Fulfil request", "target_entity": "Oren", "args": ["kind:fish"],
-                       "reason": "Oren pays 5 coins for it"}]}
+                       "reason": "Oren pays 5 cash for it"}]}
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def test_gaps_are_kept_with_the_intent_and_said_in_a_few_words():
     it = intents.load(w, "Ada")[0]
     assert it["gaps"] == gaps
     assert intents.short(it) == "I don't know how to make stew; I haven't read Cookbook, Letter yet"
-    assert intents.short({"gaps": [MONEY_GAP]}) == "I'm 6 coins short"
+    assert intents.short({"gaps": [MONEY_GAP]}) == "I'm 6 cash short"
     assert intents.short({"missing": "no kale (as far as you know)"}) == "no kale (as far as you know)"
 
 
@@ -150,7 +150,7 @@ def test_in_talk_she_knows_what_she_is_stuck_on():
     w = People()
     intents.park(w, "Ada", AXE, missing="What's missing: you're short 6 coins ...", now=0, gaps=[MONEY_GAP])
     brief = ds.situation_brief(w, "Ada")
-    assert "You meant to Collect item -> kind:axe but can't yet: I'm 6 coins short." in brief
+    assert "You meant to Collect item -> kind:axe but can't yet: I'm 6 cash short." in brief
     assert "bring it up" in brief
 
 
@@ -161,7 +161,7 @@ def test_the_mind_view_shows_what_she_is_stuck_on():
     w = People()
     intents.park(w, "Ada", AXE, missing="What's missing: you're short 6 coins ...", now=0, gaps=[MONEY_GAP])
     [s] = knows_view(w, "Ada")["stuck"]
-    assert s["goal"] == "Collect item -> kind:axe" and s["missing"] == "I'm 6 coins short"
+    assert s["goal"] == "Collect item -> kind:axe" and s["missing"] == "I'm 6 cash short"
     assert s["gaps"] == [MONEY_GAP]
 
 

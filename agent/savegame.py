@@ -106,6 +106,12 @@ def restore_graph(world, graph: Dict[str, Any]) -> Dict[str, int]:
         use_packs(world_packs(world))
     except Exception:  # noqa: BLE001
         pass
+    try:  # 旧存档里的钱（人身上的 coins 数、铜板）换成钞票
+        import money
+
+        money.migrate(world)
+    except Exception:  # noqa: BLE001
+        pass
     return {"nodes": len(graph.get("nodes") or []), "rels": len(graph.get("rels") or [])}
 
 

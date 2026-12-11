@@ -219,7 +219,6 @@ def build_from_blueprint(
             "secret_policy": person.secret_policy or "share_gossip",
             "trust_toward_player": int(person.trust_toward_player or 0),
             "brain": getattr(person, "brain", "llm") or "llm",
-            "coins": int(getattr(person, "coins", 0) or 0),
             "trader": bool(getattr(person, "trader", False)),
             "sells": list(getattr(person, "sells", []) or []),
             "shop_stock": int(getattr(person, "shop_stock", 1) or 1),
@@ -418,6 +417,16 @@ def build_from_blueprint(
             seed(world, person.name, person.knows)
     except Exception as e:
         logger.warning("开局知识失败: %s", e)
+
+    try:
+        import money  # agent/ 已在上面加进 sys.path
+
+        # 起始的钱：蓝图里写的 coins 换成同样多张钞票（钱是世界里的东西，见 agent/money.py）
+        for person in bp.persons:
+            money.mint(world, person.name, int(getattr(person, "coins", 0) or 0))
+        money.migrate(world)  # 蓝图里写成铜板（coin）的物品也换成钞票
+    except Exception as e:
+        logger.warning("起始的钱失败: %s", e)
 
     summary = {
         "ok": True,

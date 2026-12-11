@@ -5,7 +5,7 @@
     from    请她办事的人（答应了谁 / 雇主）；自己的日程安排没有 from
     to      要去办的人
     kind    task（对话里答应做的事）| shift（日程上的一班）
-    status  open | done | dropped（她说不办了）| broken（到期没办：没去上班）
+    status  open | done | dropped（她说不办了）| broken（到期没办：没去上班）| ended（不干了 / 被辞了，没上完的班作废）
     data    待办那一条的全部内容（JSON：目标、时段、几点到岗、离岗记录……）
 
 办的人这边：待办清单（todos.py）里的 task / shift 就是从这里读的，写回也写到这里。
@@ -35,6 +35,8 @@ def status_of(todo: Dict[str, Any]) -> str:
 
 def closed_status(todo: Dict[str, Any]) -> str:
     """从清单上拿掉时（办成 / 收工 / 放下）它的结局。"""
+    if todo.get("ended"):
+        return "ended"
     if todo.get("dropped"):
         return "dropped"
     if todo.get("done") or todo.get("arrived"):

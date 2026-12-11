@@ -322,6 +322,7 @@ EFFECT_OPS = {
     "relocate": ("entity", "to"),
     "link": ("a", "b", "rel"),
     "unlink": ("a", "b", "rel"),
+    "pay": ("from", "to", "amount"),  # 付钞票（agent/money.py）
 }
 CONDITION_OPS = {
     "prop_eq": ("entity", "prop"),
@@ -337,6 +338,7 @@ CONDITION_OPS = {
     "not_has_rel": ("a", "b", "rel"),
     "holds": ("goal",),
     "any": ("of",),
+    "money_gte": ("person", "value"),
 }
 PLACEHOLDERS = ("actor", "target", "here")
 # 引擎自动加的：人还活着、人与宿主物品同在 @here
@@ -349,7 +351,7 @@ IMPLICIT_REQUIRES: List[Dict[str, Any]] = [
 MAX_ACTIONS = 4
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 # 实体位置上出现的键（其余键是属性名 / 数值，不按实体检查）
-_ENTITY_KEYS = ("entity", "person", "item", "location", "a", "b", "to", "held_by", "located_at")
+_ENTITY_KEYS = ("entity", "person", "item", "location", "a", "b", "to", "from", "held_by", "located_at")
 # 位置是关系不是属性；名字不会变 —— 拿它们当属性条件只会让动作永远做不了
 _NOT_PROPS = {"location", "name", "located_at", "holder"}
 # label 写错（例如写成物品名）时属性读写会悄悄落空

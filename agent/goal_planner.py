@@ -970,7 +970,8 @@ def _plan_compiled_once(
     import money
 
     know = load_knowledge(world, character)
-    snap = filter_snapshot(load_snapshot(world), character, know)
+    # 钱数（手上几张钞票）在过滤前算：别人有没有钱买得起，和以前看得到的一样
+    snap = filter_snapshot(money.with_cash_counts(load_snapshot(world)), character, know)
     props = (snap.objects.get(character) or ("", {}))[1]
     hidden = set() if know.omniscient else unknown_actions(props, get_content())
     # 钱单独算（agent/money.py）：主规划去掉 coins、不带挣钱的动作；规划完再算账，不够再挑挣钱的办法

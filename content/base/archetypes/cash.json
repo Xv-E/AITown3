@@ -1,10 +1,10 @@
 {
-  "archetype": "coin",
-  "name": "Coin",
-  "item_kind": "coin",
+  "archetype": "cash",
+  "name": "Cash",
+  "item_kind": "cash",
   "portable": true,
   "value": 1,
-  "description": "A copper coin.",
+  "description": "A banknote: one unit of money.",
   "effects_on": [
     {
       "target": "kind:order_board",

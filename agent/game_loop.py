@@ -569,6 +569,7 @@ class GameLoop:
         for t in done:
             self._log(state, "todo", f"Done: {todos.text(t)}")
             self._remember_todo(name, t, todos.memory_note(t, done=True))
+            self._settle(state, t, "kept")
 
     def _sync_shifts(self, state: AgentState) -> Dict[str, List[Dict[str, Any]]]:
         """日程上的班进清单（用大模型的人）：快开工记上，到岗记几点到的，收工时没去的记一笔（日志 + 记忆）。
@@ -592,10 +593,23 @@ class GameLoop:
             self._log(state, "todo", f"Back at the post: {todos.text(t)}")
         for t in got["kept"]:
             self._log(state, "todo", f"Done: {todos.text(t)}")
+            self._settle(state, t, "kept")
         for t in got["missed"]:
             self._log(state, "todo", f"Missed: {todos.text(t)}")
             self._remember_todo(name, t, todos.memory_note(t, done=False))
+            self._settle(state, t, "broken")
         return got
+
+    def _settle(self, state: AgentState, todo: Dict[str, Any], outcome: str) -> None:
+        """契约了结：后果（对方的好感、他记住这件事、群体声望）由内容规则 after(contract(...)) 定。"""
+        import todos
+
+        try:
+            for n in todos.settle(self.world, state.agent.name, todo, outcome):
+                self._log(state, "todo", n)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] settle {state.agent.name}: {e}")
 
     def _remember_todo(self, name: str, todo: Dict[str, Any], note: str) -> None:
         if self.memory is not None:
@@ -621,6 +635,42 @@ class GameLoop:
         why = str(cand.get("reason") or "").strip()
         self._log(state, "todo", f"Gave up on: {todos.text(t)}", reason=why or None)
         self._remember_todo(name, t, todos.memory_note(t, done=False, why=why))
+        self._settle(state, t, "dropped")
+
+    def _end_arrangement(self, state: AgentState, cand: Dict[str, Any]) -> None:
+        """大模型选了 "End arrangement"（args=[对方]）：辞掉雇的人 / 自己不干了。
+        日程里写给对方的那几段拿掉、没上完的班作废；后果（好感、双方记住）由规则定；对方马上知道。"""
+        import todos
+        from routine import format_clock
+        from triggers import Trigger
+
+        name = state.agent.name
+        args = [str(a).strip() for a in cand.get("args") or [] if str(a).strip()]
+        other = args[0] if args else str(cand.get("target_entity") or "")
+        why = str(cand.get("reason") or "").strip()
+        try:
+            info, why_not = todos.end_arrangement(self.world, name, other, now=self.sim_time)
+        except Exception as e:  # noqa: BLE001
+            info, why_not = None, str(e)
+        if info is None:
+            self._log(state, "decision", f"Can't end that arrangement: {why_not}")
+            return
+        other = info["debtor"] if info["fired"] else info["owner"]
+        what = f"Let {other} go" if info["fired"] else f"Quit working for {other}"
+        self._log(state, "todo", f"{what} ({info['work']})", reason=why or None)
+        try:
+            for n in todos.announce_end(self.world, info, why):
+                self._log(state, "todo", n)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] end arrangement {name}: {e}")
+        them = self.get_agent_state(other)
+        if them is not None:
+            text = (f"{name} let you go: no more work ({info['work']})" if info["fired"]
+                    else f"{name} quit working for you ({info['work']})")
+            self._push_triggers(them, [Trigger("event", "arrangement_ended",
+                                               f"{format_clock(self.sim_time)}: {text}" + (f" — {why}" if why else ""),
+                                               0.85, self.sim_time)])
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
@@ -661,6 +711,9 @@ class GameLoop:
                 continue
             if term == todos.DROP_TODO:
                 self._drop_todo(state, c, shown)  # 放下一件不是这拍要做的事：拿掉就完，不进候选
+                continue
+            if term == todos.END_WORK:
+                self._end_arrangement(state, c)  # 辞人 / 不干了：当场办完，不进候选
                 continue
             if term != todos.DO_TODO:
                 out.append(c)
@@ -792,7 +845,7 @@ class GameLoop:
                     continue
                 if res.ok and res.plan and not res.already_satisfied:
                     self._log(state, "intent", f"Earning first: {_goal_text(goal)}",
-                              reason=f"{float(gap.get('what') or 0):g} coins short; {goal.get('reason') or ''}")
+                              reason=f"{float(gap.get('what') or 0):g} cash short; {goal.get('reason') or ''}")
                     return res
         return None
 
@@ -834,7 +887,7 @@ class GameLoop:
             return
         if not req:
             return
-        pay = f", paying {req['reward']} coins" if req["reward"] else ""
+        pay = f", paying {req['reward']} cash" if req["reward"] else ""
         text = f"{state.agent.name} is asking for {kind}{pay}."
         self._log(state, "event", f"Posted a request: need {kind}{pay}", reason=why)
         # 公告：所有人（包括玩家）都听得到，谁能帮就来

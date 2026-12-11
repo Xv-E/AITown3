@@ -154,7 +154,7 @@ def gap_text(gap: Dict[str, Any]) -> str:
     if kind == "unread":
         return f"I haven't read {gap.get('what')} yet"
     if kind == "money":
-        return f"I'm {float(gap.get('what') or 0):g} coins short"
+        return f"I'm {float(gap.get('what') or 0):g} cash short"
     if kind == "method":
         return f"the way I picked ({gap.get('what')}) can't get it all done"
     if kind == "find":

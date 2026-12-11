@@ -45,8 +45,9 @@ def trade_view(world, me: str, npc: str) -> Dict[str, Any]:
     rows = world.run_query(
         """
         MATCH (n:Person {name: $npc}), (m:Person {name: $me})
-        RETURN coalesce(n.trader, false) AS trader, coalesce(n.coins, 0) AS npc_coins,
-               coalesce(m.coins, 0) AS my_coins
+        RETURN coalesce(n.trader, false) AS trader,
+               size([(n)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | c]) AS npc_coins,
+               size([(m)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | c]) AS my_coins
         """,
         npc=npc, me=me,
     ) or []
@@ -58,7 +59,7 @@ def trade_view(world, me: str, npc: str) -> Dict[str, Any]:
         out = []
         for g in world.run_query(
             """
-            MATCH (:Person {name: $o})-[:HAS_ITEM]->(i:Item)
+            MATCH (:Person {name: $o})-[:HAS_ITEM]->(i:Item) WHERE coalesce(i.item_kind, '') <> 'cash'
             RETURN i.name AS name, coalesce(i.item_kind, '') AS kind, coalesce(i.price, i.value, 0) AS value,
                    coalesce(i.for_sale, false) AS for_sale, coalesce(i.description, '') AS description
             ORDER BY i.name

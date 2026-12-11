@@ -1,4 +1,8 @@
-"""钱在规划里单独处理：主规划不管钱从哪来，只把要花的算出来；不够再单独挑挣钱的办法。
+"""钱：世界里一张张的钞票（item_kind = cash），谁手上有几张就是有多少钱。
+付钱、查钱、发钱只走这里：have(world, 谁)、pay(world, 谁, 给谁, 几张)、mint(world, 谁, 几张)。
+动作里写 {"op": "money_gte", "person": "@c", "value": "@i.price"} 和 {"op": "pay", "from": .., "to": .., "amount": ..}。
+
+钱在规划里单独处理：主规划不管钱从哪来，只把要花的算出来；不够再单独挑挣钱的办法。
 
 为什么：卖东西能卖"任何有价的东西"，钱一进主规划，相关性剪枝就失效（几乎什么都能做来卖），
 问题也变成数值的。钱又是可以互相替代的：主规划只要知道花多少、手上多少。
@@ -19,7 +23,9 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-MONEY = "coins"
+MONEY = "coins"  # 旧存档里人身上的钱数（只在 migrate 里换成钞票）
+KIND = "cash"  # 钱：item_kind = cash 的物品，一张一块；所有付钱、查钱都走下面的 have / pay / mint
+LEGACY_KINDS = ("coin",)  # 旧的铜板：migrate 时改成钞票
 
 
 @dataclass
@@ -36,7 +42,7 @@ class MoneyAction:
 
 
 def money_actions(content: Any) -> Tuple[Dict[str, MoneyAction], Dict[str, MoneyAction]]:
-    """(花钱的, 挣钱的)：效果里改了本人（第一个参数）coins 的动作。"""
+    """(花钱的, 挣钱的)：效果里有 pay、本人（第一个参数）付出 / 收到钞票的动作。"""
     spend: Dict[str, MoneyAction] = {}
     earn: Dict[str, MoneyAction] = {}
     for spec in (getattr(content, "actions", None) or {}).values():
@@ -45,10 +51,10 @@ def money_actions(content: Any) -> Tuple[Dict[str, MoneyAction], Dict[str, Money
             continue
         actor = f"@{params[0]}"
         for e in spec.get("effects") or []:
-            if e.get("op") != "add_prop" or e.get("prop") != MONEY or e.get("entity") != actor:
+            if e.get("op") != "pay" or actor not in (e.get("from"), e.get("to")):
                 continue
-            delta = e.get("delta")
-            scale = float(e.get("scale", 1) or 1)
+            delta = e.get("amount")
+            scale = abs(float(e.get("scale", 1) or 1)) * (-1 if e.get("from") == actor else 1)
             act = MoneyAction(str(spec["name"]), params)
             if isinstance(delta, str) and delta.startswith("@") and delta.endswith(".price"):
                 act.item, act.scale = delta[1:-len(".price")], scale
@@ -71,9 +77,27 @@ def money_actions(content: Any) -> Tuple[Dict[str, MoneyAction], Dict[str, Money
     return spend, earn
 
 
+def with_cash_counts(snap: Any) -> Any:
+    """规划用：每个人手上几张钞票写成快照里的 coins（只在规划里用，不写回世界）。
+    主规划把 coins 去掉不管；钱不够时带上钱再求一次，规划器就按这个数排"先挣后花"。"""
+    counts: Dict[str, int] = {}
+    for i, h in snap.holder.items():
+        if ((snap.objects.get(i) or ("", {}))[1] or {}).get("item_kind") == KIND:
+            counts[h] = counts.get(h, 0) + 1
+    for name, (label, props) in list(snap.objects.items()):
+        if label == "Person":
+            snap.objects[name] = (label, {**(props or {}), MONEY: counts.get(name, 0)})
+    return snap
+
+
 def about_money(conditions: Iterable[Dict[str, Any]]) -> bool:
-    """目标本身就是钱（攒够多少）：不拆出去。"""
-    return any(str(c.get("prop") or "") == MONEY for c in conditions or ())
+    """目标本身就是钱（攒够多少张钞票）：不拆出去。"""
+    return any(str(c.get("prop") or "") == MONEY or KIND in [str(k) for k in _kinds(c.get("kind"))]
+               for c in conditions or ())
+
+
+def _kinds(raw: Any) -> List[Any]:
+    return raw if isinstance(raw, list) else ([raw] if raw else [])
 
 
 def main_overrides(earn: Dict[str, MoneyAction], base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -98,11 +122,9 @@ def price_of(props: Optional[Dict[str, Any]]) -> float:
 
 
 def coins_of(snap: Any, who: str) -> float:
-    props = (snap.objects.get(who) or ("", {}))[1] or {}
-    try:
-        return float(props.get(MONEY) or 0)
-    except (TypeError, ValueError):
-        return 0.0
+    """快照里 who 手上几张钞票。"""
+    return float(sum(1 for i, h in snap.holder.items()
+                     if h == who and ((snap.objects.get(i) or ("", {}))[1] or {}).get("item_kind") == KIND))
 
 
 @dataclass
@@ -165,7 +187,8 @@ def earning_options(snap: Any, who: str, earn: Dict[str, MoneyAction],
     """她知道的挣钱办法：手上不用留着的东西卖给知道的人，或者固定挣钱的动作。按她的快照（信念）。"""
     reserved = set(reserved)
     hops = _hops(snap, snap.location.get(who))
-    held = sorted(i for i, h in snap.holder.items() if h == who and i not in reserved)
+    held = sorted(i for i, h in snap.holder.items() if h == who and i not in reserved
+                  and ((snap.objects.get(i) or ("", {}))[1] or {}).get("item_kind") != KIND)  # 钱不拿去卖
     out: List[Option] = []
     for act in earn.values():
         reach = 0
@@ -221,7 +244,7 @@ def paid_jobs(world: Any, who: str) -> List[Dict[str, Any]]:
         out.append({"poster": r["poster"], "kind": r["kind"], "reward": pay,
                     "text": f"{r['poster']} pays {pay} for {r['kind']}",
                     "goal": {"goal": "Fulfil request", "target_entity": r["poster"], "args": [f"kind:{r['kind']}"],
-                             "reason": f"{r['poster']} pays {pay} coins for it"}})
+                             "reason": f"{r['poster']} pays {pay} cash for it"}})
     return out
 
 
@@ -230,7 +253,132 @@ def paid_requests(world: Any, who: str) -> List[str]:
 
 
 def short_text(b: Budget, hints: List[str]) -> str:
-    out = f"you're short {b.need:g} coins (this costs {b.spend:g}, you have {b.have:g})"
+    out = f"you're short {b.need:g} cash (this costs {b.spend:g}, you have {b.have:g})"
     if hints:
         out += "; ways to earn you know of: " + "; ".join(hints[:3])
     return out
+
+
+# ---------- 钞票：查钱、付钱、发钱 ----------
+
+def text(n: Any) -> str:
+    """钱数怎么写给人看。"""
+    return f"{int(n or 0)} cash"
+
+
+def fold(pairs: Iterable[Tuple[str, Any]]) -> List[str]:
+    """(名字, item_kind) 列成清单：钞票不一张张列，合成一项 "N cash"。"""
+    names, cash = [], 0
+    for name, kind in pairs:
+        if str(kind or "") == KIND:
+            cash += 1
+        elif name:
+            names.append(str(name))
+    return names + ([text(cash)] if cash else [])
+
+
+def have(world: Any, who: str) -> int:
+    """who 手上几张钞票。"""
+    rows = world.run_query(
+        "MATCH (:Person {name: $w})-[:HAS_ITEM]->(i:Item {item_kind: $k}) RETURN count(i) AS n", w=who, k=KIND,
+    ) or []
+    return int(rows[0].get("n") or 0) if rows else 0
+
+
+def pay(world: Any, frm: str, to: str, n: Any) -> int:
+    """frm 给 to 至多 n 张钞票（手上不够就给有的那些）；返回给了几张。"""
+    try:
+        n = int(math.floor(float(n or 0)))
+    except (TypeError, ValueError):
+        return 0
+    if n <= 0 or not frm or not to or frm == to:
+        return 0
+    rows = world.run_query(
+        """
+        MATCH (a:Person {name: $f})-[h:HAS_ITEM]->(i:Item {item_kind: $k})
+        WITH h, i ORDER BY i.name LIMIT $n
+        MATCH (b:Person {name: $t})
+        DELETE h
+        MERGE (b)-[:HAS_ITEM]->(i)
+        RETURN count(i) AS n
+        """,
+        f=frm, t=to, k=KIND, n=n,
+    ) or []
+    return int(rows[0].get("n") or 0) if rows else 0
+
+
+def _cash_props() -> Dict[str, Any]:
+    import json
+
+    try:
+        from content import apply_archetype
+
+        spec = apply_archetype({"archetype": KIND})
+    except Exception:  # noqa: BLE001
+        spec = {}
+    props: Dict[str, Any] = {"item_kind": KIND, "archetype": KIND, "portable": True,
+                             "value": int(spec.get("value") or 1)}
+    if spec.get("description"):
+        props["description"] = str(spec["description"])
+    for key in ("effects_on", "accepts_from"):
+        if spec.get(key) is not None:
+            raw = spec[key]
+            props[key] = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+    return props
+
+
+def _fresh_names(world: Any, n: int) -> List[str]:
+    rows = world.run_query(
+        "MATCH (i:Item) WHERE i.name = 'Cash' OR i.name STARTS WITH 'Cash_' RETURN i.name AS name",
+    ) or []
+    taken = {str(r.get("name")) for r in rows}
+    out: List[str] = []
+    k = 1
+    while len(out) < n:
+        name = "Cash" if k == 1 else f"Cash_{k}"
+        if name not in taken:
+            out.append(name)
+        k += 1
+    return out
+
+
+def mint(world: Any, who: str, n: Any) -> int:
+    """凭空给 who n 张钞票（建世界时的起始钱、旧存档换算）。平时付钱用 pay，钱不会凭空多出来。"""
+    try:
+        n = int(n or 0)
+    except (TypeError, ValueError):
+        return 0
+    if n <= 0 or not who:
+        return 0
+    world.run_query(
+        """
+        MATCH (p:Person {name: $w})
+        UNWIND $names AS nm
+        CREATE (i:Item {name: nm})
+        SET i += $props
+        CREATE (p)-[:HAS_ITEM]->(i)
+        """,
+        w=who, names=_fresh_names(world, n), props=_cash_props(),
+    )
+    return n
+
+
+def migrate(world: Any) -> Dict[str, int]:
+    """旧存档：铜板物品改成钞票；人身上的 coins 数换成同样多张钞票，coins 属性去掉。可以反复调用。"""
+    rows = world.run_query(
+        "MATCH (i:Item) WHERE i.item_kind IN $old SET i.item_kind = $k, i.archetype = $k RETURN count(i) AS n",
+        old=list(LEGACY_KINDS), k=KIND,
+    ) or []
+    coins = int(rows[0].get("n") or 0) if rows else 0
+    people = world.run_query(
+        "MATCH (p:Person) WHERE p.coins IS NOT NULL RETURN p.name AS name, p.coins AS c",
+    ) or []
+    minted = 0
+    for r in people:
+        try:
+            n = int(math.floor(float(r.get("c") or 0)))
+        except (TypeError, ValueError):
+            n = 0
+        minted += mint(world, str(r["name"]), n)
+        world.run_query("MATCH (p:Person {name: $w}) REMOVE p.coins", w=str(r["name"]))
+    return {"coins_items": coins, "people": len(people), "minted": minted}

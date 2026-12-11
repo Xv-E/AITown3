@@ -537,6 +537,7 @@ class Neo4jWorld:
         # 使用更简单的查询，直接获取关系和节点信息
         query = f"""
         MATCH (start:{label} {{name: $name}})-[r]-(related)
+        WHERE coalesce(related.item_kind, '') <> 'cash'
         RETURN start.name as start_name, 
                type(r) as rel_type, 
                related.name as related_name,
@@ -546,8 +547,14 @@ class Neo4jWorld:
         """
         
         result = self.run_query(query, name=entity_name)
-        
-        if not result:
+        # 钞票（agent/money.py）不一张张列：合成一句
+        cash = self.run_query(
+            f"MATCH (:{label} {{name: $name}})-[:HAS_ITEM]->(i:Item {{item_kind: 'cash'}}) RETURN count(i) AS n",
+            name=entity_name,
+        ) or []
+        cash_n = int((cash[0] or {}).get("n") or 0) if cash else 0
+
+        if not result and not cash_n:
             return f"{entity_name} has no relationships."
         
         # 收集所有关系
@@ -592,6 +599,8 @@ class Neo4jWorld:
             
             relationships.append(rel_desc)
         
+        if cash_n:
+            relationships.append(f"{entity_name} has {cash_n} cash")
         if not relationships:
             return f"{entity_name} has no relationships."
         

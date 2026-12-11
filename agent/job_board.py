@@ -33,8 +33,9 @@ def _price(world, kind: str) -> int:
 
 
 def _coins(world, name: str) -> int:
-    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN coalesce(p.coins, 0) AS c", n=name) or []
-    return int(float(rows[0]["c"] or 0)) if rows else 0
+    import money
+
+    return money.have(world, name)
 
 
 def open_request(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
@@ -111,15 +112,9 @@ def on_give(world, giver: str, receiver: str, item: str, *, at: float = 0.0) -> 
             break
     if not req:
         return ""
-    pay = max(0, min(int(req.get("reward") or 0), _coins(world, receiver)))
-    if pay:
-        world.run_query(
-            """
-            MATCH (a:Person {name: $r}), (b:Person {name: $g})
-            SET a.coins = coalesce(a.coins, 0) - $n, b.coins = coalesce(b.coins, 0) + $n
-            """,
-            r=receiver, g=giver, n=pay,
-        )
+    import money
+
+    pay = money.pay(world, receiver, giver, int(req.get("reward") or 0))
     world.run_query(
         "MATCH (q:Request {id: $id}) SET q.status = 'done', q.taker = $g, q.closed = $at, q.paid = $n",
         id=req["id"], g=giver, at=float(at), n=pay,
@@ -130,7 +125,7 @@ def on_give(world, giver: str, receiver: str, item: str, *, at: float = 0.0) -> 
         adjust(world, receiver, giver, 2, reason=f"brought the {kind} I asked for", at=at)
     except Exception:  # noqa: BLE001
         pass
-    return f"{receiver}'s request for {kind} is done; {giver} gets {pay} coins."
+    return f"{receiver}'s request for {kind} is done; {giver} gets {pay} cash."
 
 
 def tidy(world, *, now: float) -> List[str]:
@@ -183,7 +178,7 @@ def requests_view(world, viewer: str = "") -> List[Dict[str, Any]]:
             "note": req.get("note") or "",
             "you_have": [pretty(i) for i in held.get(req["kind"], [])],
             "line": f"{pretty(req['poster'])} needs {req['kind']}"
-                    + (f" - pays {int(req.get('reward') or 0)} coins" if req.get("reward") else " - no pay, just a favour"),
+                    + (f" - pays {int(req.get("reward") or 0)} cash" if req.get("reward") else " - no pay, just a favour"),
         })
     return out
 
@@ -195,7 +190,7 @@ def prompt_text(world, me: str) -> str:
         return ""
     lines = []
     for r in reqs[:6]:
-        pay = f"pays {r.get('reward')} coins" if r.get("reward") else "no pay"
+        pay = f"pays {r.get("reward")} cash" if r.get("reward") else "no pay"
         if r.get("taker") == me:
             lines.append(f"- You promised {r['poster']} {r['kind']}. Keep it with goal Fulfil request, target {r['poster']}.")
         else:

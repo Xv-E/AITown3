@@ -1207,6 +1207,12 @@ def _resume_last_session() -> None:
 
     try:
         world = get_world()
+        try:  # 旧世界里的钱（人身上的 coins 数、铜板）换成钞票（agent/money.py）
+            import money
+
+            money.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] money migration failed: {e}")
         body = matching_save(world)
         if body is None:
             return

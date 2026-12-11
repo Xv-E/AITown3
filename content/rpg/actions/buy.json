@@ -1,7 +1,7 @@
 {
   "name": "buy",
   "category": "trade",
-  "description": "Buy something a trader has for sale, paying its market price in coins",
+  "description": "Buy something a trader has for sale, paying its market price in cash",
   "duration": 1.0,
   "params": [
     {
@@ -65,12 +65,10 @@
       "message": "@i is not for sale"
     },
     {
-      "op": "prop_gte",
-      "entity": "@c",
-      "label": "Person",
-      "prop": "coins",
+      "op": "money_gte",
+      "person": "@c",
       "value": "@i.price",
-      "message": "You can't afford @i (@i.price coins)"
+      "message": "You can't afford @i (@i.price cash)"
     },
     {
       "op": "holds",
@@ -87,19 +85,10 @@
   ],
   "effects": [
     {
-      "op": "add_prop",
-      "entity": "@c",
-      "label": "Person",
-      "prop": "coins",
-      "delta": "@i.price",
-      "scale": -1
-    },
-    {
-      "op": "add_prop",
-      "entity": "@seller",
-      "label": "Person",
-      "prop": "coins",
-      "delta": "@i.price"
+      "op": "pay",
+      "from": "@c",
+      "to": "@seller",
+      "amount": "@i.price"
     },
     {
       "op": "unlink",
@@ -124,5 +113,5 @@
       "value": false
     }
   ],
-  "narrative": "@c buys @i from @seller for @i.price coins."
+  "narrative": "@c buys @i from @seller for @i.price cash."
 }

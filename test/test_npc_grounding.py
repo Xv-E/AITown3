@@ -13,12 +13,12 @@ class World:
 
     def run_query(self, q, **k):
         if "p.doing" in q:
-            return [{"doing": "", "coins": 0, "trader": False}]
+            return [{"doing": "", "trader": False}]
         if "-[:LOCATED_AT]->(l:Location) RETURN l.name AS loc" in q:
             return [{"loc": "Yard"}]
         if "-[:LOCATED_AT]->(l:Location) RETURN l.name AS l " in q:
             return [{"l": "Yard"}]
-        if "-[:HAS_ITEM]->(i:Item) RETURN i.name AS n, coalesce" in q:
+        if "-[:HAS_ITEM]->(i:Item)" in q and "RETURN i.name AS n, coalesce" in q:
             return list(self.held)
         if "-[:HAS_ITEM]->(i:Item) RETURN i.name AS n" in q:
             return [{"n": h["n"]} for h in self.held]

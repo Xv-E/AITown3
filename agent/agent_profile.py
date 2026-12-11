@@ -191,6 +191,17 @@ class AgentProfile:
             parts.append(body)
         parts.append(f"power level: {self.power_level}")
         items = self.get_items()
+        try:  # 钞票合成一项（agent/money.py）
+            import money
+
+            rows = self.world.run_query(
+                "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {item_kind: $k}) RETURN i.name AS n",
+                n=self.name, k=money.KIND,
+            ) if self.world else []
+            cash = {r.get("n") for r in rows or []}
+            items = money.fold((i, money.KIND if i in cash else "") for i in items or [])
+        except Exception:
+            pass
         parts.append(f"bag: {items if items else []}")
         parts.append(f"personality: {self.personality}")
         parts.append(f"mood: {self.mood}")
