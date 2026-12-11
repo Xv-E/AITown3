@@ -341,6 +341,47 @@ def know_places(world: Any, me: str, places: Iterable[str], *, with_neighbors: b
     )
 
 
+def _mark_looked(world: Any, me: str, loc: str) -> None:
+    """她到过、亲眼看过这个地方（KNOWS_PLACE.seen）。只听说过 / 读到过的地方没有这个标记。"""
+    rows = world.run_query(
+        "MATCH (:Person {name: $me})-[r:KNOWS_PLACE]->(:Location {name: $loc}) RETURN r.seen AS seen",
+        me=me, loc=loc,
+    ) or []
+    if rows and not rows[0].get("seen"):  # 只在第一次写：每拍都会调用，写会让 tick 读缓存失效
+        world.run_query(
+            "MATCH (:Person {name: $me})-[r:KNOWS_PLACE]->(:Location {name: $loc}) SET r.seen = true",
+            me=me, loc=loc,
+        )
+
+
+def unlooked_places(world: Any, me: str) -> List[str]:
+    """知道有、但还没去看过的地方（听说的、读到的、只在路过时望见的）。"""
+    rows = world.run_query(
+        "MATCH (:Person {name: $me})-[r:KNOWS_PLACE]->(l:Location) WHERE r.seen IS NULL OR r.seen = false "
+        "RETURN l.name AS name ORDER BY name",
+        me=me,
+    ) or []
+    return [r["name"] for r in rows if r.get("name")]
+
+
+def mark(world: Any, me: str) -> str:
+    """她知道多少的一个指纹：认识的地方、看过的地方、会的动作。只会增加，变了就是有了新线索。
+    （看见的东西不算：吃掉一样、别人拿走一样都会变，那不是线索。新地方看过了，看见的东西也就跟着来了。）"""
+    rows = world.run_query(
+        """
+        MATCH (p:Person {name: $me})
+        OPTIONAL MATCH (p)-[r:KNOWS_PLACE]->(:Location)
+        RETURN count(r) AS places, sum(CASE WHEN r.seen THEN 1 ELSE 0 END) AS looked, p.known_actions AS acts
+        """,
+        me=me,
+    ) or []
+    if not rows:
+        return ""
+    r = rows[0]
+    acts = len(_as_list(r.get("acts")))
+    return f"{r.get('places') or 0}/{r.get('looked') or 0}/{acts}"
+
+
 def learn(world: Any, me: str, beliefs: Dict[str, Belief], *, t: float = 0.0,
           source: str = "seen", times: Optional[Dict[str, float]] = None) -> None:
     if not beliefs:
@@ -378,6 +419,7 @@ def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: 
         return {}, [], {}
     if places:
         know_places(world, me, [loc], with_neighbors=True)
+        _mark_looked(world, me, loc)
     rows = world.run_query(
         """
         MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: $loc})

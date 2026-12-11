@@ -1,0 +1,124 @@
+{
+  "id": "lab_expedition",
+  "packs": [
+    "homestead"
+  ],
+  "title": "NPC Lab: Expedition",
+  "premise": "A long chain into the unknown. Ask Ada for a pumpkin pie (python scripts/npc_lab.py --world lab_expedition --ask pie --hours 24). Nothing she needs is where she knows to look: she knows no recipes and the cookbook is not at home; a torn letter in the cottage names the Ford and an old Ruin where the cookbook was left. At the Ruin a map scrap names the Orchard (pumpkins) and the Mill (wheat), both past the Ford. Then everything has to come back to the hearth in the cottage, and the pie to the Keeper in the yard. Every link has to be found on the way.",
+  "locations": [
+    {
+      "name": "Yard",
+      "description": "A small yard with a stockpile.",
+      "tags": "hub,home,homestead,social"
+    },
+    {
+      "name": "Cottage",
+      "description": "A one-room cottage with a bed and a kitchen hearth.",
+      "tags": "home,rest,homestead",
+      "indoor": true,
+      "parent": "Yard"
+    },
+    {
+      "name": "Field",
+      "description": "Two plots of dark soil.",
+      "tags": "work,homestead"
+    },
+    {
+      "name": "Lane",
+      "description": "An overgrown lane leading away from the field.",
+      "tags": "path"
+    },
+    {
+      "name": "Ford",
+      "description": "A shallow ford where three old tracks meet.",
+      "tags": "path"
+    },
+    {
+      "name": "Ruin",
+      "description": "The tumbled walls of an old farmhouse.",
+      "tags": "wild"
+    },
+    {
+      "name": "Orchard",
+      "description": "An old, half-wild orchard with pumpkins sprawling between the trees.",
+      "tags": "wild"
+    },
+    {
+      "name": "Mill",
+      "description": "A disused mill; a few bundles of wheat are still stacked inside.",
+      "tags": "wild"
+    }
+  ],
+  "adjacencies": [
+    {"a": "Yard", "b": "Cottage"},
+    {"a": "Yard", "b": "Field"},
+    {"a": "Field", "b": "Lane"},
+    {"a": "Lane", "b": "Ford"},
+    {"a": "Ford", "b": "Ruin"},
+    {"a": "Ford", "b": "Orchard"},
+    {"a": "Orchard", "b": "Mill"}
+  ],
+  "persons": [
+    {
+      "name": "Keeper",
+      "located_at": "Yard",
+      "role": "player",
+      "personality": "patient",
+      "background": "You run the lab.",
+      "mood": "calm"
+    },
+    "lab/npc.json"
+  ],
+  "items": [
+    {"name": "Stockpile", "archetype": "stockpile", "located_at": "Yard"},
+    {
+      "name": "AdaBed",
+      "archetype": "bed",
+      "located_at": "Cottage",
+      "script": {"initial_state": {"owner": "Ada", "quality": 2}}
+    },
+    {"name": "KitchenHearth", "archetype": "kitchen_hearth", "located_at": "Cottage"},
+    {
+      "name": "TornLetter",
+      "archetype": "note",
+      "located_at": "Cottage",
+      "description": "A torn letter: 'Left grandmother's cookbook at the old ruin, past the ford beyond the lane.'",
+      "teaches": {"places": ["Ford", "Ruin"]}
+    },
+    {"name": "Cookbook", "archetype": "cookbook", "located_at": "Ruin"},
+    {
+      "name": "MapScrap",
+      "archetype": "note",
+      "located_at": "Ruin",
+      "description": "A scrap of a hand-drawn map: an orchard just off the ford, and a mill past it.",
+      "teaches": {"places": ["Orchard", "Mill"]}
+    },
+    {"name": "Pumpkin1", "archetype": "pumpkin", "located_at": "Orchard"},
+    {"name": "Wheat1", "item_kind": "wheat", "located_at": "Mill", "description": "A bundle of wheat."},
+    {"name": "Kale1", "archetype": "kale", "located_at": "Yard"},
+    {"name": "Turnip1", "archetype": "turnip", "located_at": "Yard"},
+    {
+      "name": "Plot1",
+      "archetype": "plot",
+      "located_at": "Field",
+      "script": {"initial_state": {"stage": "tilled"}}
+    }
+  ],
+  "quests": [],
+  "facts": [],
+  "rumors": [],
+  "social": [],
+  "factions": [
+    {
+      "name": "LabHome",
+      "kind": "homestead",
+      "scale": "small",
+      "description": "The lab homestead.",
+      "members": [
+        {"name": "Keeper", "role": "keeper", "loyalty": 9},
+        {"name": "Ada", "role": "resident", "loyalty": 6}
+      ],
+      "territory": {"Yard": 6, "Field": 6}
+    }
+  ]
+}

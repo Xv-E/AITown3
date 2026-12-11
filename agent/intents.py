@@ -63,7 +63,7 @@ def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
 
 
 def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: float,
-         gaps: Optional[List[Dict[str, Any]]] = None) -> bool:
+         gaps: Optional[List[Dict[str, Any]]] = None, mark: str = "") -> bool:
     """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是新记的。
     gaps：缺的那几环的结构化版本（goal_planner.PlanResult.gaps），界面和对话用。"""
     goal = {k: goal_data[k] for k in KEYS if goal_data.get(k)}
@@ -80,9 +80,24 @@ def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: 
             save(world, who, items)
             return False
     items.append({"goal_data": goal, "why": str(goal_data.get("reason") or "")[:200],
-                  "missing": missing[:MISSING_CHARS], "gaps": list(gaps or []), "since": float(now)})
+                  "missing": missing[:MISSING_CHARS], "gaps": list(gaps or []), "since": float(now),
+                  "mark": mark})
     save(world, who, items)
     return True
+
+
+def new_leads(world: Any, who: str, mark: str) -> List[Dict[str, Any]]:
+    """还卡着、而她从上次想这件事以来又知道了新东西（knowledge.mark 变了）的打算。
+    返回它们（已经把指纹记成现在的：同一批线索只提醒一次）。"""
+    if not mark:
+        return []
+    items = load(world, who)
+    out = [it for it in items if it.get("mark") != mark]
+    if out:
+        for it in out:
+            it["mark"] = mark
+        save(world, who, items)
+    return out
 
 
 def drop(world: Any, who: str, goal_data: Dict[str, Any]) -> None:
@@ -142,6 +157,10 @@ def gap_text(gap: Dict[str, Any]) -> str:
         return f"I'm {float(gap.get('what') or 0):g} coins short"
     if kind == "method":
         return f"the way I picked ({gap.get('what')}) can't get it all done"
+    if kind == "find":
+        return f"I don't know where to find {gap.get('what')}"
+    if kind == "explore":
+        return f"I haven't looked around {gap.get('what')} yet"
     return ""
 
 
