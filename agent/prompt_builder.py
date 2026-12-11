@@ -71,14 +71,16 @@ class PromptBuilder:
         todo = self._get_todos_text(agent, sim_time=sim_time)
         if todo:
             parts += [
-                "=== Your To-Do List (promises you made, and your work) ===",
+                "=== Your To-Do List (promises you made, your shifts, and your work) ===",
                 todo,
                 "These stay on your list until they are done: a promise until the thing is in their hands or the "
                 "deed is done, work until it is seen to. To do one, choose final_goal \"Do to-do\" with args "
                 "[its number] (the planner works out the walking, fetching and making). Which comes first, and "
                 "whether something of your own comes before them, is up to you. Nothing drops off by itself: if you "
                 "won't keep a promise any more (too long ago, it no longer matters, it can't be done), choose "
-                "\"Drop to-do\" with args [its number] and say why in reason. Your work can't be dropped.",
+                "\"Drop to-do\" with args [its number] and say why in reason. Your work can't be dropped. "
+                "A shift (where your day says to be, and when) leaves the list once you are there; "
+                "it is up to you whether you go, and late or not at all is remembered.",
                 "",
             ]
         stuck = self._get_intents_text(agent)
@@ -164,7 +166,7 @@ Stories emerge from shared work, shortages, favours, and secrets.
 
         prompt += f"""
 === Instructions ===
-1. Handle urgent needs that belong to your role; otherwise follow your routine
+1. Handle urgent needs first; where you are expected and when (your shifts) is on your to-do list, and keeping to it is your call
 2. Use the known ways to make things when you need a product
 3. If someone is here, talking ("Gain information") can start small personal stories
 4. The goal must be one of the predefined goal terms (see below)

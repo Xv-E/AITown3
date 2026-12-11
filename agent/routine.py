@@ -2,7 +2,7 @@
 日常日程 — 将 sim_time 映射为一日时段，驱动个人 routine 与社交打断。
 
 每个 Person 可挂 routine（JSON 数组），槽位示例：
-  {"start": 8, "end": 17, "location": "Tavern", "activity": "run tavern", "social": true}
+  {"start": 8, "end": 17, "location": "Tavern", "activity": "run tavern", "social": true, "for": "Mara"}
 只写几点在哪儿（可选 action：到了进入的持续状态，如 sleep / work）；不写要用什么、做什么，那是脚本。
 跨午夜用 start > end（如 21→6）。
 """
@@ -84,6 +84,8 @@ class RoutineSlot:
     social: bool = False
     # 到了这里进入的持续状态动作（如 sleep、work，见内容包 states/）
     action: str = ""
+    # 这一段是答应谁的（雇主等）；空 = 自己的安排
+    for_whom: str = ""
 
     @property
     def key(self) -> str:
@@ -142,10 +144,8 @@ def describe_routine_context(
             f"Current routine: {act} at {slot.location} "
             f"(hours {slot.start:g}-{slot.end:g}, social={social})."
         )
-        lines.append(
-            "Prefer following your work/meal/rest routine unless something in the world needs you, "
-            "someone is here to talk, or new information starts a personal story."
-        )
+        if slot.for_whom:
+            lines.append(f"You told {slot.for_whom} you would be there.")
     return " ".join(lines)
 
 
@@ -190,6 +190,7 @@ def parse_routine(raw: Any) -> List[RoutineSlot]:
                 activity=str(item.get("activity") or "").strip(),
                 social=bool(item.get("social", False)),
                 action=str(item.get("action") or "").strip(),
+                for_whom=str(item.get("for") or "").strip(),
             )
         )
     return slots
