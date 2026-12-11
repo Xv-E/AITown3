@@ -12,9 +12,7 @@
       {
         "when": { "prop_gt": ["orders", 0] },
         "signal": "urgent",
-        "message": "Customers are waiting for food — cook a meal and serve it at the counter.",
-        "use_on": true,
-        "prefer_kind": "meal",
+        "message": "Customers are waiting for their food.",
         "audience": "works_at"
       }
     ]

@@ -219,7 +219,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 | `accepts_from` | 固定物可接受的物品类别，用于提示 NPC / 玩家 |
 | `script.initial_state` | 生成时写入的初始属性（如 `{"need_log": 8}`） |
 | `script.on_tick` | 随时间变化（`add_prop` + `delta_per_sec`，`derive_bool`，`ensure_kind`，`rule`） |
-| `script.alerts` | 属性达到阈值时发出警报，作为突发 trigger 推给 NPC（`critical` / `urgent`） |
+| `script.alerts` | 属性达到阈值时发出警报，作为突发 trigger 推给 NPC（`critical` / `urgent`）。只写 `when` 和说哪儿不对的 `message`；想要的变化从条件反推（`fuel ≤ 0` → 把 fuel 调高），用什么修由规划器从各物品的 `effects_on` 里找，不写 `prefer_kind` |
 | `script.lore` | 给 LLM 看的说明 |
 
 `spawn_item` 和 `ensure_kind` 的生成规则里也可以写 `"archetype"`。
@@ -246,7 +246,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 - `once`（默认 `true`）：只触发一次；
 - `announce`：写进世界大事记（客户端弹出 "News: …"，调试面板 `~` 里有 "Village news"），并作为 `news` trigger 推给所有 NPC。
 
-建设玩法就是这么搭的（见 `content/village/`）：工地有 `need_*` 属性 + 警报（`prefer_kind` 指明要什么材料），
+建设玩法就是这么搭的（见 `content/village/`）：工地有 `need_*` 属性 + 警报（`need_log > 0`：想把它减下去），
 材料原型的 `effects_on` 把 `need_*` 减 1，`rule` 在全部满足后生成新地点、新设施和下一个工地。
 
 ### 大地图 / 区域格子 / 蓝图（Elin 式建设）
@@ -607,17 +607,21 @@ tick(_{op: add_prop, entity: F, label: 'Item', prop: fuel, delta: -5, min: 0}) :
 - `fatigue` 醒着每小时 +5；睡在自己的床上每小时恢复 `6 + 3 × 品质`（床在室内再 +2），别处只恢复 4。≥ 70（夜里 ≥ 30）想回自己的床睡；≥ 95 就地睡下。睡够了而且天亮了就醒，饿坏了也会醒。
 - 床：`item_kind: bed` 的物品，`owner` 是谁的床、`quality` 1..5；没床的居民会自己认领家里没主的床。
 
-**职业和爱好**（`rules/jobs.pl`）是数据：
+**职业和爱好**（`rules/jobs.pl`）是数据。职业只写**她在乎什么**（`cares`），不写怎么做：
 
 ```prolog
-job(farmer, _{skill: farming, facility: plot, tends: true, text: "work the plots"}).   % 照料地块，见下面「种地」
-job(cook,   _{skill: cooking, facility: kitchen_hearth, product: stew, uses: turnip, rate: 0.4, text: "cook for the household"}).
+job(farmer, _{skill: farming, cares: [plots],       text: "keep the plots tended"}).          % 地都照料好了
+job(cook,   _{skill: cooking, cares: [stock(meal)], text: "keep a meal ready in the stockpile"}). % 储物处有饭
 hobby(music, _{skill: music, cheer: true, text: "play music for whoever is around"}).
 ```
 
-- 要能干活：自己有一张**屋檐下的床**；家里有对应的设施（`facility`，人得站在设施所在的地点）；要产出东西的还得有**储物处**（`item_kind: stockpile`）；要用料的（`uses`）储物处里得有料；不能饿坏、累垮。干不了时，提示词和面板里会写原因。
-- 效率 = `(1 + 技能/10) × (0.7 + 0.1 × 床的品质) × (0.9 + 0.04 × 对当家人的好感)`；每干一小时技能 +0.05，攒够一件产出一件，放在储物处旁边。
-- 作息（没写日程的居民）：8–17 点去设施那儿 `work`，17–21 点做爱好（`pastime`），夜里睡觉；其余时间在家附近歇着。写了日程的照日程。
+- `stock(Kind)`：家里储物处那块地上有一件这类东西；`plots`：家里的地块都没有活（地块的 `needs_care`）。
+- 上工时间（8–17 点，没写日程的居民）里哪样没做到，她就把它当目标（`Achieve`）交给规划器：做饭用 `recipes/` 的配方，
+  柴用劈木头的配方（`split_log`），地用 `tend`。规则不凭空产出东西，技能也是做事时涨的（配方、`tend`）。
+  都做到了就不用干活；提示词里写着还差什么。
+- 要能干活：自己有一张**屋檐下的床**、家里有**储物处**（`item_kind: stockpile`）、不能饿坏累垮。缺了什么料、什么设施，规划时自然会发现。
+- 爱好还是老样子：17–21 点去设施那儿 `pastime`，攒够一件产出一件放在储物处旁边。
+  效率 = `(1 + 技能/10) × (0.7 + 0.1 × 床的品质) × (0.9 + 0.04 × 对当家人的好感)` × 士气。
 - 面板：`panel(_, home, Card)`，居民的职业、爱好、能不能干、为什么、效率、饥饿、疲劳、床，以及储物处的存货。
 
 示例世界：`worlds/homestead.json`（Hollowbrook：农夫、樵夫、厨子和一个刚来、还没有床的学徒；六块地、种子、一点存粮和柴、玩家手上 5 个铜板）。
@@ -627,7 +631,7 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 | 文件 | 内容 | 数据（加一种写一行） |
 |---|---|---|
 | `seasons.pl` | 一年四季，每季 7 天；每天的天气按季节的概率表（可复现）；天气特性：`waters` 地自己湿、`storm` 户外的活停下、`harsh` / `heat` 户外更累、`cold` 夜里要烧柴（没柴睡不好）、`frost` 庄稼不长；每天早上进新闻；`panel(_, calendar, …)` 含后三天的天气 | `weather_odds/2`、`weather_trait/2` |
-| `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事；农夫（职业 `tends: true`）在地里每小时照料最要紧的地块，用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
+| `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事（声明效果：`needs_care` 变 false，规划器靠它知道去照料）；每小时更新地块的 `needs_care`；以种地为业的人用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
 | `crafting.pl` | 配方是数据（`recipes/*.json`，见上文 RPG 一节），展开成 `craft_<id>` 动作，规划器看得见；这里只管做完练手艺，和配方面板 | 引擎从配方数据生成的 `recipe(Id, _{at, needs, makes, skill})` |
 | `promises.pl`（base 包） | 说到做到：对话里答应给对方弄一样东西（回话 JSON 的 `promise`），引擎挂一张她接手的委托（`Request`，`taker` = 她，没有酬劳）；她就想去办（`Fulfil request`），怎么弄到——拿、采、做、买——交给规划器；交到对方手上委托完成 | 读 `Request` 节点 |
 | `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：好感 +3、忠诚 +1、领功的人 `renown` +1；过期：对当家人好感 −2、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |

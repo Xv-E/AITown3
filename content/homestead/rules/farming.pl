@@ -20,10 +20,11 @@
 %   hardy     不怕霜冻（霜冻那天照长）
 % 每天早上（新的一天）：浇过水或昨天下了雨的地长一天；连着 dry_limit 天没水就枯（昨天酷暑：1 天）；
 %   杂草随机长；长够天数就熟。
-% 照料（玩家的 tend 动作，或在地里干活的农夫每小时自动做）一次做一件事，按顺序：
-%   清掉枯苗 / 收割 / 翻地 / 播种（手上的种子，农夫用储物处的）/ 浇水 / 除草
-% 农夫：职业里写 tends: true，设施是 plot；在地里干活时每小时照料最要紧的地块
-%   （效率 ≥ 1.5 照料两块）；收成和留下的种子放进储物处。
+% 照料（tend 动作，谁做都一样）一次做一件事，按顺序：
+%   清掉枯苗 / 收割 / 翻地 / 播种 / 浇水 / 除草
+% 种子和收成：这个据点上以种地为业的人用储物处的种子、收成放进储物处；别人用手上的种子、收成进手里。
+% 地块身上的 needs_care（每小时更新）说它现在有没有活要干；tend 动作声明「做完就不用管了」，
+% 所以规划器看得懂：农夫在乎的是地都照料好了（jobs.pl 的 cares: [plots]），怎么做到由规划器排 tend。
 % =====================================================================
 
 :- discontiguous tick/2, after/2, context/2, panel/3, forecast/2, keeps/2.
@@ -43,7 +44,7 @@ const(seed_back, 0.7).          % 收割时留下一颗种子的概率（技能�
 
 tick_phase(70, fields).
 
-reads(label('Item', [stage, crop, growth, watered_day, dry_days, weeds, ripe_day, sown_skill])).
+reads(label('Item', [stage, crop, growth, watered_day, dry_days, weeds, ripe_day, sown_skill, needs_care])).
 
 % ---------------------------------------------------------------------
 % 词汇
@@ -60,7 +61,7 @@ held_seed(Who, I, C) :- rel('HAS_ITEM', Who, I), seed(I, C), crop(C, D), in_seas
 stock_seed(SL, I, C) :- seed(I, C), rel('LOCATED_AT', I, SL), \+ rel('HAS_ITEM', _, I), crop(C, D), in_season(D).
 
 % 种地的人手上的种子是要种的，不当随手礼物送人（keeps/2，见 rules_core.pl）
-keeps(Who, I) :- rel('HAS_ITEM', Who, I), seed(I, _), task(Who, work, _, J), get_dict(tends, J, true).
+keeps(Who, I) :- rel('HAS_ITEM', Who, I), seed(I, _), task(Who, work, _, J), tends(J).
 
 watered_today(P) :- today(D), num(P, watered_day, W), prop(P, watered_day, _), W =:= D.
 wet_today(P) :- watered_today(P) ; weather_is(waters).
@@ -73,9 +74,6 @@ plot_task(P, Seeds, sow(I, C)) :- stage(P, tilled), !, call(Seeds, I, C), !.
 plot_task(P, _, water) :- stage(P, sown), \+ wet_today(P), !.
 plot_task(P, _, weed) :- stage(P, sown), num(P, weeds, W), W > 0, !.
 
-% 农夫先做哪块：收割 > 清理 > 浇水 > 播种 > 除草 > 翻地
-task_rank(harvest, 0). task_rank(clear, 1). task_rank(water, 2).
-task_rank(sow(_, _), 3). task_rank(weed, 4). task_rank(till, 5).
 
 % ---------------------------------------------------------------------
 % 照料一次：Mode = hand(Who)（东西进手里、用手上的种子）或 home(Who, S, SL)（进储物处、用储物处的种子）
@@ -128,13 +126,31 @@ drop(home(_, S, SL), _, Arch, _{op: spawn_item, archetype: Arch, located_at: SL,
 tend_skill(Who, _{op: set_prop, entity: Who, label: 'Person', prop: skills, value: J}) :-
     has_needs(Who), const(skill_per_hour, G), skill_json(Who, farming, G, J).
 
-% 玩家（或任何人）的 tend 动作
-after(tend(Who, P), E) :-
-    plot(P),
-    (   tend_effect(hand(Who), P, _, E)
-    ;   \+ plot_task(P, seeds_for(hand(Who)), _), plot_idle(P, Who, T), E = _{op: note, text: T}
-    ;   plot_task(P, seeds_for(hand(Who)), _), tend_skill(Who, E)
-    ).
+% 这块地归哪个据点、那儿的储物处
+plot_home(P, S, SL) :-
+    rel('LOCATED_AT', P, L), ( controller(L, G) ; prop(L, parent, Out), Out \== '', controller(Out, G) ), !,
+    stockpile_of(G, S, SL).
+
+% 谁来照料：这个据点上的农夫用储物处，别人用手上的
+tend_mode(Who, P, home(Who, S, SL)) :-
+    task(Who, work, _, J), tends(J), plot_home(P, S, SL), household(Who, G), stockpile_of(G, S, SL), !.
+tend_mode(Who, _, hand(Who)).
+
+% 地里有没有活：按据点储物处的种子算（没有据点的地按「有什么能做的」算，播种要看照料的人手上有没有）
+needs_care(P) :- plot_home(P, S, SL), !, plot_task(P, seeds_for(home(nobody, S, SL)), _).
+needs_care(P) :- plot_task(P, no_seeds, _).
+
+% 每小时把 needs_care 写到地块上（规划器读它），变了才写
+tick(fields, _{op: set_prop, entity: P, label: 'Item', prop: needs_care, value: V}) :-
+    every_hour, plot(P), ( needs_care(P) -> V = true ; V = false ), \+ prop(P, needs_care, V).
+
+% tend 动作（玩家、农夫，谁都一样）
+after(tend(Who, P, _), E) :-
+    plot(P), tend_mode(Who, P, Mode),
+    (   tend_effect(Mode, P, _, E)
+    ;   \+ plot_task(P, seeds_for(Mode), _), plot_idle(P, Who, T), E = _{op: note, text: T}
+    ;   plot_task(P, seeds_for(Mode), _), tend_skill(Who, E)
+    ).   % 还有活的话 needs_care 下个小时又会变回 true
 
 plot_idle(P, Who, T) :-
     (   stage(P, tilled) -> format(atom(T), "~w is ready to sow, but ~w has no seed for this season.", [P, Who])
@@ -143,7 +159,7 @@ plot_idle(P, Who, T) :-
     ;   format(atom(T), "Nothing to do in ~w right now.", [P])
     ).
 
-forecast(tend(Who, P), T) :- plot(P), plot_task(P, seeds_for(hand(Who)), Task), task_word(Task, W),
+forecast(tend(Who, P, _), T) :- plot(P), tend_mode(Who, P, Mode), plot_task(P, seeds_for(Mode), Task), task_word(Task, W),
     format(atom(T), "Tending ~w now would ~w.", [P, W]).
 task_word(clear, "clear the dead plants").
 task_word(harvest, "bring in the harvest").
@@ -151,27 +167,6 @@ task_word(till, "turn the soil").
 task_word(sow(_, C), W) :- format(atom(W), "sow ~w", [C]).
 task_word(water, "water it").
 task_word(weed, "pull the weeds").
-
-% ---------------------------------------------------------------------
-% 农夫每小时（在 jobs 之后）
-% ---------------------------------------------------------------------
-
-tick(fields, E) :-
-    every_hour, has_needs(Who), in_state(Who, working), task(Who, work, _, J), get_dict(tends, J, true),
-    active(Who, work), workplace(Who, work, L), location(Who, L), stockpile(Who, S, SL),
-    efficiency(Who, work, Eff), ( Eff >= 1.5 -> N = 2 ; N = 1 ),
-    findall(R-P-Task, ( plot(P), rel('LOCATED_AT', P, L), plot_task(P, seeds_for(home(Who, S, SL)), Task),
-                        task_rank(Task, R) ), Ts0),
-    msort(Ts0, Ts1), distinct_seeds(Ts1, Ts), length(Ts, Len), M is min(N, Len), length(Pick, M), append(Pick, _, Ts),
-    member(_-P-Task, Pick), task_effect(Task, home(Who, S, SL), Who, P, E).
-
-% 同一颗种子不能种两块地
-distinct_seeds(Ts, Out) :- distinct_seeds(Ts, [], Out).
-distinct_seeds([], _, []).
-distinct_seeds([R-P-sow(I, C)|Ts], Used, Out) :- !,
-    (   memberchk(I, Used) -> distinct_seeds(Ts, Used, Out)
-    ;   Out = [R-P-sow(I, C)|More], distinct_seeds(Ts, [I|Used], More) ).
-distinct_seeds([T|Ts], Used, [T|More]) :- distinct_seeds(Ts, Used, More).
 
 % ---------------------------------------------------------------------
 % 每天早上：长、枯、杂草、熟、烂
@@ -212,11 +207,11 @@ ripe_news(P, C, _{op: announce, text: T, source: fields}) :- format(atom(T), "Th
 % ---------------------------------------------------------------------
 
 context(Who, T) :-
-    has_needs(Who), task(Who, work, _, J), get_dict(tends, J, true), household(Who, _),
+    has_needs(Who), task(Who, work, _, J), tends(J), household(Who, _),
     findall(P, ( plot(P), stage(P, ripe), home_place(Who, L), rel('LOCATED_AT', P, L) ), Ripe), Ripe \== [],
     length(Ripe, N), format(atom(T), "~w plot(s) are ripe and waiting to be harvested.", [N]).
 context(Who, T) :-
-    has_needs(Who), task(Who, work, _, J), get_dict(tends, J, true), stockpile(Who, _, SL),
+    has_needs(Who), task(Who, work, _, J), tends(J), stockpile(Who, _, SL),
     \+ stock_seed(SL, _, _), findall(P, (plot(P), stage(P, tilled)), [_|_]),
     T = "There are tilled plots but no seed in the stockpile for this season.".
 

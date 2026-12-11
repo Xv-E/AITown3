@@ -151,6 +151,13 @@ def _end_location(plan: List[PlanStep], start: Optional[str]) -> Optional[str]:
     return loc
 
 
+def _wanted_change(goal_data: Optional[Dict[str, Any]]) -> Optional[Tuple[str, str]]:
+    """目标里写的「想让它的哪个属性往哪边变」（物品告警给的），没有就是 None。"""
+    want = (goal_data or {}).get("wants") or {}
+    prop, direction = str(want.get("prop") or ""), str(want.get("dir") or "")
+    return (prop, direction) if prop and direction in ("up", "down", "set") else None
+
+
 def _plan_use_on_compiled(
     world: "Neo4jWorld",
     character: str,
@@ -166,7 +173,7 @@ def _plan_use_on_compiled(
     from item_chain import ChainPlanner, load_world_view, parse_kind_ref, tool_options
 
     view = load_world_view(world, viewer=character)
-    options = tool_options(view, target, prefer_kind)
+    options = tool_options(view, target, prefer_kind, _wanted_change(goal_data))
     if not options:
         return PlanResult(success=False, error=f"Nothing can be used on {target}")
     errors: List[str] = []
@@ -1266,7 +1273,8 @@ def _plan_for_goal_impl(
         view = load_world_view(world, viewer=character)
         if tool_hint and not prefer_kind:
             prefer_kind = view.kind_of(str(tool_hint))
-        steps, chain_err = plan_use_on(view, character, target, prefer_kind=prefer_kind)
+        steps, chain_err = plan_use_on(view, character, target, prefer_kind=prefer_kind,
+                                       want=_wanted_change(goal_data))
         if steps is not None:
             return _finalize(PlanResult(success=True, plan=steps, engine="rule:chain", used_rule_based=True))
         failed = PlanResult(success=False, error=chain_err, used_rule_based=True)

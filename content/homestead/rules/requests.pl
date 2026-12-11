@@ -40,7 +40,7 @@ need(Who, food, 3, "The stockpile is running low on food") :-
 need(Who, firewood, 3, "Winter is coming and the woodpile is thin") :-
     household(Who, G), season(S), memberchk(S, [autumn, winter]), store_count(G, firewood, Have), Have < 3.
 need(Who, seed, 2, "There is tilled ground but nothing to sow") :-
-    task(Who, work, _, J), get_dict(tends, J, true), stockpile(Who, _, SL), \+ stock_seed(SL, _, _),
+    task(Who, work, _, J), tends(J), stockpile(Who, _, SL), \+ stock_seed(SL, _, _),
     once(( plot(P), stage(P, tilled) )).
 need(Who, medicine, 1, "Hurt and not healing") :-
     household(Who, _), prop(Who, hp, HP), number(HP), max_hp(Who, M), HP < M * 0.6.

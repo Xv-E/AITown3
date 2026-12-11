@@ -80,7 +80,7 @@ def test_cold_nights_burn_firewood_or_leave_people_shivering():
 # ---------------------------------------------------------------------
 
 def tend(facts, who="Keeper", p="Plot1", now=t(1, 9)):
-    return answers(facts, "E", f"after(tend('{who}', '{p}'), E)", now=now)
+    return answers(facts, "E", f"after(tend('{who}', '{p}', 'Fields'), E)", now=now)
 
 
 def test_tending_a_plot_does_the_next_thing_it_needs():
@@ -125,18 +125,21 @@ def test_plots_grow_when_watered_and_wither_when_dry():
         "wheat dies when autumn comes"
 
 
-def test_farmers_at_work_tend_the_neediest_plots_from_the_stockpile():
-    facts = (without(home(state="working"), "'Plot1'")
-             + plot("Plot1", stage="tilled") + plot("Plot2", stage="ripe", crop="turnip")
+def test_plots_say_when_they_need_care_and_a_farmer_tends_from_the_stockpile():
+    facts = (without(home(), "'Plot1'")
+             + plot("Plot1", stage="tilled") + plot("Plot2", stage="sown", crop="turnip", watered_day=1)
              + node("Item", "Seed1", item_kind="seed", crop="turnip") + at("Seed1", "Yard"))
-    effs = phase(facts, "fields", t(1, 9.5), t(1, 10.1))
-    assert find(effs, op="spawn_item", archetype="turnip", located_at="Yard", near="Stockpile"), "harvest first"
-    assert not find(effs, entity="Seed1"), "one job an hour at efficiency 1.17"
-    keen = (without(home(state="working", skills='{"farming": 9}'), "'Plot1'")
-            + plot("Plot1", stage="tilled") + plot("Plot2", stage="ripe", crop="turnip")
-            + node("Item", "Seed1", item_kind="seed", crop="turnip") + at("Seed1", "Yard"))
-    effs = phase(keen, "fields", t(1, 9.5), t(1, 10.1))
-    assert {"op": "delete_entity", "entity": "Seed1", "label": "Item"} in effs, "efficiency ≥ 1.5: two plots an hour"
+    flags = find(phase(facts, "fields", t(1, 9.5), t(1, 10.1)), op="set_prop", prop="needs_care")
+    assert {(e["entity"], e["value"]) for e in flags} == {("Plot1", True), ("Plot2", False)}, "seed to sow; watered today"
+    assert not find(phase(facts, "fields", t(1, 9.5), t(1, 10.1)), op="delete_entity"), "nobody tends on their own"
+    # 农夫在乎的是地都照料好了 → 只点名要干活的那块
+    (want,) = [w for w in wants(facts, "Wren", t(1, 10)) if w.get("source") == "work"]
+    assert want["conditions"] == [{"op": "prop_eq", "entity": "Plot1", "prop": "needs_care", "value": False}]
+    # 她自己的 tend 用储物处的种子；没种子就没活
+    effs = answers(facts, "E", "after(tend('Wren', 'Plot1', 'Fields'), E)", now=t(1, 10))
+    assert {"op": "delete_entity", "entity": "Seed1", "label": "Item"} in effs
+    seedless = without(facts, "'Seed1'")
+    assert not find(phase(seedless, "fields", t(1, 9.5), t(1, 10.1)), entity="Plot1", value=True)
 
 
 # ---------------------------------------------------------------------
@@ -214,8 +217,8 @@ def test_rations_and_rest_days_and_work_songs():
     assert ("add_prop", "hunger", -1) in ops(phase(rations, "needs", t(1, 9.5), t(1, 10.1)), "Wren")
     assert answers(rations, "E", "efficiency('Wren', work, E)") == [1.11], "1.17 × 0.95"
     rest = home() + edict("E1", "rest_day")
-    assert all(w["target"] != "work" for w in wants(rest, "Wren", t(6, 9))), "day 6: the seventh day"
-    assert any(w["target"] == "work" for w in wants(rest, "Wren", t(5, 9)))
+    assert all(w.get("source") != "work" for w in wants(rest, "Wren", t(6, 9))), "day 6: the seventh day"
+    assert any(w.get("source") == "work" for w in wants(rest, "Wren", t(5, 9)))
     songs = home() + edict("E1", "work_songs")
     assert answers(songs, "E", "efficiency('Wren', work, E)") == [1.29]
 

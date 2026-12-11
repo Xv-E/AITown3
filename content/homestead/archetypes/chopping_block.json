@@ -11,13 +11,13 @@
   "description": "A scarred stump with an axe sunk in it.",
   "blueprint": {
     "label": "Chopping block",
-    "description": "Lets a woodcutter work.",
+    "description": "Where logs get split into firewood.",
     "zone_tags": [
       "homestead"
     ],
     "order": 21
   },
   "script": {
-    "lore": "A woodcutter's workplace: firewood comes off it."
+    "lore": "A woodcutter's workplace: logs are split into firewood here."
   }
 }

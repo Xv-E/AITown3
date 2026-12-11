@@ -149,7 +149,7 @@ def test_an_action_that_would_change_nothing_is_nothing_to_do(homestead, monkeyp
     monkeypatch.setattr(rulebook, "ask", lambda w, t, goal, **k: seen.append(goal) or said["effects"])
     assert goal_feasibility.idle_note(Lab(), "Ada", "tend", ["Plot1"]) == \
         "The turnip in Plot1 is watered and growing (0/3 days)."
-    assert seen == ["after('tend'('Ada', 'Plot1'), E)"]
+    assert seen == ["after('tend'('Ada', 'Plot1', 'Yard'), E)"]
     res = goal_feasibility.assess_goal(Lab(), "Ada", {"goal": "Perform action", "target_entity": "tend",
                                                       "args": ["Plot1"]})
     assert res.already_satisfied and res.reason.startswith("Nothing to do there now: The turnip")
@@ -159,6 +159,12 @@ def test_an_action_that_would_change_nothing_is_nothing_to_do(homestead, monkeyp
     assert goal_feasibility.idle_note(Lab(), "Ada", "tend", ["Plot1"]) == ""
     # 没说在哪块地上：说不准，不拦
     assert goal_feasibility.idle_note(Lab(), "Ada", "tend", []) == ""
+    # 地块自己说有活（needs_care = true）：tend 声明的效果会改世界，照常去做
+    import action
+
+    said["effects"] = [{"op": "note", "text": "nothing"}]
+    monkeypatch.setattr(action, "get_property", lambda w, n, label, prop: True if prop == "needs_care" else None)
+    assert goal_feasibility.idle_note(Lab(), "Ada", "tend", ["Plot1"]) == ""
 
 
 class Survival:

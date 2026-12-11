@@ -318,6 +318,19 @@ def is_goal_satisfied(
     return False
 
 
+def _changes_nothing(world: "Neo4jWorld", effect: Dict[str, Any], ctx: Dict[str, str]) -> bool:
+    """动作声明的这条效果现在做了也不变（把已经是 false 的 needs_care 再设成 false）。没属性当 false / 0。"""
+    if not isinstance(effect, dict) or effect.get("op") != "set_prop":
+        return False
+    from action import get_property
+
+    ref = str(effect.get("entity") or "")
+    name = ctx.get(ref[1:], ref) if ref.startswith("@") else ref
+    now = get_property(world, name, str(effect.get("label") or "Item"), str(effect.get("prop") or ""))
+    want = effect.get("value")
+    return now == want or (now is None and want in (False, 0, "", None))
+
+
 def idle_note(world: "Neo4jWorld", character: str, action: str, args: Optional[List[Any]] = None) -> str:
     """做了也什么都不会变：动作自己没有效果，规则（after/2）推出来的又全是 note
     （如"Plot1 里的萝卜浇过水了，在长"）。返回那句话；有事可做 / 说不准返回 ""。"""
@@ -349,7 +362,7 @@ def idle_note(world: "Neo4jWorld", character: str, action: str, args: Optional[L
                 ok, why = check_condition(world, cond, ctx)
                 if not ok:
                     return why or render_text(str(cond.get("message") or "nothing new to learn"), ctx)
-        if spec.get("effects"):
+        if not all(_changes_nothing(world, e, ctx) for e in spec.get("effects") or []):
             return ""
         effects = ask(world, "E", f"after({event(action, params)}, E)")
     except Exception:  # noqa: BLE001
