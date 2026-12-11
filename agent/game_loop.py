@@ -569,6 +569,7 @@ class GameLoop:
         for t in done:
             self._log(state, "todo", f"Done: {todos.text(t)}")
             self._remember_todo(name, t, todos.memory_note(t, done=True))
+            self._settle(state, t, "kept")
 
     def _sync_shifts(self, state: AgentState) -> Dict[str, List[Dict[str, Any]]]:
         """日程上的班进清单（用大模型的人）：快开工记上，到岗记几点到的，收工时没去的记一笔（日志 + 记忆）。
@@ -592,10 +593,23 @@ class GameLoop:
             self._log(state, "todo", f"Back at the post: {todos.text(t)}")
         for t in got["kept"]:
             self._log(state, "todo", f"Done: {todos.text(t)}")
+            self._settle(state, t, "kept")
         for t in got["missed"]:
             self._log(state, "todo", f"Missed: {todos.text(t)}")
             self._remember_todo(name, t, todos.memory_note(t, done=False))
+            self._settle(state, t, "broken")
         return got
+
+    def _settle(self, state: AgentState, todo: Dict[str, Any], outcome: str) -> None:
+        """契约了结：后果（对方的好感、他记住这件事、群体声望）由内容规则 after(contract(...)) 定。"""
+        import todos
+
+        try:
+            for n in todos.settle(self.world, state.agent.name, todo, outcome):
+                self._log(state, "todo", n)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] settle {state.agent.name}: {e}")
 
     def _remember_todo(self, name: str, todo: Dict[str, Any], note: str) -> None:
         if self.memory is not None:
@@ -621,6 +635,7 @@ class GameLoop:
         why = str(cand.get("reason") or "").strip()
         self._log(state, "todo", f"Gave up on: {todos.text(t)}", reason=why or None)
         self._remember_todo(name, t, todos.memory_note(t, done=False, why=why))
+        self._settle(state, t, "dropped")
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，

@@ -304,6 +304,10 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 收工时没去的记一笔「Missed」进日志和她的记忆。迟到、缺勤有什么后果（好感、工钱）由内容规则定。
 班和对话里答应的事都是契约（图里的 `:Contract`）：`for` 写的那个人决策时看得到一段「What Others Owe You」——
 谁几点到的、晚了多久、几点离岗几点回来、没来、说了不来（和理由）。怎么反应由他自己定。
+契约了结时引擎把事实报给规则 `after(contract(Outcome, Debtor, Owner, Kind, LateH, AwayH, What), E)`
+（Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：准时 +1、迟到超过 15 分钟 / 离岗超过 1 小时各再 -2（来了但迟到净 -1）、
+没来 -4、说了不来 -1（被欠的人对欠的人的好感），被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
+数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果（如扣工钱）。
 `brain: routine` 的背景 NPC 和规则模式照旧直接照日程走。
 
 ---

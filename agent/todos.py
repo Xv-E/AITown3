@@ -747,3 +747,22 @@ def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]
             what = f"{who} promised to {t.get('text') or goal_key(t['goal'])}" + (f" ({age})" if age else "")
             out.append(f"- {what} — {_task_progress(t)}")
     return out
+
+
+# ---------- 了结一份契约：把事实报给内容规则，后果（好感、记忆、群体声望）由规则定 ----------
+
+def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str]:
+    """契约了结（outcome = kept / broken / dropped）：问规则 after(contract(...))，效果照常生效。返回规则的 note。
+    没有对方（自己的日程安排）的不报。"""
+    if not (is_task(todo) or is_shift(todo)) or not todo.get("for"):
+        return []
+    late = 0.0
+    if is_shift(todo) and todo.get("arrived_t") is not None:
+        late = max(0.0, (float(todo["arrived_t"]) - float(todo["start_t"])) / _hours(1))
+    away = float(todo.get("away_h") or 0) if is_shift(todo) else 0.0
+    what = str(todo.get("text") or goal_key(todo.get("goal") or {}))
+    from rulebook import happen
+
+    got = happen(world, "contract", outcome, who, str(todo["for"]), str(todo.get("type")),
+                 round(late, 2), round(away, 2), what)
+    return [str(n) for n in got.get("notes") or [] if n]
