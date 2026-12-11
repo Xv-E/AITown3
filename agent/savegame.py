@@ -112,6 +112,12 @@ def restore_graph(world, graph: Dict[str, Any]) -> Dict[str, int]:
         money.migrate(world)
     except Exception:  # noqa: BLE001
         pass
+    try:  # 旧存档里的委托（:Request）换成契约
+        import job_board
+
+        job_board.migrate(world)
+    except Exception:  # noqa: BLE001
+        pass
     return {"nodes": len(graph.get("nodes") or []), "rels": len(graph.get("rels") or [])}
 
 

@@ -1,14 +1,18 @@
 """
-委托（任务）：NPC 卡在「缺某样东西」上时挂出委托，谁送来就从他自己的钱里付酬劳。
+委托板：NPC 卡在「缺某样东西」上时挂出委托，谁送来就从他自己的钱里付酬劳。
 
-  (:Request {id, poster, kind, reward, status, reason, created, taker, closed})
-    status: open | done | cancelled
+委托就是契约（contracts.py）：kind = deliver，from = 挂委托的人，to = 谁在办（还没人接为 ""）。
+对话里答应给人弄东西也是一份 deliver 契约（to = 答应的人，没有酬劳），所以两边都在同一张表上：
 
-- 卡住的人自动发：日程 / 店里要的东西连着几次弄不到，就挂一张「需要 1 件 <类别>，付 N 钱」。
-  酬劳 ≈ 市价 × 1.2，但不超过他手上的钱（守恒：钱只是转手）。
-- 谁把这类东西交给他（give），委托就完成：他付钱，好感 +；同一人同一类只挂一张。
-- 一天没人接、或者他自己弄到了，就撤下。
-- LLM 角色在决策 prompt 里看得到别人的委托，可以选目标 Fulfil request（target = 发委托的人）。
+- 卡住的人自动挂：日程 / 店里要的东西连着几次弄不到，就挂一张「需要 1 件 <类别>，付 N 钱」。
+  酬劳 ≈ 市价 × 1.2，但不超过他手上的钱（守恒：钱只是转手）。同一人同一类只挂一张。
+- 有人决定去办（Fulfil request，todos.add）就接下了：契约的 to 换成他，进他的待办清单。
+- 谁把这类东西交给挂委托的人（give）就办成了：先找交东西的人自己接下的，再找还没人接的。
+  付酬劳、好感这些后果在了结时由 todos.settle 和内容规则 after(contract(...)) 处理。
+- 没人接的一天后撤下（withdrawn）；他自己弄到了也撤下。接下了的不撤：放不放弃由办的人决定（Drop to-do）。
+- LLM 角色在决策 prompt 里看得到还没人接的委托，可以选目标 Fulfil request（target = 挂委托的人）。
+
+旧存档里的 (:Request {poster, kind, ...}) 节点由 migrate 换成契约。
 """
 
 from __future__ import annotations
@@ -38,33 +42,58 @@ def _coins(world, name: str) -> int:
     return money.have(world, name)
 
 
-def open_request(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
+def _held(world, who: str, kind: str) -> int:
     rows = world.run_query(
-        "MATCH (r:Request {poster: $p, kind: $k, status: 'open'}) RETURN properties(r) AS r LIMIT 1",
-        p=poster, k=kind,
+        f"MATCH (:Person {{name: $p}})-[:HAS_ITEM]->(i:Item) WHERE {IS_KIND} RETURN count(i) AS n", p=who, k=kind,
     ) or []
-    return dict(rows[0]["r"]) if rows else None
+    return int((rows[0] or {}).get("n") or 0) if rows else 0
 
 
-def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "",
-         taker: str = "") -> Optional[Dict[str, Any]]:
-    """挂一张委托（同一人同一类已经有就不再挂）。返回新挂的（或 None）。
-    taker：已经有人答应办了（对话里的承诺）——那是人情，没有酬劳。"""
+def _view(c: Dict[str, Any]) -> Dict[str, Any]:
+    """契约 → 委托板上的一张（给调用方的老样子：poster / kind / reward / taker / status ……）。"""
+    status = c.get("status") or "open"
+    return {"id": c.get("cid") or "", "poster": c.get("for") or "", "kind": c.get("kind") or "",
+            "reward": int(c.get("pay") or 0), "reason": c.get("why") or "", "created": float(c.get("since") or 0),
+            "taker": c.get("owed_by") or "", "status": "cancelled" if status == "withdrawn" else status,
+            "note": c.get("note") or "", "paid": c.get("paid")}
+
+
+def open_requests(world, *, exclude: str = "") -> List[Dict[str, Any]]:
+    """还没了结的委托（接没接下都算），挂的人不是 exclude 的。"""
+    import contracts
+
+    return [_view(c) for c in contracts.deliveries(world) if c.get("for") and c.get("for") != exclude]
+
+
+def open_request(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
+    return next((r for r in open_requests(world) if r["poster"] == poster and r["kind"] == kind), None)
+
+
+def offer_for(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
+    """poster 挂着、还没人接的那类委托（契约那一条，接下时用）。"""
+    import contracts
+
+    for c in contracts.deliveries(world):
+        if c.get("for") == poster and c.get("kind") == kind and not c.get("owed_by"):
+            c.pop("owed_by", None)
+            c.pop("status", None)
+            return c
+    return None
+
+
+def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "") -> Optional[Dict[str, Any]]:
+    """挂一张委托（同一人同一类已经有就不再挂）：一份还没人接的 deliver 契约。返回新挂的（或 None）。"""
+    import contracts
+
     kind = (kind or "").strip().lower()
     if not kind or open_request(world, poster, kind):
         return None
-    reward = max(1, min(_coins(world, poster), round(_price(world, kind) * REWARD_MARKUP)))
-    if _coins(world, poster) <= 0 or taker:
-        reward = 0  # 没钱也能求人帮忙，只是没有酬劳
-    rid = f"{poster}-{kind}-{int(at)}"
-    world.run_query(
-        """
-        CREATE (:Request {id: $id, name: $id, poster: $p, kind: $k, reward: $r, status: 'open', reason: $why, created: $at,
-                          taker: $t})
-        """,
-        id=rid, p=poster, k=kind, r=int(reward), why=reason[:200], at=float(at), t=taker,
-    )
-    return {"id": rid, "poster": poster, "kind": kind, "reward": reward, "reason": reason}
+    have = _coins(world, poster)
+    reward = max(1, min(have, round(_price(world, kind) * REWARD_MARKUP))) if have > 0 else 0  # 没钱也能求人，只是没酬劳
+    todo = {"type": "deliver", "for": poster, "kind": kind, "what": kind, "why": str(reason or "")[:200],
+            "since": float(at), "source": "board", "pay": int(reward), "had": _held(world, poster, kind)}
+    contracts.put(world, contracts.OFFER, todo, key=f"{poster}|{kind}")
+    return {"id": todo["cid"], "poster": poster, "kind": kind, "reward": reward, "reason": reason}
 
 
 def known_kind(world, kind: str) -> bool:
@@ -83,69 +112,57 @@ def known_kind(world, kind: str) -> bool:
     return bool(rows and int(rows[0]["n"] or 0) > 0)
 
 
-def open_requests(world, *, exclude: str = "") -> List[Dict[str, Any]]:
-    rows = world.run_query(
-        "MATCH (r:Request {status: 'open'}) RETURN properties(r) AS r ORDER BY r.created"
-    ) or []
-    return [dict(r["r"]) for r in rows if dict(r["r"]).get("poster") != exclude]
-
-
 def recent_requests(world, limit: int = 12) -> List[Dict[str, Any]]:
-    rows = world.run_query(
-        "MATCH (r:Request) RETURN properties(r) AS r ORDER BY r.created DESC LIMIT $n", n=int(limit)
-    ) or []
-    return [dict(r["r"]) for r in rows]
+    import contracts
+
+    return [_view(c) for c in contracts.deliveries(world, status=None, limit=limit) if c.get("for")]
 
 
 def on_give(world, giver: str, receiver: str, item: str, *, at: float = 0.0) -> str:
-    """有人把东西交给发委托的人：是他要的那类就完成委托、付酬劳。返回一句话（没完成就是 ""）。"""
-    if not giver or giver == receiver:
+    """有人把东西交给 receiver：是 receiver 要的那类（giver 答应他的，或委托板上还没人接的），就算送到了
+    （todos.on_give）。了结（付酬劳、后果）：giver 是由游戏循环管的 NPC，下次过待办时了结（会记进他的记忆）；
+    玩家没有待办清单，当场了结。返回一句话（没对上就是 ""）。"""
+    import todos
+
+    got = todos.on_give(world, giver, receiver, item)
+    if not got:
         return ""
-    got = world.run_query(
-        "MATCH (i:Item {name: $n}) RETURN toLower(coalesce(i.item_kind, '')) AS k, toLower(coalesce(i.archetype, '')) AS a",
-        n=item,
+    todo = got[0]
+    if _is_player(world, giver):
+        items = [t for t in todos.load(world, giver) if todos.key(t) != todos.key(todo)]
+        todo["done"] = True
+        todos.settle(world, giver, todo, "kept")  # 先付钱（付了多少记在契约上），再拿掉
+        todos.save(world, giver, items)
+        import contracts
+
+        contracts.put(world, giver, todo, key=todos.key(todo), status="done")
+    pay = int(todo.get("pay") or 0)
+    tail = f"; {giver} gets {todo['paid'] if todo.get('paid') is not None else pay} cash" if pay else ""
+    return f"{giver} brought {receiver} the {todo.get('what') or todo.get('kind')} {receiver} asked for{tail}."
+
+
+def _is_player(world, who: str) -> bool:
+    rows = world.run_query(
+        "MATCH (p:Person {name: $n}) RETURN coalesce(p.is_player, false) OR coalesce(p.role, '') = 'player' AS p", n=who,
     ) or []
-    req, kind = None, ""
-    for k in ((got[0]["a"], got[0]["k"]) if got else ()):
-        req, kind = (open_request(world, receiver, k), k) if k else (None, "")
-        if req:
-            break
-    if not req:
-        return ""
-    import money
-
-    pay = money.pay(world, receiver, giver, int(req.get("reward") or 0))
-    world.run_query(
-        "MATCH (q:Request {id: $id}) SET q.status = 'done', q.taker = $g, q.closed = $at, q.paid = $n",
-        id=req["id"], g=giver, at=float(at), n=pay,
-    )
-    try:
-        from relations import adjust
-
-        adjust(world, receiver, giver, 2, reason=f"brought the {kind} I asked for", at=at)
-    except Exception:  # noqa: BLE001
-        pass
-    return f"{receiver}'s request for {kind} is done; {giver} gets {pay} cash."
+    return bool(rows and rows[0].get("p"))
 
 
 def tidy(world, *, now: float) -> List[str]:
-    """撤下过期的、和发委托的人自己已经弄到的。返回撤下的 id。"""
+    """撤下没人接、过期的，和挂委托的人自己已经弄到的（还没人接的那些）。返回撤下的 id。"""
+    import contracts
+
     closed = []
-    for req in open_requests(world):
-        have = world.run_query(
-            """
-            MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item) WHERE %s
-            RETURN count(i) AS n
-            """ % IS_KIND,
-            p=req["poster"], k=req["kind"],
-        ) or []
-        got = bool(have and int(have[0]["n"] or 0) > 0)
-        if got or now - float(req.get("created") or 0) > EXPIRE_AFTER:
-            world.run_query(
-                "MATCH (q:Request {id: $id}) SET q.status = 'cancelled', q.closed = $at, q.note = $why",
-                id=req["id"], at=float(now), why="got it themselves" if got else "nobody came",
-            )
-            closed.append(req["id"])
+    for c in contracts.deliveries(world):
+        if c.get("owed_by") or c.get("source") != "board":
+            continue  # 接下了的由办的人决定（Drop to-do）
+        got = _held(world, c["for"], c["kind"]) > int(c.get("had") or 0)
+        if got or now - float(c.get("since") or 0) > EXPIRE_AFTER:
+            c.pop("owed_by", None)
+            c.pop("status", None)
+            c["withdrawn"], c["note"] = True, "got it themselves" if got else "nobody came"
+            contracts.put(world, contracts.OFFER, c, key=f"{c['for']}|{c['kind']}", status="withdrawn")
+            closed.append(c["cid"])
     return closed
 
 
@@ -178,21 +195,43 @@ def requests_view(world, viewer: str = "") -> List[Dict[str, Any]]:
             "note": req.get("note") or "",
             "you_have": [pretty(i) for i in held.get(req["kind"], [])],
             "line": f"{pretty(req['poster'])} needs {req['kind']}"
-                    + (f" - pays {int(req.get("reward") or 0)} cash" if req.get("reward") else " - no pay, just a favour"),
+                    + (f" - pays {int(req.get('reward') or 0)} cash" if req.get("reward") else " - no pay, just a favour"),
         })
     return out
 
 
 def prompt_text(world, me: str) -> str:
-    """决策 prompt：别人在求什么（你能帮的标出来）。"""
-    reqs = open_requests(world, exclude=me)
-    if not reqs:
-        return ""
+    """决策 prompt：别人在求什么、还没人接的（自己接下的在待办清单上，不重复）。"""
     lines = []
-    for r in reqs[:6]:
-        pay = f"pays {r.get("reward")} cash" if r.get("reward") else "no pay"
-        if r.get("taker") == me:
-            lines.append(f"- You promised {r['poster']} {r['kind']}. Keep it with goal Fulfil request, target {r['poster']}.")
-        else:
-            lines.append(f"- {r['poster']} needs {r['kind']} ({pay}). Help with goal Fulfil request, target {r['poster']}.")
-    return "\n".join(lines)
+    for r in open_requests(world, exclude=me):
+        if r.get("taker"):
+            continue
+        pay = f"pays {r.get('reward')} cash" if r.get("reward") else "no pay"
+        lines.append(f"- {r['poster']} needs {r['kind']} ({pay}). Help with goal Fulfil request, target {r['poster']}.")
+    return "\n".join(lines[:6])
+
+
+def migrate(world) -> int:
+    """旧存档：(:Request {poster, kind, ...}) 节点换成 deliver 契约，然后删掉。
+    只认引擎委托板的那种（有 poster）；homestead 包自己的委托板（:Request {who, wants, state}）不动。"""
+    import contracts
+
+    rows = world.run_query("MATCH (r:Request) WHERE r.poster IS NOT NULL RETURN properties(r) AS r") or []
+    for row in rows:
+        r = dict(row.get("r") or {})
+        status = {"open": "open", "done": "done", "cancelled": "withdrawn"}.get(str(r.get("status") or ""), "withdrawn")
+        taker = str(r.get("taker") or "")
+        if taker and str(r.get("status") or "") == "open":
+            continue  # 对话里答应的：答应的人身上本来就记着一条（下次写回时成了契约），不重复
+        todo = {"type": "deliver", "for": str(r.get("poster") or ""), "kind": str(r.get("kind") or ""),
+                "what": str(r.get("kind") or ""), "why": str(r.get("reason") or ""),
+                "since": float(r.get("created") or 0), "source": "promise" if taker and status == "open" else "board",
+                "pay": int(r.get("reward") or 0), "had": 0}
+        if r.get("paid") is not None:
+            todo["paid"] = int(r.get("paid") or 0)
+        if not todo["for"] or not todo["kind"]:
+            continue
+        contracts.put(world, taker, todo, key=f"{todo['for']}|{todo['kind']}", status=status)
+    if rows:
+        world.run_query("MATCH (r:Request) WHERE r.poster IS NOT NULL DETACH DELETE r")
+    return len(rows)

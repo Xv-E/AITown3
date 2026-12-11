@@ -2200,39 +2200,35 @@ def _handed_over_already(world, dialogue: Dict[str, Any], to: str, kind: str) ->
 
 
 def _keep_promise(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
-    """回话的人答应给对方弄一样东西：挂一张由她接手的委托（没有酬劳）。怎么弄到她自己规划。"""
+    """回话的人答应给对方弄一样东西：记一份契约（deliver，她欠对方的，双方都看得到）。怎么弄到她自己规划。"""
     from combat import now
-    from job_board import known_kind, post
+    from job_board import known_kind
 
     kept = []
     for what in promised_things(dialogue.get("promise")):
-        if _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind, post):
+        if _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind):
             kept.append(what)
     if kept:
         dialogue["promised"] = ", ".join(kept)
 
 
-def _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind, post) -> bool:
-    """答应的其中一样：挂委托、记待办、记进双方记忆。返回挂上了没有。"""
+def _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind) -> bool:
+    """答应的其中一样：记一份契约（她的待办清单上一条，对方也看得到）、记进双方记忆。返回记上了没有。"""
     try:
         if not known_kind(world, what):
             logger.info("promise of unknown thing %r ignored", what)
             return False
         if _handed_over_already(world, dialogue, speaker_a, what):
-            return False  # 这句话里已经用工具（npc_tools.give_item）递过去了：不用再挂一张委托去弄
-        req = post(world, speaker_a, what, at=now(world), reason=f"{speaker_b} promised to get it", taker=speaker_b)
+            return False  # 这句话里已经用工具（npc_tools.give_item）递过去了：不用再记一件去弄
+        import todos
+
+        # 他在委托板上正好挂着这个：就是接下那张（带酬劳）；办成或放弃都有个交代
+        todo = todos.add(world, speaker_b, speaker_a, what, now=now(world), why=f"I promised {speaker_a} at {location}",
+                         source="promise")
     except Exception as e:  # noqa: BLE001
         logger.debug("promise failed: %s", e)
         return False
-    try:
-        import todos
-
-        # 委托一天没人办会撤下；待办记在她身上，办成或放弃都有个交代
-        todos.add(world, speaker_b, speaker_a, what, now=now(world), why=f"I promised {speaker_a} at {location}",
-                  source="promise")
-    except Exception as e:  # noqa: BLE001
-        logger.debug("promise todo failed: %s", e)
-    if not req:
+    if not todo:
         return False
     if memory is not None:
         memory.add(speaker_b, f"I promised {speaker_a} at {location} to get them {what}.", type="promise",

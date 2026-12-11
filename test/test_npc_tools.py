@@ -335,14 +335,15 @@ def test_give_closes_promise_request(world, monkeypatch):
 
 
 def test_promise_skipped_when_already_handed_over(monkeypatch):
-    """回话里已经递过去的东西，同一句里的 promise 不再挂委托（不然 NPC 还会去再做一份）。"""
+    """回话里已经递过去的东西，同一句里的 promise 不再记一件去弄（不然 NPC 还会去再做一份）。"""
     import combat
     import dialogue_service
     import job_board
+    import todos
 
     posted = []
     monkeypatch.setattr(job_board, "known_kind", lambda w, k: True)
-    monkeypatch.setattr(job_board, "post", lambda *a, **k: posted.append((a, k)) or {"id": "r"})
+    monkeypatch.setattr(todos, "add", lambda *a, **k: posted.append((a, k)) or {"kind": a[3]})
     monkeypatch.setattr(combat, "now", lambda w: 0.0)
 
     class KindWorld:
