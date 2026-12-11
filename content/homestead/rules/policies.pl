@@ -125,7 +125,7 @@ tick(homestead, E) :-
     aggregate_all(sum(V), member(_-_-V, Sold), Sum), Coins is min(40, max(1, Sum // 2)),
     length(Sold, NS),
     (   member(_-I-_, Sold), E = _{op: delete_entity, entity: I, label: 'Item'}
-    ;   between(1, Coins, _), E = _{op: spawn_item, archetype: coin, located_at: L, near: S}
+    ;   between(1, Coins, _), E = _{op: spawn_item, archetype: cash, located_at: L, near: S}
     ;   format(atom(T), "Market day: ~w sold ~w surplus goods for ~w coins.", [G, NS, Coins]),
         E = _{op: announce, text: T, source: homestead}
     ).

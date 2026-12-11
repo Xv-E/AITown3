@@ -257,6 +257,17 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
                 return False, render_text(cond.get("message") or f"not true: {cond['goal']}", ctx)
             return True, "ok"
 
+        if op == "money_gte":
+            # 手上的钞票够不够：value 可以是 @i.price，再乘 scale（见 agent/money.py）
+            from money import have
+
+            who = str(resolve_token(cond["person"], ctx))
+            need = _money_amount(cond.get("value"), cond.get("scale"), ctx)
+            got = have(world, who)
+            if got < need:
+                return False, render_text(cond.get("message") or f"Need {need} cash (have {got})", ctx)
+            return True, "ok"
+
         if op == "count":
             # 统计物品数：按 archetype / kind（可多个），可限定 location；gte / lte 比较
             n = count_items(
@@ -403,6 +414,15 @@ def _place_spawned(world, name: str, op_spec: Dict[str, Any], ctx) -> None:
     spatial.place_item(world, name, near=near)
 
 
+def _money_amount(raw: Any, scale: Any, ctx: Dict[str, Any]) -> int:
+    import math
+
+    try:
+        return max(0, int(math.floor(float(resolve_token(raw, ctx) or 0) * float(1 if scale is None else scale) + 1e-9)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
     op = (op_spec.get("op") or "").strip()
     ctx = _with_world(world, ctx)
@@ -479,6 +499,14 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         adjust(world, str(resolve_token(op_spec["a"], ctx)), str(resolve_token(op_spec["b"], ctx)),
                int(resolve_token(op_spec.get("delta", 0), ctx) or 0),
                reason=str(op_spec.get("reason") or ""), at=float(op_spec.get("at") or 0.0))
+        return
+
+    if op == "pay":
+        # 付钱：from 给 to amount（×scale，向下取整）张钞票，手上不够就给有的（见 agent/money.py）
+        from money import pay
+
+        pay(world, str(resolve_token(op_spec["from"], ctx)), str(resolve_token(op_spec["to"], ctx)),
+            _money_amount(op_spec.get("amount"), op_spec.get("scale"), ctx))
         return
 
     if op == "transfer":

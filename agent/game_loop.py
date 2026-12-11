@@ -845,7 +845,7 @@ class GameLoop:
                     continue
                 if res.ok and res.plan and not res.already_satisfied:
                     self._log(state, "intent", f"Earning first: {_goal_text(goal)}",
-                              reason=f"{float(gap.get('what') or 0):g} coins short; {goal.get('reason') or ''}")
+                              reason=f"{float(gap.get('what') or 0):g} cash short; {goal.get('reason') or ''}")
                     return res
         return None
 
@@ -887,7 +887,7 @@ class GameLoop:
             return
         if not req:
             return
-        pay = f", paying {req['reward']} coins" if req["reward"] else ""
+        pay = f", paying {req['reward']} cash" if req["reward"] else ""
         text = f"{state.agent.name} is asking for {kind}{pay}."
         self._log(state, "event", f"Posted a request: need {kind}{pay}", reason=why)
         # 公告：所有人（包括玩家）都听得到，谁能帮就来

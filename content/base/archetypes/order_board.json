@@ -4,7 +4,7 @@
   "portable": false,
   "value": 0,
   "description": "An order counter. Pay a coin to order a meal; the cook serves meals here.",
-  "accepts_from": ["kind:coin", "kind:meal"],
+  "accepts_from": ["kind:cash", "kind:meal"],
   "script": {
     "lore": "Customers pay a coin here to order food. The kitchen serves finished meals at this counter and they go to whoever ordered last.",
     "initial_state": { "orders": 0, "last_customer": "" },

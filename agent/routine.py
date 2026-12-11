@@ -86,7 +86,7 @@ class RoutineSlot:
     action: str = ""
     # 这一段是答应谁的（雇主等）；空 = 自己的安排
     for_whom: str = ""
-    # 这一班到过岗，for_whom 付多少钱（coins）
+    # 这一班到过岗，for_whom 付多少张钞票（agent/money.py）
     pay: float = 0.0
 
     @property

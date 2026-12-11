@@ -8,7 +8,7 @@
 %   风暴     风暴那天早上，长着的庄稼可能被打坏（杂草 +2）
 %   货郎     晴天早上可能来一辆货郎车（peddler_cart，停在据点的中心地点），待到第二天早上；
 %            每天卖三样东西（peddler_offer/2 是数据：原型 - 价钱），按顺序一样一样卖；
-%            barter 动作：手上铜板（item_kind = coin 或 cash）够就买下当前这一样
+%            barter 动作：手上钞票（item_kind = cash）够就买下当前这一样
 % 概率都是常量，可复现（chance/2）。
 % =====================================================================
 
@@ -113,7 +113,7 @@ current_offer(C, A, Price) :-
     cart_offers(C, Offers), ( prop(C, sold, S), number(S) -> true ; S = 0 ),
     nth0(S, Offers, A), peddler_offer(A, Price).
 
-money(I) :- prop(I, item_kind, K), memberchk(K, [coin, cash]).
+money(I) :- prop(I, item_kind, cash).
 coins(Who, Cs) :- findall(I, ( rel('HAS_ITEM', Who, I), money(I) ), Cs0), sort(Cs0, Cs).
 
 after(barter(Who, C), E) :-

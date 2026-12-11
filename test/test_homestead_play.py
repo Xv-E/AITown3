@@ -227,13 +227,13 @@ def test_rations_and_rest_days_and_work_songs():
     assert answers(songs, "E", "efficiency('Wren', work, E)") == [1.29]
 
 
-def test_market_day_sells_the_surplus_for_coins():
+def test_market_day_sells_the_surplus_for_cash():
     goods = sum((node("Item", f"T{i}", item_kind="food", archetype="turnip", value=6, portable=True) + at(f"T{i}", "Yard")
                  for i in range(8)), [])
     facts = home() + edict("E1", "market_day") + goods
     effs = phase(facts, "homestead", t(3, 5.5), t(3, 6.5))
     assert len(find(effs, op="delete_entity")) == 3, "keep 5"
-    assert len(find(effs, op="spawn_item", archetype="coin")) == 9, "3 × 6 / 2"
+    assert len(find(effs, op="spawn_item", archetype="cash")) == 9, "3 × 6 / 2"
 
 
 def test_a_feast_at_the_end_of_autumn():
@@ -262,7 +262,7 @@ def test_pests_spare_plots_with_a_scarecrow_or_a_night_watch():
 
 def test_the_peddler_sells_one_thing_after_another_for_coins():
     cart = node("Item", "Cart", item_kind="peddler_cart", offers="toy,turnip_seed", sold=0, leaves=3) + at("Cart", "Yard")
-    coins = sum((node("Item", f"C{i}", item_kind="coin") + rel("HAS_ITEM", "Keeper", f"C{i}") for i in range(7)), [])
+    coins = sum((node("Item", f"C{i}", item_kind="cash") + rel("HAS_ITEM", "Keeper", f"C{i}") for i in range(7)), [])
     effs = answers(home() + cart + coins, "E", "after(barter('Keeper', 'Cart'), E)")
     assert {"op": "spawn_item", "archetype": "toy", "held_by": "Keeper"} in effs
     assert len(find(effs, op="delete_entity")) == 6

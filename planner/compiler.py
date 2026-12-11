@@ -436,6 +436,9 @@ def _as_planned(op: Dict[str, Any]) -> Dict[str, Any]:
     return op
 
 
+_MONEY = "coins"  # 规划里钱数的名字：手上几张钞票（agent/money.py 的 with_cash_counts 写进快照）
+
+
 def _effects_on(props: Dict[str, Any]) -> List[Dict[str, Any]]:
     from world_interactions import _parse_json_field, normalize_effect
 
@@ -634,6 +637,9 @@ class Compiler:
         op = _as_planned(op)
         kind = op.get("op")
         prop = op.get("prop")
+        if kind == "pay" and _MONEY not in self.cfg.drop_props:
+            self.prop_kind[_MONEY] = "num"
+            return
         if prop in self.cfg.drop_props:
             return
         if kind == "add_prop":
@@ -798,6 +804,15 @@ class Compiler:
             return [[self._rel("LOCATED_AT", self._term(cond["entity"], env), self._term(cond["location"], env))]]
         if op == "not_held":
             return [[self._held(self._term(cond["item"], env)).negate()]]
+        if op == "money_gte":
+            # 钱（agent/money.py）：主规划不管（coins 在 drop_props 里）；带钱再求一次时比手上钞票数（快照里的 coins）
+            if _MONEY in cfg.drop_props:
+                return TRUE
+            want = cond.get("value")
+            if cond.get("scale") not in (None, 1, 1.0):
+                raise Unsupported("money_gte with scale has no PDDL form")
+            return self._cond({"op": "prop_gte", "entity": cond["person"], "label": "Person",
+                               "prop": _MONEY, "value": want}, env)
         if op in ("has_rel", "not_has_rel"):
             rel = str(cond.get("rel") or "ADJACENT_TO").upper()
             if rel in cfg.drop_relations:
@@ -871,6 +886,15 @@ class Compiler:
                 w.eff.append(self._add_prop(op, prop, t, env))
             else:
                 self._set_prop(w, prop, op.get("value"), t)
+            return w
+        if kind == "pay":
+            # 付钱：主规划不管；带钱再求一次时就是两边的钞票数（coins）一减一加
+            if _MONEY in self.cfg.drop_props:
+                return w
+            for who, sign in (("from", -1.0), ("to", 1.0)):
+                spec = {"op": "add_prop", "entity": op[who], "label": "Person", "prop": _MONEY,
+                        "delta": op.get("amount", 0), "scale": sign * float(op.get("scale", 1) or 1)}
+                w.eff.append(self._add_prop(spec, _MONEY, self._term(op[who], env), env))
             return w
         if kind == "set_state":
             if "state" in self.cfg.drop_props:

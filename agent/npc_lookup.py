@@ -97,15 +97,18 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         rows = _rows(
             world,
             """
-            MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item)
+            MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item) WHERE coalesce(i.item_kind, '') <> 'cash'
             RETURN i.name AS name, nullif(i.archetype, '') AS archetype, nullif(i.item_kind, '') AS kind LIMIT 30
             """,
             p=who,
         )
-        coins = _rows(world, "MATCH (p:Person {name: $p}) RETURN coalesce(p.coins, 0) AS c", p=who)
+        import money as _money
+
+        cash = _money.have(world, who) if who == me else 0
+        rows = [r for r in rows if r.get("kind") != _money.KIND]
         owner = "You carry" if who == me else f"{who} carries"
         items = ", ".join(_label(r) for r in rows) or "nothing"
-        money = f"; {coins[0]['c']} coins" if coins and who == me else ""
+        money = f"; {_money.text(cash)}" if cash else ""
         return f"{owner}: {items}{money}."
 
     def _known_places() -> List[str]:

@@ -137,7 +137,7 @@ class PersonSpec:
     knows: Dict[str, Any] = field(default_factory=dict)
     # llm（用大模型做决策）| routine（背景 NPC，只照日程）
     brain: str = "llm"
-    # 钱（数值）；trader = 会买卖东西的商人
+    # 起始的钱：建世界时换成这么多张钞票（agent/money.py）；trader = 会买卖东西的商人
     coins: int = 0
     trader: bool = False
     # 阵营（"monster" / "bandit" 之类的阵营见人就打）；guard = 看见犯罪会出手的守卫

@@ -41,12 +41,11 @@ class World:
         if "SET p.routine = $r" in q:
             self.routines[k["n"]] = k["r"]
             return []
-        if "coalesce(p.coins, 0) AS c" in q:
-            return [{"c": self.coins.get(k["n"], 0)}]
-        if "SET a.coins" in q:
-            self.coins[k["f"]] = self.coins.get(k["f"], 0) - k["n"]
-            self.coins[k["t"]] = self.coins.get(k["t"], 0) + k["n"]
-            return []
+        if "DELETE h" in q and "item_kind: $k" in q:  # money.pay：钞票转手
+            n = min(k["n"], self.coins.get(k["f"], 0))
+            self.coins[k["f"]] = self.coins.get(k["f"], 0) - n
+            self.coins[k["t"]] = self.coins.get(k["t"], 0) + n
+            return [{"n": n}]
         return []
 
 
@@ -232,8 +231,8 @@ def test_a_kept_shift_is_paid_and_both_sides_see_it(world, monkeypatch):
 
     world.coins = {"Mara": 20}
     todos.sync_shifts(world, "Ada", [PAID], now=at(7.5), here="Home")
-    assert todos.lines(world, "Ada", now=at(7.5))[0].endswith("; pays 5 coins)")
-    assert _keep_shift(world, PAID, monkeypatch) == ["Mara paid Ada 5 coins"]
+    assert todos.lines(world, "Ada", now=at(7.5))[0].endswith("; pays 5 cash)")
+    assert _keep_shift(world, PAID, monkeypatch) == ["Mara paid Ada 5 cash"]
     assert world.coins == {"Mara": 15, "Ada": 5}
     assert todos.owed_lines(world, "Mara", now=at(17.1)) == [
         "- Ada: be at Tavern (run the tavern) (08:00–17:00, pays 5) — came 07:30 (on time), paid 5; shift over"]
@@ -241,7 +240,7 @@ def test_a_kept_shift_is_paid_and_both_sides_see_it(world, monkeypatch):
 
 def test_the_employer_pays_only_what_they_have(world, monkeypatch):
     world.coins = {"Mara": 2}
-    assert _keep_shift(world, PAID, monkeypatch) == ["Mara paid Ada 2 of the 5 coins agreed (that is all Mara had)"]
+    assert _keep_shift(world, PAID, monkeypatch) == ["Mara paid Ada 2 of the 5 cash agreed (that is all Mara had)"]
     assert world.coins == {"Mara": 0, "Ada": 2}
 
 

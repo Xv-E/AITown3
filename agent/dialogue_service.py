@@ -1122,7 +1122,7 @@ def situation_brief(world, name: str, topic: str = "") -> str:
         rows = world.run_query(
             """
             MATCH (p:Person {name: $n})
-            RETURN coalesce(p.doing, '') AS doing, coalesce(p.coins, 0) AS coins, coalesce(p.trader, false) AS trader
+            RETURN coalesce(p.doing, '') AS doing, coalesce(p.trader, false) AS trader
             """,
             n=name,
         ) or []
@@ -1133,13 +1133,15 @@ def situation_brief(world, name: str, topic: str = "") -> str:
         about.append(str(rows[0].get("doing") or ""))
         if rows[0].get("doing"):
             lines.append(f"Right now you are trying to {rows[0]['doing']}.")
-        lines.append(f"You have {int(float(rows[0].get('coins') or 0))} coins.")
+        import money
+
+        lines.append(f"You have {money.text(money.have(world, name))}.")
     try:
         from job_board import open_requests
 
         for r in open_requests(world):
             if r["poster"] == name:
-                pay = f"you'll pay {r['reward']} coins to whoever brings it" if r.get("reward") else "you can't pay much"
+                pay = f"you'll pay {r['reward']} cash to whoever brings it" if r.get("reward") else "you can't pay much"
                 lines.append(f"You NEED {r['kind']} and posted a request for it ({pay}). Reason: {r.get('reason') or '-'}")
                 about += [str(r["kind"]), str(r.get("reason") or "")]
     except Exception:
@@ -1228,9 +1230,9 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
         things = world.run_query(
             """
             MATCH (p:Person {name: $n})
-            OPTIONAL MATCH (p)-[s:SAW]->(a:Item)
+            OPTIONAL MATCH (p)-[s:SAW]->(a:Item) WHERE coalesce(a.item_kind, '') <> 'cash'
             WITH p, collect({i: a, at: s.loc, by: s.holder}) AS seen
-            OPTIONAL MATCH (p)-[:HAS_ITEM]->(h:Item)
+            OPTIONAL MATCH (p)-[:HAS_ITEM]->(h:Item) WHERE coalesce(h.item_kind, '') <> 'cash'
             WITH seen, collect({i: h, at: null, by: $n}) AS held
             UNWIND seen + held AS x
             WITH x WHERE x.i IS NOT NULL
@@ -1310,7 +1312,7 @@ def surroundings_brief(world, name: str, topic: str = "") -> str:
         ) or []
         here = here_rows[0]["l"] if here_rows else ""
         held = world.run_query(
-            "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) "
+            "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) WHERE coalesce(i.item_kind, '') <> 'cash' "
             "RETURN i.name AS n, coalesce(i.archetype, i.item_kind, '') AS k ORDER BY n",
             n=name,
         ) or []

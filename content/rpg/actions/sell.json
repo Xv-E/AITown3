@@ -64,10 +64,8 @@
       "message": "@i is worthless right now"
     },
     {
-      "op": "prop_gte",
-      "entity": "@buyer",
-      "label": "Person",
-      "prop": "coins",
+      "op": "money_gte",
+      "person": "@buyer",
       "value": "@i.price",
       "message": "@buyer can't afford @i right now"
     },
@@ -79,20 +77,11 @@
   ],
   "effects": [
     {
-      "op": "add_prop",
-      "entity": "@c",
-      "label": "Person",
-      "prop": "coins",
-      "delta": "@i.price",
+      "op": "pay",
+      "from": "@buyer",
+      "to": "@c",
+      "amount": "@i.price",
       "scale": 0.5
-    },
-    {
-      "op": "add_prop",
-      "entity": "@buyer",
-      "label": "Person",
-      "prop": "coins",
-      "delta": "@i.price",
-      "scale": -0.5
     },
     {
       "op": "unlink",

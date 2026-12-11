@@ -630,7 +630,7 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
         head = f"{n}. {label[0].upper()}{label[1:]}"
         if is_shift(t):
             tail = (f" ({shift_when(t, now)}" + (f"; you told {t['for']} you'd be there" if t.get("for") else "")
-                    + (f"; pays {t['pay']} coins" if t.get("pay") else "") + ")")
+                    + (f"; pays {t["pay"]} cash" if t.get("pay") else "") + ")")
         elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
         else:
@@ -785,31 +785,19 @@ def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str
     return notes + [str(n) for n in got.get("notes") or [] if n]
 
 
-def _coins(world: Any, who: str) -> int:
-    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN coalesce(p.coins, 0) AS c", n=who) or []
-    try:
-        return int(float((rows[0] or {}).get("c") or 0)) if rows else 0
-    except (TypeError, ValueError):
-        return 0
-
-
 def _pay(world: Any, frm: str, to: str, amount: int, todo: Dict[str, Any]) -> str:
-    """说好的工钱：frm 付给 to，最多付他手上有的（钱只是转手）。付了多少记在契约上（对方看得到）。"""
-    paid = max(0, min(int(amount), _coins(world, frm)))
-    if paid:
-        world.run_query(
-            "MATCH (a:Person {name: $f}), (b:Person {name: $t}) "
-            "SET a.coins = coalesce(a.coins, 0) - $n, b.coins = coalesce(b.coins, 0) + $n",
-            f=frm, t=to, n=paid,
-        )
+    """说好的工钱：frm 付给 to 钞票，最多付他手上有的（钱只是转手）。付了多少记在契约上（对方看得到）。"""
+    import money
+
+    paid = money.pay(world, frm, to, amount)
     todo["paid"] = paid
     if todo.get("cid"):
         import contracts
 
         contracts.put(world, to, todo, key=key(todo), status=contracts.closed_status(todo))
     if paid < amount:
-        return f"{frm} paid {to} {paid} of the {amount} coins agreed (that is all {frm} had)"
-    return f"{frm} paid {to} {paid} coins"
+        return f"{frm} paid {to} {paid} of the {amount} cash agreed (that is all {frm} had)"
+    return f"{frm} paid {to} {paid} cash"
 
 
 # ---------- 不干了 / 辞掉：结束一份雇佣（日程里写给某人的那几段） ----------

@@ -202,15 +202,17 @@ Respond with a JSON object:
         if self.world is None:
             return ""
         try:
+            import money
+
             me = self.world.run_query(
-                "MATCH (p:Person {name: $n}) RETURN coalesce(p.coins, 0) AS c, coalesce(p.trader, false) AS t",
-                n=agent.name,
+                "MATCH (p:Person {name: $n}) RETURN coalesce(p.trader, false) AS t", n=agent.name,
             ) or []
+            cash = money.have(self.world, agent.name)
             shops = self.world.run_query(
                 """
                 MATCH (t:Person)-[:HAS_ITEM]->(i:Item)
                 WHERE coalesce(t.trader, false) AND coalesce(i.for_sale, false) AND t.name <> $n
-                RETURN t.name AS trader, collect(i.name + ' (' + toString(coalesce(i.price, i.value, 0)) + ' coins)') AS goods
+                RETURN t.name AS trader, collect(i.name + ' (' + toString(coalesce(i.price, i.value, 0)) + ' cash)') AS goods
                 """,
                 n=agent.name,
             ) or []
@@ -218,7 +220,7 @@ Respond with a JSON object:
             return ""
         if not me:
             return ""
-        lines = [f"You have {int(float(me[0].get('c') or 0))} coins."]
+        lines = [f"You have {money.text(cash)}."]
         if me[0].get("t"):
             lines.append("You are a trader: people buy your goods and sell you theirs for half their worth.")
         shops = [s for s in shops if s.get("trader") and s.get("goods")]
@@ -577,11 +579,13 @@ Respond with a JSON object:
             held = self.world.run_query(
                 """
                 MATCH (p:Person {name: $me})-[:HAS_ITEM]->(i:Item)
-                RETURN i.name AS n ORDER BY n
+                RETURN i.name AS n, i.item_kind AS k ORDER BY n
                 """,
                 me=name,
             ) or []
-            bag = [r["n"] for r in held if r.get("n")]
+            from money import fold
+
+            bag = fold((r.get("n"), r.get("k")) for r in held)
             lines.append(f"Inventory: {', '.join(bag) if bag else '(empty)'}")
         except Exception:
             lines.append("Inventory: (unknown)")
