@@ -21,13 +21,6 @@ GOAL_ACTION_MAP: Dict[str, Tuple[List[str], List[str]]] = {
     "Accumulate items": (["move", "pick_up"], ["at", "adjacent", "visited", "has-item", "item-at"]),
     "Strengthen abilities": (["move", "pick_up"], ["at", "adjacent", "visited", "has-item", "item-at"]),
     "Enhance capabilities": (["move", "pick_up"], ["at", "adjacent", "visited", "has-item", "item-at"]),
-    "Use item on": (
-        ["move", "use_on"],
-        [
-            "at", "adjacent", "visited", "has-item", "item-at", "alive",
-            "locked", "unlocked", "key-for", "connects",
-        ],
-    ),
 }
 
 
@@ -57,11 +50,6 @@ class GoalToPDDLConverter:
             if target_entity:
                 return [f"(has-item {character_name} {target_entity})"]
             return [f"(has-item {character_name} Potion)"]
-
-        if goal_term == "Use item on":
-            if target_entity:
-                return [f"(unlocked {target_entity})"]
-            return [f"(unlocked VaultDoor)"]
 
         if goal_term == "Gain information":
             if target_entity and not self._is_location(target_entity):

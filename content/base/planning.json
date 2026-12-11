@@ -15,7 +15,7 @@
   "spawn_pool_by": {},
   "max_variants": 8,
   "relevance": true,
-  "fallback": [],
+  "fallback": ["Collect item", "Accumulate items", "Use item", "Use item on"],
   "narrow_types": true,
   "negative_needs": "initial",
   "prune_objects": true,

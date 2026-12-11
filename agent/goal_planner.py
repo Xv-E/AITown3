@@ -77,6 +77,13 @@ def _item_pickability(world: "Neo4jWorld", item: str) -> Tuple[bool, str, Option
     if item_loc:
         return True, "", item_loc
 
+    boxes = world.run_query(
+        "MATCH (b:Item)-[:CONTAINS]->(i:Item {name: $n}) RETURN b.name AS box LIMIT 1",
+        n=item,
+    )
+    if boxes and boxes[0].get("box"):
+        return False, f"{item} is in {boxes[0]['box']}; it has to be taken out, not picked up", None
+
     rows = world.run_query(
         "MATCH (p:Person)-[:OWNS]->(i:Item {name: $n}) RETURN p.name AS owner LIMIT 1",
         n=item,
@@ -134,133 +141,54 @@ def _plan_collect_item(
     )
 
 
-def _door_info(world: "Neo4jWorld", door: str) -> Optional[Dict[str, Any]]:
-    rows = world.run_query(
-        """
-        MATCH (i:Item {name: $n})
-        OPTIONAL MATCH (i)-[:LOCATED_AT]->(l:Location)
-        RETURN coalesce(i.item_kind, '') AS kind,
-               coalesce(i.locked, false) AS locked,
-               coalesce(i.key_item, '') AS key_item,
-               coalesce(i.connects_to, '') AS connects_to,
-               l.name AS loc
-        LIMIT 1
-        """,
-        n=door,
-    )
-    if not rows:
-        return None
-    r = rows[0]
-    info = {
-        "kind": r.get("kind") or "",
-        "locked": bool(r.get("locked")),
-        "key_item": r.get("key_item") or "",
-        "connects_to": r.get("connects_to") or "",
-        "loc": r.get("loc"),
-    }
-    # 世界临时交互优先
-    try:
-        from world_interactions import (
-            destination_from_interaction,
-            find_interaction,
-            tools_for_target,
-        )
-
-        tools = tools_for_target(door)
-        if tools:
-            info["key_item"] = tools[0]
-            inter = find_interaction(tools[0], door)
-            if inter and info.get("loc"):
-                dest = destination_from_interaction(inter, from_loc=info["loc"])
-                if dest:
-                    info["connects_to"] = dest
-    except Exception:
-        pass
-    return info
+def _end_location(plan: List[PlanStep], start: Optional[str]) -> Optional[str]:
+    """计划走完时人在哪：最后一步移动的终点；没移动就还在原地。"""
+    travel = act("travel")
+    loc = start
+    for name, args in plan:
+        if name == travel and args:
+            loc = args[-1]
+    return loc
 
 
-def _plan_use_item_on(
+def _plan_use_on_compiled(
     world: "Neo4jWorld",
     character: str,
     target: str,
+    prefer_kind: str,
+    buf: Dict[str, str],
+    goal_data: Optional[Dict[str, Any]] = None,
+    *,
+    max_tools: int = 3,
 ) -> PlanResult:
-    """规则回退：寻路到目标前 + use_on（工具/效果来自世界临时交互；目标可为门或人物）。"""
-    from pddl import build_pathfinding_pddl
-    from solver import solve_pddl
+    """规则链拿不到工具时：编译 PDDL 规划「手上有这件工具」（箱子里取、买、采集、做都算），
+    再接上规则链的「走到目标处 + use_on」。use_on 的效果各式各样，不必写成 PDDL 目标。"""
+    from item_chain import ChainPlanner, load_world_view, parse_kind_ref, tool_options
 
-    try:
-        from world_interactions import tools_for_target
-    except Exception:
-        tools_for_target = None  # type: ignore
-
-    tools = list(tools_for_target(target) or []) if tools_for_target else []
-    is_person = target in (world.list_entities("Person") or [])
-    info = None if is_person else _door_info(world, target)
-
-    if is_person:
-        target_loc = _get_person_location(world, target)
-        if not tools or not target_loc:
-            return PlanResult(
-                success=False,
-                error=f"{target} has no usable tools or location (check accepts_from / effects_on)",
-                used_rule_based=True,
-            )
-        key = next((t for t in tools if t in _held_items(world, character)), None)
-        if not key:
-            return PlanResult(
-                success=False,
-                error=f"Must hold {'/'.join(tools)} before using on {target}",
-                used_rule_based=True,
-            )
-        to_loc = target_loc
-    else:
-        if not info:
-            return PlanResult(success=False, error=f"Target not found: {target}", used_rule_based=True)
-        can_interact = bool(tools) or str(info["kind"]).lower() == "door"
-        if not can_interact:
-            return PlanResult(success=False, error=f"{target} is not interactable", used_rule_based=True)
-        if not info["locked"] and str(info["kind"]).lower() == "door":
-            return PlanResult(success=True, plan=[], engine="rule:use-on", used_rule_based=True)
-        key = info["key_item"] or (tools[0] if tools else "")
-        target_loc = info["loc"]
-        to_loc = info["connects_to"] or target_loc
-        if not key or not target_loc:
-            return PlanResult(
-                success=False,
-                error=f"{target} missing usable tool or location (check effects_on / accepts_from)",
-                used_rule_based=True,
-            )
-        if key not in _held_items(world, character):
-            return PlanResult(
-                success=False,
-                error=f"Must hold {key} before using on {target}",
-                used_rule_based=True,
-            )
-
-    cur = _get_person_location(world, character)
-    plan: List[PlanStep] = []
-    domain_str = ""
-    problem_str = ""
-    if cur != target_loc:
-        domain_str, problem_str = build_pathfinding_pddl(world, character, target_loc)
-        result = solve_pddl(domain_str, problem_str, engines=["bfs"])
-        if not result["success"]:
-            return PlanResult(
-                success=False,
-                error=result.get("error", "Pathfinding to target failed"),
-                used_rule_based=True,
-            )
-        plan.extend(result["plan"])
-
-    plan.append(("use_on", [character, key, target, target_loc, to_loc]))
-    return PlanResult(
-        success=True,
-        plan=plan,
-        engine="rule:use-on",
-        used_rule_based=True,
-        domain_str=domain_str,
-        problem_str=problem_str,
-    )
+    view = load_world_view(world, viewer=character)
+    options = tool_options(view, target, prefer_kind)
+    if not options:
+        return PlanResult(success=False, error=f"Nothing can be used on {target}")
+    errors: List[str] = []
+    for ref in options[:max_tools]:
+        got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": ref}], buf, goal_data)
+        if not got.success:
+            errors.append(f"{ref}: {got.error}")
+            continue
+        tail = ChainPlanner(view, character)
+        tail.loc = _end_location(list(got.plan), tail.loc)
+        tail.held.append((ref, parse_kind_ref(ref) or view.kind_of(ref)))
+        if not tail.use_on(ref, target, 0):
+            errors.append(f"{ref}: {tail.error}")
+            continue
+        return PlanResult(
+            success=True,
+            plan=list(got.plan) + tail.steps,
+            engine=f"{got.engine}+rule:use-on",
+            domain_str=got.domain_str,
+            problem_str=got.problem_str,
+        )
+    return PlanResult(success=False, error="; ".join(errors) or f"No usable tool for {target}")
 
 
 def _plan_interact_with(
@@ -1280,11 +1208,14 @@ def _plan_for_goal_impl(
             load_world_view(world, viewer=character), character, str(ref), craft=bool(goal_data.get("craft"))
         )
         kind = parse_kind_ref(str(ref))
-        if steps is None and goal_data.get("craft") and kind:
-            # 规则链只认现成的物品和交互配方；采集（打水、摘浆果……）要靠编译 PDDL 先弄到手再用
+        if steps is None:
+            # 规则链只认地上现成的物品和交互配方；箱子里的、采集来的（打水、摘浆果……）要靠编译 PDDL
+            # 先弄到手再用。采集一直这样；其余看 planning.json 的 fallback 有没有 Use item
+            from compiler import load_config
             from rpg_content import gather_yield_kinds
 
-            if kind in gather_yield_kinds():
+            gather = bool(goal_data.get("craft") and kind and kind in gather_yield_kinds())
+            if gather or goal_term in load_config().fallback:
                 got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": str(ref)}], buf)
                 if got.success:
                     got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
@@ -1302,7 +1233,12 @@ def _plan_for_goal_impl(
             target = items[0] if items else None
         if not target:
             return PlanResult(success=False, error=f"{goal_term} requires target_entity")
-        return _finalize(_plan_collect_item(world, character, target))
+        collected = _plan_collect_item(world, character, target)
+        if collected.success:
+            return _finalize(collected)
+        # 规则只会捡地上的；箱子里的、要先做出来的，交给编译 PDDL 想办法（planning.json fallback）
+        want = [{"op": "has_item", "person": "@self", "item": str(target)}]
+        return _finalize(_compiled_fallback(world, character, goal_term, want, collected, buf, goal_data))
 
     if goal_term == "Use item on":
         if not target:
@@ -1316,83 +1252,32 @@ def _plan_for_goal_impl(
                         break
             except Exception:
                 target = None
-            if not target:
-                rows = world.run_query(
-                    """
-                    MATCH (i:Item)
-                    WHERE coalesce(i.item_kind, '') = 'door' AND coalesce(i.locked, false) = true
-                    RETURN i.name AS n ORDER BY n LIMIT 1
-                    """
-                )
-                target = rows[0]["n"] if rows else None
         if not target:
             return PlanResult(success=False, error="Use item on requires an interaction target")
-        # 规则路径优先（BFS 寻路 + use_on）；人物目标只走规则（PDDL 无 person use_on）
-        goal_facts = converter.convert_goal_to_pddl(
-            {"goal": goal_term, "target_entity": target}, character
+        from compiler import load_config
+        from item_chain import load_world_view, plan_use_on
+
+        prefer_kind = str(
+            goal_data.get("item_kind")
+            or (goal_data.get("metadata") or {}).get("item_kind")
+            or ""
         )
-        door = _door_info(world, target)
-        if not (door and str(door.get("kind") or "").lower() == "door"):
-            from item_chain import load_world_view, plan_use_on
-
-            prefer_kind = str(
-                goal_data.get("item_kind")
-                or (goal_data.get("metadata") or {}).get("item_kind")
-                or ""
-            )
-            tool_hint = goal_data.get("tool_hint")
-            view = load_world_view(world, viewer=character)
-            if tool_hint and not prefer_kind:
-                prefer_kind = view.kind_of(str(tool_hint))
-            steps, chain_err = plan_use_on(view, character, target, prefer_kind=prefer_kind)
-            if steps is not None:
-                return _finalize(PlanResult(
-                    success=True,
-                    plan=steps,
-                    engine="rule:chain",
-                    used_rule_based=True,
-                    goal_facts=goal_facts,
-                ))
-            if target in (world.list_entities("Person") or []):
-                return PlanResult(success=False, error=chain_err, used_rule_based=True)
-        rule = _plan_use_item_on(world, character, target)
-        rule.goal_facts = goal_facts
-        if rule.domain_str:
-            buf["domain"] = rule.domain_str
-        if rule.problem_str:
-            buf["problem"] = rule.problem_str
-        if rule.success:
-            return _finalize(rule)
-
-        if target in (world.list_entities("Person") or []):
-            return _finalize(rule)
-
-        action_names, include_predicates = converter.get_actions_for_goal(goal_term)
-        domain_name = "aitown3-use-item-on"
-        problem_name = f"{character}-use-on".lower()
-        domain_str = build_domain(action_names, domain_name=domain_name)
-        problem_str = build_problem(
-            world,
-            problem_name=problem_name,
-            domain_name=domain_name,
-            goal_facts=goal_facts,
-            include_predicates=include_predicates,
-        )
-        buf["domain"] = domain_str
-        buf["problem"] = problem_str
-        result = solve_pddl(domain_str, problem_str, engines=engines)
-        if result["success"]:
-            return _finalize(PlanResult(
-                success=True,
-                plan=result["plan"],
-                engine=result.get("engine", ""),
-                goal_facts=goal_facts,
-                domain_str=domain_str,
-                problem_str=problem_str,
-            ))
-        if result.get("error"):
-            rule.error = f"{rule.error or 'Rule fallback failed'}; PDDL: {result.get('error')}"
-        return _finalize(rule)
+        tool_hint = goal_data.get("tool_hint")
+        view = load_world_view(world, viewer=character)
+        if tool_hint and not prefer_kind:
+            prefer_kind = view.kind_of(str(tool_hint))
+        steps, chain_err = plan_use_on(view, character, target, prefer_kind=prefer_kind)
+        if steps is not None:
+            return _finalize(PlanResult(success=True, plan=steps, engine="rule:chain", used_rule_based=True))
+        failed = PlanResult(success=False, error=chain_err, used_rule_based=True)
+        if goal_term not in load_config().fallback:
+            return _finalize(failed)
+        # 规则链只会捡地上的、现做的；工具在箱子里、要买要采集的，交给编译 PDDL 去拿，最后一段照旧走过去用
+        got = _plan_use_on_compiled(world, character, target, prefer_kind, buf, goal_data)
+        if got.success:
+            return _finalize(got)
+        failed.error = f"{chain_err}; {got.error}"
+        return _finalize(failed)
 
     if goal_term == "Interact with":
         if not target:
