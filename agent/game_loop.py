@@ -558,20 +558,64 @@ class GameLoop:
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] chores {name}: {e}")
+        if not self._rule_based(state):
+            self._sync_shifts(state)
         try:
-            done, gone = todos.review(self.world, name, now=self.sim_time)
+            done = todos.review(self.world, name)
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] todos {name}: {e}")
             return
-        for t, word, note in [(t, "Done", f"I got {t['for']} the {t['what']} I said I would.") for t in done] + \
-                             [(t, "Gave up on", f"I never got {t['for']} the {t['what']} I said I would.") for t in gone]:
-            self._log(state, "todo", f"{word}: {todos.text(t)}")
-            if self.memory is not None:
-                try:
-                    self.memory.add(name, note, type="todo", actor=t["for"], target=t["for"])
-                except Exception:  # noqa: BLE001
-                    pass
+        for t in done:
+            self._log(state, "todo", f"Done: {todos.text(t)}")
+            self._remember_todo(name, t, todos.memory_note(t, done=True))
+
+    def _sync_shifts(self, state: AgentState) -> Dict[str, List[Dict[str, Any]]]:
+        """日程上的班进清单（用大模型的人）：快开工记上，到岗记几点到的，收工时没去的记一笔（日志 + 记忆）。
+        去不去由她看着清单自己定，代码不拽她过去。"""
+        import todos
+        from routine import load_person_routine
+
+        name = state.agent.name
+        try:
+            got = todos.sync_shifts(self.world, name, load_person_routine(self.world, name),
+                                    now=self.sim_time, here=state.agent.location)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] shifts {name}: {e}")
+            return {}
+        for t in got["arrived"]:
+            self._log(state, "todo", f"Arrived: {todos.text(t)}", reason=todos.lateness(t))
+        for t in got["kept"]:
+            self._log(state, "todo", f"Done: {todos.text(t)}")
+        for t in got["missed"]:
+            self._log(state, "todo", f"Missed: {todos.text(t)}")
+            self._remember_todo(name, t, todos.memory_note(t, done=False))
+        return got
+
+    def _remember_todo(self, name: str, todo: Dict[str, Any], note: str) -> None:
+        if self.memory is not None:
+            try:
+                who = todo.get("for") or name
+                self.memory.add(name, note, type="todo", actor=who, target=who)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _drop_todo(self, state: AgentState, cand: Dict[str, Any], shown: Optional[List[Dict[str, Any]]] = None) -> None:
+        """大模型选了 "Drop to-do"（args=[序号]，reason=为什么）：拿掉那条，日志和记忆里各记一笔。"""
+        import todos
+
+        name = state.agent.name
+        try:
+            t, why_not = todos.drop(self.world, name, list(cand.get("args") or []), shown=shown)
+        except Exception as e:  # noqa: BLE001
+            t, why_not = None, str(e)
+        if t is None:
+            self._log(state, "decision", f"Can't drop that to-do: {why_not}")
+            return
+        why = str(cand.get("reason") or "").strip()
+        self._log(state, "todo", f"Gave up on: {todos.text(t)}", reason=why or None)
+        self._remember_todo(name, t, todos.memory_note(t, done=False, why=why))
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
@@ -598,6 +642,10 @@ class GameLoop:
         import todos
 
         name = state.agent.name
+        try:
+            shown = todos.listed(todos.load(self.world, name))  # 序号按大模型看到的那份算：同一拍先放下一条，后面的不错位
+        except Exception:  # noqa: BLE001
+            shown = []
         out = []
         for c in cands:
             term = str(c.get("goal") or c.get("final_goal") or "")
@@ -606,11 +654,14 @@ class GameLoop:
                 # 一次要了几样（豆子和水）：一样一件，每件都核对、都记进待办，先办第一件，其余空闲时接着办
                 out.extend(dict(c, args=[a], also_asked=[x for x in args if x != a]) for a in args)
                 continue
+            if term == todos.DROP_TODO:
+                self._drop_todo(state, c, shown)  # 放下一件不是这拍要做的事：拿掉就完，不进候选
+                continue
             if term != todos.DO_TODO:
                 out.append(c)
                 continue
             try:
-                goal = todos.pick(self.world, name, list(c.get("args") or []))
+                goal = todos.pick(self.world, name, list(c.get("args") or []), shown=shown)
             except Exception:  # noqa: BLE001
                 goal = None
             if goal is None:
@@ -1952,6 +2003,16 @@ class GameLoop:
         new = diff_triggers(
             state.observation, obs, alerts=mine, slot=slot, clock=clock, sim_time=self.sim_time
         )
+        if not self._rule_based(state) and not self._is_player(state):
+            # 快开工的班记进清单，叫她想一想（去不去、什么时候动身由她定）
+            import todos
+
+            for t in (self._sync_shifts(state) or {}).get("new", []):
+                new.append(Trigger(
+                    "routine", "shift",
+                    f"{clock}: on your to-do list now: {todos.text(t)} ({todos.shift_when(t, self.sim_time)}).",
+                    0.6, self.sim_time,
+                ))
         held = self._held_state_def(state)
         if held is not None and state.observation is not None:
             from dataclasses import replace
@@ -2177,6 +2238,8 @@ class GameLoop:
         if slot is None:
             return out
         state.routine_slot_key = slot.key
+        if not self._rule_based(state):
+            return out  # 用大模型的人：日程是清单上的班（_sync_shifts），兜底照清单办，不再另塞一个日程目标
         cand = routine_goal_candidate(
             slot,
             character=state.agent.name,

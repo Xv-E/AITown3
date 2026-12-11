@@ -330,6 +330,8 @@ def learn_from(world, person: str, item: str) -> Dict[str, List[str]]:
 
     t = teaches(_props(world, item, "Item"))
     me = _props(world, person, "Person")
+    # 读过什么：对话里她才说得出上面写了什么，而不是现编
+    world.run_query("MATCH (p:Person {name: $n}), (i:Item {name: $i}) MERGE (p)-[:READ]->(i)", n=person, i=item)
     known = known_actions(me)
     new_actions = [a for a in t["actions"] if known is not None and a not in known]
     if new_actions:

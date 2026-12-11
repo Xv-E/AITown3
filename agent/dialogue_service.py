@@ -233,6 +233,9 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     things = promised_things(data.get("promise"))
     if things:
         extras["promise"] = ", ".join(things)
+    deeds = will_do_list(data.get("will_do"))
+    if deeds:
+        extras["will_do"] = deeds
     return extras
 
 
@@ -242,6 +245,40 @@ PROMISE_NOTE = (
     '(e.g. "stew", or "beans, water" for two things); otherwise leave it "". '
     "Only promise what you mean to deliver yourself."
 )
+
+
+def will_do_note() -> str:
+    """回话里答应替对方做的事（不是递一样东西）：去哪、读什么、照料什么……能做的动作从内容包里列出来。"""
+    try:
+        from goal_terms import performable_actions
+
+        verbs = [a["name"] + "".join(f" <{k.lower()}>" for _, k in a["args"])
+                 for a in performable_actions() if len(a["args"]) <= 1]
+    except Exception:  # noqa: BLE001
+        verbs = []
+    return (
+        'If you agree to do something for them other than handing over a thing, list it in "will_do", '
+        'one {"do": verb, "what": place or thing} per deed, e.g. [{"do":"read","what":"letter"}] or '
+        '[{"do":"go","what":"old ruin"}, {"do":"read","what":"cookbook"}]; otherwise []. '
+        f"Verbs: go <place>{', ' if verbs else ''}{', '.join(verbs)}. "
+        "Only list what you mean to do yourself; something you do right now in this reply needs no will_do."
+    )
+
+
+def will_do_list(raw: Any) -> List[Dict[str, str]]:
+    """"will_do" 里答应做的事：[{"do": "read", "what": "letter"}, ...]，也认 "read letter" 这样的短句。最多 3 件。"""
+    if isinstance(raw, (str, dict)):
+        raw = [raw]
+    out: List[Dict[str, str]] = []
+    for x in raw if isinstance(raw, list) else []:
+        if isinstance(x, dict):
+            do, what = str(x.get("do") or x.get("action") or "").strip(), str(x.get("what") or x.get("target") or "")
+        else:
+            do, _, what = str(x or "").strip().partition(" ")
+        do, what = do.lower()[:24], what.strip()[:60]
+        if re.fullmatch(r"[a-z][a-z _]{0,23}", do) and {"do": do, "what": what} not in out:
+            out.append({"do": do, "what": what})
+    return out[:3]
 
 
 def promised_things(raw: Any) -> List[str]:
@@ -1194,14 +1231,16 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
             OPTIONAL MATCH (p)-[s:SAW]->(a:Item)
             WITH p, collect({i: a, at: s.loc, by: s.holder}) AS seen
             OPTIONAL MATCH (p)-[:HAS_ITEM]->(h:Item)
-            WITH seen + collect({i: h, at: null, by: $n}) AS all
-            UNWIND all AS x
+            WITH seen, collect({i: h, at: null, by: $n}) AS held
+            UNWIND seen + held AS x
             WITH x WHERE x.i IS NOT NULL
             RETURN DISTINCT x.i.name AS n, properties(x.i) AS p, x.at AS at, x.by AS by
             """,
             n=name,
         ) or []
     except Exception:  # noqa: BLE001
+        # 查不了就当什么都会、什么都读过：提示词里会少几句，但要看得见（这里曾经一直静默地失败）
+        logger.warning("learning lookup failed for %s", name, exc_info=True)
         return set(), []
     import recall
 
@@ -1218,6 +1257,46 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
     picked = recall.rank(topic, [(n, txt) for n, (_, txt) in cands.items()],
                          limit=UNREAD_LIMIT, fallback=UNREAD_LIMIT, keep_all=UNREAD_LIMIT)
     return unknown_actions(me, content), [cands[n][0] for n in picked]
+
+
+READ_CHARS = 300  # 读过的东西上写的，最多带多长
+
+
+def _read_things(world, name: str, topic: str = "") -> List[str]:
+    """她读过的东西和上面写着什么（物品说明），多了只留跟话题有关的几样。
+    问起来照这个说，不现编内容。"""
+    try:
+        from content import get_content
+        from knowledge import teaches
+
+        import recall
+
+        content = get_content()
+        rows = world.run_query(
+            # 写成 type(r) = 'READ'：还没人读过东西时库里没这种关系，直接写 [:READ] 每次都会报警告
+            "MATCH (:Person {name: $n})-[r]->(i:Item) WHERE type(r) = 'READ' "
+            "RETURN i.name AS n, properties(i) AS p ORDER BY n",
+            n=name,
+        ) or []
+    except Exception:  # noqa: BLE001
+        logger.warning("read lookup failed for %s", name, exc_info=True)
+        return []
+    by_name = {str(r["n"]): dict(r.get("p") or {}) for r in rows if r.get("n")}
+    picked = recall.rank(topic, [(n, recall.item_text(n, p, content)) for n, p in by_name.items()],
+                         limit=UNREAD_LIMIT, fallback=UNREAD_LIMIT, keep_all=UNREAD_LIMIT)
+    out = []
+    for n in picked:
+        props = by_name[n]
+        text = recall.description(props, content).strip()
+        if len(text) > READ_CHARS:
+            text = text[: READ_CHARS - 1].rsplit(" ", 1)[0] + "…"
+        taught = teaches(props, content)
+        about = [*taught["places"], *taught["facts"]]
+        line = f"You have read {n}. All it says: {text}" if text else f"You have read {n}."
+        if about:
+            line += f" (From it you learned of: {', '.join(about)}.)"
+        out.append(line + " Don't add anything it doesn't say.")
+    return out
 
 
 def surroundings_brief(world, name: str, topic: str = "") -> str:
@@ -1274,6 +1353,8 @@ def surroundings_brief(world, name: str, topic: str = "") -> str:
     recipes = _known_recipes(stations, unknown)
     for thing in unread:
         lines.append(f"You know of {thing}, but you haven't read it, so you don't know what it teaches yet.")
+    for thing in _read_things(world, name, topic):
+        lines.append(thing)
     if recipes:
         # 说成她自己会做的：只写「这里能做」时模型会说成「你要是有灶台……」
         lines.append("Recipes you know (you can make these yourself: get the ingredients, go to the station): "
@@ -1329,7 +1410,7 @@ If they offer help or ask what you need, answer concretely from your situation: 
 found or how it is made, and what you'll give for it. Don't make up needs you don't have.
 If they ask for something you don't have, you can still take it on: you'll work out how yourself (make it,
 fetch it, find out how, ask around). Not knowing exactly how yet is no reason to refuse; say no only if you
-don't want to or it plainly can't be done. If you will do it, say so and set "promise". Don't make it their job
+don't want to or it plainly can't be done. If you will do it, say so and set "promise" (a thing to hand over) or "will_do" (anything else). Don't make it their job
 to get it, and don't claim to know how if you don't.
 {heart}Knowledge (do not invent beyond this):
 {clue}
@@ -1337,7 +1418,8 @@ Memory hints: {hints}
 {DIALOGUE_CRAFT}
 {limits_block}
 {favor}{PROMISE_NOTE}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word","promise":""}}
+{will_do_note()}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word","promise":"","will_do":[]}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo. trust_delta in -1..2.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
@@ -1685,6 +1767,7 @@ def _llm_dialogue(
                 "mood": parsed.get("mood"),
                 "favor": parsed.get("favor"),
                 "promise": parsed.get("promise"),
+                "will_do": parsed.get("will_do"),
             },
             gbnf=ginfo,
             elapsed_ms=elapsed,
@@ -1999,6 +2082,7 @@ def generate_talk_dialogue(
         result.pop("favor", None)
         result.pop("mood", None)
         result.pop("promise", None)
+        result.pop("will_do", None)
     for key in ("favor", "mood"):
         if utterance_meta.get(key):
             result[f"speaker_{key}"] = utterance_meta[key]
@@ -2156,6 +2240,40 @@ def _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, w
     return True
 
 
+def _keep_will_do(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
+    """回话的人答应替对方做几件事（去哪、读什么……）：每件对到一个决策目标，记成她的待办。
+    对不上的（没有这个动作、地方、东西）不记，只打日志。"""
+    import todos
+    from combat import now
+
+    kept = []
+    for deed in will_do_list(dialogue.get("will_do")):
+        try:
+            goal, said = todos.task_goal(world, speaker_b, deed["do"], deed["what"])
+        except Exception as e:  # noqa: BLE001
+            logger.debug("will_do %r failed: %s", deed, e)
+            continue
+        if goal is None:
+            logger.info("will_do %r ignored: %s", deed, said)
+            continue
+        try:
+            todo = todos.add_task(world, speaker_b, speaker_a, goal, now=now(world), text_=said,
+                                  why=f"I promised {speaker_a} at {location}")
+        except Exception as e:  # noqa: BLE001
+            logger.debug("will_do todo failed: %s", e)
+            continue
+        if todo is None:
+            continue  # 已经记着了
+        kept.append(said)
+        if memory is not None:
+            memory.add(speaker_b, f"I told {speaker_a} at {location} I would {said}.", type="promise",
+                       location=location, actor=speaker_a)
+            memory.add(speaker_a, f"{speaker_b} told me at {location} they would {said}.", type="promise",
+                       location=location, actor=speaker_b)
+    if kept:
+        dialogue["will_do_kept"] = kept
+
+
 def _apply_heart_outcomes(
     world,
     memory,
@@ -2172,6 +2290,8 @@ def _apply_heart_outcomes(
             apply_mood(world, who, dialogue[key])
     if dialogue.get("promise"):
         _keep_promise(world, memory, dialogue, speaker_a, speaker_b, location)
+    if dialogue.get("will_do"):
+        _keep_will_do(world, memory, dialogue, speaker_a, speaker_b, location)
     for giver, helper, key in (
         (speaker_b, speaker_a, "favor"),
         (speaker_a, speaker_b, "speaker_favor"),

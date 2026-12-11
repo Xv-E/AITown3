@@ -80,8 +80,8 @@ def test_handing_it_over_finishes_it(town):
     assert todos.on_give(town, "Oren", "Keeper", "Beans1") == []  # 别人送的不算她的
     [t] = todos.on_give(town, "Ada", "Keeper", "Beans1")
     assert t["given"] == "Beans1"
-    done, gone = todos.review(town, "Ada", now=1)
-    assert [d["kind"] for d in done] == ["canned"] and gone == []
+    done = todos.review(town, "Ada")
+    assert [d["kind"] for d in done] == ["canned"]
     assert todos.load(town, "Ada") == []
 
 
@@ -90,21 +90,32 @@ def test_it_counts_as_done_when_they_end_up_with_more_than_before(town):
 
     town.give("Keeper", "Beans2")  # 他本来就有一罐：不能一记下就算办成
     todos.add(town, "Ada", "Keeper", "beans", now=0)
-    assert todos.review(town, "Ada", now=1) == ([], [])
+    assert todos.review(town, "Ada") == []
     town.give("Keeper", "Beans1")
-    done, _ = todos.review(town, "Ada", now=2)
+    done = todos.review(town, "Ada")
     assert len(done) == 1
 
 
-def test_a_day_without_doing_it_she_gives_up_and_it_leaves_the_list(town):
+def test_nothing_lapses_by_itself_the_list_says_how_long_ago(town):
     import todos
 
     todos.add(town, "Ada", "Keeper", "beans", now=0)
-    day = todos._hours(todos.KEEP_HOURS)
-    assert todos.review(town, "Ada", now=day - 1) == ([], [])
-    done, gone = todos.review(town, "Ada", now=day + 1)
-    assert done == [] and [g["for"] for g in gone] == ["Keeper"]
-    assert todos.candidates(town, "Ada") == []
+    assert todos.review(town, "Ada") == []  # 多久都不会自己过期：放不放弃由大模型定
+    assert todos.lines(town, "Ada", now=todos._hours(3.5)) == ["1. Get beans for Keeper (you promised Keeper, 3 hours ago)"]
+    assert todos.lines(town, "Ada", now=todos._hours(50)) == ["1. Get beans for Keeper (you promised Keeper, 2 days ago)"]
+    assert todos.lines(town, "Ada", now=1) == ["1. Get beans for Keeper (you promised Keeper, just now)"]
+
+
+def test_drop_takes_a_promise_off_but_not_her_work(town):
+    import todos
+
+    todos.add(town, "Ada", "Keeper", "beans", now=0)
+    todos.sync_chores(town, "Ada", [MEAL], now=0)
+    assert todos.drop(town, "Ada", ["9"])[0] is None
+    t, why_not = todos.drop(town, "Ada", ["2"])
+    assert t is None and "your work" in why_not
+    t, _ = todos.drop(town, "Ada", ["#1"])
+    assert t["for"] == "Keeper" and [x.get("key") for x in todos.load(town, "Ada")] == [MEAL["key"]]
 
 
 def test_choosing_fulfil_request_records_what_was_named_or_the_posted_request(town):
@@ -179,19 +190,35 @@ def test_todos_queue_after_urgent_needs_and_before_the_routine(loop):
     assert [c["source"] for c in lp._with_todos(state, cands)] == ["survival", "todo", "routine"]
 
 
-def test_done_and_given_up_todos_are_logged_and_remembered(loop):
+def test_done_todos_are_logged_and_remembered_and_old_ones_stay(loop):
     import todos
 
     lp, state = loop
     todos.add(lp.world, "Ada", "Keeper", "beans", now=lp.sim_time)
-    todos.add(lp.world, "Ada", "Oren", "water", now=lp.sim_time - todos._hours(todos.KEEP_HOURS) - 1)
+    todos.add(lp.world, "Ada", "Oren", "water", now=lp.sim_time - todos._hours(500))
     todos.on_give(lp.world, "Ada", "Keeper", "Beans1")
     lp._review_todos(state)
     assert ("todo", "Done: get beans for Keeper") in lp.logged
-    assert ("todo", "Gave up on: get water for Oren") in lp.logged
     assert ("Ada", "I got Keeper the beans I said I would.") in lp.remembered
-    assert ("Ada", "I never got Oren the water I said I would.") in lp.remembered
-    assert todos.load(lp.world, "Ada") == []
+    assert [todos.text(t) for t in todos.load(lp.world, "Ada")] == ["get water for Oren"]
+
+
+def test_the_llm_gives_up_a_promise_with_a_reason(loop):
+    import todos
+
+    lp, state = loop
+    todos.add(lp.world, "Ada", "Oren", "water", now=0)
+    todos.sync_chores(lp.world, "Ada", [MEAL], now=0)
+    got = lp._todo_from_llm(state, [{"goal": "Drop to-do", "args": ["1"], "reason": "Oren left town", "source": "llm"},
+                                    {"goal": "Drop to-do", "args": ["2"], "source": "llm"},
+                                    {"goal": "Go to location", "target_entity": "Yard", "source": "llm"},
+                                    {"goal": "Do to-do", "args": ["2"], "source": "llm"}])
+    # 放下不是一个要去做的目标；放下 1 以后 "Do to-do 2" 仍是她看到的第 2 条（做饭），没错位
+    assert [c["goal"] for c in got] == ["Go to location", "Achieve"]
+    assert any(e[:2] == ("todo", "Gave up on: get water for Oren") for e in lp.logged)
+    assert ("Ada", "I gave up on getting Oren the water I said I would, because Oren left town.") in lp.remembered
+    assert any(e[0] == "decision" and "is your work" in e[1] for e in lp.logged)
+    assert [t.get("key") for t in todos.load(lp.world, "Ada")] == [MEAL["key"]]
 
 
 def test_taking_up_a_fulfil_request_puts_it_on_the_list(loop):
@@ -294,7 +321,7 @@ def test_beans_and_water_are_two_things_to_do_not_one(town):
     # 豆子给了，水还在清单上
     town.give("Keeper", "Beans1")
     todos.on_give(town, "Ada", "Keeper", "Beans1")
-    todos.review(town, "Ada", now=1)
+    todos.review(town, "Ada")
     assert [todos.text(t) for t in todos.load(town, "Ada")] == ["get water for Keeper"]
 
 

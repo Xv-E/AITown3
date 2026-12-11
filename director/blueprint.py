@@ -131,7 +131,7 @@ class PersonSpec:
     secret_policy: str = "share_gossip"
     trust_toward_player: int = 0
     accepts_from: List[str] = field(default_factory=list)  # 可被哪些工具 use_on
-    # 日常日程槽位：[{start,end,location,activity,goal,social,target_entity}, ...]
+    # 日常日程槽位：[{start,end,location,activity,social,action,for}, ...]（for = 这一段是答应谁的）
     routine: List[Dict[str, Any]] = field(default_factory=list)
     # 开局知识：{"all": true} 全知；{"places": [...], "items": [...]} 额外知道的地点 / 物品
     knows: Dict[str, Any] = field(default_factory=dict)
@@ -174,6 +174,8 @@ class PersonSpec:
             # 日程只写几点在哪儿（和到了进入的状态）；goal / item_kind / craft 这类「怎么做」不收
             if slot.get("action"):
                 entry["action"] = str(slot["action"]).strip()
+            if slot.get("for"):
+                entry["for"] = _clean_name(str(slot["for"]))  # 这一段是答应谁的（雇主）
             routine_out.append(entry)
         return PersonSpec(
             name=_clean_name(self.name, "Someone"),

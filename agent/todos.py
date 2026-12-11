@@ -1,20 +1,30 @@
 """
-待办：NPC 手上该办的事，记在自己身上，直到办成或者明确放弃。两种：
+待办：NPC 手上该办的事，记在自己身上，直到办成或者明确放弃。四种：
   答应别人的（promise）：替他弄一样东西交给他（for / kind）
+  答应别人的事（task）：替他做一件事，任何决策能选的目标（去哪、读什么、照料地、用什么……）（for / goal）
   分内的杂务（chore）：职业在乎的事没做到（储物处没饭、地要照料），由内容规则 chore/2 列出来
+  日程上的班（shift）：几点到几点该在哪儿（Person.routine 的一段），可以写是对谁的约定（for）；
+    去不去、晚不晚由她定（也能 Drop 说不去），代码只记几点到的、没去的
 清单不排轻重：先办哪件、要不要先顾自己，由大模型决策时看着清单自己定（"Do to-do" + 序号）。
+放不放弃也由它定（"Drop to-do" + 序号，说为什么）：代码不设期限，清单上写着每件答应了多久。
 
 大模型一拍只选一个目标，选了小步骤（先去 Cottage、先拿豆子）时大目标只在它脑子里；
 记忆被挤掉、想岔了就忘了。待办是代码记着的那份：
 
   add         决定去办（选了 Fulfil request）或对话里答应了（promise）：记一条，同一件不重复
   on_give     交东西时直接核销（relations.after_action 里调）
-  review      每次做决定前过一遍：办成的、过期的拿掉，交给调用方写记忆 / 日志
+  task_goal   对话里答应的「do what」换成决策目标（查得到这个动作、地方、东西才算）
+  add_task    对话里答应了做一件事（will_do）：记一条 task
+  on_action   做成一个动作时核销对得上的 task（走到了那里、读了那本书……）
+  memory_note 办成 / 放下时记进记忆的那句话
+  review      每次做决定前过一遍：办成的拿掉，交给调用方写记忆 / 日志
   candidates  还没办的，当候选目标排进去：大模型这拍没选它，代码兜底也会接着办
   lines       决策提示词里的一段
   asked_for   Fulfil request 点名的东西对方真要过没有（委托板上挂着，或他自己说过）
   sync_chores 按规则这一刻列出的杂务更新：新的记上，不再列出的算办成
+  sync_shifts 日程上的班：开工前一个钟头记上，人到了岗算到了，收工时拿掉（没去的记一笔）
   pick        决策里的 "Do to-do"（args = 清单上的序号）换成那条的目标
+  drop        决策里的 "Drop to-do"：大模型决定不办了，拿掉那条（分内的活不能放下）
 
 存在 Person.todos（JSON 列表）。办没办成由代码判定（东西到了对方手上），不由大模型说了算。
 """
@@ -26,9 +36,9 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 MAX_TODOS = 8
-KEEP_HOURS = 24.0      # 答应的事一天没办成就算了（记一笔「没办成」）；杂务不过期，做到了才拿掉
 GOAL = "Fulfil request"
 DO_TODO = "Do to-do"
+DROP_TODO = "Drop to-do"
 # 物品是不是这类：item_kind 或 archetype（同 job_board.IS_KIND）
 IS_KIND = "(toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)"
 
@@ -58,14 +68,61 @@ def is_chore(todo: Dict[str, Any]) -> bool:
     return todo.get("type") == "chore"
 
 
+def is_task(todo: Dict[str, Any]) -> bool:
+    return todo.get("type") == "task"
+
+
+def is_shift(todo: Dict[str, Any]) -> bool:
+    return todo.get("type") == "shift"
+
+
+def listed(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """清单上给她看、按序号点的那些：到了岗 / 说了不去的班不再列（留着只为到点收尾）。"""
+    return [t for t in items if not (is_shift(t) and (t.get("arrived") or t.get("dropped")))]
+
+
+def goal_key(goal: Dict[str, Any]) -> str:
+    """一个目标认作同一件事的写法：目标 | 对象 | 参数（不分大小写）。"""
+    args = ",".join(str(a) for a in goal.get("args") or [])
+    return f"{goal.get('goal')}|{goal.get('target_entity') or ''}|{args}".lower()
+
+
 def key(todo: Dict[str, Any]) -> str:
-    return f"chore|{todo.get('key')}" if is_chore(todo) else f"{todo.get('for')}|{todo.get('kind')}"
+    if is_chore(todo):
+        return f"chore|{todo.get('key')}"
+    if is_task(todo):
+        return f"task|{todo.get('for')}|{goal_key(todo['goal'])}"
+    if is_shift(todo):
+        return f"shift|{todo.get('key')}"
+    return f"{todo.get('for')}|{todo.get('kind')}"
 
 
 def text(todo: Dict[str, Any]) -> str:
     if is_chore(todo):
         return str(todo.get("text") or todo.get("key"))
+    if is_task(todo):
+        return f"{todo.get('text') or goal_key(todo['goal'])} for {todo.get('for')}"
+    if is_shift(todo):
+        return str(todo.get("text") or f"be at {todo.get('location')}")
     return f"get {todo.get('what') or todo.get('kind')} for {todo.get('for')}"
+
+
+def memory_note(todo: Dict[str, Any], *, done: bool, why: str = "") -> str:
+    """办成 / 放下一条答应别人的事时，记进自己记忆的那句话（放下时带上她说的理由）。"""
+    who = todo.get("for")
+    if is_shift(todo):
+        what = f" to {todo['activity']}" if todo.get("activity") else ""
+        to = f" as I told {who} I would" if who else ""
+        line = (f"I was at {todo.get('location')}{what}{to}." if done
+                else f"I didn't go to {todo.get('location')}{what}{to}.")
+    elif is_task(todo):
+        what = todo.get("text") or goal_key(todo["goal"])
+        line = f"I did what I told {who} I would: {what}." if done else f"I gave up on what I told {who} I would do: {what}."
+    else:
+        what = todo.get("what") or todo.get("kind")
+        line = f"I got {who} the {what} I said I would." if done else f"I gave up on getting {who} the {what} I said I would."
+    why = str(why or "").strip().rstrip(".")
+    return f"{line[:-1]}, because {why}." if why and not done else line
 
 
 def load(world: Any, who: str) -> List[Dict[str, Any]]:
@@ -76,7 +133,10 @@ def load(world: Any, who: str) -> List[Dict[str, Any]]:
     except (TypeError, ValueError):
         return []
     return [t for t in items if isinstance(t, dict) and (
-        (t.get("for") and t.get("kind")) or (is_chore(t) and t.get("key") and isinstance(t.get("goal"), dict)))]
+        (t.get("for") and t.get("kind"))
+        or (is_chore(t) and t.get("key") and isinstance(t.get("goal"), dict))
+        or (is_task(t) and t.get("for") and isinstance(t.get("goal"), dict))
+        or (is_shift(t) and t.get("key") and t.get("location") and isinstance(t.get("goal"), dict)))]
 
 
 def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
@@ -142,7 +202,7 @@ def on_give(world: Any, giver: str, receiver: str, item: str) -> List[Dict[str, 
     kinds = {v for v in ((got[0].get("k"), got[0].get("a")) if got else ()) if v}
     done = []
     for t in items:
-        if t["for"] == receiver and t["kind"] in kinds and not t.get("given"):
+        if not is_task(t) and t["for"] == receiver and t.get("kind") in kinds and not t.get("given"):
             t["given"] = item
             done.append(t)
     if done:
@@ -150,25 +210,163 @@ def on_give(world: Any, giver: str, receiver: str, item: str) -> List[Dict[str, 
     return done
 
 
-def review(world: Any, who: str, *, now: float) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """过一遍：返回 (办成的, 过期放下的)，都从待办里拿掉。
-    办成 = 交过去了（on_give 记的），或者对方手上那类东西比记下时多了（别的路子送到的）。"""
+def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: float, text_: str = "",
+             why: str = "", source: str = "promise") -> Optional[Dict[str, Any]]:
+    """记一条「替 for_whom 做 goal」（goal 是决策用的目标：goal / target_entity / args）。
+    已经记着就不再记。目标对不对（有没有这个地方、这个动作）由调用方先查。返回新记的那条。"""
+    for_whom = str(for_whom or "").strip()
+    if not for_whom or for_whom == who or not isinstance(goal, dict) or not goal.get("goal"):
+        return None
+    goal = {k: goal[k] for k in ("goal", "target_entity", "args") if goal.get(k)}
+    todo = {"type": "task", "for": for_whom, "goal": goal, "text": str(text_ or "").strip()[:80],
+            "why": str(why or "")[:200], "since": float(now), "source": source}
+    items = load(world, who)
+    if any(key(t) == key(todo) for t in items):
+        return None
+    items.append(todo)
+    save(world, who, items)
+    return todo
+
+
+# ---------- 对话里答应做的事（will_do）→ 决策目标 ----------
+
+_GO_WORDS = frozenset({"go", "go to", "visit", "walk", "walk to", "travel", "travel to", "head to", "explore",
+                       "look around", "check", "check on"})
+
+
+def _name_words(name: str) -> List[str]:
+    from goal_planner import _FILLER_WORDS
+
+    name = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name or ""))  # TornLetter → Torn Letter
+    return [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w and w not in _FILLER_WORDS]
+
+
+def _here_or_held(world: Any, who: str, names: List[str]) -> List[str]:
+    """几样东西里，在 who 身上或者就在他站的地方的那几样。"""
+    try:
+        rows = world.run_query(
+            "MATCH (p:Person {name: $who}) MATCH (i:Item) WHERE i.name IN $names "
+            "AND (EXISTS { (p)-[:HAS_ITEM]->(i) } OR EXISTS { (p)-[:LOCATED_AT]->(:Location)<-[:LOCATED_AT]-(i) }) "
+            "RETURN i.name AS name", who=who, names=names) or []
+    except Exception:  # noqa: BLE001
+        return []
+    return sorted({str(r["name"]) for r in rows})
+
+
+def resolve_name(world: Any, label: str, said: str, *, who: str = "") -> Optional[str]:
+    """嘴上说的（"the letter"、"old ruin"）对到图里一个 label 节点的名字。对不上或说不准是哪个，返回 None。"""
+    said = str(said or "").strip()
+    if not said:
+        return None
+    try:
+        names = [str(n) for n in world.list_entities(label) or []]
+    except Exception:  # noqa: BLE001
+        return None
+    exact = [n for n in names if n.lower() == said.lower()]
+    if exact:
+        return exact[0]
+    words = _name_words(said)
+    if not words:
+        return None
+    # 说的每个词都在名字里（"ruin" → OldRuin，"letters" → TornLetter），单复数都算
+    from goal_planner import _word_forms
+
+    found = [n for n in names if all(_word_forms(w) & set(_name_words(n)) for w in words)]
+    if len(found) == 1:
+        return found[0]
+    if len(found) > 1 and label == "Item" and who:
+        near = _here_or_held(world, who, found)  # 好几封信：说的多半是手边这封
+        if len(near) == 1:
+            return near[0]
+    return None
+
+
+def task_goal(world: Any, who: str, do: str, what: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """对话里答应的「do what」（read letter / go old ruin）换成决策目标。
+    返回 (目标, 给人看的说法)；对不上（没有这个动作、地方、东西）返回 (None, 原因)。"""
+    from content import get_content
+    from goal_terms import auto_param, performable_actions
+
+    do = re.sub(r"\s+", " ", str(do or "").strip().lower())
+    what = str(what or "").strip()
+    if not do:
+        return None, "nothing to do"
+    content = get_content()
+    if do in _GO_WORDS or content.capability_of(do) == "travel":
+        place = resolve_name(world, "Location", what)
+        if not place:
+            return None, f"no such place: {what!r}"
+        return {"goal": "Go to location", "target_entity": place}, f"go to {place}"
+    action = next((a for a in performable_actions() if a["name"].lower() == do), None)
+    if action is None:  # 说的是动作的能力名（"study" 之类）而不是动作名：只认唯一一个
+        same = [a for a in performable_actions() if (content.capability_of(a["name"]) or "").lower() == do]
+        action = same[0] if len(same) == 1 else None
+    if action is None:
+        return None, f"not something you can do: {do!r}"
+    named = action["args"]
+    if not named:
+        return {"goal": "Perform action", "target_entity": action["name"]}, action["name"]
+    if len(named) > 1:
+        return None, f"{action['name']} needs {len(named)} things named"
+    kind = named[0][1] or "Item"
+    target = resolve_name(world, kind, what, who=who)
+    if not target:
+        return None, f"no such {kind.lower()}: {what!r}"
+    return ({"goal": "Perform action", "target_entity": action["name"], "args": [target]},
+            f"{action['name']} {target}")
+
+
+# 走路类目标：走到那个地方就算到了
+_PLACE_GOALS = frozenset({"Go to location", "Explore unknown location"})
+
+
+def _matches(goal: Dict[str, Any], action: str, args: List[str], capability: str = "") -> bool:
+    """做成的这个动作是不是办成了这个目标（args 按动作参数的顺序，走路的最后一个是目的地）。"""
+    g, target = str(goal.get("goal") or ""), str(goal.get("target_entity") or "").lower()
+    want = [str(a).lower() for a in goal.get("args") or []]
+    got = [str(a).lower() for a in args]
+    if g in _PLACE_GOALS:
+        return (capability or action) in ("travel", "move") and bool(got) and got[-1] == target
+    if g == "Perform action":
+        return action.lower() == target and all(a in got for a in want)
+    # 其余目标（用东西、跟人打交道……）：动作里点到了目标对象和参数
+    return bool(target) and target in got and all(a in got for a in want)
+
+
+def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capability: str = "") -> List[Dict[str, Any]]:
+    """who 做成了 action(args)：对得上的 task 记成办成（下次 review 时拿掉）。"""
+    items = load(world, who)
+    args = [str(a) for a in args or []]
+    done = []
+    for t in items:
+        if is_task(t) and not t.get("done") and _matches(t["goal"], str(action or ""), args, capability):
+            t["done"] = True
+            done.append(t)
+    if done:
+        save(world, who, items)
+    return done
+
+
+def review(world: Any, who: str) -> List[Dict[str, Any]]:
+    """过一遍：返回办成的，从待办里拿掉。办成由代码判定：
+    task 做成了那个动作（on_action 记的）；弄东西的交过去了（on_give 记的），或者对方手上那类东西比记下时多了。
+    没办成的一直留着，放不放弃由大模型决定（drop）。"""
     items = load(world, who)
     if not items:
-        return [], []
-    keep, done, gone = [], [], []
+        return []
+    keep, done = [], []
     for t in items:
         if is_chore(t):
             keep.append(t)  # 杂务由 sync_chores 管
+        elif is_task(t):
+            (done if t.get("done") else keep).append(t)
         elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
             done.append(t)
-        elif t.get("since") is not None and now - float(t["since"]) > _hours(KEEP_HOURS):
-            gone.append(t)
         else:
             keep.append(t)
-    if done or gone:
+    if done:
         save(world, who, keep)
-    return done, gone
+    return done
 
 
 def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: float) -> List[Dict[str, Any]]:
@@ -200,13 +398,125 @@ def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: floa
     return done
 
 
+# ---------- 日程上的班（shift）：几点该在哪儿，像别的事一样放在清单上，去不去由她定 ----------
+
+SHIFT_LEAD_HOURS = 1.0  # 开工前多久记上（好让她有时间走过去）
+
+
+def _clock(t: float) -> str:
+    from routine import hour_of_day
+
+    h = hour_of_day(t)
+    return f"{int(h) % 24:02d}:{int((h - int(h)) * 60):02d}"
+
+
+def _span(slot: Any) -> float:
+    hours = (float(slot.end) - float(slot.start)) % 24
+    return hours or 24.0
+
+
+def shift_goal(slot: Any) -> Dict[str, Any]:
+    """这一班的目标（兜底时用）：到了进入状态的（work、sleep）就去那儿做那个动作，其余的只是到那儿去。"""
+    if slot.action:
+        return {"goal": "Perform action", "target_entity": slot.action, "at_location": slot.location}
+    return {"goal": "Go to location", "target_entity": slot.location}
+
+
+def shift_when(todo: Dict[str, Any], now: Optional[float]) -> str:
+    """几点到几点，以及离开工还有多久 / 开工多久了。"""
+    start, end = float(todo["start_t"]), float(todo["end_t"])
+    out = f"{_clock(start)}–{_clock(end)}"
+    if now is None:
+        return out
+    gap = (float(now) - start) / _hours(1)
+    if gap < 0:
+        mins = int(round(-gap * 60))
+        return f"{out}, starts in {mins} min" if mins < 60 else f"{out}, starts in {-gap:.0f} h"
+    mins = int(gap * 60)
+    return f"{out}, started {mins} min ago" if mins < 60 else f"{out}, started {gap:.0f} h ago"
+
+
+def _shift_for(slot: Any, start_t: float, *, now: float) -> Dict[str, Any]:
+    from routine import day_index
+
+    what = slot.activity or slot.action or ""
+    words = f"be at {slot.location}" + (f" ({what})" if what else "")
+    return {"type": "shift", "key": f"{slot.key}|day{day_index(start_t)}", "text": words,
+            "location": slot.location, "activity": what, "for": str(getattr(slot, "for_whom", "") or ""),
+            "goal": shift_goal(slot), "start_t": float(start_t), "end_t": float(start_t) + _hours(_span(slot)),
+            "since": float(now), "source": "routine"}
+
+
+def due_shifts(slots: List[Any], now: float) -> List[Dict[str, Any]]:
+    """现在这一班，加上一个钟头内要开始的下一班（各算出开工 / 收工的模拟时间）。"""
+    from routine import hour_of_day, _in_slot
+
+    out = []
+    hour = hour_of_day(now)
+    for slot in slots or []:
+        if _in_slot(hour, slot.start, slot.end):
+            since = (hour - float(slot.start)) % 24
+            out.append(_shift_for(slot, float(now) - _hours(since), now=now))
+            continue
+        until = (float(slot.start) - hour) % 24
+        if 0 < until <= SHIFT_LEAD_HOURS:
+            out.append(_shift_for(slot, float(now) + _hours(until), now=now))
+    return out
+
+
+def sync_shifts(world: Any, who: str, slots: List[Any], *, now: float, here: Optional[str]) -> Dict[str, List[Dict[str, Any]]]:
+    """按日程更新清单上的班：快开工的记上；人到了岗算到了（记下几点到的）；收工时拿掉。
+    返回 {"new": [刚记上的], "arrived": [...], "kept": [到过岗、收工了], "missed": [没去、收工了]}
+    （说了不去的收工时悄悄拿掉）。"""
+    items = load(world, who)
+    have = {key(t) for t in items}
+    fresh = [s for s in due_shifts(slots, now) if key(s) not in have]
+    out: Dict[str, List[Dict[str, Any]]] = {"new": [], "arrived": [], "kept": [], "missed": []}
+    keep, changed = [], bool(fresh)
+    for t in items + fresh:
+        if not is_shift(t):
+            keep.append(t)
+            continue
+        if now >= float(t["end_t"]):
+            changed = True
+            if t.get("arrived"):
+                out["kept"].append(t)
+            elif not t.get("dropped"):
+                out["missed"].append(t)
+            continue
+        if (not t.get("arrived") and not t.get("dropped") and here and here == t["location"]
+                and now >= float(t["start_t"]) - _hours(SHIFT_LEAD_HOURS)):
+            t["arrived"], t["arrived_t"] = True, float(now)
+            out["arrived"].append(t)
+            changed = True
+        elif any(t is f for f in fresh):
+            out["new"].append(t)
+        keep.append(t)
+    if changed:
+        save(world, who, keep)
+    return out
+
+
+def lateness(todo: Dict[str, Any]) -> str:
+    """到岗时说一句：准时 / 晚了多久。"""
+    late = (float(todo.get("arrived_t") or todo["start_t"]) - float(todo["start_t"])) / _hours(1)
+    if late <= 0:
+        return "on time"
+    mins = int(late * 60)
+    return f"{mins} min late" if mins < 60 else f"{late:.1f} h late"
+
+
 def goal_of(todo: Dict[str, Any]) -> Dict[str, Any]:
-    if is_chore(todo):
+    if is_chore(todo) or is_task(todo) or is_shift(todo):
         return dict(todo["goal"])
     return {"goal": GOAL, "target_entity": todo["for"], "args": [todo["kind"]]}
 
 
 def doable_now(todo: Dict[str, Any]) -> bool:
+    if is_task(todo):
+        return not todo.get("done")
+    if is_shift(todo):
+        return not (todo.get("arrived") or todo.get("dropped"))
     return not is_chore(todo) or bool(todo.get("now", True))
 
 
@@ -215,7 +525,7 @@ def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
     items = [t for t in load(world, who) if doable_now(t)]
     out = []
     for t in items:
-        if is_chore(t):
+        if is_chore(t) or is_shift(t):
             why = f"To do: {text(t)}"
         else:
             why = f"I said I'd {text(t)}" + (f" ({t['why']})" if t.get("why") else "")
@@ -223,31 +533,74 @@ def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
     return out
 
 
-def pick(world: Any, who: str, args: List[Any]) -> Optional[Dict[str, Any]]:
-    """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。"""
-    items = load(world, who)
+def _numbered(items: List[Dict[str, Any]], args: List[Any]) -> Optional[Dict[str, Any]]:
+    """args=[序号]（"2" / "#2"）对到清单上那一条；对不上返回 None。"""
     try:
         n = int(str((args or [""])[0]).strip().lstrip("#"))
     except ValueError:
         return None
-    if not 1 <= n <= len(items):
+    return items[n - 1] if 1 <= n <= len(items) else None
+
+
+def pick(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
+    """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。
+    shown：大模型看到的那份清单（序号按它算；同一拍里先放下了一条，后面的序号也不会错位）。"""
+    t = _numbered(shown if shown is not None else listed(load(world, who)), args)
+    if t is None or not any(key(x) == key(t) for x in listed(load(world, who))):
         return None
-    t = items[n - 1]
     return dict(goal_of(t), todo_key=key(t), reason=f"To do: {text(t)}")
 
 
-def lines(world: Any, who: str) -> List[str]:
-    """决策提示词：清单上的事，带序号。"""
+def _age(since: Any, now: Optional[float]) -> str:
+    """答应了多久（模拟时间）：just now / 3 hours ago / 2 days ago。"""
+    if since is None or now is None:
+        return ""
+    hours = max(0.0, float(now) - float(since)) / _hours(1)
+    if hours < 1:
+        return "just now"
+    if hours < 24:
+        n = int(hours)
+        return f"{n} hour{'s' if n > 1 else ''} ago"
+    n = int(hours // 24)
+    return f"{n} day{'s' if n > 1 else ''} ago"
+
+
+def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
+    """决策提示词：清单上的事，带序号；答应别人的写上答应了多久（放不放弃她自己看着办）。"""
     out = []
-    for n, t in enumerate(load(world, who), 1):
+    for n, t in enumerate(listed(load(world, who)), 1):
         label = text(t)
         head = f"{n}. {label[0].upper()}{label[1:]}"
-        if is_chore(t):
+        if is_shift(t):
+            tail = f" ({shift_when(t, now)}" + (f"; you told {t['for']} you'd be there" if t.get("for") else "") + ")"
+        elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
         else:
-            tail = f" (you promised {t['for']})"
+            age = _age(t.get("since"), now)
+            tail = f" (you promised {t['for']}{', ' + age if age else ''})"
         out.append(head + tail)
     return out
+
+
+def drop(world: Any, who: str, args: List[Any], *,
+         shown: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+    """决策里的 "Drop to-do"、args=[序号]：她决定不办了，拿掉那条。返回 (拿掉的那条, 拿不掉的原因)。
+    序号按 shown（大模型看到的那份清单）算。分内的活不能放下：做到了自己会从清单上下来。"""
+    items = load(world, who)
+    t = _numbered(shown if shown is not None else listed(items), args)
+    if t is None or not any(key(x) == key(t) for x in listed(items)):
+        return None, f"no such to-do: {args}"
+    if is_chore(t):
+        return None, f"{text(t)} is your work: it leaves the list once it is seen to"
+    if is_shift(t):
+        # 说了不去：留着这一条（标成不去），到点收掉；不然下一拍日程又把它记上
+        for x in items:
+            if key(x) == key(t):
+                x["dropped"] = True
+        save(world, who, items)
+        return t, ""
+    save(world, who, [x for x in items if key(x) != key(t)])
+    return t, ""
 
 
 # ---------- 对方真要过没有 ----------
