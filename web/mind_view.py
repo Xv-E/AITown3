@@ -217,31 +217,24 @@ def _hours(h: float) -> str:
 def routine_view(world, name: str, loop: Any = None) -> Dict[str, Any]:
     """一天的日程：每段几点到几点、去哪做什么；现在是哪一段、今天做完了没有。"""
     from narration import pretty
-    from routine import _in_slot, day_index, hour_of_day, load_person_routine
+    from routine import _in_slot, hour_of_day, load_person_routine
 
     slots = load_person_routine(world, name)
     state = loop.get_agent_state(name) if loop is not None else None
     sim_time = loop.sim_time if loop is not None else None
     hour = hour_of_day(sim_time) if sim_time is not None else None
-    done = set(getattr(state, "routine_done", []) or [])
-    today = day_index(sim_time) if sim_time is not None else None
     out = []
     for slot in slots:
-        what = slot.activity or slot.action or slot.goal
+        what = slot.activity or slot.action or ""
         extra = []
         if slot.social:
             extra.append("chats with people around")
-        if slot.once:
-            extra.append("once a day")
-        if slot.item_kind:
-            extra.append(f"needs {slot.item_kind}")
         out.append({
             "hours": f"{_hours(slot.start)}-{_hours(slot.end)}",
             "where": pretty(slot.location),
             "what": what,
             "notes": ", ".join(extra),
             "now": hour is not None and _in_slot(hour, slot.start, slot.end),
-            "done": bool(slot.once and today is not None and f"{today}:{slot.key}" in done),
         })
     held = getattr(state, "held_state", None) if state is not None else None
     return {"slots": out, "state": pretty(held) if held else ""}

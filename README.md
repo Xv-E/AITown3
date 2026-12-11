@@ -271,14 +271,6 @@ Residents of a homestead (a group of kind `homestead`) live by their needs, jobs
 - **Ambitions** (`ambitions.pl`): each resident wants something long-term. Achieving it brings pride and loyalty; failing for too long makes them restless, and they may leave.
 - All rule panels reach the client in the player state as `panels` (name → content).
 
-## Story runs (`agent/street_arc.py`)
-
-A world JSON may carry an `arc` section: a short run of game days with daily survival needs, actions shown as
-buttons, timed scenes that open choice cards, a showdown that stops time until the player chooses, and endings.
-`agent/street_arc.py` executes it and keeps its progress on an `(:Arc {name: 'Run'})` node, so saves carry it.
-No world in `worlds/` uses it at the moment (the Neon Streets world it was written for was removed with the other
-worlds). API: `GET /api/arc`, `POST /api/arc/choose {scene, option}`, `POST /api/arc/act {action}`.
-
 ## Project layout
 
 ```

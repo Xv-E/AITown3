@@ -174,7 +174,6 @@ class AgentState:
     last_social_at: float = -1e9
     recent_talk_targets: List[str] = field(default_factory=list)
     # once 槽位已完成："<day>:<slot key>"
-    routine_done: List[str] = field(default_factory=list)
     # 持续状态（内容包 states/，如 asleep）：名字 / 进入时的日程段 / 进入时刻
     held_state: Optional[str] = None
     state_slot: Optional[str] = None
@@ -1562,7 +1561,6 @@ class GameLoop:
         if action_result.success and state.current_plan and state.plan_index >= len(state.current_plan):
             if self.verbose:
                 print(f"[DONE] [{agent.name}] plan complete")
-            self._mark_routine_done(state)
             agent.complete_current_goal()
             last_actions = {a for a, _ in state.current_plan}
             if self.trigger_driven and last_actions != {"wait"}:
@@ -1734,9 +1732,6 @@ class GameLoop:
             return False
         if not state.current_plan and not state.last_goal:
             return False
-        if self._routine_slot_done(state, slot):
-            return False
-
         cand = routine_goal_candidate(
             slot,
             character=agent.name,
@@ -1907,23 +1902,6 @@ class GameLoop:
 
         return bool(load_person_routine(self.world, state.agent.name))
 
-    def _routine_done_key(self, slot_key: str) -> str:
-        from routine import day_index
-
-        return f"{day_index(self.sim_time)}:{slot_key}"
-
-    def _routine_slot_done(self, state: AgentState, slot) -> bool:
-        return bool(slot.once) and self._routine_done_key(slot.key) in state.routine_done
-
-    def _mark_routine_done(self, state: AgentState) -> None:
-        goal = state.last_goal or {}
-        key = goal.get("routine_key")
-        if goal.get("source") != "routine" or not key:
-            return
-        done = self._routine_done_key(str(key))
-        if done not in state.routine_done:
-            state.routine_done = (state.routine_done + [done])[-32:]
-
     # ----- 持续状态（内容包 states/） -----
 
     def _current_slot_key(self, state: AgentState) -> Optional[str]:
@@ -2082,17 +2060,6 @@ class GameLoop:
         if slot is None:
             return out
         state.routine_slot_key = slot.key
-        if self._routine_slot_done(state, slot):
-            if state.agent.location != slot.location:
-                out.append({
-                    "goal": "Go to location",
-                    "target_entity": slot.location,
-                    "reason": f"Routine: stay at {slot.location} ({slot.activity})",
-                    "priority": 0.72,
-                    "confidence": 0.8,
-                    "source": "routine",
-                })
-            return out
         cand = routine_goal_candidate(
             slot,
             character=state.agent.name,

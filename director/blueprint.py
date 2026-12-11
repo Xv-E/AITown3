@@ -169,22 +169,11 @@ class PersonSpec:
                 "end": float(slot.get("end", 24) or 24),
                 "location": loc,
                 "activity": str(slot.get("activity") or "").strip(),
-                "goal": str(slot.get("goal") or "Go to location").strip() or "Go to location",
                 "social": bool(slot.get("social", False)),
             }
-            te = str(slot.get("target_entity") or "").strip()
-            if te:
-                entry["target_entity"] = te if te.startswith("kind:") else _clean_name(te)
-            if slot.get("once"):
-                entry["once"] = True
-            if slot.get("craft"):
-                entry["craft"] = True
-            if isinstance(slot.get("conditions"), list):
-                entry["conditions"] = [dict(c) for c in slot["conditions"] if isinstance(c, dict)]
+            # 日程只写几点在哪儿（和到了进入的状态）；goal / item_kind / craft 这类「怎么做」不收
             if slot.get("action"):
                 entry["action"] = str(slot["action"]).strip()
-            if slot.get("item_kind"):
-                entry["item_kind"] = str(slot["item_kind"]).strip().lower()
             routine_out.append(entry)
         return PersonSpec(
             name=_clean_name(self.name, "Someone"),
@@ -783,7 +772,6 @@ def ensure_story_consistency(bp: "EventBlueprint") -> "EventBlueprint":
         terrain=getattr(bp, "terrain", None),
         factions=list(bp.factions),
         packs=list(getattr(bp, "packs", []) or []),
-        arc=getattr(bp, "arc", None),
         survival=bp.survival,
     )
 
@@ -825,8 +813,6 @@ class EventBlueprint:
     factions: List[FactionSpec] = field(default_factory=list)
     # 这个世界用哪些内容包（content/<包>；依赖自动补上，base 总在）。空 = 默认加载全部
     packs: List[str] = field(default_factory=list)
-    # 可选：一局的玩法（生存、场景、对决、结局；见 agent/street_arc.py），原样写进图
-    arc: Optional[Dict[str, Any]] = None
     # 生存数值（饱食度 / 水分 / 疾病，见 agent/survival.py）
     survival: bool = False
 
@@ -988,7 +974,6 @@ class EventBlueprint:
             terrain=self.terrain,
             factions=factions,
             packs=list(self.packs),
-            arc=self.arc,
             survival=bool(self.survival),
         )
         # 故事一致性：悬空 involves / 文案中的剧情物件等
@@ -1019,7 +1004,6 @@ class EventBlueprint:
             "social": [{"a": a, "rel": r, "b": b} for a, r, b in bp.social],
             **({"terrain": bp.terrain} if bp.terrain else {}),
             **({"packs": list(bp.packs)} if bp.packs else {}),
-            **({"arc": bp.arc} if bp.arc else {}),
             "factions": [asdict(x) for x in bp.factions],
             "counts": {
                 "locations": len(bp.locations),
@@ -1190,7 +1174,6 @@ class EventBlueprint:
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
             packs=[str(p).strip() for p in data.get("packs") or [] if str(p).strip()],
-            arc=data.get("arc") if isinstance(data.get("arc"), dict) else None,
             factions=[
                 FactionSpec(
                     name=str(x.get("name", "")),

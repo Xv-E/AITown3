@@ -116,7 +116,7 @@ def diff_triggers(
                         0.6, sim_time)]
     out: List[Trigger] = []
     if cur.slot != prev.slot and slot is not None:
-        what = slot.activity or slot.goal
+        what = slot.activity or slot.action or f"be at {slot.location}"
         out.append(Trigger(
             "routine", "routine_slot",
             f"{clock}: your routine now says '{what}' at {slot.location}.",

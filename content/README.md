@@ -285,14 +285,15 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 
 接口：`GET /api/build/blueprints`（当前区域可建列表及不可建原因），`POST /api/build {"archetype", "x", "y"}`。
 
-### Routine 里的物品目标
+### Routine 只写几点在哪儿
 
 ```json
-{ "start": 12, "end": 13, "location": "Field", "goal": "Use item", "item_kind": "food", "craft": true, "once": true }
+{ "start": 8, "end": 17, "location": "Field", "activity": "work the plots", "social": false }
 ```
 
-- `item_kind`：要用掉的物品类别；
-- `craft: true`：手边没有时允许按配方（`effects_on` 里 `spawn_item` 给 `@actor` 的交互）自己做；不写则只拿现成的（例如顾客只等厨师做好的饭）。
+日程只说什么时候在哪儿（可选 `action`：到了进入的持续状态，如 `sleep`、`work`）。
+不能写"用什么、做什么"（`goal`、`item_kind`、`craft`……）：那是替 NPC 写脚本。饿了吃什么、要不要自己做，
+由需求（饥饿等）和规划器根据现有的动作决定。
 
 ---
 
@@ -413,12 +414,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 - 规模测试：`python scripts/pddl_bench.py --scales 1 5 20 [--modes raw typed pruned capped] [--goals plank site] [--dump]`。
   它会合成不同规模的世界，比较各剪枝档位的求解时间和计划长度。
 - 目标 `Achieve`：用条件描述想要的世界状态，写法同 `requires`。
-  其中 `@self` 指规划者本人，`kind:<类别>` 表示任一该类物品。routine 里也能用：
-
-```json
-{ "start": 8, "end": 12, "location": "Village", "goal": "Achieve",
-  "conditions": [ { "op": "prop_lte", "entity": "WorkshopSite", "prop": "need_log", "value": 0 } ] }
-```
+  其中 `@self` 指规划者本人，`kind:<类别>` 表示任一该类物品。
 
 ---
 
