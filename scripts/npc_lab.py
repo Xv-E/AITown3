@@ -47,7 +47,9 @@ def load_blueprint(world_id: str, npc_file: Optional[str]):
     bp = load_world(world_id)
     if npc_file:
         data = json.loads(Path(npc_file).read_text(encoding="utf-8"))
-        swap = EventBlueprint.from_dict({"title": "x", "premise": "", "persons": [data]}).persons[0]
+        # 带上世界的地点：不然校验时日程里的地点都算不存在，整段日程被丢掉
+        places = [{"name": loc.name} for loc in bp.locations]
+        swap = EventBlueprint.from_dict({"title": "x", "premise": "", "locations": places, "persons": [data]}).persons[0]
         for i, p in enumerate(bp.persons):
             if p.role != "player":
                 bp.persons[i] = swap

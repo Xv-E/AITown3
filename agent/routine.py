@@ -222,7 +222,7 @@ def current_slot(
     for slot in slots:
         if _in_slot(hour, slot.start, slot.end):
             return slot
-    return slots[0]
+    return None  # 日程的空档：这个钟头没安排（不能当成第一段，否则上班的状态永远不结束）
 
 
 def routine_goal_candidate(
