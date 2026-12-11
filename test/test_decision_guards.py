@@ -1,4 +1,4 @@
-"""决策的几道关：没写对象的目标不收、不记成打算；兜底不反复找同一个人；剧情关了旧差事不驱使人；
+"""决策的几道关：没写对象的目标不收、不记成打算；剧情关了旧差事不驱使人；
 求助的叫法对到世界里的种类。不连 Neo4j。"""
 
 from __future__ import annotations
@@ -45,23 +45,6 @@ def test_a_target_less_goal_is_not_kept_as_an_intent_and_old_ones_are_dropped():
     assert [i["goal_data"]["goal"] for i in intents.load(old, "Ada")] == ["Collect item"]
 
 
-class Town:
-    def __init__(self, people):
-        self.people = people
-
-    def list_entities(self, label):
-        return list(self.people) if label == "Person" else ["Yard"]
-
-
-def test_the_fallback_does_not_keep_going_back_to_the_same_person():
-    from profile_planner import _pick_social
-
-    town = Town(["Ada", "Keeper", "Wren"])
-    assert _pick_social(town, "Ada")["target_entity"] == "Keeper"
-    assert _pick_social(town, "Ada", {"Keeper"})["target_entity"] == "Wren"
-    assert _pick_social(town, "Ada", {"Keeper", "Wren"}) is None
-
-
 @pytest.fixture
 def loop():
     from game_loop import AgentState, GameLoop
@@ -69,19 +52,6 @@ def loop():
     lp = GameLoop.__new__(GameLoop)
     lp.world, lp.sim_time, lp.storyteller = None, 0.0, None
     return lp, AgentState(agent=NS(name="Ada"))
-
-
-def test_who_she_talked_with_lately(loop):
-    from game_loop import TALK_AGAIN_HOURS
-    from routine import DAY_LENGTH_SECONDS
-
-    lp, state = loop
-    hour = DAY_LENGTH_SECONDS / 24.0
-    state.talked_at = {"Keeper": 10 * hour, "Wren": 2 * hour}
-    lp.sim_time = 11 * hour
-    assert lp._talked_lately(state) == {"Keeper"}
-    lp.sim_time = (10 + TALK_AGAIN_HOURS + 0.5) * hour
-    assert lp._talked_lately(state) == set()
 
 
 def test_with_the_storyteller_off_old_errands_drive_nobody(loop, monkeypatch):

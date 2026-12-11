@@ -101,9 +101,8 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
     }
 
 
-def _pick_social(world: "Neo4jWorld", character: str, avoid: Any = ()) -> Optional[Dict[str, Any]]:
-    """找个人聊聊。avoid：刚聊过的人，不再专门去找。"""
-    persons = [p for p in (world.list_entities("Person") or []) if p != character and p not in avoid]
+def _pick_social(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]]:
+    persons = [p for p in (world.list_entities("Person") or []) if p != character]
     if not persons:
         return None
     return {
@@ -263,9 +262,8 @@ _PICKERS = {
 }
 
 
-def profile_aware_pick_goal(world: "Neo4jWorld", agent: "AgentProfile", *,
-                            avoid_people: Any = ()) -> Dict[str, Any]:
-    """根据 AgentProfile 设定选择下一个目标。avoid_people：刚聊过的人，兜底不再去找他们。"""
+def profile_aware_pick_goal(world: "Neo4jWorld", agent: "AgentProfile") -> Dict[str, Any]:
+    """根据 AgentProfile 设定选择下一个目标。"""
     # 锁门任务：有钥匙或可捡钥匙时始终优先两阶段链路
     unlock_first = _pick_unlock(world, agent.name)
     if unlock_first:
@@ -276,7 +274,7 @@ def profile_aware_pick_goal(world: "Neo4jWorld", agent: "AgentProfile", *,
         picker = _PICKERS.get(kind)
         if picker is None:
             continue
-        result = _pick_social(world, agent.name, avoid_people) if kind == "social" else picker(world, agent.name)
+        result = picker(world, agent.name)
         if result:
             return result
 
