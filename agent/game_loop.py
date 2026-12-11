@@ -586,6 +586,10 @@ class GameLoop:
             return {}
         for t in got["arrived"]:
             self._log(state, "todo", f"Arrived: {todos.text(t)}", reason=todos.lateness(t))
+        for t in got.get("left", []):
+            self._log(state, "todo", f"Left the post: {todos.text(t)}")
+        for t in got.get("back", []):
+            self._log(state, "todo", f"Back at the post: {todos.text(t)}")
         for t in got["kept"]:
             self._log(state, "todo", f"Done: {todos.text(t)}")
         for t in got["missed"]:
@@ -607,7 +611,8 @@ class GameLoop:
 
         name = state.agent.name
         try:
-            t, why_not = todos.drop(self.world, name, list(cand.get("args") or []), shown=shown)
+            t, why_not = todos.drop(self.world, name, list(cand.get("args") or []), shown=shown,
+                                    why=str(cand.get("reason") or "").strip())
         except Exception as e:  # noqa: BLE001
             t, why_not = None, str(e)
         if t is None:

@@ -26,7 +26,9 @@
   pick        决策里的 "Do to-do"（args = 清单上的序号）换成那条的目标
   drop        决策里的 "Drop to-do"：大模型决定不办了，拿掉那条（分内的活不能放下）
 
-存在 Person.todos（JSON 列表）。办没办成由代码判定（东西到了对方手上），不由大模型说了算。
+存放：task / shift 是两个人之间的契约，存在图里（:Contract，contracts.py），请她办事的人也看得到
+（owed_lines：谁答应了什么、几点到岗、几点走的、没来、说了不来）；弄东西的 promise 和杂务存在 Person.todos。
+办没办成由代码判定（东西到了对方手上），不由大模型说了算。
 """
 
 from __future__ import annotations
@@ -125,23 +127,52 @@ def memory_note(todo: Dict[str, Any], *, done: bool, why: str = "") -> str:
     return f"{line[:-1]}, because {why}." if why and not done else line
 
 
-def load(world: Any, who: str) -> List[Dict[str, Any]]:
+def _valid(t: Any) -> bool:
+    return isinstance(t, dict) and bool(
+        (t.get("for") and t.get("kind"))
+        or (is_chore(t) and t.get("key") and isinstance(t.get("goal"), dict))
+        or (is_task(t) and t.get("for") and isinstance(t.get("goal"), dict))
+        or (is_shift(t) and t.get("key") and t.get("location") and isinstance(t.get("goal"), dict)))
+
+
+def _own(world: Any, who: str) -> List[Dict[str, Any]]:
+    """记在她自己身上的（弄东西的 promise、杂务；旧存档里的 task / shift 也在这儿，下次写回时搬进契约）。"""
     rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.todos AS v", n=who) or []
     raw = rows[0].get("v") if rows else None
     try:
         items = json.loads(raw) if raw else []
     except (TypeError, ValueError):
         return []
-    return [t for t in items if isinstance(t, dict) and (
-        (t.get("for") and t.get("kind"))
-        or (is_chore(t) and t.get("key") and isinstance(t.get("goal"), dict))
-        or (is_task(t) and t.get("for") and isinstance(t.get("goal"), dict))
-        or (is_shift(t) and t.get("key") and t.get("location") and isinstance(t.get("goal"), dict)))]
+    return [t for t in items if _valid(t)] if isinstance(items, list) else []
+
+
+def load(world: Any, who: str) -> List[Dict[str, Any]]:
+    """她的待办：自己身上记的，加上还欠着别人的契约（contracts.py），按记下的先后。"""
+    import contracts
+
+    own = _own(world, who)
+    have = {t.get("cid") for t in own if t.get("cid")}
+    owed = [t for t in contracts.open_for(world, who) if _valid(t) and t.get("cid") not in have]
+    for t in owed:
+        t.pop("status", None)
+    return sorted(own + owed, key=lambda t: float(t.get("since") or 0))
 
 
 def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
+    """写回：task / shift 写进契约（双方都看得到），其余记在她身上。
+    清单上没了的契约就此了结：办成的 done，没去的班 broken（说了不办的早已是 dropped）。"""
+    import contracts
+
+    mine = [t for t in items if contracts.is_contract(t)]
+    for t in mine:
+        contracts.put(world, who, t, key=key(t))
+    kept = {t.get("cid") for t in mine}
+    for t in contracts.open_for(world, who):
+        if t.get("cid") not in kept:
+            contracts.put(world, who, t, key=key(t), status=contracts.closed_status(t))
+    own = [t for t in items if not contracts.is_contract(t)]
     world.run_query("MATCH (p:Person {name: $n}) SET p.todos = $v", n=who,
-                    v=json.dumps(items[-MAX_TODOS:], ensure_ascii=False))
+                    v=json.dumps(own[-MAX_TODOS:], ensure_ascii=False))
 
 
 def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str = "",
@@ -468,10 +499,13 @@ def sync_shifts(world: Any, who: str, slots: List[Any], *, now: float, here: Opt
     """按日程更新清单上的班：快开工的记上；人到了岗算到了（记下几点到的）；收工时拿掉。
     返回 {"new": [刚记上的], "arrived": [...], "kept": [到过岗、收工了], "missed": [没去、收工了]}
     （说了不去的收工时悄悄拿掉）。"""
+    import contracts
+
     items = load(world, who)
-    have = {key(t) for t in items}
-    fresh = [s for s in due_shifts(slots, now) if key(s) not in have]
-    out: Dict[str, List[Dict[str, Any]]] = {"new": [], "arrived": [], "kept": [], "missed": []}
+    due = due_shifts(slots, now)
+    have = {key(t) for t in items} | contracts.known_keys(world, who, [key(s) for s in due])
+    fresh = [s for s in due if key(s) not in have]
+    out: Dict[str, List[Dict[str, Any]]] = {"new": [], "arrived": [], "kept": [], "missed": [], "left": [], "back": []}
     keep, changed = [], bool(fresh)
     for t in items + fresh:
         if not is_shift(t):
@@ -479,6 +513,9 @@ def sync_shifts(world: Any, who: str, slots: List[Any], *, now: float, here: Opt
             continue
         if now >= float(t["end_t"]):
             changed = True
+            if t.get("away_t") is not None:  # 收工时还不在岗：离开的那段算到收工
+                t["away_h"] = round(float(t.get("away_h") or 0) + (float(t["end_t"]) - float(t["away_t"])) / _hours(1), 2)
+                t["away_t"] = None
             if t.get("arrived"):
                 out["kept"].append(t)
             elif not t.get("dropped"):
@@ -489,12 +526,31 @@ def sync_shifts(world: Any, who: str, slots: List[Any], *, now: float, here: Opt
             t["arrived"], t["arrived_t"] = True, float(now)
             out["arrived"].append(t)
             changed = True
+        elif t.get("arrived") and now >= float(t["start_t"]) and _away_changed(t, here, now, out):
+            changed = True
         elif any(t is f for f in fresh):
             out["new"].append(t)
         keep.append(t)
     if changed:
         save(world, who, keep)
     return out
+
+
+def _away_changed(t: Dict[str, Any], here: Optional[str], now: float, out: Dict[str, List[Dict[str, Any]]]) -> bool:
+    """上班时间里离开岗位 / 回来：记下几点走的、几点回的、一共离开多久（给请她的人看）。"""
+    there = bool(here) and here == t["location"]
+    if not there and t.get("away_t") is None:
+        t["away_t"] = float(now)
+        t.setdefault("log", []).append(["left", float(now)])
+        out["left"].append(t)
+        return True
+    if there and t.get("away_t") is not None:
+        t["away_h"] = round(float(t.get("away_h") or 0) + (float(now) - float(t["away_t"])) / _hours(1), 2)
+        t["away_t"] = None
+        t.setdefault("log", []).append(["back", float(now)])
+        out["back"].append(t)
+        return True
+    return False
 
 
 def lateness(todo: Dict[str, Any]) -> str:
@@ -582,8 +638,8 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
     return out
 
 
-def drop(world: Any, who: str, args: List[Any], *,
-         shown: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+def drop(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str, Any]]] = None,
+         why: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
     """决策里的 "Drop to-do"、args=[序号]：她决定不办了，拿掉那条。返回 (拿掉的那条, 拿不掉的原因)。
     序号按 shown（大模型看到的那份清单）算。分内的活不能放下：做到了自己会从清单上下来。"""
     items = load(world, who)
@@ -592,11 +648,13 @@ def drop(world: Any, who: str, args: List[Any], *,
         return None, f"no such to-do: {args}"
     if is_chore(t):
         return None, f"{text(t)} is your work: it leaves the list once it is seen to"
-    if is_shift(t):
-        # 说了不去：留着这一条（标成不去），到点收掉；不然下一拍日程又把它记上
+    if is_task(t) or is_shift(t):
+        # 契约：标成说了不办（dropped），对方看得到；班也不会被日程再记上
         for x in items:
             if key(x) == key(t):
                 x["dropped"] = True
+                if why:
+                    x["dropped_why"] = str(why)[:200]
         save(world, who, items)
         return t, ""
     save(world, who, [x for x in items if key(x) != key(t)])
@@ -639,3 +697,53 @@ def asked_for(world: Any, me: str, target: str, what: str, heard: Iterable[str])
         return True
     # 说法不同、种类相同（他说 beans，点名的是 canned）
     return bool(kind) and any(_kind(world, w) == kind for w in sorted(said) if len(w) > 2)
+
+
+# ---------- 别人欠我的（我请人办的事、雇的人的班）：进我的决策提示词 ----------
+
+def _shift_progress(t: Dict[str, Any], now: Optional[float]) -> str:
+    status = t.get("status")
+    if status == "dropped":
+        why = t.get("dropped_why")
+        return "said they would not come" + (f" ({why})" if why else "")
+    if status == "broken":
+        return "never came"
+    if not t.get("arrived"):
+        if now is not None and now < float(t["start_t"]):
+            return "not due yet"
+        return "not there yet"
+    out = f"came {_clock(float(t['arrived_t']))} ({lateness(t)})"
+    for what, at in t.get("log") or []:
+        out += f", {what} {_clock(float(at))}"
+    if t.get("away_t") is not None and status == "open":
+        out += " — away from the post right now"
+    elif t.get("away_h"):
+        out += f" — away {float(t['away_h']):g} h in all"
+    return out + ("" if status == "open" else "; shift over")
+
+
+def _task_progress(t: Dict[str, Any]) -> str:
+    status = t.get("status")
+    if status == "dropped":
+        why = t.get("dropped_why")
+        return "gave up" + (f" ({why})" if why else "")
+    if status == "done" or t.get("done"):
+        return "done"
+    return "not done yet"
+
+
+def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]:
+    """别人欠 me 的（契约里 from = me）：谁答应了什么 / 该来上班，办得怎么样（代码记的事实）。"""
+    import contracts
+
+    out = []
+    for t in contracts.owed_to(world, me):
+        who = t.get("owed_by") or "someone"
+        if is_shift(t):
+            what = f"{who}: {t.get('text') or 'be at ' + str(t.get('location'))} ({shift_when(t, None)})"
+            out.append(f"- {what} — {_shift_progress(t, now)}")
+        elif is_task(t):
+            age = _age(t.get("since"), now)
+            what = f"{who} promised to {t.get('text') or goal_key(t['goal'])}" + (f" ({age})" if age else "")
+            out.append(f"- {what} — {_task_progress(t)}")
+    return out
