@@ -131,18 +131,17 @@ def blockers(facts, who="Wren", kind="work"):
     return got[0] if got else None
 
 
-def test_residents_work_once_they_have_a_bed_a_workplace_and_a_stockpile():
+def test_residents_work_once_they_have_a_bed_and_a_stockpile():
     assert blockers(home()) == []
     no_bed = [f for f in home() if "WrenBed" not in f]
     assert blockers(no_bed) == ["has no bed of their own under a roof"]
     outdoor_bed = [f for f in home() if f != at("WrenBed", "House")[0]] + at("WrenBed", "Yard")
     assert blockers(outdoor_bed) == ["has no bed of their own under a roof"], "the bed must be under a roof"
-    no_plot = [f for f in home() if "'Plot1'" not in f]
-    assert blockers(no_plot) == ["no plot on the homestead"]
     no_store = [f for f in home() if "'Stockpile'" not in f]
     assert blockers(no_store) == ["no stockpile to put things in"]
-    cook = home(work="cook") + node("Item", "Hearth", item_kind="kitchen_hearth") + at("Hearth", "House")
-    assert blockers(cook) == ["no turnip in the stockpile"]
+    # 职业不写要用哪个设施、要什么料：缺了什么，规划的时候自然会发现
+    cook = home(work="cook")
+    assert blockers(cook) == []
 
 
 def test_efficiency_comes_from_skill_bed_and_how_they_feel_about_the_keeper():
@@ -150,39 +149,58 @@ def test_efficiency_comes_from_skill_bed_and_how_they_feel_about_the_keeper():
     assert answers(home(trust_toward_player=5), "E", "efficiency('Wren', work, E)") == [1.43], "× (0.9 + 0.04 × 5)"
 
 
+def chores(facts, now=30.0):
+    return answers(facts, "C", "chore('Wren', C)", now=now)
+
+
+def work_wants(facts, now=30.0):
+    """上工时间里能去办的杂务（进待办清单，见 todos.py）。"""
+    return [c["goal"] for c in chores(facts, now) if c["now"]]
+
+
 def test_residents_keep_hours_on_their_own():
-    morning = wants(home(), "Wren", 30.0)
-    assert morning[0]["target"] == "work" and morning[0]["at_location"] == "Fields"
+    (morning,) = chores(home())
+    assert morning["key"] == "work:plots" and morning["now"] is True and morning["importance"] == 3
+    assert morning["goal"]["goal"] == "Achieve" and morning["goal"]["conditions"] == [
+        {"op": "prop_eq", "entity": "Plot1", "prop": "needs_care", "value": False}], "the field lies fallow"
+    (night,) = chores(home(), now=200.0)
+    assert night["now"] is False, "still on the list after work, just not now"
+    assert all(w.get("source") != "work" for w in wants(home(), "Wren", 30.0)), "work is a to-do, not a want"
     facts = home() + node("Item", "HerbBed", item_kind="herb_bed") + at("HerbBed", "Yard")
     evening = wants(facts, "Wren", 150.0)
     assert evening[0]["target"] == "pastime" and evening[0]["at_location"] == "Yard"
     assert wants(facts, "Wren", 10.0)[0]["target"] == "wait", "before work: stay around home"
     routine = home(routine='[{"start": 8, "end": 17, "location": "Fields"}]')
-    assert all(w["target"] != "work" for w in wants(routine, "Wren", 30.0)), "a written routine wins"
+    assert work_wants(routine) == [], "a written routine decides the hours"
     off = phase(home(state="working"), "jobs", 140.0, 150.0)
     assert ("set_state", "", None) in ops(off, "Wren"), "17:00: knock off"
 
 
-def test_work_builds_up_into_things_in_the_stockpile_and_skill():
-    working = (home(state="working", work_progress=0.8, work="woodcutter", skills='{"woodcutting": 3}')
-               + node("Item", "Block", item_kind="chopping_block") + at("Block", "Fields"))
-    effs = phase(working, "jobs", 45.0, 55.0)
-    assert {"op": "spawn_item", "archetype": "firewood", "located_at": "Yard", "near": "Stockpile"} in effs
-    assert ("set_prop", "work_progress", 0.151) in ops(effs, "Wren"), "0.8 + 0.3 × 1.17 = 1.151: one log, 0.151 left"
-    skills = next(e["value"] for e in effs if e.get("prop") == "skills")
-    assert json.loads(skills) == {"woodcutting": 3.05}
-    away = [f for f in working if f != at("Wren", "Fields")[0]] + at("Wren", "Yard")
-    assert phase(away, "jobs", 45.0, 55.0) == [], "you have to be at the field"
+def test_a_job_says_what_she_cares_about_and_the_planner_finds_how():
+    """职业不是生产线：在乎的事没做到就想去办（Achieve），做到了就不想；规则自己不变出任何东西。"""
+    cutter = home(work="woodcutter", skills='{"woodcutting": 3}', state="working")
+    (want,) = work_wants(cutter)
+    assert want["conditions"] == [{"op": "item_at", "entity": "kind:firewood", "location": "Yard"}]
+    assert "no firewood in the stockpile" in want["reason"]
+    assert not find_spawns(phase(cutter + node("Item", "Block", item_kind="chopping_block") + at("Block", "Fields"),
+                                 "jobs", 45.0, 55.0))
+    assert not find_spawns(phase(cutter, "jobs", 45.0, 55.0)), "standing at work makes nothing by itself"
+    stocked = cutter + node("Item", "Wood1", item_kind="firewood") + at("Wood1", "Yard")
+    assert work_wants(stocked) == []
+    carried = cutter + node("Item", "Wood1", item_kind="firewood") + at("Wood1", "Yard") + rel("HAS_ITEM", "Wren", "Wood1")
+    assert len(work_wants(carried)) == 1, "in someone's hands is not in the stockpile"
+
+    cook = home(work="cook", skills='{"cooking": 5}')
+    (want,) = work_wants(cook)
+    assert want["conditions"] == [{"op": "item_at", "entity": "kind:meal", "location": "Yard"}]
+    fed = cook + node("Item", "Stew1", item_kind="meal") + at("Stew1", "Yard")
+    assert work_wants(fed) == []
+    (line,) = [c for c in answers(fed, "T", "context('Wren', T)") if "Your work" in c]
+    assert "All in order" in line
 
 
-def test_a_cook_turns_stockpiled_turnips_into_stew():
-    cook = (home(work="cook", skills='{"cooking": 5}', state="working", work_progress=0.9)
-            + node("Item", "Hearth", item_kind="kitchen_hearth") + at("Hearth", "House")
-            + node("Item", "Turnip1", item_kind="food", archetype="turnip", value=6) + at("Turnip1", "Yard"))
-    cook = [f for f in cook if f != at("Wren", "Fields")[0]] + at("Wren", "House")
-    effs = phase(cook, "jobs", 45.0, 55.0)
-    assert {"op": "spawn_item", "archetype": "stew", "located_at": "Yard", "near": "Stockpile"} in effs
-    assert {"op": "delete_entity", "entity": "Turnip1", "label": "Item"} in effs
+def find_spawns(effs):
+    return [e for e in effs if e.get("op") == "spawn_item"]
 
 
 def test_the_home_panel_lists_residents_and_the_stockpile():
@@ -198,3 +216,25 @@ def test_the_home_panel_lists_residents_and_the_stockpile():
 
 
 
+
+
+def test_a_hobby_is_how_she_likes_to_spend_the_evening_not_a_workshop():
+    """爱好不凭空出东西：一晚上在药草床边，种花的手艺见长（效率越高长得越多），储物处里不多出药草。"""
+    evening = (home(state="at_leisure", skills='{"gardening": 2}')
+               + node("Item", "HerbBed", item_kind="herb_bed") + at("HerbBed", "Fields"))
+    effs = phase(evening, "jobs", 130.0, 140.0)
+    assert not find_spawns(effs)
+    (skills,) = [e["value"] for e in effs if e.get("prop") == "skills"]
+    assert json.loads(skills)["gardening"] == 2.05, "+0.05 × efficiency 1.08 = 0.054, kept to two places"
+    (line,) = [c for c in answers(evening, "T", "context('Wren', T)") if "hobby" in c]
+    assert "in the evening you like to potter about the herb bed" in line
+    # 奏乐：在场的人高兴
+    music = ([f for f in home(state="at_leisure", hobby="music") if f != at("Wren", "Fields")[0]]
+             + at("Wren", "Yard") + person("Pell") + at("Pell", "Yard"))  # 没有设施的爱好在家（储物处那块地）
+    effs = phase(music, "jobs", 130.0, 140.0)
+    assert {"op": "set_prop", "entity": "Pell", "label": "Person", "prop": "mood", "value": "cheerful"} in effs
+
+
+def test_carvings_come_from_a_recipe_now():
+    (r,) = answers([], "D", "recipe(whittle_figure, D)")
+    assert r == {"at": "whittling_bench", "makes": "carving", "needs": [["firewood", 1]], "skill": "crafting"}

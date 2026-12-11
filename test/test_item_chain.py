@@ -16,6 +16,7 @@ from item_chain import (  # noqa: E402
     plan_obtain,
     plan_use_on,
     plan_use_self,
+    tool_options,
 )
 
 
@@ -137,3 +138,39 @@ def test_kind_placeholders_bind_by_where_the_action_takes_them():
         ["Kai", "Kale1", "Kale2", "Cottage"]
     # 没有就留着占位（预检查会说找不到）
     assert resolve_step_args(w, "Kai", ["Kai", "kind:fish", "Forest"], "pick_up")[1] == "kind:fish"
+
+
+def test_an_alert_names_the_change_and_the_planner_picks_the_tool():
+    """告警只说「orders 要减下去」：能做到的是饭（effects_on 把 orders 减 1），不是硬币（加 1）。"""
+    view = _town()
+    view.recipes = [
+        Recipe("Vegetable1", "Stove", produces=["meal"], consumes=True),
+        Recipe("Coin1", "OrderBoard", consumes=True,
+               ops=[{"op": "add_prop", "entity": "@target", "prop": "orders", "delta": 1}]),
+        Recipe("Crate1", "MarketStall", consumes=True,
+               ops=[{"op": "add_prop", "entity": "@target", "prop": "stock", "delta": 3}]),
+    ]
+    import item_chain
+
+    real = item_chain._kind_moves
+    item_chain._kind_moves = lambda kind, target, tkind, want: kind == "meal" and want == ("orders", "down")
+    try:
+        assert tool_options(view, "OrderBoard", want=("orders", "down")) == ["kind:meal"]
+        assert tool_options(view, "OrderBoard", want=("orders", "up")) == ["Coin1", "kind:coin"]
+        steps, err = plan_use_on(view, "Bruno", "OrderBoard", want=("orders", "down"))
+        assert steps is not None, err
+        assert steps[-1] == ("use_on", ["Bruno", "kind:meal", "OrderBoard", "Tavern", "Tavern"])
+        # 货摊缺货：想把 stock 调高 → 一箱货
+        assert tool_options(view, "MarketStall", want=("stock", "up")) == ["Crate1", "kind:crate"]
+        assert tool_options(view, "MarketStall", want=("stock", "down")) == []
+    finally:
+        item_chain._kind_moves = real
+
+
+def test_alert_conditions_turn_into_the_change_wanted():
+    from item_scripts import wanted_change
+
+    assert wanted_change({"prop_lte": ["fuel", 0]}) == {"prop": "fuel", "dir": "up"}
+    assert wanted_change({"prop_gt": ["need_log", 0]}) == {"prop": "need_log", "dir": "down"}
+    assert wanted_change({"prop_false": "lit"}) == {"prop": "lit", "dir": "up"}
+    assert wanted_change({}) is None

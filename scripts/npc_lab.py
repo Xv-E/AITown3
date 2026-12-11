@@ -6,6 +6,7 @@
   python scripts/npc_lab.py --hours 24 --at 18   从傍晚 6 点起跑一整天
   python scripts/npc_lab.py --prompt             另外打印：规则给她的提示词句子、她想做的事、大模型会看到的完整提示词
   python scripts/npc_lab.py --say "How's the field?"   玩家对她说一句话（要配好大模型）
+  python scripts/npc_lab.py --ask pie            她已经答应给玩家弄一个派（像对话里答应了一样；不用大模型）
   python scripts/npc_lab.py --npc my_npc.json    换一个 NPC 文件（顶替世界里第一个非玩家角色）
   python scripts/npc_lab.py --watch              NPC 文件、世界文件或内容包规则一改就自动重跑
   python scripts/npc_lab.py --llm                用大模型做决策（配好了才行；默认用规则决策，不花钱、可复现）
@@ -236,6 +237,17 @@ def run(args) -> None:
                 print(f"          ({name} promised to get {player} {out['promised']})")
         print()
 
+    if args.ask:
+        from combat import now
+        from job_board import known_kind, post
+        import todos
+
+        if not known_kind(world, args.ask):
+            raise SystemExit(f"--ask: nothing of kind {args.ask!r} in this world or its content")
+        post(world, player, args.ask, at=now(world), reason=f"{name} promised to get it", taker=name)
+        todos.add(world, name, player, args.ask, now=now(world), why=f"I promised {player}", source="promise")
+        print(f"[{format_clock(loop.sim_time)}] ({name} has promised {player} a {args.ask})\n")
+
     # 每次决策时记下候选（引擎的日志里只有选中的那个）
     seen: Dict[int, tuple] = {}
     original = loop._decide_and_plan  # noqa: SLF001
@@ -310,6 +322,8 @@ def main() -> None:
     ap.add_argument("--step", type=float, default=0.5, help="sim seconds per tick (one game hour = 12.5)")
     ap.add_argument("--prompt", action="store_true", help="print rule context, wants and the full decision prompt")
     ap.add_argument("--say", help="something the player says to the NPC first (needs an LLM)")
+    ap.add_argument("--ask", help="the NPC has promised the player one thing of this kind (e.g. pie, stew), "
+                    "as if she said yes in a talk; no LLM needed")
     ap.add_argument("--llm", action="store_true", help="LLM decisions if one is configured")
     ap.add_argument("--watch", action="store_true", help="re-run whenever the NPC, world or content files change")
     args = ap.parse_args()

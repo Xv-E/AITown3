@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
@@ -11,6 +12,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 from goal_to_pddl import GoalToPDDLConverter
 from registry import act
 from trace_util import record_trace
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
@@ -151,6 +154,13 @@ def _end_location(plan: List[PlanStep], start: Optional[str]) -> Optional[str]:
     return loc
 
 
+def _wanted_change(goal_data: Optional[Dict[str, Any]]) -> Optional[Tuple[str, str]]:
+    """目标里写的「想让它的哪个属性往哪边变」（物品告警给的），没有就是 None。"""
+    want = (goal_data or {}).get("wants") or {}
+    prop, direction = str(want.get("prop") or ""), str(want.get("dir") or "")
+    return (prop, direction) if prop and direction in ("up", "down", "set") else None
+
+
 def _plan_use_on_compiled(
     world: "Neo4jWorld",
     character: str,
@@ -166,7 +176,7 @@ def _plan_use_on_compiled(
     from item_chain import ChainPlanner, load_world_view, parse_kind_ref, tool_options
 
     view = load_world_view(world, viewer=character)
-    options = tool_options(view, target, prefer_kind)
+    options = tool_options(view, target, prefer_kind, _wanted_change(goal_data))
     if not options:
         return PlanResult(success=False, error=f"Nothing can be used on {target}")
     errors: List[str] = []
@@ -1012,19 +1022,26 @@ def _plan_compiled_once(
                                           pay=pay, coin_weight=weight)
             except Exception:  # noqa: BLE001
                 gaps = []
-        if hidden:
+        content = get_content()
+        places = know.places if not know.omniscient else ()
+
+        def _news(p: Dict[str, Any]) -> bool:
+            n = news_for(p, props, places=places, content=content)
+            return bool(n["actions"]) or (not know.omniscient and bool(n["places"]))
+
+        # 没读过、读了能学到东西的：没学会的动作，或者她还不知道的地方（信、地图）
+        unread = [(n, p) for n, (label, p) in sorted(snap.objects.items()) if label == "Item" and _news(p)]
+        if hidden or unread:
             # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的。
             # 东西多了只提跟这件事有关的几样（recall：关键词 / 语义），带上说明；
             # 放在最前面，存成卡住的打算时被截断的是后面的 PDDL 错误，不是书名。
             import recall
 
-            content = get_content()
-            unread = [(n, p) for n, (label, p) in sorted(snap.objects.items())
-                      if label == "Item" and news_for(p, props, content=content)["actions"]]
             query = recall.goal_query(goal_data, conditions)
             picked = recall.rank(query, [((n, p), recall.item_text(n, p, content)) for n, p in unread],
                                  limit=UNREAD_LIMIT, fallback=UNREAD_FALLBACK)
-            note = "There are things you haven't learned how to do yet"
+            note = ("There are things you haven't learned how to do yet" if hidden
+                    else "There may be places you don't know about yet")
             if picked:
                 note += f"; you haven't read: {'; '.join(recall.describe(n, p, content) for n, p in picked)}"
                 found += [{"kind": "unread", "what": n} for n, _ in picked]
@@ -1032,6 +1049,11 @@ def _plan_compiled_once(
         if gaps:
             err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
         found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + found
+        if not know.omniscient:
+            leads = _leads(world, character, conditions, overrides, snap, hidden=bool(hidden or gaps))
+            if leads:
+                err = f"{'; '.join(_lead_text(g) for g in leads)}. {err}"
+                found += leads
         return PlanResult(success=False, error=err, gaps=found)
     done = PlanResult(
         success=True,
@@ -1041,6 +1063,51 @@ def _plan_compiled_once(
         problem_str=result.get("problem") or "",
     )
     return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) if use_money else done
+
+
+LEAD_PLACES = 4  # 没去看过的地方最多提几个
+
+
+def _lead_text(gap: Dict[str, Any]) -> str:
+    if gap["kind"] == "find":
+        return f"You don't know where to find {gap['what']}"
+    return f"You know of places you haven't looked around yet: {gap['what']}"
+
+
+def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]],
+           overrides: Optional[Dict[str, Any]], snap: Any, *, hidden: bool) -> List[Dict[str, Any]]:
+    """按她知道的做不成时，还能说的线索（只描述，去不去找由她决定）：
+    - find：她会做了，照实情却做得成，差的是她没见过的东西：说是什么（种类），不说在哪；
+      还有没学会的做法时不说（那等于先知道了配方要什么）。
+    - explore：知道有、还没去看过的地方。"""
+    out: List[Dict[str, Any]] = []
+    if not hidden:
+        try:
+            from compiler import load_snapshot, plan_compiled
+
+            truth = load_snapshot(world)
+            res = plan_compiled(world, character, conditions, overrides=overrides, snapshot=truth)
+            kinds: List[str] = []
+            for _, args in (res.get("plan") or []) if res.get("success") else []:
+                for a in args:
+                    label, props = truth.objects.get(a) or ("", {})
+                    if label == "Item" and a not in snap.objects:
+                        k = str(props.get("archetype") or props.get("item_kind") or a).lower()
+                        if k not in kinds:
+                            kinds.append(k)
+            out += [{"kind": "find", "what": k} for k in kinds]
+        except Exception:  # noqa: BLE001
+            logger.debug("find leads failed", exc_info=True)
+    try:
+        from knowledge import current_location, unlooked_places
+
+        here = current_location(world, character)
+        places = [p for p in unlooked_places(world, character) if p != here][:LEAD_PLACES]
+        if places:
+            out.append({"kind": "explore", "what": ", ".join(places)})
+    except Exception:  # noqa: BLE001
+        logger.debug("explore leads failed", exc_info=True)
+    return out
 
 
 def _coin_weight(props: Dict[str, Any]) -> float:
@@ -1266,7 +1333,8 @@ def _plan_for_goal_impl(
         view = load_world_view(world, viewer=character)
         if tool_hint and not prefer_kind:
             prefer_kind = view.kind_of(str(tool_hint))
-        steps, chain_err = plan_use_on(view, character, target, prefer_kind=prefer_kind)
+        steps, chain_err = plan_use_on(view, character, target, prefer_kind=prefer_kind,
+                                       want=_wanted_change(goal_data))
         if steps is not None:
             return _finalize(PlanResult(success=True, plan=steps, engine="rule:chain", used_rule_based=True))
         failed = PlanResult(success=False, error=chain_err, used_rule_based=True)

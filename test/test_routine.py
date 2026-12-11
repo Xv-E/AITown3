@@ -70,7 +70,6 @@ def test_routine_goal_and_social_gate():
                 "location": "CampfireClearing",
                 "activity": "dinner",
                 "social": True,
-                "goal": "Gain information",
             }
         ]
     )
@@ -88,6 +87,24 @@ def test_routine_goal_and_social_gate():
     )
     g = social_interrupt_goal("Rowan", activity="dinner")
     assert g["goal"] == "Gain information" and g["target_entity"] == "Rowan"
+    # 到场了：和那儿的人聊聊（找谁由社交打断补全）
+    here = routine_goal_candidate(slot, character="Ash", current_location="CampfireClearing")
+    assert here["goal"] == "Gain information" and here["target_entity"] is None
+
+
+def test_a_routine_says_where_to_be_not_what_to_do():
+    """日程不是脚本：goal / item_kind / craft 这些「怎么做」的字段不收，只剩「几点在哪儿」和到了进入的状态。"""
+    [meal, night] = parse_routine([
+        {"start": 12, "end": 13, "location": "Field", "goal": "Use item", "item_kind": "food", "craft": True,
+         "once": True},
+        {"start": 21, "end": 6, "location": "Shelter", "action": "sleep"},
+    ])
+    assert not hasattr(meal, "item_kind") and not hasattr(meal, "craft") and not hasattr(meal, "goal")
+    cand = routine_goal_candidate(meal, character="Ash", current_location="Forest")
+    assert cand["goal"] == "Go to location" and cand["target_entity"] == "Field"
+    assert "item_kind" not in cand and "craft" not in cand
+    sleep = routine_goal_candidate(night, character="Ash", current_location="Forest")
+    assert sleep["goal"] == "Perform action" and sleep["target_entity"] == "sleep" and sleep["at_location"] == "Shelter"
 
 
 if __name__ == "__main__":
@@ -95,4 +112,5 @@ if __name__ == "__main__":
     test_day_night_and_meals()
     test_parse_and_current_slot_cross_midnight()
     test_routine_goal_and_social_gate()
+    test_a_routine_says_where_to_be_not_what_to_do()
     print("ok")

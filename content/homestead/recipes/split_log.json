@@ -1,0 +1,17 @@
+{
+  "id": "split_log",
+  "label": "Split a log",
+  "inputs": [
+    {
+      "kind": "log",
+      "count": 1
+    }
+  ],
+  "station": "chopping_block",
+  "output": {
+    "archetype": "firewood"
+  },
+  "duration": 1,
+  "skill": "woodcutting",
+  "description": "Split a log into firewood at the chopping block."
+}

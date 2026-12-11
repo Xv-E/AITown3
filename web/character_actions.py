@@ -1038,15 +1038,6 @@ def get_play_state(world) -> Dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         print(f"[PANEL] {e}")
         panels, economy = {}, {}
-    try:
-        import street_arc
-        from world_simulator import get_world_simulator
-
-        arc = street_arc.view(world, get_world_simulator().sim_time)
-    except Exception as e:  # noqa: BLE001
-        print(f"[WARN] arc view: {e}")
-        arc = None
-
     containers = containers_at_location(world, loc) if loc else []
     people = [p for p in (context.get("people_here") or []) if p.get("name")]
     person_items = {p["name"]: held_item_details(world, p["name"]) for p in people}
@@ -1089,7 +1080,6 @@ def get_play_state(world) -> Dict[str, Any]:
         "faction_chronicle": faction_chronicle,
         "economy": economy,
         "panels": panels,
-        "arc": arc,
         "map": list_locations_graph(world),
         "world": world_view(world, name),
         "simulation": _play_simulation_snapshot(world),

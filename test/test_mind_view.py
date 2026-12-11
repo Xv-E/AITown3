@@ -48,10 +48,9 @@ def test_routine_marks_the_current_slot_and_what_is_done():
 
     from game_loop import AgentState, GameLoop
     from mind_view import routine_view
-    from routine import parse_routine
 
     raw = [
-        {"start": 6, "end": 12, "location": "Forest", "activity": "gather wood", "once": True},
+        {"start": 6, "end": 12, "location": "Forest", "activity": "gather wood"},
         {"start": 12, "end": 14, "location": "CampfireClearing", "activity": "eat", "social": True},
         {"start": 21, "end": 6, "location": "Shelter", "action": "sleep"},
     ]
@@ -65,11 +64,9 @@ def test_routine_marks_the_current_slot_and_what_is_done():
     state = AgentState(agent=Who())
     loop.agents = [state]
     loop.sim_time = 25.0  # 08:00 on day 1
-    state.routine_done = [f"1:{parse_routine(raw)[0].key}"]
     view = routine_view(world, "Sage", loop)
     first, lunch, night = view["slots"]
-    assert first == {"hours": "06:00-12:00", "where": "Forest", "what": "gather wood",
-                     "notes": "once a day", "now": True, "done": True}
+    assert first == {"hours": "06:00-12:00", "where": "Forest", "what": "gather wood", "notes": "", "now": True}
     assert not lunch["now"] and lunch["notes"] == "chats with people around"
     assert night["hours"] == "21:00-06:00" and night["what"] == "sleep"
 

@@ -24,6 +24,7 @@ class GoalTerm(Enum):
     PERFORM_ACTION = "Perform action"
     FORM_ALLIANCE = "Form alliance"
     FULFIL_REQUEST = "Fulfil request"
+    DO_TODO = "Do to-do"
 
 
 @dataclass
@@ -139,6 +140,12 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
         pddl_predicates=[],
         example="Fulfil request of Reed",
     ),
+    GoalTerm.DO_TODO: GoalDefinition(
+        term=GoalTerm.DO_TODO,
+        description="做自己待办清单上的一件（args=[序号]，如 [\"2\"]）：答应别人的事、分内的活；具体条件代码记着，规划器排步骤",
+        pddl_predicates=[],
+        example="Do to-do 2",
+    ),
 }
 
 
@@ -157,7 +164,23 @@ def goal_term_exists(term: str) -> bool:
     return get_goal_definition(term) is not None
 
 
-ARG_GOALS = ("Perform action", "Fulfil request")  # 决策里可以带 args 的目标
+ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do")  # 决策里可以带 args 的目标
+# 没有 target_entity 就没法办的目标（Use item 写了 item_kind 也行）
+NEEDS_TARGET = ("Use item", "Collect item", "Go to location", "Fulfil request", "Defeat enemy", "Form alliance")
+
+
+def missing_target(goal: Dict[str, Any]) -> str:
+    """目标没写对象、自己又补不上（"Use item" 却没说用什么）：返回告诉决策者的话；没问题返回 ""。"""
+    term = str(goal.get("goal") or goal.get("final_goal") or "")
+    if term not in NEEDS_TARGET:
+        return ""
+    target = str(goal.get("target_entity") or "").strip()
+    if target and target.lower() not in ("null", "none"):
+        return ""
+    if term == "Use item" and str(goal.get("item_kind") or "").strip():
+        return ""
+    return (f'"{term}" needs a target_entity (what or who it is about); you gave none. '
+            "If there is nothing you need right now, choose something else to do.")
 
 
 def auto_param(p: Dict[str, Any]) -> bool:

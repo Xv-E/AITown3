@@ -235,21 +235,29 @@ Last action result: {last_action_result or "None"}
 {self._format_valid_entities()}
 
 === Rules ===
-1. Return exactly ONE goal — the best immediate next step from YOUR current situation.
+1. Return exactly ONE goal: the OUTCOME you want, not a step toward it. The planner works out
+   the steps (walking there, taking things out of containers, gathering, making, buying).
+   If someone asked you for something and you will do it, choose "Fulfil request" right away;
+   don't choose "Go to location" or "Collect item" as a first step toward it.
 2. final_goal MUST be one of the Available Goal Terms.
 3. target_entity MUST be an EXACT name from Valid Entity Names, or null — except for
    "Perform action", where it is the action name and what it acts on goes in "args"
-   (and "Fulfil request", where "args" may name what that person asked you for).
+   (and "Fulfil request", where "args" names what that person asked you for: only what
+   THEY asked for, never something you mentioned yourself; and "Do to-do", where "args" is
+   the number of the item on Your To-Do List, e.g. ["2"]).
 4. Decide from Nearby Graph + Known Facts + Recent Memories; persona only colors how
    you choose, it is not a fixed quest script.
 5. Do not invent entities, facts, or goal terms.
 6. Do NOT repeatedly Gain information from the same NPC if Known Facts / memories
-   already contain their advice — act on it (Collect item / Go to location / Use item on).
+   already contain their advice — act on it (choose the outcome it points to).
 7. You may keep, refine, or replace the current goal when the situation changes.
 8. If Temporary Actions are listed (e.g. OakTree.chop), prefer final_goal="Interact with"
    with that target_entity and interact_action id (chop), not a vague interact.
 9. Leave "method" null and the planner picks the easiest way (make it, buy it, pick it up...).
    Name a method only when you have a reason to insist (e.g. "buy" because you'd rather not spend the time).
+10. If you have a To-Do List, you may re-rate how much items on it matter (1 = can wait, 5 = urgent)
+   in "todo_importance", e.g. {{"2": 5}} because the person is starving. When you are free, the most
+   important doable item is what you do next.
 
 === Response Format ===
 Respond with a single JSON object:
@@ -259,7 +267,8 @@ Respond with a single JSON object:
     "interact_action": "temporary action id when Interact with (e.g. chop), else null",
     "args": "list of names for Perform action (e.g. [\"Cookbook\"] for read), else []",
     "method": "optional: the action you insist on using to get it (e.g. buy, or a craft_ action), else null",
-    "reasoning": "brief why this is the best next step",
+    "todo_importance": "optional: {{\"<to-do number>\": 1-5}} for items whose importance you want to change, else {{}}",
+    "reasoning": "brief why this is what you want now",
     "confidence": 0.0-1.0,
     "contributing_factors": {{
         "values": 0.0-1.0,
@@ -304,6 +313,9 @@ Respond with a single JSON object:
             goal_data["args"] = list(synthesis.args)
         if synthesis.method:
             goal_data["method"] = synthesis.method
+        marks = response.get("todo_importance") if isinstance(response, dict) else None
+        if isinstance(marks, dict) and marks:
+            goal_data["todo_importance"] = dict(marks)
         if isinstance(response, dict):
             ia = str(response.get("interact_action") or "").strip()
             if ia and ia.lower() not in ("null", "none", "-"):

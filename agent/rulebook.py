@@ -336,6 +336,17 @@ def want(world, me: str, *, at: Optional[float] = None) -> List[Dict[str, Any]]:
     return sorted(out, key=lambda g: -float(g.get("priority") or 0))  # 急的在前（各包的规则加载顺序不算数）
 
 
+def chores(world, me: str, *, at: Optional[float] = None) -> List[Dict[str, Any]]:
+    """这个 NPC 分内的杂务（规则 chore/2）：[{"key", "text", "goal", "now", "importance"}, ...]，进待办清单（todos.py）。"""
+    out = []
+    for c in ask(world, "C", f"chore({atom(me)}, C)", at=at):
+        if isinstance(c, dict) and c.get("key") and isinstance(c.get("goal"), dict):
+            g = dict(c["goal"])
+            g.setdefault("target_entity", g.pop("target", ""))
+            out.append(dict(c, goal=g))
+    return out
+
+
 def context(world, me: str, other: Optional[str] = None) -> List[str]:
     """规则给 me 的提示词加的几行：context(Me, Text)，或面对 other 时的 context(Me, Other, Text)。"""
     goal = f"context({atom(me)}, T)" if other is None else f"context({atom(me)}, {atom(other)}, T)"

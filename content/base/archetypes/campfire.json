@@ -36,9 +36,7 @@
           ]
         },
         "signal": "critical",
-        "message": "The fire is out — fetch wood and relight it.",
-        "prefer_kind": "wood",
-        "use_on": true
+        "message": "The fire is out."
       },
       {
         "when": {
@@ -48,9 +46,7 @@
           ]
         },
         "signal": "urgent",
-        "message": "The fire is low — someone should bring wood soon.",
-        "prefer_kind": "wood",
-        "use_on": true
+        "message": "The fire is burning low."
       }
     ]
   }

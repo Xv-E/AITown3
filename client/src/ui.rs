@@ -67,14 +67,6 @@ pub struct UiState {
     pub bag_open: bool,
     /// The item windows were opened this frame (the key / click that opened them is spent).
     pub item_windows_fresh: bool,
-    /// The run: the journal (ways to get by, full "because of you") is open (J).
-    pub arc_journal: bool,
-    /// The run: the choice card the player put off ("Decide later").
-    pub arc_later: Option<String>,
-    /// The run: a choice card is on screen (the player stands still while deciding).
-    pub arc_card_open: bool,
-    /// The run: the ending screen was closed to keep watching the street.
-    pub arc_ending_hidden: bool,
 }
 
 impl Default for UiState {
@@ -103,10 +95,6 @@ impl Default for UiState {
             container: None,
             bag_open: false,
             item_windows_fresh: false,
-            arc_journal: false,
-            arc_later: None,
-            arc_card_open: false,
-            arc_ending_hidden: false,
         }
     }
 }
@@ -199,7 +187,6 @@ impl UiState {
             || self.history.is_some()
             || self.director.is_some()
             || self.world_map.is_some()
-            || self.arc_card_open
     }
 
     pub fn travelling(&self) -> bool {
@@ -1112,9 +1099,6 @@ fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridg
     }
     if keys.just_pressed(KeyCode::KeyT) {
         net.advance_time(if shift { 6.0 } else { 1.0 });
-    }
-    if keys.just_pressed(KeyCode::KeyJ) {
-        ui.arc_journal = !ui.arc_journal;
     }
 }
 
@@ -2067,14 +2051,6 @@ pub enum UiAction {
     ApplyQuestline,
     DiscardDraft,
     CloseDialogue,
-    /// The run: answer a choice card (scene, option).
-    ArcChoose(String, String),
-    /// The run: do something you can do here (haul crates, rent a bed...).
-    ArcAct(String),
-    ArcLater,
-    ArcReopen,
-    ArcRestart,
-    ArcHideEnding,
 }
 
 #[derive(Component, Clone)]
@@ -2135,23 +2111,6 @@ pub fn ui_buttons(
 fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInteract, ui: &mut UiState, net: &mut NetBridge) {
     match action {
         UiAction::MenuOption(i) => choose_menu_option(i, world, ui, net),
-        UiAction::ArcChoose(scene, option) => {
-            ui.arc_later = None;
-            net.arc_choose(&scene, &option);
-        }
-        UiAction::ArcAct(id) => net.arc_act(&id),
-        UiAction::ArcLater => ui.arc_later = world.arc.choice.as_ref().map(|c| c.scene.clone()),
-        UiAction::ArcReopen => ui.arc_later = None,
-        UiAction::ArcHideEnding => ui.arc_ending_hidden = true,
-        UiAction::ArcRestart => {
-            ui.cancel_travel();
-            if world.arc.world.is_empty() {
-                net.fetch_worlds();
-            } else {
-                net.load_world(&world.arc.world);
-                ui.toast("Starting a new run...");
-            }
-        }
         UiAction::Bag => ui.toggle_bag(),
         UiAction::Requests => {
             if ensure_online(world, ui) {
@@ -3348,7 +3307,7 @@ fn mind_signature(view: &HistoryView) -> String {
             .chain(d.profile.status.clone())
             .chain([d.profile.brain.clone()])
             .collect();
-        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}{}", s.hours, s.what, s.now, s.done)).collect();
+        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}", s.hours, s.what, s.now)).collect();
         let stuck: Vec<String> = k.stuck.iter().map(|s| format!("{}{}", s.goal, s.missing)).collect();
         format!(
             "{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}",
@@ -3587,9 +3546,8 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&
     for s in &data.routine.slots {
         let mark = if s.now { ">" } else { " " };
         let notes = if s.notes.is_empty() { String::new() } else { format!("  ({})", s.notes) };
-        let done = if s.done { "  - done today" } else { "" };
-        let color = if s.now { SAID } else if s.done { MUTED } else { TEXT };
-        line(p, format!(" {mark} {}   {} - {}{notes}{done}", s.hours, s.r#where, s.what), color, 14.0);
+        let color = if s.now { SAID } else { TEXT };
+        line(p, format!(" {mark} {}   {} - {}{notes}", s.hours, s.r#where, s.what), color, 14.0);
     }
     line(p, "The routine is a default: news, requests and emergencies can make them do something else.".into(), MUTED, 12.0);
 }

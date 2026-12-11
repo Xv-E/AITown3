@@ -12,9 +12,7 @@
       {
         "when": { "prop_lte": ["stock", 0] },
         "signal": "urgent",
-        "message": "The stall is sold out — it needs a crate of goods.",
-        "use_on": true,
-        "prefer_kind": "crate",
+        "message": "The stall is sold out.",
         "audience": "works_at"
       }
     ]

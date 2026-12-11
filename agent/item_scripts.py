@@ -9,9 +9,9 @@
     {"op": "derive_bool", "prop": "lit", "from_prop": "fuel", "gt": 0.05}
   ],
   "alerts": [
-    {"when": {"prop_lt": ["fuel", 18]}, "signal": "urgent",
-     "message": "Fuel is low.", "prefer_kind": "wood", "use_on": true}
+    {"when": {"prop_lt": ["fuel", 18]}, "signal": "urgent", "message": "Fuel is low."}
   ],
+  （只写什么时候不对；想要的变化从条件反推（fuel 调高），用什么修由规划器从物品效果里找）
   "on_tick_also": [
     {"op": "ensure_kind", "item_kind": "wood", "min": 3, "at": "Forest",
      "prefix": "Wood", "spawn": {...}},
@@ -162,71 +162,46 @@ def active_script_alerts(world: "Neo4jWorld") -> List[Dict[str, Any]]:
     return alerts
 
 
+def wanted_change(when: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """告警条件反过来就是想要的：fuel ≤ 0 → 把 fuel 调高；orders > 0 → 把 orders 调低。
+    作者只写「什么时候不对」，不写拿什么去修（那是规划器从物品效果里找的）。"""
+    for key, spec in (when or {}).items():
+        prop = str(spec[0]) if isinstance(spec, (list, tuple)) and spec else str(spec or "")
+        if not prop:
+            continue
+        if key in ("prop_lt", "prop_lte", "prop_false"):
+            return {"prop": prop, "dir": "up"}
+        if key in ("prop_gt", "prop_gte", "prop_true"):
+            return {"prop": prop, "dir": "down"}
+        if key == "prop_eq":
+            return {"prop": prop, "dir": "set"}
+    return None
+
+
 def alert_to_goal(
     world: "Neo4jWorld",
     character: str,
     alert: Dict[str, Any],
 ) -> Optional[Dict[str, Any]]:
-    """把脚本告警转成目标候选；具体故事理由用 message，留给 LLM 上下文。"""
+    """把脚本告警转成目标候选：想把这件东西的那个属性弄回来。用什么、去哪儿拿，交给规划器。"""
     item = alert.get("item")
     if not item:
         return None
     msg = alert.get("message") or f"{item} needs attention"
-    prefer_kind = (alert.get("prefer_kind") or "").strip().lower()
-    use_on = bool(alert.get("use_on"))
-    priority = 0.95 if alert.get("signal") == "critical" else 0.9
-
-    if use_on:
-        # 工具获取 / 合成交给通用获取链规划（goal_planner → item_chain）
-        goal = {
-            "goal": "Use item on",
-            "target_entity": item,
-            "reason": msg,
-            "priority": priority,
-            "confidence": 0.88,
-            "source": "item_script",
-            "script_signal": alert.get("signal"),
-        }
-        if prefer_kind:
-            goal["item_kind"] = prefer_kind
-        return goal
-
-    held = _held_of_kind(world, character, prefer_kind) if prefer_kind else None
-    if use_on and held:
+    critical = alert.get("signal") == "critical"
+    want = alert.get("wants")
+    if want:
         return {
             "goal": "Use item on",
             "target_entity": item,
+            "wants": dict(want),
             "reason": msg,
-            "priority": 0.95 if alert.get("signal") == "critical" else 0.9,
+            "priority": 0.95 if critical else 0.9,
             "confidence": 0.88,
             "source": "item_script",
-            "tool_hint": held,
             "script_signal": alert.get("signal"),
         }
-    if prefer_kind:
-        ground = _ground_of_kind(world, prefer_kind)
-        if ground:
-            return {
-                "goal": "Collect item",
-                "target_entity": ground,
-                "reason": msg,
-                "priority": 0.93,
-                "confidence": 0.85,
-                "source": "item_script",
-                "script_signal": alert.get("signal"),
-            }
-        spawn_at = alert.get("seek_location") or _kind_home(world, prefer_kind)
-        if spawn_at:
-            return {
-                "goal": "Go to location",
-                "target_entity": spawn_at,
-                "reason": msg,
-                "priority": 0.92,
-                "confidence": 0.8,
-                "source": "item_script",
-                "script_signal": alert.get("signal"),
-            }
-    # 默认走到该物品所在地
+    # 看不出要什么：先到它跟前看看
     loc = _item_location(world, str(item))
     if loc:
         return {
@@ -240,8 +215,6 @@ def alert_to_goal(
         }
     return None
 
-
-# ----- tick ops -----
 
 def _run_tick_op(
     world: "Neo4jWorld",
@@ -410,9 +383,7 @@ def _eval_alerts(
                 "item": item,
                 "signal": raw.get("signal") or "info",
                 "message": raw.get("message") or "",
-                "prefer_kind": raw.get("prefer_kind") or "",
-                "use_on": bool(raw.get("use_on", False)),
-                "seek_location": raw.get("seek_location") or "",
+                "wants": wanted_change(when),
                 "audience": raw.get("audience"),
                 "lore": (script.get("lore") or "").strip(),
             }
@@ -547,33 +518,6 @@ def _next_name(world: "Neo4jWorld", prefix: str) -> str:
     return f"{prefix}_{n}"
 
 
-def _held_of_kind(world: "Neo4jWorld", person: str, kind: str) -> Optional[str]:
-    if not kind:
-        return None
-    rows = world.run_query(
-        """
-        MATCH (p:Person {name: $n})-[:HAS_ITEM]->(i:Item)
-        WHERE coalesce(i.item_kind, '') = $k
-        RETURN i.name AS name ORDER BY i.name LIMIT 1
-        """,
-        n=person,
-        k=kind,
-    )
-    return rows[0]["name"] if rows else None
-
-
-def _ground_of_kind(world: "Neo4jWorld", kind: str) -> Optional[str]:
-    rows = world.run_query(
-        """
-        MATCH (i:Item)-[:LOCATED_AT]->(:Location)
-        WHERE coalesce(i.item_kind, '') = $k AND coalesce(i.portable, true) = true
-        RETURN i.name AS name ORDER BY i.name LIMIT 1
-        """,
-        k=kind,
-    )
-    return rows[0]["name"] if rows else None
-
-
 def _item_location(world: "Neo4jWorld", item: str) -> Optional[str]:
     rows = world.run_query(
         "MATCH (i:Item {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS loc LIMIT 1",
@@ -582,14 +526,3 @@ def _item_location(world: "Neo4jWorld", item: str) -> Optional[str]:
     return rows[0]["loc"] if rows else None
 
 
-def _kind_home(world: "Neo4jWorld", kind: str) -> Optional[str]:
-    """从 ensure_kind 脚本里猜再生地点；找不到则 None。"""
-    for _name, script in list_scripted_items(world):
-        for rule in script.get("on_tick") or []:
-            if not isinstance(rule, dict):
-                continue
-            if rule.get("op") == "ensure_kind" and (rule.get("item_kind") or "").lower() == kind:
-                at = (rule.get("at") or "").strip()
-                if at:
-                    return at
-    return None

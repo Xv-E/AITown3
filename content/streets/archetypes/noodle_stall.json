@@ -30,9 +30,7 @@
           ]
         },
         "signal": "urgent",
-        "message": "Sold out — buy supplies at the wharf and restock.",
-        "use_on": true,
-        "prefer_kind": "supplies",
+        "message": "Sold out.",
         "audience": "works_at"
       }
     ]

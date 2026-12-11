@@ -2,8 +2,8 @@
 日常日程 — 将 sim_time 映射为一日时段，驱动个人 routine 与社交打断。
 
 每个 Person 可挂 routine（JSON 数组），槽位示例：
-  {"start": 8, "end": 17, "location": "Tavern", "activity": "run tavern",
-   "goal": "Go to location", "social": true}
+  {"start": 8, "end": 17, "location": "Tavern", "activity": "run tavern", "social": true}
+只写几点在哪儿（可选 action：到了进入的持续状态，如 sleep / work）；不写要用什么、做什么，那是脚本。
 跨午夜用 start > end（如 21→6）。
 """
 
@@ -75,23 +75,15 @@ def phase_label(phase: str) -> str:
 
 @dataclass(frozen=True)
 class RoutineSlot:
+    """日程里的一段：几点到几点在哪儿、在干什么（给人看的说法）。
+    只写「在哪儿」，不写「怎么做」：要做什么由她自己的需求和规划器决定（日程不是脚本）。"""
     start: float
     end: float
     location: str
     activity: str = ""
-    goal: str = "Go to location"
     social: bool = False
-    target_entity: str = ""
-    # 到达 location 后执行的内容动作（如 sleep）；设置后 goal 视为 "Perform action"
+    # 到了这里进入的持续状态动作（如 sleep、work，见内容包 states/）
     action: str = ""
-    # 目标需要的物品类别（Use item on / Use item）
-    item_kind: str = ""
-    # 每天该槽位目标完成一次后不再重复
-    once: bool = False
-    # Use item：手边没有该 kind 时允许自己按配方合成（否则只拿现成的）
-    craft: bool = False
-    # goal = "Achieve"：要达到的世界状态（条件写法同动作 requires），交给编译 PDDL
-    conditions: List[Dict[str, Any]] = field(default_factory=list, hash=False, compare=False)
 
     @property
     def key(self) -> str:
@@ -190,21 +182,14 @@ def parse_routine(raw: Any) -> List[RoutineSlot]:
             end = float(item.get("end", 24))
         except (TypeError, ValueError):
             continue
-        goal = str(item.get("goal") or "Go to location").strip() or "Go to location"
         slots.append(
             RoutineSlot(
                 start=start,
                 end=end,
                 location=loc,
                 activity=str(item.get("activity") or "").strip(),
-                goal=goal,
                 social=bool(item.get("social", False)),
-                target_entity=str(item.get("target_entity") or "").strip(),
                 action=str(item.get("action") or "").strip(),
-                item_kind=str(item.get("item_kind") or "").strip().lower(),
-                once=bool(item.get("once", False)),
-                craft=bool(item.get("craft", False)),
-                conditions=[dict(c) for c in item.get("conditions") or [] if isinstance(c, dict)],
             )
         )
     return slots
@@ -245,46 +230,8 @@ def routine_goal_candidate(
     character: str,
     current_location: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """把当前日程槽位转成目标候选。"""
-    goal = slot.goal or "Go to location"
-    target = slot.target_entity or slot.location
-
-    if slot.action:
-        return {
-            "goal": "Perform action",
-            "target_entity": slot.action,
-            "at_location": slot.location,
-            "reason": f"Routine: {slot.activity or slot.action} at {slot.location}",
-            "priority": ROUTINE_GOAL_PRIORITY,
-            "confidence": 0.8,
-            "source": "routine",
-            "routine_key": slot.key,
-            "routine_activity": slot.activity,
-            "routine_social": slot.social,
-        }
-
-    if goal == "Go to location":
-        target = slot.location
-        reason = f"Routine: go to {slot.location}"
-        if slot.activity:
-            reason += f" ({slot.activity})"
-    elif goal == "Gain information":
-        # 未指定对象时先到日程地点，到场后再社交打断
-        if not slot.target_entity:
-            if current_location == slot.location:
-                goal = "Gain information"
-                target = None  # 由社交打断补全
-            else:
-                goal = "Go to location"
-                target = slot.location
-        reason = f"Routine: {slot.activity or 'social / gather info'}"
-    else:
-        reason = f"Routine: {slot.activity or goal}"
-
-    out = {
-        "goal": goal,
-        "target_entity": target,
-        "reason": reason,
+    """把当前日程槽位转成目标候选：到那儿去；到了就进入状态（action），或者和那儿的人聊聊（social）。"""
+    base = {
         "priority": ROUTINE_GOAL_PRIORITY,
         "confidence": 0.8,
         "source": "routine",
@@ -292,15 +239,15 @@ def routine_goal_candidate(
         "routine_activity": slot.activity,
         "routine_social": slot.social,
     }
-    if slot.item_kind:
-        out["item_kind"] = slot.item_kind
-        if goal == "Use item" and not slot.target_entity:
-            out["target_entity"] = f"kind:{slot.item_kind}"
-    if slot.craft:
-        out["craft"] = True
-    if slot.conditions:
-        out["conditions"] = [dict(c) for c in slot.conditions]
-    return out
+    if slot.action:
+        return dict(base, goal="Perform action", target_entity=slot.action, at_location=slot.location,
+                    reason=f"Routine: {slot.activity or slot.action} at {slot.location}")
+    if slot.social and current_location == slot.location:
+        # 到场了：找谁聊由社交打断补全
+        return dict(base, goal="Gain information", target_entity=None,
+                    reason=f"Routine: {slot.activity or 'social / gather info'}")
+    reason = f"Routine: go to {slot.location}" + (f" ({slot.activity})" if slot.activity else "")
+    return dict(base, goal="Go to location", target_entity=slot.location, reason=reason)
 
 
 def day_index(sim_time: float, *, day_length: float = DAY_LENGTH_SECONDS) -> int:

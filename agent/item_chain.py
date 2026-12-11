@@ -60,6 +60,24 @@ class Recipe:
     preconditions: List[Dict[str, Any]] = field(default_factory=list)
     produces: List[str] = field(default_factory=list)
     consumes: bool = False
+    # 用在目标上的效果（effects_on 的 ops），用来回答「哪样东西能把它的某个属性调高 / 调低」
+    ops: List[Dict[str, Any]] = field(default_factory=list)
+
+    def moves(self, prop: str, direction: str) -> bool:
+        """这样用法会不会把目标的 prop 往 direction（up / down / set）推。"""
+        for op in self.ops:
+            if str(op.get("entity") or "") != "@target" or str(op.get("prop") or "") != prop:
+                continue
+            if op.get("op") == "add_prop":
+                try:
+                    delta = float(op.get("delta") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if (delta > 0 and direction == "up") or (delta < 0 and direction == "down"):
+                    return True
+            elif op.get("op") == "set_prop":
+                return True
+        return False
 
 
 @dataclass
@@ -110,6 +128,7 @@ def recipe_from_interaction(inter: Any) -> Recipe:
         preconditions=list(getattr(inter, "preconditions", None) or []),
         produces=produces,
         consumes=bool(getattr(inter, "consumes_tool", False)),
+        ops=[dict(o) for o in getattr(inter, "ops", None) or [] if isinstance(o, dict)],
     )
 
 
@@ -362,13 +381,15 @@ class ChainPlanner:
         return True
 
 
-def tool_options(view: WorldView, target: str, prefer_kind: str = "") -> List[str]:
-    """能作用于 target 的工具引用：具体工具名 + 目标 accepts_from 里的 kind 占位。"""
+def tool_options(
+    view: WorldView, target: str, prefer_kind: str = "", want: Optional[Tuple[str, str]] = None
+) -> List[str]:
+    """能作用于 target 的工具引用：具体工具名 + 目标 accepts_from 里的 kind 占位。
+    want = (属性, up / down / set)：只要用了能把目标这个属性往那边推的（从物品效果里看出来，不靠作者点名）。"""
     prefer = (prefer_kind or "").strip().lower()
+    helps = [r for r in view.recipes if r.target == target and (want is None or r.moves(*want))]
     out: List[str] = []
-    for r in view.recipes:
-        if r.target != target:
-            continue
+    for r in helps:
         if prefer and view.kind_of(r.tool) != prefer:
             continue
         if r.tool not in out:
@@ -377,11 +398,38 @@ def tool_options(view: WorldView, target: str, prefer_kind: str = "") -> List[st
     accepted_kinds = [
         a[len(KIND_PREFIX):] for a in (info.accepts() if info else []) if a.startswith(KIND_PREFIX)
     ]
+    if want is not None:
+        # 还没有的东西（要现做的饭）看原型：它的 effects_on 用在这类目标上能不能推动这个属性
+        useful = {view.kind_of(r.tool) for r in helps}
+        target_kind = view.kind_of(target)
+        accepted_kinds = [k for k in accepted_kinds
+                          if k in useful or _kind_moves(k, target, target_kind, want)]
     if prefer and prefer in accepted_kinds:
         out.append(kind_ref(prefer))
     elif not prefer:
-        out.extend(kind_ref(k) for k in accepted_kinds)
+        out.extend(kind_ref(k) for k in accepted_kinds if kind_ref(k) not in out)
     return out
+
+
+def _kind_moves(kind: str, target: str, target_kind: str, want: Tuple[str, str]) -> bool:
+    try:
+        from content import get_content
+
+        archetypes = get_content().archetypes
+    except Exception:
+        return False
+    for spec in archetypes.values():
+        if str(spec.get("item_kind") or "").lower() != kind:
+            continue
+        for eff in spec.get("effects_on") or []:
+            if not isinstance(eff, dict):
+                continue
+            aim = str(eff.get("target") or "").lower()
+            if aim not in (target.lower(), f"kind:{target_kind}"):
+                continue
+            if Recipe(tool=kind_ref(kind), target=target, ops=list(eff.get("ops") or [])).moves(*want):
+                return True
+    return False
 
 
 def plan_use_on(
@@ -390,9 +438,10 @@ def plan_use_on(
     target: str,
     *,
     prefer_kind: str = "",
+    want: Optional[Tuple[str, str]] = None,
     max_depth: int = MAX_DEPTH,
 ) -> Tuple[Optional[List[PlanStep]], str]:
-    options = tool_options(view, target, prefer_kind)
+    options = tool_options(view, target, prefer_kind, want)
     if not options:
         return None, f"Nothing can be used on {target}"
     held = {n for n, i in view.items.items() if i.holder == character}

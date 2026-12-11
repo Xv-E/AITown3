@@ -259,10 +259,10 @@ How it ties into factions and the story:
 Residents of a homestead (a group of kind `homestead`) live by their needs, jobs and hobbies, all written as content rules:
 
 - **Needs**: people with a `hunger` property get hungry and tired. They eat what is at hand or in the stockpile, sleep in their own bed (better beds, and beds under a roof, rest them faster) and wake when rested and it is day. Bedless residents claim a free bed at home.
-- **Jobs and hobbies**: each resident has a `work` and a `hobby`. A job runs once the resident has a bed under a roof, the homestead has the workplace (a field, a chopping block, a kitchen hearth…) and a stockpile. Output goes to the stockpile; efficiency comes from skill, bed quality and how they feel about the keeper. Without a written routine they work 8–17, take up their hobby 17–21 and sleep at night.
+- **Jobs and hobbies**: each resident has a `work` and a `hobby`. A job says what the resident cares about (a meal in the stockpile, firewood in the stockpile, the plots tended), not how to do it. Whatever isn't so goes on the resident's to-do list (`agent/todos.py`) next to promises made to others, each with an importance (1–5) the LLM can change; during working hours (8–17 without a written routine) the planner gets it done with the actions that exist (recipes, `tend`). Nothing is produced by the rule itself. When idle, a resident does the most important doable to-do next without asking the LLM. Hobbies (17–21) are how they like to spend the evening: they train a skill and music cheers whoever is around; they make nothing by themselves (carvings come from a recipe).
 - Jobs and hobbies are data (`job/2`, `hobby/2` in `content/homestead/rules/jobs.pl`); world files set resident properties under `"props"`.
 - **Seasons and weather** (`seasons.pl`): four 7-day seasons; daily weather from per-season odds. Rain waters the fields, storms halt outdoor work, cold nights burn firewood.
-- **Farming** (`farming.pl`): plots go fallow → tilled → sown → ripe; they grow a day at a time when watered or rained on, and wither when dry, out of season or left to rot. The player `tend`s a plot; farmers tend the neediest plots on their own. Crops are data (`crop/2`).
+- **Farming** (`farming.pl`): plots go fallow → tilled → sown → ripe; they grow a day at a time when watered or rained on, and wither when dry, out of season or left to rot. Anyone `tend`s a plot; each plot carries `needs_care`, which is how a farmer's planner knows to go and tend it. Crops are data (`crop/2`).
 - **Crafting**: recipes are data (`content/homestead/recipes/*.json`); each becomes a `craft_<recipe>` action (hold the ingredients, stand by the hearth, bench or block), so NPCs plan with them like any other action. `crafting.pl` only adds the skill gain.
 - **Requests** (`requests.pl`): residents post what the household or they themselves lack on a board. Bringing it earns gratitude, loyalty and renown; ignoring it costs goodwill.
 - **House rules** (`policies.pl`): edicts placed from the build menu (rest day, rationing, market day, night watch, feast days, work songs). Renown buys more slots, and morale feeds into efficiency.
@@ -270,14 +270,6 @@ Residents of a homestead (a group of kind `homestead`) live by their needs, jobs
 - **Romance** (`romance.pl`): fondness grows between compatible residents who spend time together. It can lead to sweethearts, jealousy, weddings (a new family group inside the homestead) and break-ups.
 - **Ambitions** (`ambitions.pl`): each resident wants something long-term. Achieving it brings pride and loyalty; failing for too long makes them restless, and they may leave.
 - All rule panels reach the client in the player state as `panels` (name → content).
-
-## Story runs (`agent/street_arc.py`)
-
-A world JSON may carry an `arc` section: a short run of game days with daily survival needs, actions shown as
-buttons, timed scenes that open choice cards, a showdown that stops time until the player chooses, and endings.
-`agent/street_arc.py` executes it and keeps its progress on an `(:Arc {name: 'Run'})` node, so saves carry it.
-No world in `worlds/` uses it at the moment (the Neon Streets world it was written for was removed with the other
-worlds). API: `GET /api/arc`, `POST /api/arc/choose {scene, option}`, `POST /api/arc/act {action}`.
 
 ## Project layout
 

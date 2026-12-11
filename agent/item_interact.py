@@ -739,44 +739,15 @@ Write the actions for THIS object now.
 
 
 def _mock_action_specs(script: Dict[str, Any], state: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """无 LLM 时的声明式动作（规则模式 / 测试 / LLM 输出不可用）。"""
-    behavior = (script.get("behavior") or state.get("behavior") or "").lower()
-    kind = str(state.get("item_kind") or "").lower()
-    specs: List[Dict[str, Any]] = []
-    if "tree" in kind or any(k in behavior for k in ("tree", "wood", "chop", "伐", "树")):
-        wood = (
-            {"op": "spawn_item", "archetype": "firewood", "held_by": "@actor"}
-            if "firewood" in _archetype_names()
-            else {"op": "spawn_item", "name": "Wood", "item_kind": "wood", "value": 8,
-                  "held_by": "@actor"}
-        )
-        specs.append({
-            "id": "chop",
-            "label": "Chop for wood",
-            "requires": [],
-            "effects": [wood],
-            "narrative": "@actor chops a dry log from @target",
-        })
-    if any(k in behavior for k in ("dial", "turn", "rotate", "旋", "转")):
-        for aid, facing in (("turn_clockwise", "east"), ("turn_counterclockwise", "west")):
-            specs.append({
-                "id": aid,
-                "label": aid.replace("_", " ").capitalize(),
-                "requires": [],
-                "effects": [
-                    {"op": "set_prop", "entity": "@target", "prop": "facing", "value": facing},
-                    {"op": "add_prop", "entity": "@target", "prop": "steps", "delta": 1},
-                ],
-                "narrative": f"@actor turns @target to face {facing}",
-            })
-    specs.append({
+    """无 LLM 时的兜底：只有「仔细看看」。引擎不替物品编动作（不认识树、转盘这些具体东西）；
+    要别的玩法，写进内容包的动作 / 原型，或者交给 LLM 现编。"""
+    return [{
         "id": "examine",
         "label": "Examine closely",
         "requires": [],
         "effects": [],
         "narrative": "@actor examines @target carefully",
-    })
-    return specs
+    }]
 
 
 def _world_entity_names(world: "Neo4jWorld") -> set:

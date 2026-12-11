@@ -1,6 +1,6 @@
 {
   "name": "tend",
-  "description": "Tend a plot: clear dead plants, harvest, till, sow a seed you hold, water or weed — whatever it needs most",
+  "description": "Tend a plot: clear dead plants, harvest, till, sow, water or weed — whatever it needs most. Afterwards it needs nothing more for now.",
   "duration": 1.0,
   "params": [
     {
@@ -12,9 +12,24 @@
       "name": "p",
       "type": "Item",
       "source": "here"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
     }
   ],
   "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "item_at",
+      "entity": "@p",
+      "location": "@l"
+    },
     {
       "op": "prop_gte",
       "entity": "@c",
@@ -31,5 +46,13 @@
       "message": "@p is not a plot"
     }
   ],
-  "effects": []
+  "effects": [
+    {
+      "op": "set_prop",
+      "entity": "@p",
+      "label": "Item",
+      "prop": "needs_care",
+      "value": false
+    }
+  ]
 }

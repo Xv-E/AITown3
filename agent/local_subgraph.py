@@ -74,10 +74,19 @@ class Subgraph:
         return out
 
     def option_for(self, key: str) -> Optional[str]:
+        """叫法对上的东西（返回它在世界里的种类）。整词对不上时按词的各段再试一次：
+        「canned_food」对上种类 canned（段要够长，免得 of 之类误中）。"""
         k = norm(key)
-        for t in sorted(self.things.values(), key=lambda t: t.score):
+        things = sorted(self.things.values(), key=lambda t: t.score)
+        for t in things:
             if t.portable and k in t.keys:
                 return t.label
+        parts = [norm(p) for p in re.split(r"[^A-Za-z]+", str(key or ""))]
+        parts = [p for p in parts if len(p) >= 4 and p != k]
+        for p in parts:
+            for t in things:
+                if t.portable and p in t.keys:
+                    return t.label
         return None
 
     def allows(self, key: str) -> bool:

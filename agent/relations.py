@@ -226,6 +226,12 @@ def after_action(world, actor: str, action: str, params: Dict[str, str], *, at: 
 
         if world is not None:
             on_give(world, actor, receiver, params.get("i") or "", at=at)  # 交的是他求的东西：委托完成、付酬劳
+            try:
+                import todos
+
+                todos.on_give(world, actor, receiver, params.get("i") or "")  # 答应给他的东西送到了：待办核销
+            except Exception:  # noqa: BLE001
+                pass
     if world is None:
         return {}
     return consequences(world, actor, action, params, at=at)  # 有人买 → 更抢手、上架……都是规则

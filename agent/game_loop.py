@@ -26,6 +26,7 @@ PlanStep = Tuple[str, List[str]]
 HARD_INTERRUPT_HP = 20
 DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
+LEAD_PLACES_TRIED = 2  # 卡住时顺着线索最多试走几个没看过的地方
 STUCK_TRIGGER_PRIORITY = 0.6  # 新卡住的打算：下次决策时先想想（低于打断线，不打断手上的事）
 EARN_JOBS_TRIED = 2  # 钱不够时最多试几件有偿委托
 # LLM 模式下闲置多久（游戏小时）没有任何触发，就主动想一次
@@ -34,8 +35,14 @@ IDLE_REDECIDE_HOURS = 2.0
 PLAN_WORKERS = int(os.environ.get("AITOWN3_PLAN_WORKERS", "4"))
 # 一拍最多等决策（PDDL / LLM）这么多真实秒；默认不等：决策在后台算，做完后的下一拍再收，别人照常行动
 DECISION_WAIT_SEC = float(os.environ.get("AITOWN3_DECISION_WAIT", "0"))
-# 日程里这些动作到点必做（上班、睡觉），优先于临时起意
-SHIFT_ACTIONS = ("work", "sleep")
+
+def _enters_state(action_name: Any) -> bool:
+    """这个动作做了会进入一个持续状态（内容包 actions/*.json 的 enter_state）。"""
+    from registry import get_registry
+
+    action = get_registry().get(str(action_name or ""))
+    return bool(getattr(action, "enter_state", None))
+
 
 PERSON_FLAGS_QUERY = """
 MATCH (p:Person {name: $n})
@@ -174,7 +181,6 @@ class AgentState:
     last_social_at: float = -1e9
     recent_talk_targets: List[str] = field(default_factory=list)
     # once 槽位已完成："<day>:<slot key>"
-    routine_done: List[str] = field(default_factory=list)
     # 持续状态（内容包 states/，如 asleep）：名字 / 进入时的日程段 / 进入时刻
     held_state: Optional[str] = None
     state_slot: Optional[str] = None
@@ -239,6 +245,12 @@ def _goal_key(goal_data: Optional[Dict[str, Any]]) -> str:
     )
     args = ",".join(str(a) for a in goal_data.get("args") or [])
     return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}|{args}"
+
+
+def _idle_wait(goal_data: Optional[Dict[str, Any]]) -> bool:
+    """干等（没事做时待在家附近）：比它好的事都可以顶掉它。"""
+    g = goal_data or {}
+    return str(g.get("goal") or "") == "Perform action" and str(g.get("target_entity") or "") == "wait"
 
 
 class GameLoop:
@@ -489,9 +501,35 @@ class GameLoop:
             word = "Done" if g.get("outcome") == "done" else "Gave up on"
             self._log(state, "intent", f"{word}: {intents.text(g)}")
         if it is None:
+            self._new_leads(state)
             return None
         res.intent = it
         return res
+
+    def _new_leads(self, state: AgentState) -> None:
+        """还卡着的打算，她却又知道了新东西（读到的地方、看到的东西、学会的做法）：再想想怎么补上。
+        只在知识变了的时候提醒一次，不每拍都问。"""
+        if not getattr(self, "trigger_driven", False) or self._is_player(state):
+            return
+        import intents
+        from knowledge import mark
+        from triggers import Trigger
+
+        name = state.agent.name
+        try:
+            fresh = intents.new_leads(self.world, name, mark(self.world, name))
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] new leads {name}: {e}")
+            return
+        if not fresh:
+            return
+        it = fresh[0]
+        self._log(state, "intent", f"New leads: {intents.text(it)}", reason=str(it.get("missing") or ""))
+        self._push_triggers(state, [Trigger(
+            "event", "intent_stuck",
+            f"You learned something new, but you still can't {intents.text(it)}: {intents.short(it)}. "
+            f"What will you do about it?", STUCK_TRIGGER_PRIORITY, self.sim_time)])
 
     def _take_up_intent(self, state: AgentState, res: Any) -> None:
         """真的接着做了：从打算里拿掉（照计划做下去；半路又卡住，大模型再选它时会重新记上）。"""
@@ -504,6 +542,164 @@ class GameLoop:
             pass
         self._log(state, "intent", f"Picking it back up: {intents.text(it) if it else _goal_text(res.goal_data)}",
                   reason=f"Earlier it couldn't be done ({it.get('missing') or 'something was missing'}); now it can")
+
+    # ---------- 待办（todos.py）：答应了的事、分内的活，代码记着，办成 / 放弃都有个交代 ----------
+
+    def _review_todos(self, state: AgentState) -> None:
+        """做决定前过一遍待办：按规则更新分内的活（chore/2），办成的、过期的拿掉，各记一笔（日志 + 自己的记忆）。"""
+        import todos
+
+        name = state.agent.name
+        try:
+            from rulebook import chores
+
+            for t in todos.sync_chores(self.world, name, chores(self.world, name, at=self.sim_time), now=self.sim_time):
+                self._log(state, "todo", f"Done: {todos.text(t)}")
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] chores {name}: {e}")
+        try:
+            done, gone = todos.review(self.world, name, now=self.sim_time)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] todos {name}: {e}")
+            return
+        for t, word, note in [(t, "Done", f"I got {t['for']} the {t['what']} I said I would.") for t in done] + \
+                             [(t, "Gave up on", f"I never got {t['for']} the {t['what']} I said I would.") for t in gone]:
+            self._log(state, "todo", f"{word}: {todos.text(t)}")
+            if self.memory is not None:
+                try:
+                    self.memory.add(name, note, type="todo", actor=t["for"], target=t["for"])
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """待办排进候选：急事（吃喝、火情、物品告警）之后；其余按优先级插（困得要睡、饿了要吃的规则
+        比一般的待办急），日程之前。"""
+        import todos
+
+        try:
+            mine = todos.candidates(self.world, state.agent.name)
+        except Exception:  # noqa: BLE001
+            mine = []
+        if not mine:
+            return cands
+        urgent = ("survival", "item_script", "fire_emergency")
+        n = 0
+        while n < len(cands) and (cands[n] or {}).get("source") in urgent:
+            n += 1
+        rest = list(cands[n:])
+        for todo in mine:
+            p = float(todo.get("priority") or 0)
+            at = next((i for i, c in enumerate(rest) if (c or {}).get("source") == "routine"
+                       or float((c or {}).get("priority") or 0) < p), len(rest))
+            rest.insert(at, todo)
+        return list(cands[:n]) + rest
+
+    def _todo_from_llm(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """大模型这拍的回答里跟待办有关的：给哪几条标了重要程度（todo_importance），
+        选了 "Do to-do"（args=[序号]）就换成清单上那条的目标；序号对不上的这拍不用。"""
+        import todos
+
+        name = state.agent.name
+        out = []
+        for c in cands:
+            marks = c.get("todo_importance")
+            if isinstance(marks, dict) and marks:
+                try:
+                    for t, level in todos.set_importance(self.world, name, marks):
+                        self._log(state, "todo", f"Importance {level}/5: {todos.text(t)}")
+                except Exception:  # noqa: BLE001
+                    pass
+            if str(c.get("goal") or c.get("final_goal") or "") != todos.DO_TODO:
+                out.append(c)
+                continue
+            try:
+                goal = todos.pick(self.world, name, list(c.get("args") or []))
+            except Exception:  # noqa: BLE001
+                goal = None
+            if goal is None:
+                self._log(state, "decision", f"No such to-do: {c.get('args')}")
+                continue
+            merged = dict(c)
+            merged.update(goal)
+            merged.update(source=c.get("source") or "llm", reason=c.get("reason") or goal.get("reason") or "")
+            merged.pop("final_goal", None)
+            if "args" not in goal:
+                merged.pop("args", None)  # "Do to-do" 的序号不是目标的参数
+            out.append(merged)
+        return out
+
+    def _idle_with_todos(self, state: AgentState, triggers: List[Any], in_plan: bool) -> bool:
+        """空闲（刚做完一件 / 闲着、没有别的事找上门）而清单上有现在能办的事：按重要程度挑下一件，不用问大模型。"""
+        if in_plan or self._is_player(state):
+            return False
+        if any(getattr(t, "kind", "") not in ("plan_done", "idle") for t in triggers):
+            return False
+        import todos
+
+        try:
+            return bool(todos.candidates(self.world, state.agent.name))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _add_todo(self, state: AgentState, goal_data: Dict[str, Any]) -> None:
+        """决定去办一个 Fulfil request：记成待办（已经记着就不重复）。"""
+        import todos
+
+        try:
+            todo = todos.add_goal(self.world, state.agent.name, goal_data, now=self.sim_time)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] add todo {state.agent.name}: {e}")
+            return
+        if todo:
+            self._log(state, "todo", f"To do: {todos.text(todo)}")
+
+    def heard_from(self, me: str, other: str) -> List[str]:
+        """other 最近（一天内）亲口对 me 说过的话：这次运行里的对话 + 记忆里存的。"""
+        from routine import DAY_LENGTH_SECONDS
+
+        since = self.sim_time - DAY_LENGTH_SECONDS
+        out: List[str] = []
+        for c in self.conversations:
+            if me in (c.get("a"), c.get("b")) and other in (c.get("a"), c.get("b")) and float(c.get("t") or 0) >= since:
+                out += [str(ln.get("text") or "") for ln in c.get("lines") or [] if ln.get("speaker") == other]
+        try:
+            rows = self.world.run_query(
+                "MATCH (m:Memory {owner: $me, type: 'dialogue', actor: $o}) WHERE coalesce(m.t, 0) >= $since "
+                "RETURN m.text AS text ORDER BY m.seq DESC LIMIT 20",
+                me=me, o=other, since=float(since),
+            ) or []
+        except Exception:  # noqa: BLE001
+            rows = []
+        for r in rows:
+            said = str(r.get("text") or "")
+            out.append(said.split(": ", 1)[1] if ": " in said else said)  # "Keeper said to you at Yard: ..."
+        return out
+
+    def _unasked(self, state: AgentState, goal: Dict[str, Any]) -> str:
+        """大模型选了 Fulfil request、点名要送的东西对方没要过：返回告诉她的话（没问题就是 ""）。"""
+        if str(goal.get("goal") or goal.get("final_goal") or "") != "Fulfil request":
+            return ""
+        args = goal.get("args") or []
+        target = str(goal.get("target_entity") or "")
+        if not args or not target:
+            return ""  # 没点名东西：照委托板上他的委托办（没有委托规划器会说办不了）
+        import todos
+
+        me = state.agent.name
+        what = str(args[0])
+        try:
+            if todos.asked_for(self.world, me, target, what, self.heard_from(me, target)):
+                return ""
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] asked_for {me}: {e}")
+            return ""  # 查不了就不拦
+        thing = what.removeprefix("kind:")
+        return (f"{target} never asked you for {thing}. Fulfil request is only for what they asked for "
+                f"(or a request they posted); if you need {thing} yourself, get it for yourself.")
 
     def _park_intent(self, state: AgentState, goal: Dict[str, Any]) -> Any:
         """大模型想做的事这一拍做不成（不是已经成了）：记成打算，找到线索再接着做。
@@ -523,7 +719,10 @@ class GameLoop:
                 return None
             missing = str(res.reason or "no plan")
             gaps = list(getattr(res, "gaps", None) or [])
-            if intents.park(self.world, name, goal, missing=missing, now=self.sim_time, gaps=gaps):
+            from knowledge import mark
+
+            if intents.park(self.world, name, goal, missing=missing, now=self.sim_time, gaps=gaps,
+                            mark=mark(self.world, name)):
                 self._log(state, "intent", f"Can't yet: {_goal_text(goal)}", reason=missing)
                 if self.trigger_driven and not self._is_player(state):
                     why = intents.short({"missing": missing, "gaps": gaps})
@@ -559,6 +758,33 @@ class GameLoop:
                     return res
         return None
 
+    def _follow_lead(self, state: AgentState, parked: Any) -> Any:
+        """卡住的事的缺口里有现在就能做的一步：读一样没读过的东西、去看一个只听说过的地方。
+        返回那一步的评估；没有就 None。只是线索，不保证读了 / 去了就做得成。"""
+        from goal_feasibility import assess_goal
+
+        name = state.agent.name
+        tries: List[Dict[str, Any]] = []
+        gaps = list(getattr(parked, "gaps", None) or [])
+        for gap in gaps:
+            if gap.get("kind") == "unread" and gap.get("what"):
+                tries.append({"goal": "Perform action", "target_entity": "read", "args": [str(gap["what"])],
+                              "reason": f"It might tell me how to get on: I haven't read {gap['what']} yet"})
+        for gap in gaps:
+            if gap.get("kind") == "explore" and gap.get("what"):
+                for place in str(gap["what"]).split(", ")[:LEAD_PLACES_TRIED]:
+                    tries.append({"goal": "Go to location", "target_entity": place,
+                                  "reason": f"I haven't looked around {place} yet; what I need might be there"})
+        for goal in tries:
+            try:
+                res = assess_goal(self.world, name, goal, engines=self.plan_engines)
+            except Exception:  # noqa: BLE001
+                continue
+            if res.ok and res.plan and not res.already_satisfied:
+                self._log(state, "intent", f"Following a lead: {_goal_text(goal)}", reason=goal["reason"])
+                return res
+        return None
+
     def _post_request(self, state: AgentState, kind: str, why: str) -> None:
         from job_board import post
 
@@ -590,7 +816,9 @@ class GameLoop:
         return self.force_mock if state is None else self._rule_based(state)
 
     def _story_errand_goal(self, state: AgentState) -> Optional[Dict[str, Any]]:
-        """Storyteller 交代的差事：去找某人当面说件事（或开口求助）。过期 / 没有返回 None。"""
+        """Storyteller 交代的差事：去找某人当面说件事（或开口求助）。过期 / 没有 / 剧情关了返回 None。"""
+        if self.storyteller is None:
+            return None  # 剧情关着：世界里留下的旧差事不再驱使人
         try:
             from storyteller import ERRAND_HOURS, _hours, read_errand
 
@@ -611,6 +839,8 @@ class GameLoop:
 
     def _story_talk(self, a: str, b: str) -> bool:
         """这段话是剧情差事（一方专门来找另一方）：规则模式下也用大模型写台词。"""
+        if self.storyteller is None:
+            return False
         try:
             from storyteller import read_errand
 
@@ -1466,7 +1696,6 @@ class GameLoop:
         if action_result.success and state.current_plan and state.plan_index >= len(state.current_plan):
             if self.verbose:
                 print(f"[DONE] [{agent.name}] plan complete")
-            self._mark_routine_done(state)
             agent.complete_current_goal()
             last_actions = {a for a, _ in state.current_plan}
             if self.trigger_driven and last_actions != {"wait"}:
@@ -1638,9 +1867,6 @@ class GameLoop:
             return False
         if not state.current_plan and not state.last_goal:
             return False
-        if self._routine_slot_done(state, slot):
-            return False
-
         cand = routine_goal_candidate(
             slot,
             character=agent.name,
@@ -1811,23 +2037,6 @@ class GameLoop:
 
         return bool(load_person_routine(self.world, state.agent.name))
 
-    def _routine_done_key(self, slot_key: str) -> str:
-        from routine import day_index
-
-        return f"{day_index(self.sim_time)}:{slot_key}"
-
-    def _routine_slot_done(self, state: AgentState, slot) -> bool:
-        return bool(slot.once) and self._routine_done_key(slot.key) in state.routine_done
-
-    def _mark_routine_done(self, state: AgentState) -> None:
-        goal = state.last_goal or {}
-        key = goal.get("routine_key")
-        if goal.get("source") != "routine" or not key:
-            return
-        done = self._routine_done_key(str(key))
-        if done not in state.routine_done:
-            state.routine_done = (state.routine_done + [done])[-32:]
-
     # ----- 持续状态（内容包 states/） -----
 
     def _current_slot_key(self, state: AgentState) -> Optional[str]:
@@ -1986,17 +2195,6 @@ class GameLoop:
         if slot is None:
             return out
         state.routine_slot_key = slot.key
-        if self._routine_slot_done(state, slot):
-            if state.agent.location != slot.location:
-                out.append({
-                    "goal": "Go to location",
-                    "target_entity": slot.location,
-                    "reason": f"Routine: stay at {slot.location} ({slot.activity})",
-                    "priority": 0.72,
-                    "confidence": 0.8,
-                    "source": "routine",
-                })
-            return out
         cand = routine_goal_candidate(
             slot,
             character=state.agent.name,
@@ -2763,16 +2961,24 @@ class GameLoop:
         agent.goal_manager.clear_all()
         routine_only = self._routine_only(state)
         routine_cands = self._routine_candidates(state)
+        if not self._is_player(state):
+            # 答应了的事：办成 / 过期的先交代掉，还没办的排进候选（大模型这拍没想起来，代码也会接着办）
+            self._review_todos(state)
+            routine_cands = self._with_todos(state, routine_cands)
         if routine_only:
-            # 背景 NPC：只看日程（含日程里的「和周围的人聊聊」），不管物品动作、不随性格找事做
+            # 背景 NPC：只看日程（含日程里的「和周围的人聊聊」），不管物品动作、不随性格找事做；答应了的事照办
             routine_cands = [c for c in routine_cands
-                             if (c or {}).get("source") in ("routine", "social_interrupt", "shop") or (c or {}).get("rules")]
+                             if (c or {}).get("source") in ("routine", "social_interrupt", "shop", "todo")
+                             or (c or {}).get("rules")]
         ephemeral_cands = [] if routine_only else self._ephemeral_action_candidates(state)
         has_routine = self._has_routine(state)
         # 先前卡住的打算：线索找到了（现在规划得出来）就接着做，这一拍不用再问大模型
         resumed = None
         if not routine_only and not in_plan and not self._is_player(state):
             resumed = self._resume_intent(state)
+        # 空闲、清单上有事：照清单办下一件（重要的先办），这拍不问大模型
+        todo_next = (not routine_only and not self.force_mock and resumed is None
+                     and self._idle_with_todos(state, triggers, in_plan))
         if routine_only:
             candidates = list(routine_cands)
             state.decision_mode = "routine"
@@ -2780,6 +2986,14 @@ class GameLoop:
                 "planner": "routine",
                 "note": "Background NPC: follows the daily routine only (no LLM decisions)",
                 "routine": routine_cands[0] if routine_cands else None,
+            }
+        elif todo_next:
+            candidates = list(routine_cands)
+            state.decision_mode = "todo"
+            state.decision_process = {
+                "planner": "todo",
+                "note": "Idle: doing the next thing on the to-do list (most important first), no LLM call",
+                "todo": next((c for c in routine_cands if (c or {}).get("source") == "todo"), None),
             }
         elif self.force_mock:
             from profile_planner import profile_aware_pick_goal
@@ -2814,6 +3028,24 @@ class GameLoop:
                 verbose=self.verbose,
             )
             llm_cands = [dict(c or {}, source=(c or {}).get("source") or "llm") for c in candidates or []]
+            llm_cands = self._todo_from_llm(state, llm_cands)
+            # 替人办事只办他要过的东西：大模型点名的东西对方没要过，这拍不用，下次决策时告诉她为什么；
+            # 没写对象的目标（"Use item" 没说用什么）同样退回
+            from goal_terms import missing_target
+
+            kept_cands = []
+            for c in llm_cands:
+                why_not = missing_target(c) or self._unasked(state, c)
+                if not why_not:
+                    kept_cands.append(c)
+                    continue
+                label = "No target" if missing_target(c) else "Not asked for"
+                self._log(state, "decision", f"{label}: {_goal_text(dict(c, goal=c.get('goal') or c.get('final_goal')))}",
+                          reason=why_not)
+                from triggers import Trigger
+
+                self._push_triggers(state, [Trigger("event", "not_asked", why_not, 0.6, self.sim_time)])
+            llm_cands = kept_cands
             candidates = (
                 list(routine_cands)
                 + list(ephemeral_cands)
@@ -2875,13 +3107,14 @@ class GameLoop:
             assessed = assess_goal(self.world, agent.name, errand_goal, engines=self.plan_engines)
             if assessed.ok and not assessed.already_satisfied and assessed.plan:
                 picked = assessed
-        # 上班、睡觉是日程里定死的：到点就去（之后进入 working / asleep，只有急事打断），
-        # 不让临时起意（看到有人来、听到新闻）把人从岗位上一趟趟叫走
+        # 日程里到点进入持续状态的动作（上班、睡觉……哪些算由内容里动作的 enter_state 决定）：到点就去，
+        # 之后只有急事打断，不让临时起意（看到有人来、听到新闻）把人从岗位上一趟趟叫走
         if picked is None and not any(
             (rc or {}).get("source") in ("item_script", "fire_emergency") for rc in routine_cands
         ):
             for rc in routine_cands:
-                if (rc or {}).get("source") != "routine" or rc.get("goal") != "Perform action"                         or rc.get("target_entity") not in SHIFT_ACTIONS:
+                if (rc or {}).get("source") != "routine" or rc.get("goal") != "Perform action" \
+                        or not _enters_state(rc.get("target_entity")):
                     continue
                 assessed = assess_goal(self.world, agent.name, rc, engines=self.plan_engines)
                 if assessed.ok and not assessed.already_satisfied and assessed.plan:
@@ -3016,14 +3249,24 @@ class GameLoop:
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] progress {agent.name}: {e}")
+        stuck: List[Any] = []
         if llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
-            job = self._earn_first(state, self._park_intent(state, llm_goal))
+            parked = self._park_intent(state, llm_goal)
+            stuck.append(parked)
+            job = self._earn_first(state, parked)
             if job is not None:
                 picked = job  # 先去挣钱，不退回日常目标
         # 答应了别人的事办不成：同样记成打算，决策提示词里写着卡在哪，下一步（读、找、问）由她自己定
         for rc in routine_cands:
             if (rc or {}).get("source") == "promise" and (picked is None or _goal_key(picked.goal_data) != _goal_key(rc)):
-                self._park_intent(state, rc)
+                stuck.append(self._park_intent(state, rc))
+        if picked is None or _idle_wait(picked.goal_data):
+            # 想做的事卡住了、手上又只剩干等：顺着缺口里现成的线索走一步（读没读过的、去没看过的地方）
+            for parked in stuck:
+                lead = self._follow_lead(state, parked)
+                if lead is not None:
+                    picked = lead
+                    break
 
         if picked is None:
             # wait + backoff
@@ -3056,6 +3299,9 @@ class GameLoop:
         )
         goal_data = dict(goal_data)
         goal_data["target_entity"] = target
+        if goal_data.get("goal") == "Fulfil request" and not self._is_player(state) \
+                and not (picked.already_satisfied or not picked.plan):
+            self._add_todo(state, goal_data)  # 记在身上：半路被别的事打断，回头还会接着办
         state.last_goal = goal_data
         agent.set_current_goal(goal_data)
         out["goal"] = goal_data
