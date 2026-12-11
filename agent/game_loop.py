@@ -26,6 +26,7 @@ PlanStep = Tuple[str, List[str]]
 HARD_INTERRUPT_HP = 20
 DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
+LEAD_PLACES_TRIED = 2  # 卡住时顺着线索最多试走几个没看过的地方
 STUCK_TRIGGER_PRIORITY = 0.6  # 新卡住的打算：下次决策时先想想（低于打断线，不打断手上的事）
 EARN_JOBS_TRIED = 2  # 钱不够时最多试几件有偿委托
 # LLM 模式下闲置多久（游戏小时）没有任何触发，就主动想一次
@@ -244,6 +245,12 @@ def _goal_key(goal_data: Optional[Dict[str, Any]]) -> str:
     )
     args = ",".join(str(a) for a in goal_data.get("args") or [])
     return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}|{args}"
+
+
+def _idle_wait(goal_data: Optional[Dict[str, Any]]) -> bool:
+    """干等（没事做时待在家附近）：比它好的事都可以顶掉它。"""
+    g = goal_data or {}
+    return str(g.get("goal") or "") == "Perform action" and str(g.get("target_entity") or "") == "wait"
 
 
 class GameLoop:
@@ -494,9 +501,35 @@ class GameLoop:
             word = "Done" if g.get("outcome") == "done" else "Gave up on"
             self._log(state, "intent", f"{word}: {intents.text(g)}")
         if it is None:
+            self._new_leads(state)
             return None
         res.intent = it
         return res
+
+    def _new_leads(self, state: AgentState) -> None:
+        """还卡着的打算，她却又知道了新东西（读到的地方、看到的东西、学会的做法）：再想想怎么补上。
+        只在知识变了的时候提醒一次，不每拍都问。"""
+        if not getattr(self, "trigger_driven", False) or self._is_player(state):
+            return
+        import intents
+        from knowledge import mark
+        from triggers import Trigger
+
+        name = state.agent.name
+        try:
+            fresh = intents.new_leads(self.world, name, mark(self.world, name))
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] new leads {name}: {e}")
+            return
+        if not fresh:
+            return
+        it = fresh[0]
+        self._log(state, "intent", f"New leads: {intents.text(it)}", reason=str(it.get("missing") or ""))
+        self._push_triggers(state, [Trigger(
+            "event", "intent_stuck",
+            f"You learned something new, but you still can't {intents.text(it)}: {intents.short(it)}. "
+            f"What will you do about it?", STUCK_TRIGGER_PRIORITY, self.sim_time)])
 
     def _take_up_intent(self, state: AgentState, res: Any) -> None:
         """真的接着做了：从打算里拿掉（照计划做下去；半路又卡住，大模型再选它时会重新记上）。"""
@@ -686,7 +719,10 @@ class GameLoop:
                 return None
             missing = str(res.reason or "no plan")
             gaps = list(getattr(res, "gaps", None) or [])
-            if intents.park(self.world, name, goal, missing=missing, now=self.sim_time, gaps=gaps):
+            from knowledge import mark
+
+            if intents.park(self.world, name, goal, missing=missing, now=self.sim_time, gaps=gaps,
+                            mark=mark(self.world, name)):
                 self._log(state, "intent", f"Can't yet: {_goal_text(goal)}", reason=missing)
                 if self.trigger_driven and not self._is_player(state):
                     why = intents.short({"missing": missing, "gaps": gaps})
@@ -720,6 +756,33 @@ class GameLoop:
                     self._log(state, "intent", f"Earning first: {_goal_text(goal)}",
                               reason=f"{float(gap.get('what') or 0):g} coins short; {goal.get('reason') or ''}")
                     return res
+        return None
+
+    def _follow_lead(self, state: AgentState, parked: Any) -> Any:
+        """卡住的事的缺口里有现在就能做的一步：读一样没读过的东西、去看一个只听说过的地方。
+        返回那一步的评估；没有就 None。只是线索，不保证读了 / 去了就做得成。"""
+        from goal_feasibility import assess_goal
+
+        name = state.agent.name
+        tries: List[Dict[str, Any]] = []
+        gaps = list(getattr(parked, "gaps", None) or [])
+        for gap in gaps:
+            if gap.get("kind") == "unread" and gap.get("what"):
+                tries.append({"goal": "Perform action", "target_entity": "read", "args": [str(gap["what"])],
+                              "reason": f"It might tell me how to get on: I haven't read {gap['what']} yet"})
+        for gap in gaps:
+            if gap.get("kind") == "explore" and gap.get("what"):
+                for place in str(gap["what"]).split(", ")[:LEAD_PLACES_TRIED]:
+                    tries.append({"goal": "Go to location", "target_entity": place,
+                                  "reason": f"I haven't looked around {place} yet; what I need might be there"})
+        for goal in tries:
+            try:
+                res = assess_goal(self.world, name, goal, engines=self.plan_engines)
+            except Exception:  # noqa: BLE001
+                continue
+            if res.ok and res.plan and not res.already_satisfied:
+                self._log(state, "intent", f"Following a lead: {_goal_text(goal)}", reason=goal["reason"])
+                return res
         return None
 
     def _post_request(self, state: AgentState, kind: str, why: str) -> None:
@@ -3186,14 +3249,24 @@ class GameLoop:
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] progress {agent.name}: {e}")
+        stuck: List[Any] = []
         if llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
-            job = self._earn_first(state, self._park_intent(state, llm_goal))
+            parked = self._park_intent(state, llm_goal)
+            stuck.append(parked)
+            job = self._earn_first(state, parked)
             if job is not None:
                 picked = job  # 先去挣钱，不退回日常目标
         # 答应了别人的事办不成：同样记成打算，决策提示词里写着卡在哪，下一步（读、找、问）由她自己定
         for rc in routine_cands:
             if (rc or {}).get("source") == "promise" and (picked is None or _goal_key(picked.goal_data) != _goal_key(rc)):
-                self._park_intent(state, rc)
+                stuck.append(self._park_intent(state, rc))
+        if picked is None or _idle_wait(picked.goal_data):
+            # 想做的事卡住了、手上又只剩干等：顺着缺口里现成的线索走一步（读没读过的、去没看过的地方）
+            for parked in stuck:
+                lead = self._follow_lead(state, parked)
+                if lead is not None:
+                    picked = lead
+                    break
 
         if picked is None:
             # wait + backoff

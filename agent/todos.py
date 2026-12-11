@@ -305,7 +305,9 @@ def asked_for(world: Any, me: str, target: str, what: str, heard: Iterable[str])
     if not target or not word:
         return False
     kind = _kind(world, word)
-    if any(r.get("poster") == target and str(r.get("kind") or "").lower() in (kind, word)
+    # 委托上写的是具体的东西（pie），待办里记的是它的种类（meal）：对到同一个种类上也算
+    if any(r.get("poster") == target and (str(r.get("kind") or "").lower() in (kind, word)
+                                          or (kind and _kind(world, str(r.get("kind") or "")) == kind))
            for r in open_requests(world, exclude=me)):
         return True
     said = set()
