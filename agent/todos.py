@@ -128,19 +128,24 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
 
 def add_goal(world: Any, who: str, goal_data: Dict[str, Any], *, now: float, why: str = "",
              source: str = "asked") -> Optional[Dict[str, Any]]:
-    """决定去办一个 Fulfil request：委托板上有他的委托就记那件，否则记 args 里点名的东西。"""
+    """决定去办一个 Fulfil request：args 里点名的每样东西各记一条（"beans", "water" 是两件事，一件都不落下）；
+    没点名就记委托板上他的委托。返回第一条。"""
     if str(goal_data.get("goal") or "") != GOAL:
         return None
     target = str(goal_data.get("target_entity") or "")
-    args = goal_data.get("args") or []
-    what = str(args[0]) if args else ""
+    args = [str(a) for a in goal_data.get("args") or [] if str(a).strip()]
+    why = why or str(goal_data.get("reason") or "")
+    if len(args) > 1:
+        added = [add(world, who, target, a, now=now, why=why, source=source) for a in args]
+        return next((t for t in added if t), None)
+    what = args[0] if args else ""
     if not what:
         from job_board import open_requests
 
         reqs = [r for r in open_requests(world, exclude=who) if r.get("poster") == target]
         reqs.sort(key=lambda r: r.get("taker") != who)
         what = str(reqs[0]["kind"]) if reqs else ""
-    return add(world, who, target, what, now=now, why=why or str(goal_data.get("reason") or ""), source=source)
+    return add(world, who, target, what, now=now, why=why, source=source)
 
 
 def on_give(world: Any, giver: str, receiver: str, item: str) -> List[Dict[str, Any]]:

@@ -301,3 +301,44 @@ def test_tiredness_and_hunger_rules_come_before_an_ordinary_todo(loop):
              {"goal": "Perform action", "target_entity": "pastime", "priority": 0.6, "source": "hobby"},
              {"goal": "Go to location", "source": "routine"}]
     assert [c["source"] for c in lp._with_todos(state, cands)] == ["survival", "needs", "todo", "hobby", "routine"]
+
+
+# ---------- 一次要了几样 ----------
+
+def test_beans_and_water_are_two_things_to_do_not_one(town):
+    import todos
+
+    first = todos.add_goal(town, "Ada", {"goal": "Fulfil request", "target_entity": "Keeper",
+                                         "args": ["beans", "water"]}, now=0)
+    assert todos.text(first) == "get beans for Keeper"
+    assert [todos.text(t) for t in todos.load(town, "Ada")] == ["get beans for Keeper", "get water for Keeper"]
+    # 豆子给了，水还在清单上
+    town.give("Keeper", "Beans1")
+    todos.on_give(town, "Ada", "Keeper", "Beans1")
+    todos.review(town, "Ada", now=1)
+    assert [todos.text(t) for t in todos.load(town, "Ada")] == ["get water for Keeper"]
+
+
+def test_the_llm_asking_for_two_things_gets_both_on_the_list(loop, monkeypatch):
+    import todos
+
+    lp, state = loop
+    town = lp.world
+    town.memories.append(("Ada", "Keeper", "Keeper said to you at Yard: take some beans to me and some water", 99.0))
+    got = lp._todo_from_llm(state, [{"goal": "Fulfil request", "target_entity": "Keeper",
+                                     "args": ["beans", "water"], "source": "llm"}])
+    assert [c["args"] for c in got] == [["beans"], ["water"]]
+    for c in got:  # 决策时核对过的每一件都记下
+        assert not lp._unasked(state, c)
+        lp._add_todo(state, dict(c))
+    assert [todos.text(t) for t in todos.load(town, "Ada")] == ["get beans for Keeper", "get water for Keeper"]
+
+
+def test_a_promise_can_name_several_things():
+    from dialogue_service import promised_things
+
+    assert promised_things("beans, water") == ["beans", "water"]
+    assert promised_things("some beans and water") == ["beans", "water"]
+    assert promised_things(["stew"]) == ["stew"]
+    assert promised_things("cooked fish") == ["cooked_fish"]
+    assert promised_things("") == [] and promised_things("!!") == []

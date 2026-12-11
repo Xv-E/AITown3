@@ -578,7 +578,13 @@ class GameLoop:
                         self._log(state, "todo", f"Importance {level}/5: {todos.text(t)}")
                 except Exception:  # noqa: BLE001
                     pass
-            if str(c.get("goal") or c.get("final_goal") or "") != todos.DO_TODO:
+            term = str(c.get("goal") or c.get("final_goal") or "")
+            args = [a for a in c.get("args") or [] if str(a).strip()]
+            if term == "Fulfil request" and len(args) > 1:
+                # 一次要了几样（豆子和水）：一样一件，每件都核对、都记进待办，先办第一件，其余空闲时接着办
+                out.extend(dict(c, args=[a], also_asked=[x for x in args if x != a]) for a in args)
+                continue
+            if term != todos.DO_TODO:
                 out.append(c)
                 continue
             try:
@@ -2974,8 +2980,12 @@ class GameLoop:
             for c in llm_cands:
                 why_not = missing_target(c) or self._unasked(state, c)
                 if not why_not:
+                    if c.pop("also_asked", None) is not None:
+                        # 几样里的一样：现在就记进待办，这拍只办得了一件，别的也不会忘
+                        self._add_todo(state, dict(c, goal=c.get("goal") or c.get("final_goal")))
                     kept_cands.append(c)
                     continue
+                c.pop("also_asked", None)
                 label = "No target" if missing_target(c) else "Not asked for"
                 self._log(state, "decision", f"{label}: {_goal_text(dict(c, goal=c.get('goal') or c.get('final_goal')))}",
                           reason=why_not)

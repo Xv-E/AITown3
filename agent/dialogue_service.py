@@ -230,17 +230,30 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     favor = parse_favor(data.get("favor"))
     if favor:
         extras["favor"] = favor
-    promise = str(data.get("promise") or "").strip().lower().replace(" ", "_")
-    if promise and re.fullmatch(r"[a-z][a-z0-9_]{0,40}", promise):
-        extras["promise"] = promise
+    things = promised_things(data.get("promise"))
+    if things:
+        extras["promise"] = ", ".join(things)
     return extras
 
 
-# 回话里答应给对方弄一样东西：只说是什么，怎么弄到由她自己规划（base 包 promises.pl + 规划器）
+# 回话里答应给对方弄东西：只说是什么，怎么弄到由她自己规划（base 包 promises.pl + 规划器）
 PROMISE_NOTE = (
-    'If you agree to get or make something for them, put what it is in "promise" as one word '
-    '(e.g. "stew", "axe", "fish"); otherwise leave it "". Only promise what you mean to deliver yourself.'
+    'If you agree to get or make something for them, put what it is in "promise", one word per thing '
+    '(e.g. "stew", or "beans, water" for two things); otherwise leave it "". '
+    "Only promise what you mean to deliver yourself."
 )
+
+
+def promised_things(raw: Any) -> List[str]:
+    """"promise" 里答应的东西：一样一个词，几样用逗号 / and 隔开（"beans, water"）。"""
+    if isinstance(raw, list):
+        raw = ", ".join(str(x) for x in raw)
+    out: List[str] = []
+    for part in re.split(r"\s*(?:,|;|/|&|\band\b)\s*", str(raw or "").strip().lower()):
+        word = re.sub(r"^(?:some|a|an|the|more)\s+", "", part.strip()).replace(" ", "_")
+        if re.fullmatch(r"[a-z][a-z0-9_]{0,40}", word) and word not in out:
+            out.append(word)
+    return out[:4]
 
 
 def _invoke_dialogue_primary(prompt: str) -> tuple[str, Dict[str, Any]]:
@@ -2105,17 +2118,26 @@ def _keep_promise(world, memory, dialogue: Dict[str, Any], speaker_a: str, speak
     from combat import now
     from job_board import known_kind, post
 
-    what = dialogue["promise"]
+    kept = []
+    for what in promised_things(dialogue.get("promise")):
+        if _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind, post):
+            kept.append(what)
+    if kept:
+        dialogue["promised"] = ", ".join(kept)
+
+
+def _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind, post) -> bool:
+    """答应的其中一样：挂委托、记待办、记进双方记忆。返回挂上了没有。"""
     try:
         if not known_kind(world, what):
             logger.info("promise of unknown thing %r ignored", what)
-            return
+            return False
         if _handed_over_already(world, dialogue, speaker_a, what):
-            return  # 这句话里已经用工具（npc_tools.give_item）递过去了：不用再挂一张委托去弄
+            return False  # 这句话里已经用工具（npc_tools.give_item）递过去了：不用再挂一张委托去弄
         req = post(world, speaker_a, what, at=now(world), reason=f"{speaker_b} promised to get it", taker=speaker_b)
     except Exception as e:  # noqa: BLE001
         logger.debug("promise failed: %s", e)
-        return
+        return False
     try:
         import todos
 
@@ -2125,13 +2147,13 @@ def _keep_promise(world, memory, dialogue: Dict[str, Any], speaker_a: str, speak
     except Exception as e:  # noqa: BLE001
         logger.debug("promise todo failed: %s", e)
     if not req:
-        return
-    dialogue["promised"] = what
+        return False
     if memory is not None:
         memory.add(speaker_b, f"I promised {speaker_a} at {location} to get them {what}.", type="promise",
                    location=location, actor=speaker_a)
         memory.add(speaker_a, f"{speaker_b} promised at {location} to get me {what}.", type="promise",
                    location=location, actor=speaker_b)
+    return True
 
 
 def _apply_heart_outcomes(
