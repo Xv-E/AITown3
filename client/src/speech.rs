@@ -19,7 +19,7 @@ const BUBBLE_Z: f32 = 900.0;
 
 /// Where a speech bubble goes for someone standing at `pos`: a little way up the screen.
 fn above_head(pos: Vec2) -> Vec3 {
-    (pos + crate::iso::from_screen(Vec2::new(0.0, TILE * 1.75))).extend(BUBBLE_Z)
+    (pos + crate::iso::from_screen(Vec2::new(0.0, TILE * 2.3))).extend(BUBBLE_Z)
 }
 const GAP_SECS: f32 = 0.25;
 

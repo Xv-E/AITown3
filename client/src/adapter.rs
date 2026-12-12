@@ -336,12 +336,12 @@ fn spawn_npc(commands: &mut Commands, name: &str, alive: bool, hp: i32, at: Vec2
                 ..default()
             },
             TextColor(BUBBLE_COLOR),
-            Transform::from_xyz(0.0, TILE * 1.2, crate::iso::LABEL_LIFT + 0.3),
+            Transform::from_xyz(0.0, TILE * 1.85, crate::iso::LABEL_LIFT + 0.3),
             NpcBubble { owner: npc },
         ));
         parent.spawn((
             Sprite { custom_size: Some(Vec2::splat(TILE * 0.7)), ..default() },
-            Transform::from_xyz(0.0, TILE * 1.8, crate::iso::LABEL_LIFT + 0.4),
+            Transform::from_xyz(0.0, TILE * 2.4, crate::iso::LABEL_LIFT + 0.4),
             Visibility::Hidden,
             NpcMood { owner: npc },
         ));

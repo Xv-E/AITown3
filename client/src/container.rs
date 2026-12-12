@@ -568,7 +568,7 @@ pub fn setup_item_windows(mut commands: Commands, skin: Res<UiSkin>) {
 }
 
 fn icon_of(icons: &IconAtlas, item: &ItemInfo) -> Handle<Image> {
-    icons.get(icon_for_text(&format!("{} {} {}", item.name, item.item_kind, item.archetype)))
+    icons.item(icon_for_text(&format!("{} {} {}", item.name, item.item_kind, item.archetype)))
 }
 
 struct Contents {

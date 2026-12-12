@@ -7,8 +7,9 @@ use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::cmp::Reverse;
 use std::time::{Duration, Instant};
 
-use crate::icons::{icon_for, IconAtlas};
-use crate::iso::{self, BlockImages, DepthSorted, Upright};
+use crate::icons::icon_for;
+use crate::iso::{self, DepthSorted, Upright};
+use crate::props::Props;
 use crate::terrain::{DecorImage, RegionImages, StructureImage};
 use crate::net::{NetBridge, Thing, WorldSnapshot};
 use crate::occlude::Occluder;
@@ -299,19 +300,10 @@ pub struct SceneState {
 }
 
 /// Where on a person's sprite (fraction of its height, from the bottom) their feet are.
-pub const PERSON_FEET: f32 = 0.09;
-/// Things and fixtures stand on their cell with their base a little above the bottom.
-const THING_FEET: f32 = 0.2;
-/// Screen size of a loose item's icon: it fits inside its cell's diamond. On the diamond
-/// grid neighbouring cells are only half a diamond apart, so anything bigger runs into them.
-const LOOSE_ITEM_SIDE: f32 = iso::CELL_W * 0.62;
-
-/// Screen size of a fixture's icon: a little over a loose item for one cell, growing slowly
-/// with its footprint so a 2x2 stockpile does not tower over the cells behind it.
-fn fixture_side(footprint: IVec2) -> f32 {
-    let cells = footprint.min_element().max(1) as f32;
-    (iso::CELL_W * (0.8 + 0.22 * (cells - 1.0))).min(iso::CELL_W * 1.25)
-}
+pub const PERSON_FEET: f32 = 0.05;
+/// How close the camera starts (smaller is closer) and how far the wheel may zoom.
+const CAMERA_SCALE: f32 = 0.7;
+const ZOOM_RANGE: (f32, f32) = (0.4, 1.4);
 
 /// The name written under an item. Loose items sit a cell apart, which on the diamond grid
 /// leaves no room for their names side by side, so theirs shows only while the player is
@@ -323,7 +315,11 @@ pub struct ThingLabel {
 }
 
 pub fn setup_scene(mut commands: Commands) {
-    commands.spawn((Camera2d, iso::camera_transform()));
+    commands.spawn((
+        Camera2d,
+        Projection::Orthographic(OrthographicProjection { scale: CAMERA_SCALE, ..OrthographicProjection::default_2d() }),
+        iso::camera_transform(),
+    ));
     commands.spawn((
         Sprite {
             color: Color::srgb(0.25, 0.72, 1.0),
@@ -343,11 +339,11 @@ pub fn render_scene(
     mut commands: Commands,
     world: Res<WorldSnapshot>,
     mut scene: ResMut<SceneState>,
-    icons: Res<IconAtlas>,
     ground: Res<RegionImages>,
     structures: Res<StructureImage>,
     decor: Res<DecorImage>,
-    blocks: Res<BlockImages>,
+    mut props: ResMut<Props>,
+    mut images: ResMut<Assets<Image>>,
     existing: Query<Entity, With<SceneEntity>>,
 ) {
     if scene.revision == Some(world.revision) {
@@ -359,7 +355,7 @@ pub fn render_scene(
     }
 
     if world.world.regions.is_empty() {
-        render_offline_room(&mut commands, &world, &icons);
+        render_offline_room(&mut commands, &world, &mut props, &mut images);
         return;
     }
 
@@ -428,7 +424,7 @@ pub fn render_scene(
     // Walls, hedges and trees stand up, one block per cell.
     for (y, row) in world.world.tiles.iter().enumerate() {
         for (x, kind) in row.bytes().enumerate() {
-            let Some(block) = blocks.for_tile(kind) else { continue };
+            let Some(block) = props.block(kind, &mut images) else { continue };
             let at = cell_center(IVec2::new(x as i32, y as i32));
             commands.spawn((
                 Sprite { image: block.image, custom_size: Some(block.size), ..default() },
@@ -452,12 +448,12 @@ pub fn render_scene(
         } else {
             (cell_center(cell), Vec2::splat(TILE * 0.6))
         };
-        spawn_thing(&mut commands, &icons, thing, position, size);
+        spawn_thing(&mut commands, &mut props, &mut images, thing, position, size);
     }
 }
 
 /// Offline demo: no world layout from the server, just the snapshot's items in a row.
-fn render_offline_room(commands: &mut Commands, world: &WorldSnapshot, icons: &IconAtlas) {
+fn render_offline_room(commands: &mut Commands, world: &WorldSnapshot, props: &mut Props, images: &mut Assets<Image>) {
     let size = DEFAULT_GRID.as_vec2() * TILE;
     commands.spawn((
         Sprite {
@@ -470,11 +466,11 @@ fn render_offline_room(commands: &mut Commands, world: &WorldSnapshot, icons: &I
     ));
     for (i, thing) in world.items_here.iter().enumerate() {
         let pos = Vec2::new(-size.x * 0.4 + i as f32 * TILE * 2.5, -TILE * 3.0);
-        spawn_thing(commands, icons, thing, pos, Vec2::splat(TILE * 0.8));
+        spawn_thing(commands, props, images, thing, pos, Vec2::splat(TILE * 0.8));
     }
 }
 
-fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, position: Vec2, size: Vec2) {
+fn spawn_thing(commands: &mut Commands, props: &mut Props, images: &mut Assets<Image>, thing: &Thing, position: Vec2, size: Vec2) {
     // Fixtures keep a faint footprint (where they stand); locked things get a red one.
     let footing = if thing.locked {
         Some(Color::srgba(0.74, 0.31, 0.18, 0.55))
@@ -490,14 +486,16 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
             SceneEntity,
         ));
     }
-    let side = if thing.is_fixture() { fixture_side(thing.footprint()) } else { LOOSE_ITEM_SIDE };
+    // A solid model standing on its footprint (loose things are small models).
+    let prop = props.thing(icon_for(thing), thing.footprint(), !thing.is_fixture(), images);
+    let below = prop.size.y * (prop.anchor.0.y + 0.5);
     let mut entity = commands.spawn((
         Sprite {
-            image: icons.get(icon_for(thing)),
-            custom_size: Some(Vec2::splat(side)),
+            image: prop.image.clone(),
+            custom_size: Some(prop.size),
             ..default()
         },
-        iso::feet(THING_FEET),
+        prop.anchor,
         Transform::from_xyz(position.x, position.y, iso::depth_z(position)),
         Upright,
         DepthSorted(0.0),
@@ -509,7 +507,7 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
             radius: size.max_element() * 0.5 + TILE * 1.3,
         },
     ));
-    entity.insert(crate::anim::ItemPop { name: thing.name.clone(), base: Vec2::splat(side) });
+    entity.insert(crate::anim::ItemPop { name: thing.name.clone(), base: prop.size });
     // Big standing things fade out while someone is behind them.
     if thing.is_fixture() {
         entity.insert(Occluder::new());
@@ -524,7 +522,7 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
                     ..default()
                 },
                 TextColor(Color::srgb(0.92, 0.95, 0.92)),
-                Transform::from_xyz(0.0, -side * THING_FEET - 7.0, iso::LABEL_LIFT),
+                Transform::from_xyz(0.0, -below - 6.0, iso::LABEL_LIFT),
                 if thing.is_fixture() { Visibility::Inherited } else { Visibility::Hidden },
                 ThingLabel { item: thing.name.clone(), always: thing.is_fixture() },
             ));
@@ -756,6 +754,25 @@ pub fn report_player_position(
     sync.last_sent_cell = Some(cell);
     sync.last_sent_at = Instant::now();
     sync.remember(cell);
+}
+
+/// The mouse wheel zooms the camera while no panel that scrolls is open.
+pub fn camera_zoom(
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
+    ui: Res<UiState>,
+    mut camera: Query<&mut Projection, With<Camera2d>>,
+) {
+    if scroll.delta.y == 0.0 || ui.history.is_some() || ui.director.is_some() || ui.world_map.is_some() || ui.menu.is_some() {
+        return;
+    }
+    let Ok(mut projection) = camera.single_mut() else { return };
+    if let Projection::Orthographic(ortho) = projection.as_mut() {
+        let notches = match scroll.unit {
+            bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y,
+            bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+        };
+        ortho.scale = (ortho.scale * (1.0 - 0.1 * notches)).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+    }
 }
 
 pub fn camera_follow(

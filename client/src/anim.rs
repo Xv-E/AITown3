@@ -18,7 +18,8 @@ use crate::scene::{PlayerAvatar, PERSON_FEET, TILE};
 use crate::speech::SpeechPlayer;
 
 /// Screen size of a person's figure.
-pub const FIGURE_SIZE: f32 = TILE * 1.2;
+/// (The figure is drawn tall and slim, centred on a square picture this wide.)
+pub const FIGURE_SIZE: f32 = TILE * 1.66;
 /// Moving faster than this (screen pixels a second) is walking.
 const WALKING: f32 = 12.0;
 /// Walk-cycle frames a second at the player's speed.
@@ -87,14 +88,14 @@ pub fn attach_figure_parts(mut commands: Commands, assets: Res<AnimAssets>, figu
             p.spawn((
                 Sprite {
                     image: assets.shadow.clone(),
-                    custom_size: Some(Vec2::new(FIGURE_SIZE * 0.62, FIGURE_SIZE * 0.24)),
+                    custom_size: Some(Vec2::new(FIGURE_SIZE * 0.5, FIGURE_SIZE * 0.2)),
                     ..default()
                 },
                 Transform::from_xyz(0.0, 1.0, -0.05),
                 FigureShadow,
             ));
             p.spawn((
-                Sprite { custom_size: Some(Vec2::splat(FIGURE_SIZE * 0.46)), ..default() },
+                Sprite { custom_size: Some(Vec2::splat(FIGURE_SIZE * 0.36)), ..default() },
                 Transform::from_xyz(0.0, 0.0, 0.03),
                 Visibility::Hidden,
                 FigureProp,
@@ -231,7 +232,7 @@ fn pick_frame(f: &Figure, walking: bool) -> Frame {
                 if raised {
                     Vec2::new(0.0, FIGURE_SIZE * 1.0)
                 } else {
-                    Vec2::new(FIGURE_SIZE * 0.34, FIGURE_SIZE * (0.32 + 0.04 * (t * 8.0).sin()))
+                    Vec2::new(FIGURE_SIZE * 0.2, FIGURE_SIZE * (0.4 + 0.03 * (t * 8.0).sin()))
                 }
             });
             Frame { pose, lift, stretch, prop }
@@ -302,7 +303,7 @@ pub fn animate_figures(
             if let Ok((mut prop, mut at, mut vis)) = props.get_mut(child) {
                 match (frame.prop, &figure.doing) {
                     (Some(pos), Doing::Working { icon: Some(icon), .. }) => {
-                        let image = icons.get(*icon);
+                        let image = icons.item(*icon);
                         if prop.image != image {
                             prop.image = image;
                         }
@@ -319,7 +320,7 @@ pub fn animate_figures(
             if let Ok(mut shadow) = shadows.get_mut(child) {
                 // The shadow shrinks a little as the figure bounces up.
                 let k = 1.0 - frame.lift * 3.0;
-                let want = Some(Vec2::new(FIGURE_SIZE * 0.62 * k * frame.stretch.x, FIGURE_SIZE * 0.24 * k));
+                let want = Some(Vec2::new(FIGURE_SIZE * 0.5 * k * frame.stretch.x, FIGURE_SIZE * 0.2 * k));
                 if shadow.custom_size != want {
                     shadow.custom_size = want;
                 }
