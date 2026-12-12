@@ -75,7 +75,7 @@ def test_taking_it_claims_the_offer_with_its_pay(board):
     assert _status(board) == [("Oren", "Ada", "open")]  # 同一份契约，换成她在办
     assert job_board.prompt_text(board, "Bo") == ""  # 接下了就不再招人
     assert todos.lines(board, "Ada", now=10)[0].endswith("pays 4 cash)")
-    assert "Ada promised to get you water, pays 4" in todos.owed_lines(board, "Oren", now=10)[0]
+    assert "Ada promised to get you water, you pay 4 cash when you get it" in todos.owed_lines(board, "Oren", now=10)[0]
 
 
 def test_bringing_it_closes_it_and_pays(board):

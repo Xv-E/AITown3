@@ -1051,6 +1051,8 @@ pub struct WorldSnapshot {
     pub people_here: Vec<Actor>,
     pub items_here: Vec<Thing>,
     pub use_on_by_target: HashMap<String, Vec<String>>,
+    /// target -> tool -> what using it there is called ("Buy a bowl of stew (1 cash)"); missing = "Use X on Y".
+    pub use_labels: HashMap<String, HashMap<String, String>>,
     pub characters: Vec<Actor>,
     pub simulation: Simulation,
     /// The seamless world: regions, everything on the ground and everyone, in world cells.
@@ -1097,6 +1099,7 @@ impl WorldSnapshot {
                 ..default()
             }],
             use_on_by_target: HashMap::new(),
+            use_labels: HashMap::new(),
             characters: Vec::new(),
             simulation: Simulation::default(),
             world: WorldView::default(),
@@ -1162,6 +1165,15 @@ impl WorldSnapshot {
             .map(Vec::as_slice)
             .unwrap_or(&[])
     }
+
+    /// What using `tool` on `target` is called, if the world says (otherwise the menu says "Use X on Y").
+    pub fn use_label(&self, target: &str, tool: &str) -> Option<&str> {
+        self.use_labels
+            .get(target)
+            .and_then(|by_tool| by_tool.get(tool))
+            .map(String::as_str)
+            .filter(|label| !label.is_empty())
+    }
 }
 
 impl From<PlayState> for WorldSnapshot {
@@ -1186,8 +1198,18 @@ impl From<PlayState> for WorldSnapshot {
             ..default()
         });
         let mut use_on_by_target = HashMap::new();
+        let mut use_labels = HashMap::new();
         if let Some(map) = state.use_on_by_target.as_object() {
             for (target, entry) in map {
+                if let Some(labels) = entry.get("label_by_tool").and_then(Value::as_object) {
+                    let labels: HashMap<String, String> = labels
+                        .iter()
+                        .filter_map(|(tool, label)| label.as_str().map(|l| (tool.clone(), l.to_string())))
+                        .collect();
+                    if !labels.is_empty() {
+                        use_labels.insert(target.clone(), labels);
+                    }
+                }
                 let tools = entry
                     .get("tools")
                     .and_then(Value::as_array)
@@ -1224,6 +1246,7 @@ impl From<PlayState> for WorldSnapshot {
                 .chain(here.interactables)
                 .collect::<Vec<_>>(),
             use_on_by_target,
+            use_labels,
             characters: state.characters.unwrap_or_default(),
             simulation: state.simulation.unwrap_or_default(),
             world: state.world.unwrap_or_default(),

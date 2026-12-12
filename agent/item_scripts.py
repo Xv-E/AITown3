@@ -178,6 +178,18 @@ def wanted_change(when: Dict[str, Any]) -> Optional[Dict[str, str]]:
     return None
 
 
+def alert_wants(world: "Neo4jWorld", item: str) -> Optional[Dict[str, str]]:
+    """这件东西正在告警、想把哪个属性往哪边变（最紧急的那条）；没在告警就是 None。
+    「对它用点什么」时拿来定方向：柜台快空了，就只用能补货的，别掏钱再买走一碗。"""
+    name = str(item or "").strip()
+    if not name:
+        return None
+    for alert in active_script_alerts(world):
+        if str(alert.get("item") or "") == name and alert.get("wants"):
+            return dict(alert["wants"])
+    return None
+
+
 def alert_to_goal(
     world: "Neo4jWorld",
     character: str,
@@ -403,6 +415,7 @@ def alert_applies_to(
     audience:
       "anyone"            所有人
       "works_at"          在该物品所在地工作、且当前日程正在上班的人
+                          （没写 WORKS_AT 的，日程这一段正在那儿上班也算：班就是在那儿工作）
       ["Name", ...]       指定人物
       缺省                critical → anyone；否则 works_at
     """
@@ -427,20 +440,22 @@ def alert_applies_to(
         n=character,
         loc=item_loc,
     )
-    if not rows:
-        return False
+    listed = bool(rows)
     if sim_time is None:
-        return True
+        return listed
     from routine import current_slot, load_person_routine
 
     slots = load_person_routine(world, character)
     if not slots:
-        return True
+        return listed
     slot = current_slot(slots, sim_time)
     if slot is None or slot.location != item_loc:
         return False
     # 日程这段是进入持续状态（如睡觉）的动作 → 不算在岗
-    return not _slot_enters_state(slot)
+    if _slot_enters_state(slot):
+        return False
+    # 没写 WORKS_AT：这一段得是一班活（有 activity），只是待在那儿不算
+    return listed or bool(str(getattr(slot, "activity", "") or "").strip())
 
 
 def _slot_enters_state(slot) -> bool:

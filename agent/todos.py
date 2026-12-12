@@ -187,8 +187,9 @@ def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
 
 
 def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str = "",
-        source: str = "asked") -> Optional[Dict[str, Any]]:
-    """记一条「给 for_whom 弄 what」。已经记着就不再记；对不上世界里的东西也不记。返回新记的那条。"""
+        source: str = "asked", pay: int = 0) -> Optional[Dict[str, Any]]:
+    """记一条「给 for_whom 弄 what」。已经记着就不再记；对不上世界里的东西也不记。返回新记的那条。
+    pay > 0：这是 for_whom 下的单，交到他手上时他付 who 这么多（settle 里付，跟委托板的酬劳一样）。"""
     for_whom, what = str(for_whom or "").strip(), str(what or "").strip().lower().removeprefix("kind:")
     if not for_whom or not what or for_whom == who:
         return None
@@ -199,6 +200,8 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
         return None  # 世界里没有这类东西：答应不了，也就不记
     todo = {"type": "deliver", "for": for_whom, "kind": kind, "what": what, "why": str(why or "")[:200],
             "since": float(now), "source": source, "had": _held(world, for_whom, kind)}
+    if int(pay or 0) > 0:
+        todo["pay"] = int(pay)
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
         return None
@@ -808,6 +811,7 @@ def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]
                 what = f"On the board: you asked for {thing}{pay}" + (f" ({age})" if age else "")
                 progress = _deliver_progress(t) if t.get("status") != "open" else "nobody has taken it yet"
             else:
+                pay = f", you pay {t['pay']} cash when you get it" if t.get("pay") else ""
                 what = f"{who} promised to get you {thing}{pay}" + (f" ({age})" if age else "")
                 progress = _deliver_progress(t)
             out.append(f"- {what} — {progress}")

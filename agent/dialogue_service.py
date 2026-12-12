@@ -233,6 +233,9 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     things = promised_things(data.get("promise"))
     if things:
         extras["promise"] = ", ".join(things)
+        price = promise_price(data.get("price"))
+        if price:
+            extras["price"] = price
     deeds = will_do_list(data.get("will_do"))
     if deeds:
         extras["will_do"] = deeds
@@ -241,10 +244,23 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
 
 # 回话里答应给对方弄东西：只说是什么，怎么弄到由她自己规划（base 包 promises.pl + 规划器）
 PROMISE_NOTE = (
-    'If you agree to get or make something for them, put what it is in "promise", one word per thing '
-    '(e.g. "stew", or "beans, water" for two things); otherwise leave it "". '
-    "Only promise what you mean to deliver yourself."
+    'If you agree to get or make something for them, put what it is in "promise", the thing\'s own name per thing '
+    '(e.g. "bowl of stew", or "beans, water" for two things); otherwise leave it "". '
+    "Only promise what you mean to deliver yourself. "
+    'If they are buying it from you (an order, a purchase), put the cash they pay you when you hand it over '
+    'in "price" (a whole number: the real price you know, e.g. 1 for a bowl that costs one note); 0 if it is free. '
+    "They pay on handover, so don't ask for the money first or tell them to fetch it themselves."
 )
+
+PRICE_MAX = 99
+
+
+def promise_price(raw: Any) -> int:
+    """"price"：对方拿到东西时付她几张钞票（下单 / 买东西）。认 1、"1"、"1 cash"；不像价钱就是 0（白给）。"""
+    m = re.search(r"-?\d+", str(raw if raw is not None else ""))
+    if not m:
+        return 0
+    return max(0, min(PRICE_MAX, int(m.group(0))))
 
 
 def will_do_note() -> str:
@@ -1430,7 +1446,7 @@ Memory hints: {hints}
 {limits_block}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word","promise":"","will_do":[]}}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word","promise":"","price":0,"will_do":[]}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo. trust_delta in -1..2.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
@@ -1778,6 +1794,7 @@ def _llm_dialogue(
                 "mood": parsed.get("mood"),
                 "favor": parsed.get("favor"),
                 "promise": parsed.get("promise"),
+                "price": parsed.get("price"),
                 "will_do": parsed.get("will_do"),
             },
             gbnf=ginfo,
@@ -2093,6 +2110,7 @@ def generate_talk_dialogue(
         result.pop("favor", None)
         result.pop("mood", None)
         result.pop("promise", None)
+        result.pop("price", None)
         result.pop("will_do", None)
     for key in ("favor", "mood"):
         if utterance_meta.get(key):
@@ -2214,37 +2232,83 @@ def _keep_promise(world, memory, dialogue: Dict[str, Any], speaker_a: str, speak
     from job_board import known_kind
 
     kept = []
+    # 下单：价钱是这一单的（几样一起买也只付一次），记在第一样上
+    price = promise_price(dialogue.get("price"))
     for what in promised_things(dialogue.get("promise")):
-        if _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind):
+        if _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind,
+                             price=price):
             kept.append(what)
+        if dialogue.get("order"):
+            price = 0  # 这一单的钱记上了（或当场收了）
     if kept:
         dialogue["promised"] = ", ".join(kept)
+    note = order_note(dialogue.get("order"), buyer=speaker_a)
+    if note:
+        dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), note) if x)
 
 
-def _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind) -> bool:
-    """答应的其中一样：记一份契约（她的待办清单上一条，对方也看得到）、记进双方记忆。返回记上了没有。"""
+def order_note(order: Any, *, buyer: str) -> str:
+    """给买的人看的一句（客户端在回话上方灰字显示）：下了什么单、交货时付多少；当场交了货就是付了多少。"""
+    if not isinstance(order, dict) or not order.get("what"):
+        return ""
+    thing = str(order["what"]).replace("_", " ")
+    seller = str(order.get("from") or "they")
+    if "paid" in order:
+        return f"{buyer} paid {seller} {int(order['paid'])} cash for the {thing}"
+    return f"Order placed: {seller} will bring {buyer} the {thing}, {int(order.get('price') or 0)} cash on handover"
+
+
+def _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind,
+                      *, price: int = 0) -> bool:
+    """答应的其中一样：记一份契约（她的待办清单上一条，对方也看得到）、记进双方记忆。返回记上了没有。
+    price > 0 是一笔买卖（对方下单）：契约上记着对方交货时付她这么多（todos.settle 交到了才付）。"""
     try:
         if not known_kind(world, what):
             logger.info("promise of unknown thing %r ignored", what)
             return False
         if _handed_over_already(world, dialogue, speaker_a, what):
-            return False  # 这句话里已经用工具（npc_tools.give_item）递过去了：不用再记一件去弄
+            # 这句话里已经用工具（npc_tools.give_item）递过去了：不用再记一件去弄；是买卖就当场收钱
+            if price > 0:
+                _collect_on_handover(world, memory, dialogue, buyer=speaker_a, seller=speaker_b, what=what,
+                                     price=price, location=location)
+            return False
         import todos
 
         # 他在委托板上正好挂着这个：就是接下那张（带酬劳）；办成或放弃都有个交代
         todo = todos.add(world, speaker_b, speaker_a, what, now=now(world), why=f"I promised {speaker_a} at {location}",
-                         source="promise")
+                         source="promise", pay=price)
     except Exception as e:  # noqa: BLE001
         logger.debug("promise failed: %s", e)
         return False
     if not todo:
         return False
+    pay = int(todo.get("pay") or 0)
+    deal = f" for {pay} cash (paid when I hand it over)" if pay else ""
+    their = f" for {pay} cash (I pay when I get it)" if pay else ""
+    if pay:
+        dialogue["order"] = {"what": what, "price": pay, "from": speaker_b}
     if memory is not None:
-        memory.add(speaker_b, f"I promised {speaker_a} at {location} to get them {what}.", type="promise",
+        memory.add(speaker_b, f"I promised {speaker_a} at {location} to get them {what}{deal}.", type="promise",
                    location=location, actor=speaker_a)
-        memory.add(speaker_a, f"{speaker_b} promised at {location} to get me {what}.", type="promise",
+        memory.add(speaker_a, f"{speaker_b} promised at {location} to get me {what}{their}.", type="promise",
                    location=location, actor=speaker_b)
     return True
+
+
+def _collect_on_handover(world, memory, dialogue, *, buyer: str, seller: str, what: str, price: int,
+                         location: str) -> None:
+    """一手交货一手交钱：东西这句话里已经递过去了，买的人当场付（最多付他手上有的，钱只是转手）。"""
+    import money
+
+    paid = money.pay(world, buyer, seller, price)
+    dialogue["order"] = {"what": what, "price": price, "from": seller, "paid": paid}
+    if memory is None or paid <= 0:
+        return
+    short = f" of the {price} agreed" if paid < price else ""
+    memory.add(seller, f"{buyer} paid me {paid} cash{short} for {what} at {location}.", type="trade",
+               location=location, actor=buyer)
+    memory.add(buyer, f"I paid {seller} {paid} cash{short} for {what} at {location}.", type="trade",
+               location=location, actor=seller)
 
 
 def _keep_will_do(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:

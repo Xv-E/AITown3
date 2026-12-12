@@ -161,6 +161,23 @@ def _wanted_change(goal_data: Optional[Dict[str, Any]]) -> Optional[Tuple[str, s
     return (prop, direction) if prop and direction in ("up", "down", "set") else None
 
 
+def _with_alert_wants(world: "Neo4jWorld", target: str, goal_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """「对 X 用点什么」没说要往哪边变（大模型挑的目标常这样），而 X 正在告警：照告警要的方向来。
+    不然手上随便哪件能用的都行 — 老板想补柜台，结果掏一张钞票自己买走一碗，越补越空。"""
+    data = dict(goal_data or {})
+    if _wanted_change(data) is not None:
+        return data
+    try:
+        from item_scripts import alert_wants
+
+        want = alert_wants(world, target)
+    except Exception:  # noqa: BLE001
+        want = None
+    if want:
+        data["wants"] = want
+    return data
+
+
 def _plan_use_on_compiled(
     world: "Neo4jWorld",
     character: str,
@@ -735,6 +752,15 @@ def item_kind_of(world: Optional["Neo4jWorld"], word: str, *, descriptions: bool
     kinds = {c["kind"].lower() for c in candidates if c["kind"]}
     if word in kinds:
         return word
+    # 整个说法正好是一种东西的原型名 / 物品名（"bowl of stew" = 原型 bowl_of_stew = 物品 BowlOfStew）：就是它，
+    # 不只看最后那个词（"stew" 一词既是一碗也是一锅，说不准）
+    joined = "_".join(_re.split(r"[^a-z0-9]+", word)).strip("_")
+    squashed = joined.replace("_", "")
+    whole = {c["kind"].lower() for c in candidates
+             if c["kind"] and (c["archetype"].lower() == joined
+                               or _re.sub(r"[^a-z0-9]", "", c["name"].lower()) == squashed)}
+    if len(whole) == 1:
+        return whole.pop()
     exact = forms & kinds
     if exact:
         return sorted(exact)[0]
@@ -1322,6 +1348,7 @@ def _plan_for_goal_impl(
                 target = None
         if not target:
             return PlanResult(success=False, error="Use item on requires an interaction target")
+        goal_data = _with_alert_wants(world, str(target), goal_data)
         from compiler import load_config
         from item_chain import load_world_view, plan_use_on
 
