@@ -23,11 +23,20 @@ const FADE_RATE: f32 = 9.0;
 #[derive(Component, Default)]
 pub struct Occluder {
     alpha: f32,
+    /// A wall, hedge or tree: also cut away in the wider window around the player.
+    /// Furniture only fades when it actually covers someone.
+    wall: bool,
 }
 
 impl Occluder {
+    /// A big fixture: fades only while it covers a person.
     pub fn new() -> Self {
-        Self { alpha: 1.0 }
+        Self { alpha: 1.0, wall: false }
+    }
+
+    /// A wall, hedge or tree.
+    pub fn wall() -> Self {
+        Self { alpha: 1.0, wall: true }
     }
 }
 
@@ -54,7 +63,7 @@ pub fn see_through(
     people: Query<(&Transform, &Sprite, &Anchor, Has<PlayerAvatar>), (With<Figure>, Without<Occluder>)>,
     mut walls: Query<(&Transform, &mut Sprite, &Anchor, &mut Occluder)>,
 ) {
-    let bodies: Vec<((Vec2, Vec2), f32, bool)> = people
+    let bodies: Vec<((Vec2, Vec2), (Vec2, Vec2), f32, bool)> = people
         .iter()
         .filter_map(|(t, s, a, player)| {
             let size = s.custom_size?;
@@ -65,7 +74,7 @@ pub fn see_through(
             } else {
                 body
             };
-            Some((reach, t.translation.z, player))
+            Some((body, reach, t.translation.z, player))
         })
         .collect();
     let step = (time.delta_secs() * FADE_RATE).min(1.0);
@@ -74,9 +83,10 @@ pub fn see_through(
         let rect = screen_rect(t.translation.truncate(), size, anchor);
         let z = t.translation.z;
         let mut want: f32 = 1.0;
-        for (body, body_z, player) in &bodies {
-            // In front (drawn later) and over the body.
-            if z > *body_z + 0.01 && overlap(rect, *body) {
+        for (body, reach, body_z, player) in &bodies {
+            // In front (drawn later) and over the body (walls: over the window around them).
+            let area = if occ.wall { reach } else { body };
+            if z > *body_z + 0.01 && overlap(rect, *area) {
                 want = want.min(if *player { HIDING_PLAYER } else { HIDING_NPC });
             }
         }

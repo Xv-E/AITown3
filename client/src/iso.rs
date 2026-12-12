@@ -31,8 +31,6 @@ pub const DECOR_Z: f32 = -899.5;
 pub const GROUND_DETAIL_Z: f32 = -899.0;
 /// Shadows under fixtures.
 pub const SHADOW_Z: f32 = -898.0;
-/// Place names written over the ground.
-pub const GROUND_LABEL_Z: f32 = -897.0;
 
 /// Added to the z of names and icons hanging off a standing thing, so walls and trees in
 /// front never hide them (still under speech bubbles and the world map).

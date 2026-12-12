@@ -138,7 +138,7 @@ pub struct NpcThought {
 /// The name under an NPC: red while they are hostile to the player.
 #[derive(Component)]
 pub struct NpcName {
-    owner: Entity,
+    pub owner: Entity,
 }
 
 const NAME_COLOR: Color = Color::srgb(0.98, 0.88, 0.84);
@@ -318,6 +318,7 @@ fn spawn_npc(commands: &mut Commands, name: &str, alive: bool, hp: i32, at: Vec2
             TextColor(NAME_COLOR),
             Transform::from_xyz(0.0, -TILE * 0.45, crate::iso::LABEL_LIFT + 0.2),
             NpcName { owner: npc },
+            Visibility::Hidden,
         ));
         parent.spawn((
             Text2d::new(""),

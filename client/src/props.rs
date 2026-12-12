@@ -408,7 +408,8 @@ pub fn model(icon: Icon, fp: Vec2, loose: bool) -> Vec<Part> {
     // Half the footprint, a little inside the cell edges.
     let hx = fp.x * 0.5 - 0.08;
     let hy = fp.y * 0.5 - 0.08;
-    let s = if loose { 0.42 } else { 1.0 };
+    // Loose things lie on their cell at a little over half their full size.
+    let s = if loose { 0.62 } else { 1.0 };
     let mut m: Vec<Part> = match icon {
         Icon::Tree => vec![
             cyl(0.0, 0.0, 0.1, 0.0, 0.8, WOOD_DARK),
@@ -493,6 +494,22 @@ pub fn model(icon: Icon, fp: Vec2, loose: bool) -> Vec<Part> {
             v
         }
         Icon::Dial => vec![cyl(0.0, 0.0, 0.36, 0.0, 0.5, STONE).paint(Paint::Grain), cyl(0.0, 0.0, 0.16, 0.5, 0.58, GOLD), cube(0.0, 0.0, 0.03, 0.25, 0.5, 0.6, STONE_DARK)],
+        Icon::Crate if fp.min_element() >= 2.0 => {
+            // A store on a big footprint: a pile of crates, a barrel and sacks.
+            let (ex, ey) = (hx - 0.35, hy - 0.35);
+            vec![
+                cube(-ex, ey, 0.33, 0.33, 0.0, 0.62, WOOD).paint(Paint::Planks),
+                cube(-ex, ey, 0.27, 0.27, 0.62, 1.1, WOOD_LIGHT).paint(Paint::Planks),
+                cube(ex, ey, 0.33, 0.33, 0.0, 0.62, WOOD_LIGHT).paint(Paint::Planks),
+                cyl(-ex, -ey, 0.28, 0.0, 0.7, WOOD).paint(Paint::Planks),
+                cyl(-ex, -ey, 0.29, 0.1, 0.16, IRON),
+                cyl(-ex, -ey, 0.29, 0.54, 0.6, IRON),
+                blob(ex - 0.08, -ey + 0.05, 0.2, Vec3::new(0.26, 0.22, 0.2), [214, 190, 140]).paint(Paint::Grain),
+                blob(ex + 0.12, -ey - 0.12, 0.17, Vec3::new(0.2, 0.18, 0.17), [196, 170, 120]).paint(Paint::Grain),
+                ball(0.05, 0.0, 0.1, 0.1, [240, 140, 40]),
+                ball(0.18, 0.08, 0.1, 0.1, [120, 190, 70]),
+            ]
+        }
         Icon::Crate => vec![cube(0.0, 0.0, hx.min(0.4), hy.min(0.4), 0.0, 0.7, WOOD).paint(Paint::Planks)],
         Icon::Fish => vec![blob(0.0, 0.0, 0.08, Vec3::new(0.26, 0.1, 0.08), [96, 150, 200]), blob(0.3, 0.0, 0.08, Vec3::new(0.08, 0.1, 0.06), [70, 120, 170])],
         Icon::Water => vec![cyl(0.0, 0.0, hx.max(0.42), 0.0, 0.06, WATER), cyl(-0.1, -0.1, 0.15, 0.06, 0.07, [150, 210, 240])],
@@ -783,6 +800,7 @@ mod sheet {
         let Ok(dir) = std::env::var("AITOWN_PROP_SHEET") else { return };
         let mut all: Vec<(String, Rendered)> = ALL.iter().map(|&i| (format!("{i:?}"), render(&model(i, Vec2::ONE, false), true, false))).collect();
         all.push(("Well2".into(), render(&model(Icon::Well, Vec2::splat(2.0), false), true, false)));
+        all.push(("Store2".into(), render(&model(Icon::Crate, Vec2::splat(2.0), false), true, false)));
         all.push(("Stall2".into(), render(&model(Icon::Stall, Vec2::new(2.0, 1.0), false), true, false)));
         for k in [b'#', b'%', b'^'] {
             let (p, o) = block_model(k).unwrap();

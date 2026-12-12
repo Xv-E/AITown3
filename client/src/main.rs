@@ -7,6 +7,7 @@ mod icons;
 mod iso;
 mod mutter;
 mod net;
+mod hover;
 mod occlude;
 mod props;
 mod scene;
@@ -38,6 +39,7 @@ fn main() {
         .insert_resource(terrain::DecorImage::default())
         .insert_resource(icons::PersonIcons::default())
         .insert_resource(props::Props::default())
+        .insert_resource(hover::HoverTile::default())
         .insert_resource(ClearColor(terrain::WILDERNESS))
         .insert_resource(WalkGrid::default())
         .insert_resource(PlayerSync::default())
@@ -58,7 +60,7 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
-        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, hud::setup_hud, container::setup_item_windows).chain())
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
         .add_systems(
             Update,
             (
@@ -93,7 +95,6 @@ fn main() {
                 adapter::update_npc_bubbles,
                 mutter::render_mood_icons,
                 scene::draw_world_gizmos,
-                scene::show_item_labels,
                 world_map::render_world_map,
                 world_map::draw_world_map_gizmos,
                 ui::update_status,
@@ -143,6 +144,7 @@ fn main() {
                 .after(scene::player_input),
         )
         .add_systems(Update, (auto_screenshot, scene::camera_zoom))
+        .add_systems(Update, (hover::hover_tile, hover::show_npc_names).chain().after(ui::interaction_input))
         .add_systems(
             PostUpdate,
             (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),
