@@ -658,7 +658,7 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
             }
             let useful: Vec<&String> = held.iter().filter(|t| world.recommended_tools(name).contains(t)).collect();
             for group in group_items(useful) {
-                menu.add(format!("Use {} on {name}  *", group.base), use_on(me, &group.first, name, here));
+                menu.add(format!("{}  *", use_text(world, &group, name)), use_on(me, &group.first, name, here));
             }
             if alive {
                 menu.add("Their things (drag to give / trade)", Command::OpenItems(Other::Person(name.clone())));
@@ -733,12 +733,15 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
             let recommended = world.recommended_tools(name);
             let (useful, other): (Vec<&String>, Vec<&String>) = held.iter().partition(|t| recommended.contains(t));
             for group in group_items(useful) {
-                menu.add(format!("Use {} on {name}  *", group.base), use_on(me, &group.first, name, here));
+                menu.add(format!("{}  *", use_text(world, &group, name)), use_on(me, &group.first, name, here));
             }
             if !other.is_empty() {
                 let mut sub = Menu::new(format!("Use on {name}"), "Try something you carry");
                 for group in group_items(other) {
-                    sub.add(group.label(), use_on(me, &group.first, name, here));
+                    sub.add(
+                        world.use_label(name, &group.first).map(str::to_string).unwrap_or_else(|| group.label()),
+                        use_on(me, &group.first, name, here),
+                    );
                 }
                 sub.add("Back", Command::Back);
                 menu.add("Use something else on it...", Command::Submenu(Box::new(sub)));
@@ -807,6 +810,15 @@ fn group_goods(goods: &[TradeGood]) -> Vec<(&TradeGood, usize)> {
         }
     }
     out
+}
+
+/// How a menu names using what you carry on a target: the world's own words ("Buy a bowl of stew
+/// (1 cash)") when it has them, else "Use Cash on Counter".
+fn use_text(world: &WorldSnapshot, group: &ItemGroup, target: &str) -> String {
+    world
+        .use_label(target, &group.first)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("Use {} on {target}", group.base))
 }
 
 fn use_on(me: &str, tool: &str, target: &str, here: &str) -> Command {

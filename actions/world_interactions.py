@@ -21,6 +21,8 @@ class WorldInteraction:
     preconditions: List[Dict[str, Any]] = field(default_factory=list)
     ops: List[Dict[str, Any]] = field(default_factory=list)
     consume: Optional[bool] = None  # True/False 来自配置；None 表示仅看 ops
+    label: str = ""  # 给玩家看的说法（effects_on.label；没写就从 ops 看出来，见 use_label）
+    tool_kind: str = ""
 
     def key(self) -> str:
         return f"{self.tool}|{self.target}"
@@ -177,7 +179,7 @@ def compile_interactions_from_world(world) -> List[WorldInteraction]:
                 if key in seen:
                     continue
                 seen.add(key)
-                out.append(_interaction(tool, target, effect))
+                out.append(_interaction(tool, target, effect, tool_kind=tool_kind))
     return out
 
 
@@ -192,7 +194,7 @@ def expand_target(target: str, kinds: Dict[str, str]) -> List[str]:
     return [target]
 
 
-def _interaction(tool: str, target: str, effect: Dict[str, Any]) -> WorldInteraction:
+def _interaction(tool: str, target: str, effect: Dict[str, Any], *, tool_kind: str = "") -> WorldInteraction:
     consume = effect.get("consume", None)
     return WorldInteraction(
         tool=tool,
@@ -200,6 +202,8 @@ def _interaction(tool: str, target: str, effect: Dict[str, Any]) -> WorldInterac
         preconditions=list(effect.get("preconditions") or []),
         ops=list(effect.get("ops") or []),
         consume=None if consume is None else bool(consume),
+        label=str(effect.get("label") or "").strip(),
+        tool_kind=str(tool_kind or "").strip().lower(),
     )
 
 
@@ -236,7 +240,7 @@ def compile_interactions_from_blueprint(bp) -> List[WorldInteraction]:
                 if key in seen:
                     continue
                 seen.add(key)
-                out.append(_interaction(tool_item.name, target, effect))
+                out.append(_interaction(tool_item.name, target, effect, tool_kind=tool_kind))
     return out
 
 
@@ -290,15 +294,58 @@ def tools_for_target(target: str) -> List[str]:
 
 
 def use_on_catalog() -> Dict[str, Dict[str, Any]]:
-    """UI：target -> {tools, consume_by_tool}。"""
+    """UI：target -> {tools, consume_by_tool, label_by_tool}。label 是给玩家看的说法（空 = 照旧「Use X on Y」）。"""
     with _lock:
         out: Dict[str, Dict[str, Any]] = {}
         for it in _interactions:
-            slot = out.setdefault(it.target, {"tools": [], "consume_by_tool": {}})
+            slot = out.setdefault(it.target, {"tools": [], "consume_by_tool": {}, "label_by_tool": {}})
             if it.tool not in slot["tools"]:
                 slot["tools"].append(it.tool)
             slot["consume_by_tool"][it.tool] = it.consumes_tool
+            label = use_label(it)
+            if label:
+                slot["label_by_tool"][it.tool] = label
         return out
+
+
+def _pretty(name: str) -> str:
+    """BowlOfStew / bowl_of_stew / StewPot_2 → 'bowl of stew' / 'stew pot'。"""
+    import re
+
+    base = re.sub(r"_\d+$", "", str(name or "").strip())
+    base = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", base).replace("_", " ")
+    return " ".join(base.lower().split())
+
+
+def _a(noun: str) -> str:
+    return ("an " if noun[:1] in "aeiou" else "a ") + noun if noun else noun
+
+
+def use_label(inter: WorldInteraction) -> str:
+    """这样用一下，用大白话怎么说：作者写了 label 就用；不然从 ops 看——
+    手上的东西出手、换回一件新东西 = 买 / 换；东西用掉、把目标的数量加上去 = 放上去。看不出就空着。"""
+    if inter.label:
+        return inter.label
+    ops = [o for o in inter.ops or [] if isinstance(o, dict)]
+    spawned = next((str(o.get("archetype") or "") for o in ops
+                    if o.get("op") == "spawn_item" and o.get("held_by") == "@actor" and o.get("archetype")), "")
+    gone = inter.consumes_tool or any(
+        o.get("op") == "unlink" and o.get("a") == "@actor" and o.get("b") == "@tool" for o in ops)
+    if spawned and gone:
+        thing = _a(_pretty(spawned))
+        try:
+            import money
+
+            if inter.tool_kind and inter.tool_kind == money.KIND:
+                return f"Buy {thing} (1 {inter.tool_kind})"
+        except Exception:  # noqa: BLE001
+            pass
+        return f"Trade {_pretty(inter.tool)} for {thing}"
+    adds = any(o.get("op") == "add_prop" and o.get("entity") == "@target" and o.get("label") == "Item"
+               and float(o.get("delta") or 0) > 0 for o in ops)
+    if inter.consumes_tool and adds:
+        return f"Put the {_pretty(inter.tool)} on the {_pretty(inter.target)}"
+    return ""
 
 
 def link_pair(inter: WorldInteraction) -> Optional[Tuple[str, str]]:

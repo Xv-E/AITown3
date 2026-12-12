@@ -51,7 +51,8 @@
           "archetype": "bread",
           "held_by": "@actor"
         }
-      ]
+      ],
+      "label": "Buy a loaf of bread (1 cash)"
     },
     {
       "target": "kind:diner_counter",
@@ -101,7 +102,8 @@
           "archetype": "bowl_of_stew",
           "held_by": "@actor"
         }
-      ]
+      ],
+      "label": "Buy a bowl of stew (1 cash)"
     }
   ]
 }
