@@ -431,6 +431,13 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 - 差钱、委托板上又有她做得了的有偿委托时，游戏循环直接先接下委托挣钱（`Earning first: ...`），原来的事留在打算里，钱够了自动接着做。
 - 决策可以带 `method`（一个动作名，比如 `buy`）：计划里一定用它（`require_actions`）；不带就由规划器按代价挑。
 - 对话里也看得到卡着的事（最多两件），可以顺口提、请人帮忙；客户端"知道的事"页有一栏 "Meant to do, but can't yet"。
+- **托人帮忙**：卡在一样东西上（目标就是要它：`Collect item` / `Accumulate items` / `Use item`，或缺口是 `find` / `learn` 一样东西），
+  提示词里那一条后面写 "someone could get you X (Ask for help)"。决策目标 `Ask for help`（args = [那类东西]）：
+  - `target_entity` 写一个人：去找他聊（换成 `Gain information`，reason 写明来托他什么）；他在回话里 `promise` 了，就是他欠她的一份 deliver 契约（她在委托板上正好挂着这个，就是接下那张，酬劳照旧）。
+  - 不写人：挂上委托板（`job_board.post`，酬劳照常从她手上的钱出）。
+  - 已经有人答应了这样东西、或委托已经挂着：不再托，日志里说为什么。
+  打算本身不记托了谁，每次从契约里查（`intents.waiting_on`）：有人答应 / 委托挂着，提示词和对话里写在等谁（"waiting: Bea promised to get you water"），等着的时候不过期；
+  东西交到她手上，下次重新规划就做得成了；对方放弃、委托撤下，就又是单纯卡着，可以再托别人。
 
 ### 人物知识（`knowledge: "belief"`）
 
