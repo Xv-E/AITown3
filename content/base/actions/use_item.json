@@ -1,7 +1,7 @@
 {
   "name": "use_item",
   "capability": "consume",
-  "description": "Use up a held item yourself: eat, drink, or take medicine (food and potions restore HP by their value)",
+  "description": "Use up a held item yourself: eat, drink, or take medicine (food and potions restore HP by their value). Only things you can eat, drink or take: not money, tools or materials",
   "duration": 1.0,
   "params": [
     { "name": "c", "type": "Person", "source": "self" },
@@ -11,7 +11,16 @@
     { "op": "has_item", "person": "@c", "item": "@i" },
     { "op": "prop_gte", "entity": "@c", "label": "Person", "prop": "hp", "value": 1, "message": "@c is dead" },
     { "op": "prop_neq", "entity": "@i", "prop": "item_kind", "value": "key",
-      "message": "@i should be used on a door (use_on), not use_item" }
+      "message": "@i should be used on a door (use_on), not use_item" },
+    { "op": "any", "message": "@i can't be eaten, drunk or taken as medicine",
+      "of": [
+        { "op": "prop_in", "entity": "@i", "prop": "item_kind",
+          "values": ["food", "meal", "cooked", "potion", "medicine", "water", "drink"] },
+        { "op": "prop_in", "entity": "@i", "prop": "name", "values": ["potion"], "prefix": true },
+        { "op": "prop_gte", "entity": "@i", "prop": "satiety", "value": 0.01 },
+        { "op": "prop_gte", "entity": "@i", "prop": "hydration", "value": 0.01 },
+        { "op": "prop_gte", "entity": "@i", "prop": "cure_power", "value": 1 }
+      ] }
   ],
   "effects": [
     { "op": "add_prop", "entity": "@c", "label": "Person", "prop": "hp", "delta": "@i.value", "max": 120,

@@ -5,7 +5,10 @@
 //! Every move is a server action, so ownership and theft follow the server rules:
 //!   bag -> chest      put_in          chest -> bag     take_out (someone else's = stealing)
 //!   bag -> person     give / sell     person -> bag    buy (trader's goods) / loot (a body)
-//!   bag -> ground     drop            right-click      use_item
+//!   bag -> ground     drop
+//! Dragging a slot moves the whole stack (Ctrl: just one). Right-click a slot for its menu:
+//! eat / drink / take (only things that can be used up), put in / give / sell / take / buy,
+//! drop, and split the stack (splitting only regroups the slots here; nothing is sent).
 //! The windows never move anything themselves; they show the server state after each refresh.
 
 use bevy::prelude::*;
@@ -123,9 +126,82 @@ pub fn plan_drop_outside(world: &WorldSnapshot, from: Side, other_open: bool, it
     })
 }
 
-/// Right-click on something in the bag: use it.
+/// Eat / drink / take something in the bag (from its right-click menu).
 pub fn plan_use(world: &WorldSnapshot, item: &ItemInfo) -> Move {
     Move::Act { action: "use_item", params: vec![("c", world.player.name.clone()), ("i", item.name.clone())] }
+}
+
+/// Put something from the bag on the ground here (its menu's Drop).
+pub fn plan_drop(world: &WorldSnapshot, item: &ItemInfo) -> Move {
+    Move::Act {
+        action: "drop",
+        params: vec![("c", world.player.name.clone()), ("i", item.name.clone()), ("l", world.current_location.name.clone())],
+    }
+}
+
+/// What a right-click menu entry does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAct {
+    /// Eat / drink / take one.
+    Use,
+    /// Move this many to the other window (put in / give / sell / take / buy / loot).
+    Transfer(usize),
+    /// Drop this many on the ground.
+    Drop(usize),
+    /// Make this many a slot of their own.
+    Split(usize),
+    Cancel,
+}
+
+/// The verb for moving a stack across, from what the server would be asked to do.
+fn transfer_verb(mv: &Move, other: &str) -> String {
+    match mv {
+        Move::Act { action: "put_in", .. } => format!("Put in {other}"),
+        Move::Act { action: "give", .. } => format!("Give to {other}"),
+        Move::Do { action: "sell", .. } => format!("Sell to {other}"),
+        Move::Do { action: "buy", .. } => "Buy".into(),
+        _ => "Take".into(),
+    }
+}
+
+/// The right-click menu of a slot holding `items` (a stack, first one first).
+pub fn slot_menu(world: &WorldSnapshot, other: Option<&Other>, side: Side, items: &[ItemInfo]) -> Vec<(String, MenuAct)> {
+    let Some(first) = items.first() else { return Vec::new() };
+    let n = items.len();
+    let mut out = Vec::new();
+    if side == Side::Bag {
+        if let Some(verb) = first.consume_verb() {
+            out.push((format!("{verb} one"), MenuAct::Use));
+        }
+    }
+    if let Some(other) = other {
+        let to = if side == Side::Bag { Side::Other } else { Side::Bag };
+        if let Ok(mv) = plan_move(world, other, side, to, first, false) {
+            let verb = transfer_verb(&mv, other.name());
+            if n > 1 {
+                out.push((format!("{verb}: one"), MenuAct::Transfer(1)));
+                out.push((format!("{verb}: all {n}"), MenuAct::Transfer(n)));
+            } else {
+                out.push((verb, MenuAct::Transfer(1)));
+            }
+        }
+    }
+    if side == Side::Bag {
+        if n > 1 {
+            out.push(("Drop one".into(), MenuAct::Drop(1)));
+            out.push((format!("Drop all {n}"), MenuAct::Drop(n)));
+        } else {
+            out.push(("Drop".into(), MenuAct::Drop(1)));
+        }
+    }
+    if n > 1 {
+        out.push(("Split off one".into(), MenuAct::Split(1)));
+        if n >= 3 {
+            out.push((format!("Split in half ({} / {})", n - n / 2, n / 2), MenuAct::Split(n / 2)));
+        }
+    }
+    out.push(("Cancel".into(), MenuAct::Cancel));
+    out
 }
 
 /// The items in the chest / person window.
@@ -160,13 +236,24 @@ fn base_name(name: &str) -> &str {
     if trimmed.is_empty() { name } else { trimmed }
 }
 
+#[cfg(test)]
 pub fn stacks(items: &[ItemInfo]) -> Vec<Stack> {
+    stacks_split(items, &HashMap::new())
+}
+
+/// Stacks, keeping apart what the player split off (`apart`: item name -> which split pile).
+pub fn stacks_split(items: &[ItemInfo], apart: &HashMap<String, u32>) -> Vec<Stack> {
+    let pile = |name: &str| apart.get(name).copied().unwrap_or(0);
     let mut out: Vec<Stack> = Vec::new();
     for item in items {
         let base = base_name(&item.name);
         let same = |s: &&mut Stack| {
             let first = &s.items[0];
-            s.label == base && first.owner == item.owner && first.for_sale == item.for_sale && first.price == item.price
+            s.label == base
+                && first.owner == item.owner
+                && first.for_sale == item.for_sale
+                && first.price == item.price
+                && pile(&first.name) == pile(&item.name)
         };
         match out.iter_mut().find(same) {
             Some(s) => s.items.push(item.clone()),
@@ -266,9 +353,27 @@ pub struct CloseButton(pub WindowId);
 pub struct Slot {
     side: Side,
     item: ItemInfo,
+    /// The whole stack in this slot (what a drag / the menu moves).
+    items: Vec<ItemInfo>,
     label: String,
     stealing: bool,
 }
+
+/// The right-click menu by a slot.
+#[derive(Clone, Debug)]
+pub struct SlotMenu {
+    side: Side,
+    items: Vec<ItemInfo>,
+    label: String,
+    at: Vec2,
+    options: Vec<(String, MenuAct)>,
+}
+
+#[derive(Component)]
+pub struct SlotMenuRoot;
+
+#[derive(Component)]
+pub struct SlotMenuEntry(usize);
 
 #[derive(Component)]
 pub struct DragGhost;
@@ -283,6 +388,8 @@ pub struct Tooltip;
 struct Drag {
     from: Side,
     item: ItemInfo,
+    /// Everything dragged (the whole stack, or one with Ctrl).
+    items: Vec<ItemInfo>,
     label: String,
 }
 
@@ -296,6 +403,23 @@ pub struct ItemWindows {
     /// Items sent to the server and not yet back in a fresh state (greyed out).
     moving: HashMap<String, Instant>,
     revision: u64,
+    /// Split-off piles: item name -> pile number (0 = the main stack).
+    apart: HashMap<String, u32>,
+    next_pile: u32,
+    menu: Option<SlotMenu>,
+}
+
+impl ItemWindows {
+    /// Make the last `count` of a stack a slot of their own.
+    fn split(&mut self, items: &[ItemInfo], count: usize) {
+        if count == 0 || count >= items.len() {
+            return;
+        }
+        self.next_pile += 1;
+        for item in &items[items.len() - count..] {
+            self.apart.insert(item.name.clone(), self.next_pile);
+        }
+    }
 }
 
 fn window_width() -> f32 {
@@ -346,6 +470,7 @@ pub fn item_windows_input(
     titles: Query<(&TitleBar, &RelativeCursorPosition)>,
     closes: Query<(&CloseButton, &RelativeCursorPosition)>,
     slots: Query<(&Slot, &RelativeCursorPosition)>,
+    entries: Query<(&SlotMenuEntry, &RelativeCursorPosition)>,
     mut layout: ResMut<ItemWindows>,
     mut ui: ResMut<UiState>,
     net: Res<NetBridge>,
@@ -353,6 +478,7 @@ pub fn item_windows_input(
     if !ui.bag_open && ui.container.is_none() {
         layout.drag = None;
         layout.grab = None;
+        layout.menu = None;
         return;
     }
     if ui.item_windows_fresh {
@@ -401,18 +527,38 @@ pub fn item_windows_input(
         }
     }
 
-    // Right-click: use something in the bag; anywhere else closes the chest window.
-    if mouse.just_pressed(MouseButton::Right) {
-        match hovered_slot {
-            Some(slot) if slot.side == Side::Bag && !layout.moving.contains_key(&slot.item.name) => {
-                if world.online {
-                    layout.moving.insert(slot.item.name.clone(), Instant::now());
-                    send(&net, plan_use(&world, &slot.item));
+    // The right-click menu: a click on an entry does it; any other click just closes it.
+    if layout.menu.is_some() {
+        let right = mouse.just_pressed(MouseButton::Right);
+        if keys.just_pressed(KeyCode::Escape) || right || pressed {
+            let picked = if pressed { entries.iter().find(|(_, r)| r.cursor_over()).map(|(e, _)| e.0) } else { None };
+            let menu = layout.menu.take();
+            if let (Some(i), Some(menu)) = (picked, menu) {
+                if let Some((_, act)) = menu.options.get(i).cloned() {
+                    run_menu(&act, &menu, &world, &mut layout, &mut ui, &net);
                 }
             }
-            Some(_) => {}
-            None if container_open && !over_window(WindowId::Bag) => close_container(&mut ui),
-            None => {}
+            if !right {
+                return;
+            }
+        } else {
+            return;
+        }
+    }
+
+    // Right-click on a slot: its menu; anywhere else closes the chest window.
+    if mouse.just_pressed(MouseButton::Right) {
+        match (hovered_slot, cursor) {
+            (Some(slot), Some(at)) => {
+                let items: Vec<ItemInfo> = slot.items.iter().filter(|i| !layout.moving.contains_key(&i.name)).cloned().collect();
+                let other = ui.container.as_ref().map(|v| v.other.clone());
+                let options = slot_menu(&world, other.as_ref(), slot.side, &items);
+                if !items.is_empty() {
+                    layout.menu = Some(SlotMenu { side: slot.side, items, label: slot.label.clone(), at, options });
+                }
+            }
+            (None, _) if container_open && !over_window(WindowId::Bag) => close_container(&mut ui),
+            _ => {}
         }
         return;
     }
@@ -436,7 +582,14 @@ pub fn item_windows_input(
             return;
         }
         if let Some(slot) = hovered_slot.filter(|s| !layout.moving.contains_key(&s.item.name)) {
-            layout.drag = Some(Drag { from: slot.side, item: slot.item.clone(), label: slot.label.clone() });
+            // The whole stack goes; with Ctrl held, just one.
+            let one = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+            let mut items: Vec<ItemInfo> = slot.items.iter().filter(|i| !layout.moving.contains_key(&i.name)).cloned().collect();
+            if one || items.is_empty() {
+                items = vec![slot.item.clone()];
+            }
+            let label = if items.len() > 1 { format!("{} x{}", base_name(&slot.item.name), items.len()) } else { slot.item.name.clone() };
+            layout.drag = Some(Drag { from: slot.side, item: slot.item.clone(), items, label });
             return;
         }
         if container_open && !over_window(WindowId::Bag) && !over_window(WindowId::Container) {
@@ -471,25 +624,67 @@ pub fn item_windows_input(
     } else {
         None
     };
-    let planned = match (target, &ui.container) {
-        (Some(to), Some(view)) => {
-            let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-            plan_move(&world, &view.other, drag.from, to, &drag.item, shift)
-        }
-        (Some(_), None) => Err(String::new()), // dropped back into the bag
-        (None, _) => plan_drop_outside(&world, drag.from, container_open, &drag.item).ok_or_default(),
-    };
-    match planned {
-        Err(why) => {
-            if !why.is_empty() {
-                ui.toast(why);
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    for item in &drag.items {
+        let planned = match (target, &ui.container) {
+            (Some(to), Some(view)) => plan_move(&world, &view.other, drag.from, to, item, shift),
+            (Some(_), None) => Err(String::new()), // dropped back into the bag
+            (None, _) => plan_drop_outside(&world, drag.from, container_open, item).ok_or_default(),
+        };
+        match planned {
+            Err(why) => {
+                if !why.is_empty() {
+                    ui.toast(why);
+                }
+                break;
+            }
+            Ok(_) if !world.online => {
+                ui.toast("Offline - start the AITown3 server first.");
+                break;
+            }
+            Ok(mv) => {
+                layout.moving.insert(item.name.clone(), Instant::now());
+                send(&net, mv);
             }
         }
-        Ok(_) if !world.online => ui.toast("Offline - start the AITown3 server first."),
-        Ok(mv) => {
-            layout.moving.insert(drag.item.name.clone(), Instant::now());
-            send(&net, mv);
+    }
+}
+
+/// Do what a picked menu entry says.
+fn run_menu(act: &MenuAct, menu: &SlotMenu, world: &WorldSnapshot, layout: &mut ItemWindows, ui: &mut UiState, net: &NetBridge) {
+    let sends: Vec<Move> = match act {
+        MenuAct::Cancel => return,
+        MenuAct::Split(count) => {
+            layout.split(&menu.items, *count);
+            return;
         }
+        MenuAct::Use => menu.items.first().map(|i| plan_use(world, i)).into_iter().collect(),
+        MenuAct::Drop(count) => menu.items.iter().take(*count).map(|i| plan_drop(world, i)).collect(),
+        MenuAct::Transfer(count) => {
+            let Some(other) = ui.container.as_ref().map(|v| v.other.clone()) else { return };
+            let to = if menu.side == Side::Bag { Side::Other } else { Side::Bag };
+            let mut out = Vec::new();
+            for item in menu.items.iter().take(*count) {
+                match plan_move(world, &other, menu.side, to, item, false) {
+                    Ok(mv) => out.push(mv),
+                    Err(why) => {
+                        if !why.is_empty() {
+                            ui.toast(why);
+                        }
+                        break;
+                    }
+                }
+            }
+            out
+        }
+    };
+    if !world.online {
+        ui.toast("Offline - start the AITown3 server first.");
+        return;
+    }
+    for (mv, item) in sends.into_iter().zip(&menu.items) {
+        layout.moving.insert(item.name.clone(), Instant::now());
+        send(net, mv);
     }
 }
 
@@ -565,6 +760,99 @@ pub fn setup_item_windows(mut commands: Commands, skin: Res<UiSkin>) {
         Visibility::Hidden,
         Tooltip,
     ));
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(8)),
+            min_width: px(180),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
+            ..default()
+        },
+        crate::skin::panel(),
+        GlobalZIndex(45),
+        FocusPolicy::Block,
+        Interaction::default(),
+        Visibility::Hidden,
+        SlotMenuRoot,
+    ));
+}
+
+/// For the screenshot hook: sample things in an offline bag, the berries split, the menu on the cash.
+pub fn screenshot_bag(world: &mut WorldSnapshot, ui: &mut UiState, layout: &mut ItemWindows, open_menu: bool) {
+    if world.inventory_detail.is_empty() {
+        let thing = |name: &str, kind: &str| ItemInfo { name: name.into(), item_kind: kind.into(), ..default() };
+        let mut bag: Vec<ItemInfo> = (1..=6).map(|n| thing(&format!("Cash{n}"), "cash")).collect();
+        bag.extend((1..=5).map(|n| thing(&format!("Berry{n}"), "food")));
+        bag.push(ItemInfo { satiety: Some(30.0), ..thing("Bread1", "food") });
+        bag.push(thing("Plank1", "plank"));
+        world.inventory = bag.iter().map(|i| i.name.clone()).collect();
+        world.inventory_detail = bag;
+        world.revision += 1;
+        ui.bag_open = true;
+        let berries = world.inventory_detail[6..11].to_vec();
+        layout.split(&berries, 2);
+    }
+    if open_menu && layout.menu.is_none() {
+        let cash = world.inventory_detail[..6].to_vec();
+        let at = layout.pos.get(&WindowId::Bag).copied().unwrap_or(Vec2::new(900.0, 140.0)) + Vec2::new(40.0, 90.0);
+        let options = slot_menu(world, None, Side::Bag, &cash);
+        layout.menu = Some(SlotMenu { side: Side::Bag, items: cash, label: "Cash x6".into(), at, options });
+    }
+}
+
+/// Draw the right-click menu by its slot (rebuilt when it changes; entries light up on hover).
+#[allow(clippy::type_complexity)]
+pub fn update_slot_menu(
+    mut commands: Commands,
+    layout: Res<ItemWindows>,
+    windows: Query<&Window>,
+    mut root: Query<(Entity, &mut Node, &mut Visibility), With<SlotMenuRoot>>,
+    mut entries: Query<(&RelativeCursorPosition, &mut BackgroundColor), With<SlotMenuEntry>>,
+    mut shown: Local<String>,
+) {
+    let Ok((entity, mut node, mut vis)) = root.single_mut() else { return };
+    let Some(menu) = layout.menu.as_ref() else {
+        vis.set_if_neq(Visibility::Hidden);
+        if !shown.is_empty() {
+            shown.clear();
+            commands.entity(entity).despawn_related::<Children>();
+        }
+        return;
+    };
+    let screen = windows.single().map(|w| Vec2::new(w.width(), w.height())).unwrap_or(Vec2::new(1280.0, 760.0));
+    let height = 34.0 + 26.0 * menu.options.len() as f32;
+    node.left = px((menu.at.x + 6.0).min(screen.x - 230.0).max(4.0));
+    node.top = px((menu.at.y + 6.0).min(screen.y - height - 8.0).max(4.0));
+    vis.set_if_neq(Visibility::Inherited);
+    let sig = format!("{}|{:?}|{:?}", menu.label, menu.at, menu.options);
+    if *shown != sig {
+        *shown = sig;
+        commands.entity(entity).despawn_related::<Children>();
+        let menu = menu.clone();
+        commands.entity(entity).with_children(|p| {
+            p.spawn((Text::new(menu.label.clone()), TextFont { font_size: 13.0, ..default() }, TextColor(TITLE), Node { margin: UiRect::bottom(px(4)), ..default() }));
+            for (i, (label, _)) in menu.options.iter().enumerate() {
+                p.spawn((
+                    Node { padding: UiRect::axes(px(8), px(3)), border_radius: BorderRadius::all(px(5)), ..default() },
+                    BackgroundColor(Color::NONE),
+                    RelativeCursorPosition::default(),
+                    SlotMenuEntry(i),
+                ))
+                .with_children(|e| {
+                    e.spawn((Text::new(label.clone()), TextFont { font_size: 14.0, ..default() }, TextColor(TEXT)));
+                });
+            }
+        });
+        return;
+    }
+    for (rel, mut bg) in &mut entries {
+        let want = if rel.cursor_over() { Color::srgba(1.0, 0.85, 0.5, 0.22) } else { Color::NONE };
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
 }
 
 fn icon_of(icons: &IconAtlas, item: &ItemInfo) -> Handle<Image> {
@@ -588,9 +876,9 @@ fn contents(world: &WorldSnapshot, id: WindowId, other: Option<&Other>) -> Conte
             side: Side::Bag,
             items: world.bag(),
             hint: if other.is_some() {
-                "Drag things across. Shift onto a trader = give instead of sell.".into()
+                "Drag things across (a whole stack; Ctrl: one). Shift onto a trader = give, not sell. Right-click: more.".into()
             } else {
-                "Drag out of the bag to drop it here. Right-click to use.".into()
+                "Right-click a thing for what you can do with it. Drag out of the bag to drop (Ctrl: just one).".into()
             },
         },
         (WindowId::Container, Some(Other::Container(n))) => {
@@ -616,8 +904,13 @@ fn contents(world: &WorldSnapshot, id: WindowId, other: Option<&Other>) -> Conte
     }
 }
 
-fn signature(c: &Contents, moving: &HashMap<String, Instant>, dragged: Option<&str>) -> String {
-    let items = c.items.iter().map(|i| format!("{}:{}:{}:{}", i.name, i.owner, i.for_sale, i.stealing)).collect::<Vec<_>>().join(",");
+fn signature(c: &Contents, moving: &HashMap<String, Instant>, dragged: Option<&str>, apart: &HashMap<String, u32>) -> String {
+    let items = c
+        .items
+        .iter()
+        .map(|i| format!("{}:{}:{}:{}:{}", i.name, i.owner, i.for_sale, i.stealing, apart.get(&i.name).copied().unwrap_or(0)))
+        .collect::<Vec<_>>()
+        .join(",");
     let mut moving: Vec<&String> = moving.keys().collect();
     moving.sort();
     format!("{}|{}|{}|{}|{:?}|{:?}", c.title, c.subtitle, c.hint, items, moving, dragged)
@@ -676,17 +969,18 @@ pub fn update_item_windows(
         }
 
         let c = contents(&world, id, other.as_ref());
-        let sig = signature(&c, &layout.moving, dragged.as_deref());
+        let sig = signature(&c, &layout.moving, dragged.as_deref(), &layout.apart);
         if shown.get(&id) == Some(&sig) {
             continue;
         }
         shown.insert(id, sig);
         commands.entity(entity).despawn_related::<Children>();
         let moving = layout.moving.clone();
+        let apart = layout.apart.clone();
         let me = me.clone();
         commands.entity(entity).with_children(|p| {
             title_bar(p, &skin, id, &c.title, &c.subtitle);
-            grid(p, &skin, &icons, &c, &me, &moving, dragged.as_deref());
+            grid(p, &skin, &icons, &c, &me, &moving, dragged.as_deref(), &apart);
             p.spawn((Text::new(c.hint.clone()), TextFont { font_size: 12.0, ..default() }, TextColor(MUTED)));
         });
     }
@@ -791,8 +1085,9 @@ fn grid(
     me: &str,
     moving: &HashMap<String, Instant>,
     dragged: Option<&str>,
+    apart: &HashMap<String, u32>,
 ) {
-    let groups = stacks(&c.items);
+    let groups = stacks_split(&c.items, apart);
     let rows = groups.len().div_ceil(COLUMNS).max(MIN_ROWS);
     p.spawn(Node {
         flex_direction: FlexDirection::Row,
@@ -821,7 +1116,7 @@ fn grid(
                 Node { width: px(SLOT), height: px(SLOT), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                 skin.slot_node(false),
                 RelativeCursorPosition::default(),
-                Slot { side: c.side, item: item.clone(), label, stealing },
+                Slot { side: c.side, item: item.clone(), items: stack.items.clone(), label, stealing },
             ))
             .with_children(|s| {
                 s.spawn((
@@ -945,6 +1240,39 @@ mod tests {
         let ally = ItemInfo { forecast: vec!["you may take it (not stealing)".into()], ..item("Rope", "Sage") };
         assert!(!describe(&ally, "Hero", Side::Other).contains("is stealing"));
         assert!(describe(&cup, "Hero", Side::Bag).lines().count() == 1, "in your bag the taking hints don't apply");
+    }
+
+    #[test]
+    fn right_click_menus_only_offer_eating_what_can_be_eaten() {
+        let w = world();
+        let cash: Vec<ItemInfo> = (1..=3).map(|n| ItemInfo { item_kind: "cash".into(), ..item(&format!("Cash{n}"), "Hero") }).collect();
+        let labels = |o: Vec<(String, MenuAct)>| o.into_iter().map(|(l, _)| l).collect::<Vec<_>>();
+        let menu = labels(slot_menu(&w, None, Side::Bag, &cash));
+        assert_eq!(menu, ["Drop one", "Drop all 3", "Split off one", "Split in half (2 / 1)", "Cancel"]);
+        let bread = vec![ItemInfo { item_kind: "food".into(), ..item("Bread1", "Hero") }];
+        assert_eq!(labels(slot_menu(&w, None, Side::Bag, &bread)), ["Eat one", "Drop", "Cancel"]);
+        // With a trader open: sell one or all.
+        let mara = Other::Person("Mara".into());
+        let menu = slot_menu(&w, Some(&mara), Side::Bag, &cash[..2]);
+        assert!(menu.contains(&("Sell to Mara: all 2".into(), MenuAct::Transfer(2))), "{menu:?}");
+        // From a chest: take.
+        let chest = Other::Container("Chest1".into());
+        assert_eq!(labels(slot_menu(&w, Some(&chest), Side::Other, &bread)), ["Take", "Cancel"]);
+    }
+
+    #[test]
+    fn splitting_a_stack_makes_two_slots() {
+        let items: Vec<ItemInfo> = (1..=5).map(|n| item(&format!("Berry{n}"), "")).collect();
+        let mut layout = ItemWindows::default();
+        layout.split(&items, 2);
+        let s = stacks_split(&items, &layout.apart);
+        assert_eq!(s.iter().map(|s| s.items.len()).collect::<Vec<_>>(), [3, 2]);
+        // Splitting the split-off pile again makes a third.
+        layout.split(&s[1].items, 1);
+        let s = stacks_split(&items, &layout.apart);
+        assert_eq!(s.iter().map(|s| s.items.len()).collect::<Vec<_>>(), [3, 1, 1]);
+        layout.split(&s[1].items, 1); // can't split a single one
+        assert_eq!(stacks_split(&items, &layout.apart).len(), 3);
     }
 
     #[test]

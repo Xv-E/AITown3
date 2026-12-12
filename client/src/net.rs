@@ -1546,13 +1546,16 @@ pub struct ItemInfo {
 }
 
 impl ItemInfo {
+    /// How it is used up, if it can be (the server's use_item takes only these: food, drink,
+    /// medicine; never money, tools or materials).
     pub fn consume_verb(&self) -> Option<&'static str> {
         let pos = |v: Option<f32>| v.is_some_and(|x| x > 0.0);
-        if pos(self.cure_power) {
+        let kind = self.item_kind.to_ascii_lowercase();
+        if pos(self.cure_power) || ["potion", "medicine"].contains(&kind.as_str()) || self.name.to_ascii_lowercase().starts_with("potion") {
             Some("Take")
-        } else if pos(self.satiety) {
+        } else if pos(self.satiety) || ["food", "meal", "cooked"].contains(&kind.as_str()) {
             Some("Eat")
-        } else if pos(self.hydration) {
+        } else if pos(self.hydration) || ["water", "drink"].contains(&kind.as_str()) {
             Some("Drink")
         } else {
             None

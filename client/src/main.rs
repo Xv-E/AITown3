@@ -123,6 +123,7 @@ fn main() {
                 scene::player_look,
                 ui::mind_search_typing,
                 container::update_item_windows,
+                container::update_slot_menu,
                 hud::update_vitals,
                 hud::update_status_effects,
                 hud::update_danger_overlay,
@@ -162,10 +163,16 @@ fn auto_screenshot(
     mut done: Local<u32>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut ui: ResMut<UiState>,
+    mut world: ResMut<net::WorldSnapshot>,
+    mut items: ResMut<container::ItemWindows>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let Ok(path) = std::env::var("AITOWN_SCREENSHOT") else { return };
     let t = time.elapsed_secs();
+    // AITOWN_SCREENSHOT_BAG=1 (offline): a bag of sample things, one stack split, the menu open on the cash.
+    if std::env::var("AITOWN_SCREENSHOT_BAG").is_ok() && !world.online && t > 5.0 {
+        container::screenshot_bag(&mut world, &mut ui, &mut items, t > 5.5);
+    }
     // AITOWN_SCREENSHOT_PANEL=Name/page: the People panel open on that person and page.
     if let Ok(panel) = std::env::var("AITOWN_SCREENSHOT_PANEL") {
         if t > 5.0 && ui.history.is_none() {
