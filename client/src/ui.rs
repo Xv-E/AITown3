@@ -143,8 +143,12 @@ pub struct HistoryView {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum NpcPage {
     Profile,
-    /// Schedule, to-do list and contracts.
-    Agenda,
+    /// The day's routine: where, what, whose shift, what it pays.
+    Schedule,
+    /// Their to-do list (shifts, work, promises, things to fetch).
+    Todo,
+    /// Contracts both ways: who they work for / employ, what they owe, what is owed to them.
+    Contracts,
     /// What they have been doing (decisions, steps, conversations).
     #[default]
     History,
@@ -159,7 +163,9 @@ impl UiState {
         let mut view = HistoryView::new(name);
         view.page = match page.to_ascii_lowercase().as_str() {
             "profile" => NpcPage::Profile,
-            "agenda" => NpcPage::Agenda,
+            "agenda" | "schedule" | "routine" => NpcPage::Schedule,
+            "todo" | "todos" | "to-do" => NpcPage::Todo,
+            "contracts" | "contract" => NpcPage::Contracts,
             "memories" => NpcPage::Memories,
             "knows" => NpcPage::Knows,
             _ => NpcPage::History,
@@ -516,6 +522,9 @@ enum Command {
         title: String,
         text: String,
     },
+    // History / Trade / Party / Ally: the person menu no longer offers them (it is Talk / Items /
+    // Attack only); kept wired so another entry point can bring them back.
+    #[allow(dead_code)]
     History {
         person: String,
     },
@@ -527,13 +536,16 @@ enum Command {
         other: String,
     },
     /// Open a trader's shop.
+    #[allow(dead_code)]
     Trade {
         person: String,
     },
+    #[allow(dead_code)]
     Party {
         person: String,
         join: bool,
     },
+    #[allow(dead_code)]
     Ally {
         person: String,
     },
@@ -629,59 +641,17 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
                     subtitle.push_str(&format!("  ·  HOSTILE ({})", p.hostile));
                 }
             }
+            // Only three things: talk, their things (give / trade by dragging), attack. Who they are,
+            // their schedule, to-dos and contracts live in the People panel.
             let mut menu = Menu::new(name.clone(), subtitle);
             if alive {
                 let label = if waiting.contains_key(name) { "Talk  (they have something to tell you)" } else { "Talk" };
                 menu.add(label, Command::Talk { person: name.clone() });
-                if actor.is_some_and(|a| a.trader) {
-                    menu.add("Trade", Command::Trade { person: name.clone() });
-                }
-                if actor.is_some_and(|a| a.follows == me) {
-                    menu.add("Ask them to go their own way", Command::Party { person: name.clone(), join: false });
-                } else {
-                    menu.add("Invite to travel with you", Command::Party { person: name.clone(), join: true });
-                }
-                if !actor.is_some_and(|a| a.allies.iter().any(|x| x == me)) {
-                    menu.add("Propose an alliance", Command::Ally { person: name.clone() });
-                }
-                if !held.is_empty() {
-                    let mut give = Menu::new(format!("Give to {name}"), "What do you hand over?");
-                    for group in group_items(&held) {
-                        give.add(
-                            group.label(),
-                            act("give", &[("giver", me), ("i", &group.first), ("receiver", name), ("l", here)]),
-                        );
-                    }
-                    give.add("Back", Command::Back);
-                    menu.add("Give...", Command::Submenu(Box::new(give)));
-                }
-            }
-            let useful: Vec<&String> = held.iter().filter(|t| world.recommended_tools(name).contains(t)).collect();
-            for group in group_items(useful) {
-                menu.add(format!("{}  *", use_text(world, &group, name)), use_on(me, &group.first, name, here));
-            }
-            if alive {
-                menu.add("Their things (drag to give / trade)", Command::OpenItems(Other::Person(name.clone())));
+                menu.add("Items", Command::OpenItems(Other::Person(name.clone())));
                 menu.add("Attack", act("attack", &[("attacker", me), ("target", name), ("l", here)]));
             } else {
                 menu.add("Search the body", Command::OpenItems(Other::Person(name.clone())));
             }
-            let text = match actor {
-                Some(a) if !a.personality.is_empty() => {
-                    format!("{name} — {}. {}", a.role, a.personality)
-                }
-                Some(a) => format!("{name} — {}.", a.role),
-                None => format!("{name}."),
-            };
-            menu.add(
-                "Examine",
-                Command::Examine {
-                    title: name.clone(),
-                    text,
-                },
-            );
-            menu.add("History (why they do things)", Command::History { person: name.clone() });
-            menu.add("Leave", Command::Close);
             menu
         }
         TargetKind::Item { thing } => {
@@ -2604,7 +2574,9 @@ pub fn update_history_panel(
             npc_header(p, &view.name, view.page);
             match view.page {
                 NpcPage::Profile => profile_page(p, view, body.as_ref()),
-                NpcPage::Agenda => agenda_page(p, view),
+                NpcPage::Schedule => schedule_page(p, view),
+                NpcPage::Todo => todo_page(p, view),
+                NpcPage::Contracts => contracts_page(p, view),
                 NpcPage::Memories => memories_page(p, view),
                 _ => knows_page(p, view),
             }
@@ -3325,7 +3297,9 @@ fn npc_header(p: &mut ChildSpawnerCommands, name: &str, page: NpcPage) {
             row.spawn(Node { width: px(16), ..default() });
             for (label, which) in [
                 ("Profile", NpcPage::Profile),
-                ("Agenda", NpcPage::Agenda),
+                ("Schedule", NpcPage::Schedule),
+                ("To-do", NpcPage::Todo),
+                ("Contracts", NpcPage::Contracts),
                 ("Activity", NpcPage::History),
                 ("Memories", NpcPage::Memories),
                 ("Knows", NpcPage::Knows),
@@ -3663,18 +3637,22 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&
                 line(b, f.value.clone(), TEXT, 15.0);
             });
     }
-    line(p, "Schedule, to-do list and contracts: Agenda tab.".into(), MUTED, 12.0);
+    line(p, "Schedule, to-do list and contracts: their own tabs above.".into(), MUTED, 12.0);
 }
 
-/// Agenda tab: the day's schedule (whose shift each part is, what it pays), the to-do list,
-/// and contracts both ways (what they owe, what is owed to them, who they work for / employ).
-fn agenda_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
-    let Some(data) = view.mind.as_ref() else {
+/// The mind data the Schedule / To-do / Contracts tabs read, or a "Loading..." / error line.
+fn mind_or_wait<'a>(p: &mut ChildSpawnerCommands, view: &'a HistoryView) -> Option<&'a crate::net::MindData> {
+    let data = view.mind.as_ref();
+    if data.is_none() {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
         line(p, text, MUTED, 15.0);
-        return;
-    };
-    let agenda = &data.agenda;
+    }
+    data
+}
+
+/// Schedule tab: the day's routine (whose shift each part is, what it pays).
+fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+    let Some(data) = mind_or_wait(p, view) else { return };
     section(p, "Schedule");
     if data.routine.slots.is_empty() {
         line(p, "  (no routine: they decide everything themselves)".into(), MUTED, 14.0);
@@ -3696,7 +3674,12 @@ fn agenda_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
         line(p, format!(" {mark} {}   {} - {}{notes}", s.hours, s.r#where, s.what), color, 14.0);
     }
     line(p, "The routine is a default: news, requests and emergencies can make them do something else.".into(), MUTED, 12.0);
+}
 
+/// To-do tab: shifts, work, promises and things to fetch on their list.
+fn todo_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+    let Some(data) = mind_or_wait(p, view) else { return };
+    let agenda = &data.agenda;
     section(p, "To-do");
     if agenda.todos.is_empty() {
         line(p, "  (nothing on their list)".into(), MUTED, 14.0);
@@ -3716,7 +3699,15 @@ fn agenda_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
                 }
             });
     }
+    if !agenda.error.is_empty() {
+        line(p, format!("(could not read all of it: {})", agenda.error), MUTED, 12.0);
+    }
+}
 
+/// Contracts tab: who they work for / employ, what they owe, what is owed to them.
+fn contracts_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+    let Some(data) = mind_or_wait(p, view) else { return };
+    let agenda = &data.agenda;
     section(p, "Contracts");
     let promised: Vec<&crate::net::TodoView> = agenda.todos.iter().filter(|t| !t.r#for.is_empty()).collect();
     let nothing = agenda.works_for.is_empty() && agenda.employs.is_empty() && agenda.owed.is_empty() && promised.is_empty();

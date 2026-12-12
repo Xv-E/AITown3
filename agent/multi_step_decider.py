@@ -240,7 +240,7 @@ Last action result: {last_action_result or "None"}
    If someone asked you for something and you will do it, choose "Fulfil request" right away;
    don't choose "Go to location" or "Collect item" as a first step toward it.
 2. final_goal MUST be one of the Available Goal Terms.
-3. target_entity MUST be an EXACT name from Valid Entity Names, or null — except for
+3. target_entity MUST be an EXACT name from Valid Entity Names (kind:<kind> entries included), or null — except for
    "Perform action", where it is the action name and what it acts on goes in "args"
    (and "Fulfil request", where "args" names what that person asked you for: only what
    THEY asked for, never something you mentioned yourself; and "Do to-do" / "Drop to-do", where
@@ -1090,7 +1090,9 @@ Respond with a JSON object:
             except Exception:
                 pass
             if items:
-                lines.append(f"Items: {', '.join(items)}")
+                from alike import entity_refs, interchangeable
+
+                lines.append(f"Items: {', '.join(entity_refs(items, interchangeable(self.world)))}")
             
             return "\n".join(lines) if lines else "No entities available."
         except Exception:
@@ -1155,15 +1157,20 @@ Respond with a JSON object:
             if persons:
                 lines.append(f"Persons (Gain information / Defeat enemy): {', '.join(persons)}")
             if pickable:
-                lines.append(f"Items (Collect item): {', '.join(pickable)}")
+                from alike import entity_refs, interchangeable
+
+                lines.append(f"Items (Collect item): {', '.join(entity_refs(pickable, interchangeable(self.world)))}")
             if use_on_targets:
                 lines.append(
                     "Use-on targets (Use item on — person or item from world effects_on/"
                     f"accepts_from): {', '.join(use_on_targets)}"
                 )
+            from alike import TARGET_NOTE
+
             lines.append(
                 "CRITICAL: target_entity must be an EXACT name from the lists above "
-                "(e.g. BlueHerb, Lila, DoorKey). Use null only if no specific entity applies. "
+                "(e.g. BlueHerb, Lila, DoorKey, kind:produce). Use null only if no specific entity applies. "
+                + TARGET_NOTE + " "
                 "Prefer Collect item for tools on the ground; Prefer Use item on for "
                 "interactable targets when holding a matching tool from world config."
             )

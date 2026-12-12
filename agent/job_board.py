@@ -108,6 +108,9 @@ def known_kind(world, kind: str) -> bool:
         kind in ((s.get("rpg") or {}).get("output") or {}).values() for s in content.actions.values()
     ):
         return True
+    # 原型的种类（bowl_of_stew 是 food）：一碗刚吃完、眼下世界里一碗都没有，也还是能弄到的东西
+    if any(str(spec.get("item_kind") or "").strip().lower() == kind for spec in content.archetypes.values()):
+        return True
     rows = world.run_query(f"MATCH (i:Item) WHERE {IS_KIND} RETURN count(i) AS n", k=kind) or []
     return bool(rows and int(rows[0]["n"] or 0) > 0)
 

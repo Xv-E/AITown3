@@ -4,7 +4,7 @@ Prompt 构建器 — Neo4j 上下文 + NPC 语义记忆。
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from agent_profile import AgentProfile
@@ -507,10 +507,29 @@ Respond with a JSON object:
                 loc=loc,
             ) or []
             if items:
+                from alike import interchangeable, kind_ref
+
+                alike = interchangeable(self.world)
                 bits = []
                 forecasts = self._take_forecasts(name, loc, [r["n"] for r in items if r.get("n")])
+                # 一模一样的（同种类、同一个主人）合成一项："kind:produce x2[produce]"
+                piles: Dict[Tuple[str, str], List[str]] = {}
+                for r in items:
+                    if r.get("n") in alike and not forecasts.get(r["n"]):
+                        piles.setdefault((alike[r["n"]], str(r.get("owner") or "")), []).append(r["n"])
+                shown_piles = set()
                 for r in items:
                     if not r.get("n"):
+                        continue
+                    pile_key = (alike.get(r["n"], ""), str(r.get("owner") or ""))
+                    if r["n"] in (piles.get(pile_key) or []):
+                        if pile_key in shown_piles:
+                            continue
+                        shown_piles.add(pile_key)
+                        owner = r.get("owner")
+                        whose = f", {owner}'s" if owner and owner != name else (", yours" if owner == name else "")
+                        n = len(piles[pile_key])
+                        bits.append(f"{kind_ref(pile_key[0])}{' x' + str(n) if n > 1 else ''}[{pile_key[0]}{whose}]")
                         continue
                     kind = r.get("kind") or "item"
                     extra = ""
@@ -587,9 +606,12 @@ Respond with a JSON object:
                 """,
                 me=name,
             ) or []
-            from money import fold
+            from alike import fold as fold_alike, interchangeable
+            from money import KIND as CASH, fold
 
+            alike = {n: k for n, k in interchangeable(self.world).items() if k != CASH}
             bag = fold((r.get("n"), r.get("k")) for r in held)
+            bag = fold_alike(bag, alike)
             lines.append(f"Inventory: {', '.join(bag) if bag else '(empty)'}")
         except Exception:
             lines.append("Inventory: (unknown)")
@@ -804,6 +826,10 @@ Respond with a JSON object:
                     cash = {r.get("n") for r in self.world.run_query(
                         "MATCH (i:Item {item_kind: 'cash'}) RETURN i.name AS n") or []}
                     names = [n for n in names if n not in cash]
+                if label == "Item":  # 一模一样的按种类说（agent/alike.py）
+                    from alike import entity_refs, interchangeable
+
+                    names = entity_refs(names, interchangeable(self.world))
                 if names:
                     lines.append(f"{title}: {', '.join(names)}")
             return "\n".join(lines) if lines else "No entities available."

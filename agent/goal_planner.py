@@ -34,6 +34,9 @@ class PlanResult:
     # 缺的那几环，一种形状：{"kind", "what"}，能直接去补的再带 "next"（要去做的目标）。
     #   learn / stew，reach / Cottage，unread / Cookbook（每件一条），money / 6（差几枚，next = 有偿委托）
     gaps: List[Dict[str, Any]] = field(default_factory=list)
+    # 换了目标才做得成（点名的那件弄不到，换成同类随便一件 kind:<种类>）：新的 target_entity，
+    # 采纳这个计划的人（goal_feasibility.assess_goal）把目标也改过去，办成没有按新的算
+    retarget: str = ""
 
 
 def _get_person_location(world: "Neo4jWorld", person: str) -> Optional[str]:
@@ -159,6 +162,33 @@ def _wanted_change(goal_data: Optional[Dict[str, Any]]) -> Optional[Tuple[str, s
     want = (goal_data or {}).get("wants") or {}
     prop, direction = str(want.get("prop") or ""), str(want.get("dir") or "")
     return (prop, direction) if prop and direction in ("up", "down", "set") else None
+
+
+def _same_kind_instead(
+    world: "Neo4jWorld",
+    character: str,
+    target: str,
+    goal_data: Optional[Dict[str, Any]],
+    *,
+    engines: Optional[List[str]] = None,
+    buf: Optional[Dict[str, str]] = None,
+) -> Optional[PlanResult]:
+    """点名要的那件弄不到（在别人手上、根本没见过），而它跟同类的一模一样（agent/alike.py）：
+    换成「这类随便一件」——储藏柜里的、摊上卖的、现摘的。Marta 要 Produce3（在 Oskar 手上）卡了半天，
+    储藏柜里明明有两筐。独一份的东西（只开一扇门的钥匙）不换。返回成了的计划，换不了 / 也弄不到是 None。"""
+    from alike import interchangeable, kind_ref
+
+    kind = interchangeable(world).get(target)
+    if not kind:
+        return None
+    data = dict(goal_data or {})
+    data["target_entity"] = kind_ref(kind)
+    data["instead_of"] = target
+    got = _plan_for_goal_impl(world, character, data, engines=engines, pddl_buf=buf)
+    if not got.success:
+        return None
+    got.retarget = kind_ref(kind)
+    return got
 
 
 def _with_alert_wants(world: "Neo4jWorld", target: str, goal_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -733,9 +763,11 @@ def item_kind_of(world: Optional["Neo4jWorld"], word: str, *, descriptions: bool
             rows = world.run_query(
                 "MATCH (i:Item) WHERE coalesce(i.item_kind, '') <> '' "
                 "RETURN i.name AS name, i.item_kind AS kind, coalesce(i.archetype, '') AS archetype, "
-                "coalesce(i.description, '') AS description"
+                "coalesce(i.description, '') AS description, "
+                "coalesce(i.satiety, 0) + coalesce(i.hydration, 0) AS nourishes"
             ) or []
-            candidates.extend({k: str(r.get(k) or "") for k in ("name", "kind", "archetype", "description")}
+            candidates.extend({**{k: str(r.get(k) or "") for k in ("name", "kind", "archetype", "description")},
+                               "edible": _positive(r.get("nourishes"))}
                               for r in rows)
         except Exception:
             pass
@@ -744,8 +776,11 @@ def item_kind_of(world: Optional["Neo4jWorld"], word: str, *, descriptions: bool
 
         for key, spec in (get_content().archetypes or {}).items():
             if spec.get("item_kind"):
+                props = spec.get("props") if isinstance(spec.get("props"), dict) else {}
+                nourishes = [spec.get(k, props.get(k)) for k in ("satiety", "hydration")]
                 candidates.append({"name": str(spec.get("name") or ""), "kind": str(spec["item_kind"]),
-                                   "archetype": str(key), "description": str(spec.get("description") or "")})
+                                   "archetype": str(key), "description": str(spec.get("description") or ""),
+                                   "edible": any(_positive(v) for v in nourishes)})
     except Exception:
         pass
 
@@ -771,9 +806,30 @@ def item_kind_of(world: Optional["Neo4jWorld"], word: str, *, descriptions: bool
                  if c["kind"] and any(forms & _name_tokens(c[f]) for f in fields)}
         if len(found) == 1:
             return found.pop()
+        if len(found) > 1 and len(words) > 1:
+            # 说法里的每个词都对上名字的那种（"pot of stew" → StewPot，不是一碗）
+            every = {c["kind"].lower() for c in candidates
+                     if c["kind"].lower() in found
+                     and all(any(_word_forms(w) & _name_tokens(c[f]) for f in fields) for w in words)}
+            if len(every) == 1:
+                return every.pop()
+        if found and descriptions:
+            # 好几种都沾边，只有一种能吃（"stew"：一碗 food 能吃，一锅 dish 是给柜台补货的）：要的是吃的那种
+            edible = {c["kind"].lower() for c in candidates
+                      if c.get("edible") and c["kind"].lower() in found
+                      and any(forms & _name_tokens(c[f]) for f in fields)}
+            if len(edible) == 1:
+                return edible.pop()
         if found:  # 好几种都沾边：说不准要哪种，不替他猜
             return None
     return None
+
+
+def _positive(value: Any) -> bool:
+    try:
+        return float(value or 0) > 0
+    except (TypeError, ValueError):
+        return False
 
 
 def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[str],
@@ -1332,7 +1388,12 @@ def _plan_for_goal_impl(
             return _finalize(collected)
         # 规则只会捡地上的；箱子里的、要先做出来的，交给编译 PDDL 想办法（planning.json fallback）
         want = [{"op": "has_item", "person": "@self", "item": str(target)}]
-        return _finalize(_compiled_fallback(world, character, goal_term, want, collected, buf, goal_data))
+        got = _compiled_fallback(world, character, goal_term, want, collected, buf, goal_data)
+        if not got.success and goal_term in ("Collect item", "Accumulate items"):
+            same = _same_kind_instead(world, character, str(target), goal_data, engines=engines, buf=buf)
+            if same is not None:
+                return same  # 已经 _finalize 过
+        return _finalize(got)
 
     if goal_term == "Use item on":
         if not target:

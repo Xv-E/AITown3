@@ -246,20 +246,31 @@ def mentioned_beliefs(text: str, k: Knowledge) -> Dict[str, Belief]:
     return out
 
 
-def describe_sighting(loc: str, new: Dict[str, Optional[str]], gone: Iterable[str], kinds: Dict[str, str]) -> str:
-    def label(i: str) -> str:
-        return f"{i} ({kinds[i]})" if kinds.get(i) else i
+def describe_sighting(loc: str, new: Dict[str, Optional[str]], gone: Iterable[str], kinds: Dict[str, str],
+                      alike: Optional[Dict[str, str]] = None) -> str:
+    """看到的变化写成一句话。alike（agent/alike.py）：一模一样能互换的按种类合成一项——
+    "Saw Lin holding 4 cash"，不是四张钞票一张一句。"""
+    from alike import fold
+
+    alike = alike or {}
+
+    def labels(names: List[str]) -> List[str]:
+        named = [f"{i} ({kinds[i]})" if kinds.get(i) and i not in alike else i for i in names]
+        return fold(named, alike)
 
     parts = []
-    ground = [label(i) for i, h in new.items() if not h]
+    ground = labels([i for i, h in new.items() if not h])
     if ground:
         parts.append(f"Saw at {loc}: {', '.join(ground)}.")
+    holders: Dict[str, List[str]] = {}
     for i, h in new.items():
         if h:
-            parts.append(f"Saw {h} holding {label(i)} at {loc}.")
+            holders.setdefault(h, []).append(i)
+    for h, items in holders.items():
+        parts.append(f"Saw {h} holding {', '.join(labels(items))} at {loc}.")
     gone = list(gone)
     if gone:
-        parts.append(f"No longer at {loc}: {', '.join(label(i) for i in gone)}.")
+        parts.append(f"No longer at {loc}: {', '.join(labels(gone))}.")
     return " ".join(parts)
 
 

@@ -89,7 +89,7 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
     ),
     GoalTerm.COLLECT_ITEM: GoalDefinition(
         term=GoalTerm.COLLECT_ITEM,
-        description="收集特定物品",
+        description="弄到一件东西：点名一件，或 kind:<种类>（这类哪件都行，规划器去拿最近的）",
         pddl_predicates=[
             {"predicate": "has-item", "args": ["?character", "?item"]},
         ],
