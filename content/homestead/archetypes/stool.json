@@ -1,0 +1,23 @@
+{
+  "archetype": "stool",
+  "name": "Stool",
+  "item_kind": "stool",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "A three-legged stool, a little wobbly.",
+  "blueprint": {
+    "label": "Stool",
+    "description": "A seat to rest on.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 41
+  },
+  "script": {
+    "lore": "A plain seat. Somewhere to sit and rest a while."
+  }
+}

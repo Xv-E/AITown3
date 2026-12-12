@@ -4,13 +4,11 @@
 use bevy::prelude::*;
 use std::time::Instant;
 
+use crate::icons::{Icon, IconAtlas};
 use crate::net::WorldSnapshot;
 
 const BAR_WIDTH: f32 = 170.0;
 
-const PANEL_BG: Color = Color::srgba(0.04, 0.05, 0.07, 0.85);
-const PANEL_BORDER: Color = Color::srgba(0.55, 0.50, 0.38, 0.9);
-const TEXT_DIM: Color = Color::srgb(0.70, 0.70, 0.64);
 const WARN: Color = Color::srgb(0.96, 0.74, 0.30);
 const DANGER: Color = Color::srgb(0.95, 0.32, 0.28);
 
@@ -22,11 +20,11 @@ pub enum Vital {
 }
 
 impl Vital {
-    fn label(self) -> &'static str {
+    fn icon(self) -> Icon {
         match self {
-            Vital::Health => "HP",
-            Vital::Food => "FOOD",
-            Vital::Water => "WATER",
+            Vital::Health => Icon::Heart,
+            Vital::Food => Icon::Meat,
+            Vital::Water => Icon::Drop,
         }
     }
 
@@ -64,7 +62,7 @@ pub struct StatusEffects;
 #[derive(Component)]
 pub struct DangerOverlay;
 
-pub fn setup_hud(mut commands: Commands) {
+pub fn setup_hud(mut commands: Commands, icons: Res<IconAtlas>) {
     // Danger vignette (red, pulses when low on health / starving).
     commands.spawn((
         Node {
@@ -87,13 +85,13 @@ pub fn setup_hud(mut commands: Commands) {
                 right: px(16),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(4),
-                padding: UiRect::all(px(8)),
-                border: UiRect::all(px(1)),
+                padding: UiRect::axes(px(10), px(8)),
+                border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+                border_radius: crate::skin::rounded(),
                 display: Display::None,
                 ..default()
             },
-            BackgroundColor(PANEL_BG),
-            BorderColor::all(PANEL_BORDER),
+            crate::skin::panel(),
             VitalsPanel,
         ))
         .with_children(|panel| {
@@ -106,33 +104,25 @@ pub fn setup_hud(mut commands: Commands) {
                         ..default()
                     })
                     .with_children(|row| {
-                        row.spawn((
-                            Text::new(vital.label()),
-                            TextFont {
-                                font_size: 12.0,
-                                ..default()
-                            },
-                            TextColor(TEXT_DIM),
-                            Node {
-                                width: px(44),
-                                ..default()
-                            },
-                        ));
+                        row.spawn((ImageNode::new(icons.get(vital.icon())), Node { width: px(22), height: px(22), ..default() }));
                         row.spawn((
                             Node {
                                 width: px(BAR_WIDTH),
-                                height: px(11),
-                                border: UiRect::all(px(1)),
+                                height: px(14),
+                                border: UiRect::all(px(2)),
+                                border_radius: BorderRadius::MAX,
+                                overflow: Overflow::clip(),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-                            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+                            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+                            BorderColor::all(Color::srgb_u8(46, 30, 26)),
                         ))
                         .with_children(|track| {
                             track.spawn((
                                 Node {
                                     width: percent(100),
                                     height: percent(100),
+                                    border_radius: BorderRadius::MAX,
                                     ..default()
                                 },
                                 BackgroundColor(vital.color()),

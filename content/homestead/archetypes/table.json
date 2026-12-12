@@ -1,0 +1,23 @@
+{
+  "archetype": "table",
+  "name": "Table",
+  "item_kind": "table",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "A sturdy plank table, ringed with cup stains.",
+  "blueprint": {
+    "label": "Table",
+    "description": "Somewhere to sit down to a meal or spread out work.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 40
+  },
+  "script": {
+    "lore": "A household table: meals are eaten here and work gets laid out on it."
+  }
+}

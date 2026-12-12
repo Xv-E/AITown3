@@ -1,0 +1,23 @@
+{
+  "archetype": "lamp_post",
+  "name": "LampPost",
+  "item_kind": "lamp_post",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "An iron post with a glass lamp on top.",
+  "blueprint": {
+    "label": "Lamp post",
+    "description": "Lights the yard after dark.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 45
+  },
+  "script": {
+    "lore": "A lamp post; the yard around it is lit at night."
+  }
+}

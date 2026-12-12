@@ -11,6 +11,7 @@ use crate::icons::{icon_for, IconAtlas};
 use crate::iso::{self, BlockImages, DepthSorted, Upright};
 use crate::terrain::{DecorImage, RegionImages, StructureImage};
 use crate::net::{NetBridge, Thing, WorldSnapshot};
+use crate::occlude::Occluder;
 use crate::ui::{NearbyInteract, UiState};
 
 /// Pixels per world cell.
@@ -298,18 +299,18 @@ pub struct SceneState {
 }
 
 /// Where on a person's sprite (fraction of its height, from the bottom) their feet are.
-pub const PERSON_FEET: f32 = 0.15;
+pub const PERSON_FEET: f32 = 0.09;
 /// Things and fixtures stand on their cell with their base a little above the bottom.
 const THING_FEET: f32 = 0.2;
 /// Screen size of a loose item's icon: it fits inside its cell's diamond. On the diamond
 /// grid neighbouring cells are only half a diamond apart, so anything bigger runs into them.
-const LOOSE_ITEM_SIDE: f32 = iso::CELL_W * 0.55;
+const LOOSE_ITEM_SIDE: f32 = iso::CELL_W * 0.62;
 
 /// Screen size of a fixture's icon: a little over a loose item for one cell, growing slowly
 /// with its footprint so a 2x2 stockpile does not tower over the cells behind it.
 fn fixture_side(footprint: IVec2) -> f32 {
     let cells = footprint.min_element().max(1) as f32;
-    (iso::CELL_W * (0.7 + 0.2 * (cells - 1.0))).min(iso::CELL_W * 1.1)
+    (iso::CELL_W * (0.8 + 0.22 * (cells - 1.0))).min(iso::CELL_W * 1.25)
 }
 
 /// The name written under an item. Loose items sit a cell apart, which on the diamond grid
@@ -326,7 +327,7 @@ pub fn setup_scene(mut commands: Commands) {
     commands.spawn((
         Sprite {
             color: Color::srgb(0.25, 0.72, 1.0),
-            custom_size: Some(Vec2::splat(TILE * 1.0)),
+            custom_size: Some(Vec2::splat(crate::anim::FIGURE_SIZE)),
             ..default()
         },
         iso::feet(PERSON_FEET),
@@ -334,6 +335,7 @@ pub fn setup_scene(mut commands: Commands) {
         Upright,
         DepthSorted(0.2),
         PlayerAvatar,
+        crate::anim::Figure::new("player"),
     ));
 }
 
@@ -435,6 +437,7 @@ pub fn render_scene(
                 Upright,
                 DepthSorted(0.0),
                 SceneEntity,
+                Occluder::new(),
             ));
         }
     }
@@ -488,25 +491,30 @@ fn spawn_thing(commands: &mut Commands, icons: &IconAtlas, thing: &Thing, positi
         ));
     }
     let side = if thing.is_fixture() { fixture_side(thing.footprint()) } else { LOOSE_ITEM_SIDE };
-    commands
-        .spawn((
-            Sprite {
-                image: icons.get(icon_for(thing)),
-                custom_size: Some(Vec2::splat(side)),
-                ..default()
-            },
-            iso::feet(THING_FEET),
-            Transform::from_xyz(position.x, position.y, iso::depth_z(position)),
-            Upright,
-            DepthSorted(0.0),
-            SceneEntity,
-            Interactive {
-                kind: TargetKind::Item { thing: thing.clone() },
-                prompt: thing.name.clone(),
-                name: thing.name.clone(),
-                radius: size.max_element() * 0.5 + TILE * 1.3,
-            },
-        ))
+    let mut entity = commands.spawn((
+        Sprite {
+            image: icons.get(icon_for(thing)),
+            custom_size: Some(Vec2::splat(side)),
+            ..default()
+        },
+        iso::feet(THING_FEET),
+        Transform::from_xyz(position.x, position.y, iso::depth_z(position)),
+        Upright,
+        DepthSorted(0.0),
+        SceneEntity,
+        Interactive {
+            kind: TargetKind::Item { thing: thing.clone() },
+            prompt: thing.name.clone(),
+            name: thing.name.clone(),
+            radius: size.max_element() * 0.5 + TILE * 1.3,
+        },
+    ));
+    entity.insert(crate::anim::ItemPop { name: thing.name.clone(), base: Vec2::splat(side) });
+    // Big standing things fade out while someone is behind them.
+    if thing.is_fixture() {
+        entity.insert(Occluder::new());
+    }
+    entity
         .with_children(|parent| {
             // The name just under its feet (offsets of an upright thing's children are screen pixels).
             parent.spawn((
@@ -875,15 +883,16 @@ pub fn player_look(
     world: Res<WorldSnapshot>,
     mut looks: ResMut<crate::icons::PersonIcons>,
     mut images: ResMut<Assets<Image>>,
-    mut player: Query<&mut Sprite, With<PlayerAvatar>>,
+    mut player: Query<(&mut Sprite, &mut crate::anim::Figure), With<PlayerAvatar>>,
     mut drawn_as: Local<String>,
 ) {
     let name = &world.player.name;
     if name.is_empty() || *drawn_as == *name {
         return;
     }
-    let Ok(mut sprite) = player.single_mut() else { return };
-    sprite.image = looks.get(name, false, true, &mut images);
+    let Ok((mut sprite, mut figure)) = player.single_mut() else { return };
+    figure.look = looks.look(name, false, true, &mut images);
+    sprite.image = figure.look.get(crate::icons::Pose::Stand);
     sprite.color = Color::WHITE;
     *drawn_as = name.clone();
 }

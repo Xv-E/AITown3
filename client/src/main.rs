@@ -1,10 +1,13 @@
 mod adapter;
+mod anim;
+mod cartoon;
 mod container;
 mod hud;
 mod icons;
 mod iso;
 mod mutter;
 mod net;
+mod occlude;
 mod scene;
 mod skin;
 mod speech;
@@ -52,8 +55,8 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, hud::setup_hud))
-        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, container::setup_item_windows).chain())
+        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, hud::setup_hud, container::setup_item_windows).chain())
         .add_systems(
             Update,
             (
@@ -124,9 +127,56 @@ fn main() {
                 .after(container::item_windows_input),
         )
         .add_systems(
+            Update,
+            (
+                anim::attach_figure_parts,
+                anim::npc_doing,
+                anim::player_doing,
+                anim::animate_figures,
+                anim::pop_items,
+                occlude::see_through,
+            )
+                .chain()
+                .after(adapter::run_npc_behaviour)
+                .after(scene::player_input),
+        )
+        .add_systems(Update, auto_screenshot)
+        .add_systems(
             PostUpdate,
             (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),
         )
         .run();
 }
 
+
+/// `AITOWN_SCREENSHOT=out.png`: save a screenshot a few seconds after start (for checking
+/// how the game looks without a person at the screen). `AITOWN_SCREENSHOT_WALK=wd` holds those
+/// move keys first, so the shot shows people walking.
+fn auto_screenshot(mut commands: Commands, time: Res<Time>, mut done: Local<u32>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+    use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+    let Ok(path) = std::env::var("AITOWN_SCREENSHOT") else { return };
+    let t = time.elapsed_secs();
+    let walk = std::env::var("AITOWN_SCREENSHOT_WALK").unwrap_or_default();
+    if t > 6.0 && t < 7.6 {
+        for c in walk.chars() {
+            let key = match c {
+                'w' => KeyCode::KeyW,
+                'a' => KeyCode::KeyA,
+                's' => KeyCode::KeyS,
+                'd' => KeyCode::KeyD,
+                _ => continue,
+            };
+            keys.press(key);
+        }
+    }
+    let shots = [7.4_f32, 7.55, 9.0];
+    if let Some(at) = shots.get(*done as usize) {
+        if t > *at {
+            let file = path.replace(".png", &format!("_{}.png", *done));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
+            *done += 1;
+        }
+    } else if t > 10.5 {
+        std::process::exit(0);
+    }
+}

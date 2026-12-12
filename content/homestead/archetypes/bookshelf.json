@@ -1,0 +1,23 @@
+{
+  "archetype": "bookshelf",
+  "name": "Bookshelf",
+  "item_kind": "bookshelf",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "Shelves sagging under books and odds and ends.",
+  "blueprint": {
+    "label": "Bookshelf",
+    "description": "Shelves for books and keepsakes.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 43
+  },
+  "script": {
+    "lore": "A shelf of books and keepsakes; a sign of a settled household."
+  }
+}

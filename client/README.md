@@ -53,3 +53,16 @@ how fast sim time runs in real time, and the adapter walks the NPC along that ro
 arrives as the server's walk ends; without a route the NPC glides to its server cell.
 The grey line under an NPC's name is their current goal; walk up to them to see their
 reasoning.
+
+## Look and animation
+
+Every picture (items, people, moods, toolbar, HUD) is drawn in code as a tiny palette grid
+and turned into a cartoon sticker by `src/cartoon.rs` (smoothed, ink outline, lit and shaded
+rims); every window, button and bubble uses the shared skin in `src/skin.rs`. People animate
+in `src/anim.rs` (walk cycle, facing, breathing, talking, lying down, working with the item in
+hand; handled items wobble), and walls / big fixtures in front of someone fade out
+(`src/occlude.rs`).
+
+To check the look without sitting at the screen, `AITOWN_SCREENSHOT=out.png` saves three
+screenshots (`out_0.png`…) a few seconds after start and quits; `AITOWN_SCREENSHOT_WALK=s`
+holds those move keys first so people are caught walking.
