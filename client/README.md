@@ -78,4 +78,5 @@ pile; clicking a tile (or pressing E at it) with several things on it asks which
 To check the look without sitting at the screen, `AITOWN_SCREENSHOT=out.png` saves three
 screenshots (`out_0.png`…) a few seconds after start and quits; `AITOWN_SCREENSHOT_WALK=s`
 holds those move keys first so people are caught walking; `AITOWN_SCREENSHOT_CURSOR=x,y`
-pretends the mouse is at that window position (to catch the hover panel).
+pretends the mouse is at that window position (to catch the hover panel). `AITOWN_SCREENSHOT_PANEL=Marta/agenda`
+opens the People panel on that person and page.

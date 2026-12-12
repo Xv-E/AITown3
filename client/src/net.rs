@@ -2481,6 +2481,38 @@ pub struct MindData {
     pub profile: ProfileView,
     #[serde(default)]
     pub routine: RoutineView,
+    #[serde(default)]
+    pub agenda: AgendaView,
+}
+
+/// What they have to do and who owes whom: the to-do list (chores, promises, shifts), what
+/// others owe them, who they work for and who works for them.
+#[derive(Deserialize, Clone, Default)]
+pub struct AgendaView {
+    #[serde(default)]
+    pub todos: Vec<TodoView>,
+    #[serde(default)]
+    pub owed: Vec<String>,
+    #[serde(default)]
+    pub works_for: Vec<String>,
+    #[serde(default)]
+    pub employs: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub error: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct TodoView {
+    /// chore | task | deliver | shift
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub detail: String,
+    /// Who it was promised to ("" = their own work).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub r#for: String,
 }
 
 /// The character as written (persona fields) and how they are right now.
@@ -2525,6 +2557,11 @@ pub struct RoutineSlotView {
     pub notes: String,
     #[serde(default)]
     pub now: bool,
+    /// Who this part of the day is promised to (an employer); "" = their own habit.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub r#for: String,
+    #[serde(default)]
+    pub pay: f64,
 }
 
 #[derive(Deserialize, Clone, Default)]
