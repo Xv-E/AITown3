@@ -241,12 +241,11 @@ def run(args) -> None:
 
     if args.ask:
         from combat import now
-        from job_board import known_kind, post
+        from job_board import known_kind
         import todos
 
         if not known_kind(world, args.ask):
             raise SystemExit(f"--ask: nothing of kind {args.ask!r} in this world or its content")
-        post(world, player, args.ask, at=now(world), reason=f"{name} promised to get it", taker=name)
         todos.add(world, name, player, args.ask, now=now(world), why=f"I promised {player}", source="promise")
         print(f"[{format_clock(loop.sim_time)}] ({name} has promised {player} a {args.ask})\n")
 
@@ -268,6 +267,12 @@ def run(args) -> None:
     before = items(world)
     print(f"[{format_clock(loop.sim_time)}] {last_status}")
     while loop.sim_time < end:
+        # 脚本不等真实时间：后台在写搭话台词时先等它写完，不然游戏时间一下跑过去几个钟头，对方一直被叫住干等
+        for entry in list(loop._talk_prefetch.values()):  # noqa: SLF001
+            try:
+                entry["future"].result(timeout=120)
+            except Exception:  # noqa: BLE001
+                pass
         loop.tick(args.step, auto_plan=True)
         hist = state.history
         if shown > len(hist):  # 历史满了被截掉
