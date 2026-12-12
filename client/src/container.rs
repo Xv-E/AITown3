@@ -150,6 +150,8 @@ pub enum MenuAct {
     Drop(usize),
     /// Make this many a slot of their own.
     Split(usize),
+    /// Show what it is, in its own info window.
+    Info,
     Cancel,
 }
 
@@ -200,8 +202,60 @@ pub fn slot_menu(world: &WorldSnapshot, other: Option<&Other>, side: Side, items
             out.push((format!("Split in half ({} / {})", n - n / 2, n / 2), MenuAct::Split(n / 2)));
         }
     }
+    out.push(("View info".into(), MenuAct::Info));
     out.push(("Cancel".into(), MenuAct::Cancel));
     out
+}
+
+/// The info card for a slot: what it is, worth, whose, what using it does, what the rules say.
+pub fn item_info(items: &[ItemInfo], me: &str, side: Side) -> String {
+    let Some(item) = items.first() else { return String::new() };
+    let n = items.len();
+    let mut lines = Vec::new();
+    let mut head = Vec::new();
+    if !item.item_kind.is_empty() {
+        head.push(format!("Kind: {}", item.item_kind.replace('_', " ")));
+    }
+    if n > 1 {
+        head.push(format!("Count: {n}"));
+    }
+    if !head.is_empty() {
+        lines.push(head.join("   "));
+    }
+    if item.value > 0 {
+        lines.push(if n > 1 { format!("Worth {} each ({} in all)", item.value, item.value * n as i32) } else { format!("Worth {}", item.value) });
+    }
+    if item.for_sale && item.price > 0 {
+        lines.push(format!("For sale: {} coins each", item.price));
+    }
+    lines.push(match item.owner.as_str() {
+        "" => "Nobody's".to_string(),
+        o if o == me => "Yours".to_string(),
+        o => format!("{o}'s"),
+    });
+    let effects = item.effect_summary();
+    match item.consume_verb() {
+        Some(verb) if effects.is_empty() => lines.push(format!("{verb}: can be used up")),
+        Some(verb) => lines.push(format!("{verb}: {effects}")),
+        None if item.item_kind.eq_ignore_ascii_case("cash") => lines.push("Money: pay with it, it isn't used up".into()),
+        None => lines.push("Can't be eaten or drunk".into()),
+    }
+    if side == Side::Other && !item.forecast.is_empty() {
+        lines.push(item.forecast.join("; "));
+    }
+    if !item.description.is_empty() {
+        lines.push(String::new());
+        lines.push(item.description.clone());
+    }
+    if n > 1 {
+        let mut names: Vec<&str> = items.iter().take(4).map(|i| i.name.as_str()).collect();
+        if n > 4 {
+            names.push("...");
+        }
+        lines.push(String::new());
+        lines.push(format!("In this slot: {}", names.join(", ")));
+    }
+    lines.join("\n")
 }
 
 /// The items in the chest / person window.
@@ -288,7 +342,7 @@ fn describe(item: &ItemInfo, me: &str, side: Side) -> String {
     if !effects.is_empty() {
         line.push('\n');
         if let (Side::Bag, Some(verb)) = (side, item.consume_verb()) {
-            line.push_str(&format!("{effects}   (right-click: {verb})"));
+            line.push_str(&format!("{effects}   (right-click to {})", verb.to_lowercase()));
         } else {
             line.push_str(&effects);
         }
@@ -369,6 +423,21 @@ pub struct SlotMenu {
     options: Vec<(String, MenuAct)>,
 }
 
+/// The info window ("View info"): stays open beside the bag until closed.
+#[derive(Clone, Debug)]
+pub struct InfoCard {
+    label: String,
+    item: ItemInfo,
+    text: String,
+    at: Vec2,
+}
+
+#[derive(Component)]
+pub struct InfoCardRoot;
+
+#[derive(Component)]
+pub struct InfoCardClose;
+
 #[derive(Component)]
 pub struct SlotMenuRoot;
 
@@ -407,6 +476,7 @@ pub struct ItemWindows {
     apart: HashMap<String, u32>,
     next_pile: u32,
     menu: Option<SlotMenu>,
+    card: Option<InfoCard>,
 }
 
 impl ItemWindows {
@@ -471,6 +541,8 @@ pub fn item_windows_input(
     closes: Query<(&CloseButton, &RelativeCursorPosition)>,
     slots: Query<(&Slot, &RelativeCursorPosition)>,
     entries: Query<(&SlotMenuEntry, &RelativeCursorPosition)>,
+    card_root: Query<&RelativeCursorPosition, With<InfoCardRoot>>,
+    card_close: Query<&RelativeCursorPosition, With<InfoCardClose>>,
     mut layout: ResMut<ItemWindows>,
     mut ui: ResMut<UiState>,
     net: Res<NetBridge>,
@@ -479,6 +551,7 @@ pub fn item_windows_input(
         layout.drag = None;
         layout.grab = None;
         layout.menu = None;
+        layout.card = None;
         return;
     }
     if ui.item_windows_fresh {
@@ -527,6 +600,17 @@ pub fn item_windows_input(
         }
     }
 
+    // The info window: Esc or its x closes it; clicks on it do nothing else.
+    if layout.card.is_some() {
+        if keys.just_pressed(KeyCode::Escape) && layout.menu.is_none() || pressed && card_close.iter().any(|r| r.cursor_over()) {
+            layout.card = None;
+            return;
+        }
+        if pressed && card_root.iter().any(|r| r.cursor_over()) {
+            return;
+        }
+    }
+
     // The right-click menu: a click on an entry does it; any other click just closes it.
     if layout.menu.is_some() {
         let right = mouse.just_pressed(MouseButton::Right);
@@ -534,8 +618,10 @@ pub fn item_windows_input(
             let picked = if pressed { entries.iter().find(|(_, r)| r.cursor_over()).map(|(e, _)| e.0) } else { None };
             let menu = layout.menu.take();
             if let (Some(i), Some(menu)) = (picked, menu) {
-                if let Some((_, act)) = menu.options.get(i).cloned() {
-                    run_menu(&act, &menu, &world, &mut layout, &mut ui, &net);
+                match menu.options.get(i).cloned().map(|(_, act)| act) {
+                    Some(MenuAct::Info) => layout.card = Some(info_card(&menu, &world.player.name)),
+                    Some(act) => run_menu(&act, &menu, &world, &mut layout, &mut ui, &net),
+                    None => {}
                 }
             }
             if !right {
@@ -653,7 +739,7 @@ pub fn item_windows_input(
 /// Do what a picked menu entry says.
 fn run_menu(act: &MenuAct, menu: &SlotMenu, world: &WorldSnapshot, layout: &mut ItemWindows, ui: &mut UiState, net: &NetBridge) {
     let sends: Vec<Move> = match act {
-        MenuAct::Cancel => return,
+        MenuAct::Cancel | MenuAct::Info => return,
         MenuAct::Split(count) => {
             layout.split(&menu.items, *count);
             return;
@@ -777,6 +863,93 @@ pub fn setup_item_windows(mut commands: Commands, skin: Res<UiSkin>) {
         Visibility::Hidden,
         SlotMenuRoot,
     ));
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(10)),
+            width: px(300),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
+            ..default()
+        },
+        crate::skin::panel(),
+        GlobalZIndex(44),
+        FocusPolicy::Block,
+        Interaction::default(),
+        RelativeCursorPosition::default(),
+        Visibility::Hidden,
+        InfoCardRoot,
+    ));
+}
+
+/// The info window for a menu's slot, opened beside where the menu was.
+fn info_card(menu: &SlotMenu, me: &str) -> InfoCard {
+    InfoCard {
+        label: menu.label.clone(),
+        item: menu.items[0].clone(),
+        text: item_info(&menu.items, me, menu.side),
+        at: menu.at,
+    }
+}
+
+/// Draw the info window (rebuilt when it changes).
+pub fn update_info_card(
+    mut commands: Commands,
+    layout: Res<ItemWindows>,
+    icons: Res<IconAtlas>,
+    windows: Query<&Window>,
+    mut root: Query<(Entity, &mut Node, &mut Visibility), With<InfoCardRoot>>,
+    mut close: Query<(&RelativeCursorPosition, &mut BackgroundColor), With<InfoCardClose>>,
+    mut shown: Local<String>,
+) {
+    let Ok((entity, mut node, mut vis)) = root.single_mut() else { return };
+    let Some(card) = layout.card.as_ref() else {
+        vis.set_if_neq(Visibility::Hidden);
+        if !shown.is_empty() {
+            shown.clear();
+            commands.entity(entity).despawn_related::<Children>();
+        }
+        return;
+    };
+    let screen = windows.single().map(|w| Vec2::new(w.width(), w.height())).unwrap_or(Vec2::new(1280.0, 760.0));
+    let lines: usize = card.text.lines().map(|l| 1 + l.len() / 38).sum();
+    let height = 70.0 + 18.0 * lines as f32;
+    // To the left of where the right-click was (the bag sits on the right), kept on screen.
+    node.left = px((card.at.x - 320.0).clamp(4.0, (screen.x - 310.0).max(4.0)));
+    node.top = px((card.at.y - 20.0).min(screen.y - height - 8.0).max(4.0));
+    vis.set_if_neq(Visibility::Inherited);
+    let sig = format!("{}|{}|{:?}", card.label, card.text, card.at);
+    if *shown != sig {
+        *shown = sig;
+        commands.entity(entity).despawn_related::<Children>();
+        let card = card.clone();
+        let icon = icon_of(&icons, &card.item);
+        commands.entity(entity).with_children(|p| {
+            p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), margin: UiRect::bottom(px(6)), ..default() })
+                .with_children(|h| {
+                    h.spawn((ImageNode::new(icon), Node { width: px(32), height: px(32), ..default() }));
+                    h.spawn((Text::new(card.label.clone()), TextFont { font_size: 16.0, ..default() }, TextColor(TITLE), Node { flex_grow: 1.0, ..default() }));
+                    h.spawn((
+                        Node { width: px(22), height: px(22), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border_radius: BorderRadius::all(px(5)), ..default() },
+                        BackgroundColor(Color::NONE),
+                        RelativeCursorPosition::default(),
+                        InfoCardClose,
+                    ))
+                    .with_children(|b| {
+                        b.spawn((Text::new("x"), TextFont { font_size: 14.0, ..default() }, TextColor(TEXT)));
+                    });
+                });
+            p.spawn((Text::new(card.text.clone()), TextFont { font_size: 13.0, ..default() }, TextColor(TEXT)));
+        });
+        return;
+    }
+    for (rel, mut bg) in &mut close {
+        let want = if rel.cursor_over() { Color::srgba(1.0, 0.85, 0.5, 0.25) } else { Color::NONE };
+        if bg.0 != want {
+            bg.0 = want;
+        }
+    }
 }
 
 /// For the screenshot hook: sample things in an offline bag, the berries split, the menu on the cash.
@@ -798,7 +971,12 @@ pub fn screenshot_bag(world: &mut WorldSnapshot, ui: &mut UiState, layout: &mut 
         let cash = world.inventory_detail[..6].to_vec();
         let at = layout.pos.get(&WindowId::Bag).copied().unwrap_or(Vec2::new(900.0, 140.0)) + Vec2::new(40.0, 90.0);
         let options = slot_menu(world, None, Side::Bag, &cash);
-        layout.menu = Some(SlotMenu { side: Side::Bag, items: cash, label: "Cash x6".into(), at, options });
+        let menu = SlotMenu { side: Side::Bag, items: cash, label: "Cash x6".into(), at, options };
+        if std::env::var("AITOWN_SCREENSHOT_BAG").is_ok_and(|v| v == "info") {
+            layout.card = Some(info_card(&menu, &world.player.name));
+        } else {
+            layout.menu = Some(menu);
+        }
     }
 }
 
@@ -1248,16 +1426,30 @@ mod tests {
         let cash: Vec<ItemInfo> = (1..=3).map(|n| ItemInfo { item_kind: "cash".into(), ..item(&format!("Cash{n}"), "Hero") }).collect();
         let labels = |o: Vec<(String, MenuAct)>| o.into_iter().map(|(l, _)| l).collect::<Vec<_>>();
         let menu = labels(slot_menu(&w, None, Side::Bag, &cash));
-        assert_eq!(menu, ["Drop one", "Drop all 3", "Split off one", "Split in half (2 / 1)", "Cancel"]);
+        assert_eq!(menu, ["Drop one", "Drop all 3", "Split off one", "Split in half (2 / 1)", "View info", "Cancel"]);
         let bread = vec![ItemInfo { item_kind: "food".into(), ..item("Bread1", "Hero") }];
-        assert_eq!(labels(slot_menu(&w, None, Side::Bag, &bread)), ["Eat one", "Drop", "Cancel"]);
+        assert_eq!(labels(slot_menu(&w, None, Side::Bag, &bread)), ["Eat one", "Drop", "View info", "Cancel"]);
         // With a trader open: sell one or all.
         let mara = Other::Person("Mara".into());
         let menu = slot_menu(&w, Some(&mara), Side::Bag, &cash[..2]);
         assert!(menu.contains(&("Sell to Mara: all 2".into(), MenuAct::Transfer(2))), "{menu:?}");
         // From a chest: take.
         let chest = Other::Container("Chest1".into());
-        assert_eq!(labels(slot_menu(&w, Some(&chest), Side::Other, &bread)), ["Take", "Cancel"]);
+        assert_eq!(labels(slot_menu(&w, Some(&chest), Side::Other, &bread)), ["Take", "View info", "Cancel"]);
+    }
+
+    #[test]
+    fn the_info_card_says_what_it_is() {
+        let cash: Vec<ItemInfo> = (1..=3)
+            .map(|n| ItemInfo { item_kind: "cash".into(), value: 1, description: "A banknote.".into(), ..item(&format!("Cash{n}"), "Hero") })
+            .collect();
+        let text = item_info(&cash, "Hero", Side::Bag);
+        for want in ["Kind: cash", "Count: 3", "Worth 1 each (3 in all)", "Yours", "isn't used up", "A banknote.", "Cash1, Cash2, Cash3"] {
+            assert!(text.contains(want), "{want:?} missing from {text:?}");
+        }
+        let bread = vec![ItemInfo { satiety: Some(30.0), ..item("Bread1", "Tom") }];
+        let text = item_info(&bread, "Hero", Side::Bag);
+        assert!(text.contains("Eat: Food +30") && text.contains("Tom's"), "{text}");
     }
 
     #[test]
