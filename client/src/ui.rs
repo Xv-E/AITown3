@@ -534,6 +534,8 @@ enum Command {
     /// Open the drag-and-drop panel on a chest or a person.
     OpenItems(Other),
     Submenu(Box<Menu>),
+    /// Walk up to this person / thing and open its menu (picked from a stacked tile).
+    Approach(String),
     Back,
     Close,
 }
@@ -555,6 +557,16 @@ impl Menu {
             command,
         });
     }
+}
+
+/// Several people / things on one tile: pick which one to use.
+fn tile_chooser(here: &[(Vec2, &Interactive)]) -> Menu {
+    let mut menu = Menu::new("On this spot", format!("{} things here", here.len()));
+    for (_, target) in here {
+        menu.add(crate::hover::describe(target), Command::Approach(target.name.clone()));
+    }
+    menu.add("Close", Command::Close);
+    menu
 }
 
 fn act(action: &'static str, params: &[(&'static str, &str)]) -> Command {
@@ -986,9 +998,17 @@ pub fn interaction_input(
 
     if left {
         let Some(cursor) = ui.cursor_world else { return };
+        // Everything on the tile under the mouse: several stacked there -> pick one.
+        let here = crate::hover::tile_contents(cell_at(cursor), targets.iter().map(|(t, i)| (t.translation.truncate(), i)));
+        if here.len() > 1 {
+            ui.cancel_travel();
+            let menu = tile_chooser(&here);
+            ui.open_menu(menu, screen_cursor);
+            return;
+        }
         // A person or thing under the mouse: talk / use it, walking over first if needed.
-        let mut hit: Option<(f32, Vec2, &Interactive)> = None;
-        for (transform, interactive) in &targets {
+        let mut hit: Option<(f32, Vec2, &Interactive)> = here.first().map(|(pos, i)| (0.0, *pos, *i));
+        for (transform, interactive) in targets.iter().filter(|_| here.is_empty()) {
             let pos = transform.translation.truncate();
             let d = cursor.distance(pos);
             let reach = CLICK_RADIUS.max(interactive.radius - TILE * 1.3);
@@ -1049,6 +1069,13 @@ pub fn interaction_input(
     if keys.just_pressed(KeyCode::KeyE) {
         match &nearby.target {
             Some(target) => {
+                // Standing at a stack: pick which of the things there to use.
+                let here = crate::hover::tile_contents(cell_at(nearby.position), targets.iter().map(|(t, i)| (t.translation.truncate(), i)));
+                if here.len() > 1 && here.iter().any(|(_, i)| i.name == target.name) {
+                    let menu = tile_chooser(&here);
+                    ui.open_menu(menu, None);
+                    return;
+                }
                 let target = target.clone();
                 ui.open_target(&world, &target, None);
             }
@@ -1248,6 +1275,12 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
     let command = menu.options[selected].command.clone();
     match command {
         Command::Close => ui.menu = None,
+        Command::Approach(name) => {
+            ui.menu = None;
+            ui.cancel_travel();
+            ui.approach = Some(name);
+            ui.approach_path_at = None;
+        }
         Command::OpenItems(other) => {
             if let Other::Container(name) = &other {
                 if world.container(name).is_some_and(|c| c.locked) {
@@ -1430,12 +1463,23 @@ fn ensure_online(world: &WorldSnapshot, ui: &mut UiState) -> bool {
     false
 }
 
+/// The mouse on the window; `AITOWN_SCREENSHOT_CURSOR=x,y` (screenshot pixels) pretends it is
+/// there (for the screenshot check, without moving the real mouse).
+pub fn screen_cursor(window: &Window) -> Option<Vec2> {
+    let fake = std::env::var("AITOWN_SCREENSHOT_CURSOR").ok().and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        // Given in screenshot (physical) pixels.
+        Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?) / window.scale_factor())
+    });
+    fake.or_else(|| window.cursor_position())
+}
+
 fn cursor_world(
     windows: &Query<&Window>,
     camera: &Query<(&Camera, &GlobalTransform)>,
 ) -> Option<Vec2> {
     let window = windows.single().ok()?;
-    let cursor = window.cursor_position()?;
+    let cursor = screen_cursor(window)?;
     let (camera, transform) = camera.single().ok()?;
     camera.viewport_to_world_2d(transform, cursor).ok()
 }

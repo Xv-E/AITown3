@@ -305,15 +305,6 @@ pub const PERSON_FEET: f32 = 0.05;
 const CAMERA_SCALE: f32 = 0.7;
 const ZOOM_RANGE: (f32, f32) = (0.4, 1.4);
 
-/// The name written under an item. Loose items sit a cell apart, which on the diamond grid
-/// leaves no room for their names side by side, so theirs shows only while the player is
-/// at that item; fixtures, set apart by their footprints, always show theirs.
-#[derive(Component)]
-pub struct ThingLabel {
-    item: String,
-    always: bool,
-}
-
 pub fn setup_scene(mut commands: Commands) {
     commands.spawn((
         Camera2d,
@@ -384,19 +375,7 @@ pub fn render_scene(
             Transform::from_xyz(center.x, center.y, iso::GROUND_Z),
             SceneEntity,
         ));
-        // Name in the middle of the place's own ground (a nested building's rooms have their own).
-        let label = cell_center(region.center());
-        commands.spawn((
-            Text2d::new(region.name.clone()),
-            TextFont {
-                font_size: if region.indoor { 14.0 } else { 18.0 },
-                ..default()
-            },
-            TextColor(Color::srgba(0.85, 0.90, 0.85, 0.55)),
-            Transform::from_xyz(label.x, label.y, iso::GROUND_LABEL_Z),
-            Upright,
-            SceneEntity,
-        ));
+        // (No name written on the ground: the status bar says where the player is.)
     }
 
     // Paths, cobbles, fields: painted over the ground.
@@ -433,23 +412,35 @@ pub fn render_scene(
                 Upright,
                 DepthSorted(0.0),
                 SceneEntity,
-                Occluder::new(),
+                Occluder::wall(),
             ));
         }
     }
 
     let mut items = world.world.items.clone();
     items.sort_by(|a, b| a.name.cmp(&b.name));
+    // Loose things on the same cell are spread a little, so a stack shows as a pile.
+    let mut stacked: HashMap<IVec2, usize> = HashMap::new();
     for thing in &items {
         let Some(cell) = thing.cell() else { continue };
         let (position, size) = if thing.is_fixture() {
             let fp = thing.footprint();
             (footprint_center(cell, fp), fp.as_vec2() * TILE - Vec2::splat(4.0))
         } else {
-            (cell_center(cell), Vec2::splat(TILE * 0.6))
+            let n = stacked.entry(cell).or_default();
+            let spot = pile_offset(*n);
+            *n += 1;
+            (cell_center(cell) + spot, Vec2::splat(TILE * 0.6))
         };
         spawn_thing(&mut commands, &mut props, &mut images, thing, position, size);
     }
+}
+
+/// Where the n-th loose thing on a cell lies, from the cell's middle (still on the cell).
+fn pile_offset(n: usize) -> Vec2 {
+    const SPOTS: [(f32, f32); 6] = [(0.0, 0.0), (0.22, 0.12), (-0.2, -0.14), (-0.14, 0.22), (0.16, -0.22), (0.0, 0.3)];
+    let (x, y) = SPOTS[n % SPOTS.len()];
+    Vec2::new(x, y) * TILE
 }
 
 /// Offline demo: no world layout from the server, just the snapshot's items in a row.
@@ -488,7 +479,6 @@ fn spawn_thing(commands: &mut Commands, props: &mut Props, images: &mut Assets<I
     }
     // A solid model standing on its footprint (loose things are small models).
     let prop = props.thing(icon_for(thing), thing.footprint(), !thing.is_fixture(), images);
-    let below = prop.size.y * (prop.anchor.0.y + 0.5);
     let mut entity = commands.spawn((
         Sprite {
             image: prop.image.clone(),
@@ -512,40 +502,10 @@ fn spawn_thing(commands: &mut Commands, props: &mut Props, images: &mut Assets<I
     if thing.is_fixture() {
         entity.insert(Occluder::new());
     }
-    entity
-        .with_children(|parent| {
-            // The name just under its feet (offsets of an upright thing's children are screen pixels).
-            parent.spawn((
-                Text2d::new(item_label(thing)),
-                TextFont {
-                    font_size: 11.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(0.92, 0.95, 0.92)),
-                Transform::from_xyz(0.0, -below - 6.0, iso::LABEL_LIFT),
-                if thing.is_fixture() { Visibility::Inherited } else { Visibility::Hidden },
-                ThingLabel { item: thing.name.clone(), always: thing.is_fixture() },
-            ));
-        });
 }
 
-/// Shows a loose item's name only while it is the thing the player would interact with.
-pub fn show_item_labels(nearby: Res<NearbyInteract>, mut labels: Query<(&ThingLabel, &mut Visibility)>) {
-    let target = match nearby.target.as_ref().map(|t| &t.kind) {
-        Some(TargetKind::Item { thing }) => Some(thing.name.as_str()),
-        _ => None,
-    };
-    for (label, mut visibility) in &mut labels {
-        let want = if label.always || target == Some(label.item.as_str()) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        visibility.set_if_neq(want);
-    }
-}
-
-fn item_label(thing: &Thing) -> String {
+/// One line about a thing: its name, and what kind / state it is in.
+pub fn item_label(thing: &Thing) -> String {
     if !thing.needs.is_empty() {
         return format!("{} (needs {})", thing.name, thing.needs);
     }
