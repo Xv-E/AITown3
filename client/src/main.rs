@@ -124,6 +124,7 @@ fn main() {
                 ui::mind_search_typing,
                 container::update_item_windows,
                 container::update_slot_menu,
+                container::update_info_card,
                 hud::update_vitals,
                 hud::update_status_effects,
                 hud::update_danger_overlay,
