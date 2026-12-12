@@ -118,6 +118,12 @@ def restore_graph(world, graph: Dict[str, Any]) -> Dict[str, int]:
         job_board.migrate(world)
     except Exception:  # noqa: BLE001
         pass
+    try:  # 旧存档里只有 Person.routine 的人：日程记成长期约定（契约）
+        import arrangements
+
+        arrangements.migrate(world)
+    except Exception:  # noqa: BLE001
+        pass
     return {"nodes": len(graph.get("nodes") or []), "rels": len(graph.get("rels") or [])}
 
 

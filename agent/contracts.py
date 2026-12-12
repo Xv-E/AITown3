@@ -5,8 +5,10 @@
     from    请她办事的人（答应了谁 / 雇主 / 挂委托的人）；自己的日程安排没有 from
     to      要去办的人；委托板上还没人接的委托为 ""
     kind    task（对话里答应做的事）| shift（日程上的一班）| deliver（给他弄一样东西：对话里答应的，或委托板上的）
+            | arrangement（长期约定：日程上的一段，每天照它生成一班 shift；见 arrangements.py）
     status  open | done | dropped（她说不办了）| broken（到期没办：没去上班）| ended（不干了 / 被辞了，没上完的班作废）
             | withdrawn（委托板上没人接、撤下了）
+            arrangement 只有 open / ended（不干了 / 被辞了 / 改了）
     item    deliver：要的那类东西（规则里读）
     data    待办那一条的全部内容（JSON：目标、时段、几点到岗、离岗记录、酬劳……）
 
@@ -23,6 +25,7 @@ import json
 from typing import Any, Dict, Iterable, List, Optional
 
 KINDS = ("task", "shift", "deliver")
+ARRANGEMENT = "arrangement"  # 长期约定（不在待办清单上：清单上的是它每天生成的 shift）
 OFFER = ""  # 委托板上还没人接：to 为空
 OPEN = "open"
 SHOW_CLOSED = 4  # 别人欠我的：最近了结的列几件
@@ -59,6 +62,8 @@ def contract_id(who: str, todo: Dict[str, Any], key: str) -> str:
     # 班一天一份（key 里带着第几天）；答应的事同一件可以办完再答应一次，带上答应的时间
     if todo.get("type") == "shift":
         return f"{who}|{key}"
+    if todo.get("type") == ARRANGEMENT:  # 同一段可以结束了以后再约一次：带上约定的时间
+        return f"arrangement|{who}|{key}|{todo.get('for') or ''}|{float(todo.get('since') or 0):g}"
     if todo.get("type") == "deliver":  # 不带办的人：委托板上的委托被人接了还是同一份
         return f"deliver|{todo.get('for')}|{todo.get('kind')}|{float(todo.get('since') or 0):g}"
     return f"{who}|{key}|{float(todo.get('since') or 0):g}"
@@ -79,9 +84,10 @@ def _parse(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def open_for(world: Any, to: str) -> List[Dict[str, Any]]:
-    """她还欠着的（open）。"""
+    """她还欠着的（open），待办清单上的那几种（长期约定不算）。"""
     rows = world.run_query(
-        "MATCH (c:Contract {to: $to, status: 'open'}) RETURN c.data AS d, c.status AS s ORDER BY c.since",
+        "MATCH (c:Contract {to: $to, status: 'open'}) WHERE c.kind <> 'arrangement' "
+        "RETURN c.data AS d, c.status AS s ORDER BY c.since",
         to=to,
     )
     return _parse(rows)
@@ -133,7 +139,8 @@ def owed_to(world: Any, frm: str) -> List[Dict[str, Any]]:
     if not frm:
         return []
     rows = world.run_query(
-        "MATCH (c:Contract {from: $frm}) RETURN c.data AS d, c.status AS s, c.to AS to ORDER BY c.since",
+        "MATCH (c:Contract {from: $frm}) WHERE c.kind <> 'arrangement' "
+        "RETURN c.data AS d, c.status AS s, c.to AS to ORDER BY c.since",
         frm=frm,
     ) or []
     items = []

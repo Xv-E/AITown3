@@ -60,12 +60,12 @@ def world():
 
 
 def _items(world):
-    """还欠着的班（契约里 open 的）。"""
-    return [c for c in contracts_of(world) if c["status"] == "open"]
+    """还欠着的班（契约里 open 的；长期约定不算）。"""
+    return [c for c in contracts_of(world) if c["status"] == "open" and c["kind"] != "arrangement"]
 
 
 def _statuses(world):
-    return [c["status"] for c in contracts_of(world)]
+    return [c["status"] for c in contracts_of(world) if c["kind"] != "arrangement"]
 
 
 def test_a_shift_goes_on_the_list_an_hour_before_it_starts(world):

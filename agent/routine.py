@@ -1,7 +1,7 @@
 """
 日常日程 — 将 sim_time 映射为一日时段，驱动个人 routine 与社交打断。
 
-每个 Person 可挂 routine（JSON 数组），槽位示例：
+日程的每一段是一份长期约定（契约，arrangements.py）；Person.routine 是它的只读镜像（JSON 数组），槽位示例：
   {"start": 8, "end": 17, "location": "Tavern", "activity": "run tavern", "social": true, "for": "Mara"}
 只写几点在哪儿（可选 action：到了进入的持续状态，如 sleep / work）；不写要用什么、做什么，那是脚本。
 跨午夜用 start > end（如 21→6）。
@@ -207,6 +207,7 @@ def parse_routine(raw: Any) -> List[RoutineSlot]:
 
 
 def load_person_routine(world: "Neo4jWorld", person: str) -> List[RoutineSlot]:
+    """她现在的日程：读 Person.routine，它是长期约定（arrangements.py）的镜像，约定一变就重写。"""
     rows = world.run_query(
         """
         MATCH (p:Person {name: $n})
