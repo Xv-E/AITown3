@@ -156,10 +156,23 @@ fn main() {
 /// `AITOWN_SCREENSHOT=out.png`: save a screenshot a few seconds after start (for checking
 /// how the game looks without a person at the screen). `AITOWN_SCREENSHOT_WALK=wd` holds those
 /// move keys first, so the shot shows people walking.
-fn auto_screenshot(mut commands: Commands, time: Res<Time>, mut done: Local<u32>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+fn auto_screenshot(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut done: Local<u32>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut ui: ResMut<UiState>,
+) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let Ok(path) = std::env::var("AITOWN_SCREENSHOT") else { return };
     let t = time.elapsed_secs();
+    // AITOWN_SCREENSHOT_PANEL=Name/page: the People panel open on that person and page.
+    if let Ok(panel) = std::env::var("AITOWN_SCREENSHOT_PANEL") {
+        if t > 5.0 && ui.history.is_none() {
+            let (name, page) = panel.split_once('/').unwrap_or((panel.as_str(), "activity"));
+            ui.open_people(name, page);
+        }
+    }
     let walk = std::env::var("AITOWN_SCREENSHOT_WALK").unwrap_or_default();
     if t > 6.0 && t < 7.6 {
         for c in walk.chars() {

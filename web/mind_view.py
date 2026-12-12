@@ -1,6 +1,6 @@
 """
 人物的「脑子里有什么」：记忆（可按类型筛、按意思搜）+ 知道的事（事实 / 流言、地点、
-以为东西在哪、和谁有矛盾、对玩家的信任）。只读，给客户端 NPC 选项卡的「记忆 / 知道的事」两页。
+以为东西在哪、和谁有矛盾、对玩家的信任）+ 日程、待办和契约。只读，给客户端 NPC 选项卡的几页。
 """
 
 from __future__ import annotations
@@ -235,9 +235,50 @@ def routine_view(world, name: str, loop: Any = None) -> Dict[str, Any]:
             "what": what,
             "notes": ", ".join(extra),
             "now": hour is not None and _in_slot(hour, slot.start, slot.end),
+            "for": slot.for_whom,
+            "pay": slot.pay,
         })
     held = getattr(state, "held_state", None) if state is not None else None
     return {"slots": out, "state": pretty(held) if held else ""}
+
+
+def _todo_row(t: Dict[str, Any], now: Optional[float]) -> Dict[str, Any]:
+    import todos
+
+    label = todos.text(t)
+    pay = f"pays {t['pay']} cash" if t.get("pay") else ""
+    if todos.is_shift(t):
+        kind = "shift"
+        parts = [todos.shift_when(t, now), f"told {t['for']} they'd be there" if t.get("for") else "", pay]
+    elif todos.is_chore(t):
+        kind = "chore"
+        parts = ["their work", "" if todos.doable_now(t) else "not now: outside working hours"]
+    else:
+        kind = "task" if todos.is_task(t) else "deliver"
+        parts = [f"promised {t.get('for')}" if t.get("for") else "", todos._age(t.get("since"), now), pay]
+    return {
+        "kind": kind,
+        "text": label[:1].upper() + label[1:],
+        "detail": ", ".join(p for p in parts if p),
+        "for": str(t.get("for") or ""),
+    }
+
+
+def agenda_view(world, name: str, loop: Any = None) -> Dict[str, Any]:
+    """待办和契约：她手上该办的事（杂务、答应别人的、日程上的班），别人欠她的，她给谁干活、谁给她干活。"""
+    import arrangements
+    import todos
+
+    now = loop.sim_time if loop is not None else None
+    out: Dict[str, Any] = {"todos": [], "owed": [], "works_for": [], "employs": [], "error": ""}
+    try:
+        out["todos"] = [_todo_row(t, now) for t in todos.listed(todos.load(world, name))]
+        out["owed"] = [line[2:] if line.startswith("- ") else line for line in todos.owed_lines(world, name, now=now)]
+        out["works_for"] = arrangements.employers_of(world, name)
+        out["employs"] = arrangements.workers_of(world, name)
+    except Exception as e:  # noqa: BLE001  （读不出来也不挡住其余几页）
+        out["error"] = str(e)
+    return out
 
 
 def mind_view(world, memory, name: str, *, query: str = "", kind: str = "", limit: int = 80,
@@ -250,4 +291,5 @@ def mind_view(world, memory, name: str, *, query: str = "", kind: str = "", limi
         "knows": knows_view(world, name),
         "profile": profile_view(world, name),
         "routine": routine_view(world, name, loop),
+        "agenda": agenda_view(world, name, loop),
     }

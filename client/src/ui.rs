@@ -143,11 +143,29 @@ pub struct HistoryView {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum NpcPage {
     Profile,
+    /// Schedule, to-do list and contracts.
+    Agenda,
     /// What they have been doing (decisions, steps, conversations).
     #[default]
     History,
     Memories,
     Knows,
+}
+
+impl UiState {
+    /// Open the People panel on someone, on a page by name (profile / agenda / activity /
+    /// memories / knows).
+    pub fn open_people(&mut self, name: &str, page: &str) {
+        let mut view = HistoryView::new(name);
+        view.page = match page.to_ascii_lowercase().as_str() {
+            "profile" => NpcPage::Profile,
+            "agenda" => NpcPage::Agenda,
+            "memories" => NpcPage::Memories,
+            "knows" => NpcPage::Knows,
+            _ => NpcPage::History,
+        };
+        self.history = Some(view);
+    }
 }
 
 impl HistoryView {
@@ -2574,6 +2592,7 @@ pub fn update_history_panel(
             npc_header(p, &view.name, view.page);
             match view.page {
                 NpcPage::Profile => profile_page(p, view, body.as_ref()),
+                NpcPage::Agenda => agenda_page(p, view),
                 NpcPage::Memories => memories_page(p, view),
                 _ => knows_page(p, view),
             }
@@ -3294,6 +3313,7 @@ fn npc_header(p: &mut ChildSpawnerCommands, name: &str, page: NpcPage) {
             row.spawn(Node { width: px(16), ..default() });
             for (label, which) in [
                 ("Profile", NpcPage::Profile),
+                ("Agenda", NpcPage::Agenda),
                 ("Activity", NpcPage::History),
                 ("Memories", NpcPage::Memories),
                 ("Knows", NpcPage::Knows),
@@ -3389,13 +3409,23 @@ fn mind_signature(view: &HistoryView) -> String {
             .chain(d.profile.status.clone())
             .chain([d.profile.brain.clone()])
             .collect();
-        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}", s.hours, s.what, s.now)).collect();
+        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}{}{}", s.hours, s.what, s.now, s.r#for, s.pay)).collect();
+        let a = &d.agenda;
+        let agenda = format!(
+            "{}|{}|{}|{}|{}",
+            a.todos.iter().map(|t| format!("{}{}{}", t.kind, t.text, t.detail)).collect::<Vec<_>>().join(";"),
+            a.owed.join(";"),
+            a.works_for.join(","),
+            a.employs.join(","),
+            a.error
+        );
         let stuck: Vec<String> = k.stuck.iter().map(|s| format!("{}{}", s.goal, s.missing)).collect();
         format!(
-            "{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}",
             stuck.join(";"),
             profile.join(";"),
             routine.join(";"),
+            agenda,
             d.routine.state,
             d.total,
             d.types,
@@ -3621,17 +3651,87 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&
                 line(b, f.value.clone(), TEXT, 15.0);
             });
     }
-    section(p, "Daily routine");
+    line(p, "Schedule, to-do list and contracts: Agenda tab.".into(), MUTED, 12.0);
+}
+
+/// Agenda tab: the day's schedule (whose shift each part is, what it pays), the to-do list,
+/// and contracts both ways (what they owe, what is owed to them, who they work for / employ).
+fn agenda_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+    let Some(data) = view.mind.as_ref() else {
+        let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
+        line(p, text, MUTED, 15.0);
+        return;
+    };
+    let agenda = &data.agenda;
+    section(p, "Schedule");
     if data.routine.slots.is_empty() {
         line(p, "  (no routine: they decide everything themselves)".into(), MUTED, 14.0);
     }
     for s in &data.routine.slots {
         let mark = if s.now { ">" } else { " " };
-        let notes = if s.notes.is_empty() { String::new() } else { format!("  ({})", s.notes) };
+        let mut notes: Vec<String> = Vec::new();
+        if !s.r#for.is_empty() {
+            notes.push(format!("works for {}", s.r#for));
+        }
+        if s.pay > 0.0 {
+            notes.push(format!("pays {}", s.pay));
+        }
+        if !s.notes.is_empty() {
+            notes.push(s.notes.clone());
+        }
+        let notes = if notes.is_empty() { String::new() } else { format!("  ({})", notes.join(", ")) };
         let color = if s.now { SAID } else { TEXT };
         line(p, format!(" {mark} {}   {} - {}{notes}", s.hours, s.r#where, s.what), color, 14.0);
     }
     line(p, "The routine is a default: news, requests and emergencies can make them do something else.".into(), MUTED, 12.0);
+
+    section(p, "To-do");
+    if agenda.todos.is_empty() {
+        line(p, "  (nothing on their list)".into(), MUTED, 14.0);
+    }
+    for t in &agenda.todos {
+        let tag = match t.kind.as_str() {
+            "chore" => "Work",
+            "shift" => "Shift",
+            "deliver" => "Fetch",
+            _ => "Promise",
+        };
+        p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(2)), ..default() })
+            .with_children(|b| {
+                line(b, format!("[{tag}] {}", t.text), TEXT, 14.0);
+                if !t.detail.is_empty() {
+                    line(b, format!("      {}", t.detail), MUTED, 12.0);
+                }
+            });
+    }
+
+    section(p, "Contracts");
+    let promised: Vec<&crate::net::TodoView> = agenda.todos.iter().filter(|t| !t.r#for.is_empty()).collect();
+    let nothing = agenda.works_for.is_empty() && agenda.employs.is_empty() && agenda.owed.is_empty() && promised.is_empty();
+    if nothing {
+        line(p, "  (no contracts with anyone)".into(), MUTED, 14.0);
+    }
+    if !agenda.works_for.is_empty() {
+        line(p, format!("  Works for: {}", agenda.works_for.join(", ")), TEXT, 14.0);
+    }
+    if !agenda.employs.is_empty() {
+        line(p, format!("  Employs: {}", agenda.employs.join(", ")), TEXT, 14.0);
+    }
+    if !promised.is_empty() {
+        line(p, "  They owe:".into(), MUTED, 12.0);
+        for t in promised {
+            line(p, format!("    {} -> {}", t.text, t.r#for), TEXT, 14.0);
+        }
+    }
+    if !agenda.owed.is_empty() {
+        line(p, "  Owed to them:".into(), MUTED, 12.0);
+        for o in &agenda.owed {
+            line(p, format!("    {o}"), TEXT, 14.0);
+        }
+    }
+    if !agenda.error.is_empty() {
+        line(p, format!("(could not read all of it: {})", agenda.error), MUTED, 12.0);
+    }
 }
 
 /// "  ·  party: Sage, Reed" (people travelling with the player).
