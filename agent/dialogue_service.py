@@ -1185,6 +1185,7 @@ def situation_brief(world, name: str, topic: str = "") -> str:
     around = surroundings_brief(world, name, " ".join(a for a in about if a))
     if around:
         lines.append(around)
+    lines.extend(on_sale_here(world, name))
     try:
         from survival import dialogue_health_block
 
@@ -1194,6 +1195,40 @@ def situation_brief(world, name: str, topic: str = "") -> str:
     if health:
         lines.append(health)
     return "\n".join(lines)
+
+
+def on_sale_here(world, name: str, *, limit: int = 3) -> List[str]:
+    """她所在的地方能直接买到的东西（交互表里「Buy …」那种用法）：有人跟她要 / 跟她点，
+    最近的门路是自己买一份递过去（钱对方交货时付），而不是叫人家去找材料。"""
+    try:
+        from world_interactions import list_interactions, target_location, use_label
+
+        here = _person_location(world, name)
+        if not here:
+            return []
+        out: List[str] = []
+        seen = set()
+        for inter in list_interactions() or []:
+            label = use_label(inter)
+            if not label.startswith("Buy ") or (inter.target, label) in seen:
+                continue
+            if target_location(world, inter.target) != here:
+                continue
+            seen.add((inter.target, label))
+            out.append(f"Here at {here}: {label[0].lower()}{label[1:]} at the {inter.target}. If someone orders "
+                       "that from you, you can buy one yourself and hand it over; they pay you when they get it.")
+            if len(out) >= limit:
+                break
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _person_location(world, name: str) -> str:
+    rows = world.run_query(
+        "MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l LIMIT 1", n=name,
+    ) or []
+    return str(rows[0].get("l") or "") if rows else ""
 
 
 SURROUNDINGS_LIMIT = 14

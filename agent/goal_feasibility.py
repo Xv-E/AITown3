@@ -444,6 +444,11 @@ def assess_goal(
             engine=plan_result.engine,
             gaps=list(getattr(plan_result, "gaps", None) or []),
         )
+    retarget = str(getattr(plan_result, "retarget", "") or "")
+    if retarget and retarget != cleaned.get("target_entity"):
+        # 点名的那件弄不到，规划器换成了同类随便一件：目标跟着改（办成没有按这类算，不再盯着那一件）
+        cleaned["instead_of"] = cleaned.get("target_entity")
+        cleaned["target_entity"] = retarget
     return FeasibilityResult(
         ok=True,
         goal_data=cleaned,

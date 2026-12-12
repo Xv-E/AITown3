@@ -237,6 +237,10 @@ class CharacterPlanManager:
             )
             return self._sim.get_plan_dict(world, name)
 
+        if getattr(result, "retarget", ""):
+            # 点名的那件弄不到，换成了同类随便一件：目标跟着改（agent/goal_planner._same_kind_instead）
+            goal_data = {**goal_data, "instead_of": goal_data.get("target_entity"),
+                         "target_entity": result.retarget}
         plan = list(result.plan)
         plan_err = _validate_full_plan(name, plan)
         if plan_err:

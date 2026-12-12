@@ -85,6 +85,16 @@ STUCK_LIMIT = 3
 ESCALATE_FOR = 25.0
 
 
+def _alike(world: Any) -> Dict[str, str]:
+    """一模一样能互换的东西（agent/alike.py）；查不到就空着，照旧一件件写。"""
+    try:
+        from alike import interchangeable
+
+        return interchangeable(world)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def normalize_brain(value: Any) -> str:
     text = str(value or "").strip().lower()
     return "routine" if text in ("routine", "npc", "rules", "rule") else "llm"
@@ -2143,7 +2153,7 @@ class GameLoop:
         if (new or gone) and self.memory:
             self.memory.add(
                 name,
-                describe_sighting(loc, new, gone, kinds),
+                describe_sighting(loc, new, gone, kinds, _alike(self.world)),
                 type="observation",
                 location=loc or "",
             )

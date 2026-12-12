@@ -1388,6 +1388,7 @@ pub struct Actor {
     #[serde(default, deserialize_with = "lenient_string")]
     pub mood: String,
     #[serde(default, deserialize_with = "lenient_string")]
+    #[allow(dead_code)] // shown in the People profile from the server's own fields, not from here
     pub personality: String,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub held_items: Vec<String>,
