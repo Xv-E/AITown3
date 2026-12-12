@@ -1,6 +1,8 @@
 //! See-through walls: a wall, hedge, tree or big fixture standing in front of a person
 //! (drawn over them on screen) fades out so the person stays visible behind it, and comes
-//! back once they have walked out from behind it.
+//! back once they have walked out from behind it. Around the player the cut is wider, like
+//! a window cut into the walls in front of them, so the room they are in and what lies
+//! around them stay in view.
 
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -12,6 +14,8 @@ use crate::scene::PlayerAvatar;
 /// How see-through something is while it hides a person (the player sees most clearly).
 const HIDING_PLAYER: f32 = 0.28;
 const HIDING_NPC: f32 = 0.45;
+/// Half size (screen pixels) of the window cut around the player.
+const CUTAWAY: Vec2 = Vec2::new(crate::scene::TILE * 2.6, crate::scene::TILE * 2.2);
 /// How fast the fade goes (per second).
 const FADE_RATE: f32 = 9.0;
 
@@ -54,7 +58,14 @@ pub fn see_through(
         .iter()
         .filter_map(|(t, s, a, player)| {
             let size = s.custom_size?;
-            Some((body_rect(screen_rect(t.translation.truncate(), size, a)), t.translation.z, player))
+            let body = body_rect(screen_rect(t.translation.truncate(), size, a));
+            let reach = if player {
+                let mid = (body.0 + body.1) * 0.5;
+                (mid - CUTAWAY, mid + CUTAWAY)
+            } else {
+                body
+            };
+            Some((reach, t.translation.z, player))
         })
         .collect();
     let step = (time.delta_secs() * FADE_RATE).min(1.0);

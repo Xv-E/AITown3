@@ -8,6 +8,7 @@ mod iso;
 mod mutter;
 mod net;
 mod occlude;
+mod props;
 mod scene;
 mod skin;
 mod speech;
@@ -36,6 +37,7 @@ fn main() {
         .insert_resource(terrain::StructureImage::default())
         .insert_resource(terrain::DecorImage::default())
         .insert_resource(icons::PersonIcons::default())
+        .insert_resource(props::Props::default())
         .insert_resource(ClearColor(terrain::WILDERNESS))
         .insert_resource(WalkGrid::default())
         .insert_resource(PlayerSync::default())
@@ -55,7 +57,7 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (iso::setup_blocks, icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
+        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
         .add_systems(Startup, (skin::setup_skin, ui::setup_ui, hud::setup_hud, container::setup_item_windows).chain())
         .add_systems(
             Update,
@@ -140,7 +142,7 @@ fn main() {
                 .after(adapter::run_npc_behaviour)
                 .after(scene::player_input),
         )
-        .add_systems(Update, auto_screenshot)
+        .add_systems(Update, (auto_screenshot, scene::camera_zoom))
         .add_systems(
             PostUpdate,
             (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),

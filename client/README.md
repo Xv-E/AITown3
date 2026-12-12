@@ -61,7 +61,14 @@ and turned into a cartoon sticker by `src/cartoon.rs` (smoothed, ink outline, li
 rims); every window, button and bubble uses the shared skin in `src/skin.rs`. People animate
 in `src/anim.rs` (walk cycle, facing, breathing, talking, lying down, working with the item in
 hand; handled items wobble), and walls / big fixtures in front of someone fade out
-(`src/occlude.rs`).
+(`src/occlude.rs`; around the player a wider window is cut through the walls in front).
+
+Things in the world are solid 3D models, not icons: `src/props.rs` builds each one from
+boxes, roofs, cylinders and balls and ray-casts it once, from the game camera's angle, into a
+lit, outlined picture (also used, squared, for bag slots). Walls are two cells tall brick,
+hedges and trees are models too. The camera starts close (mouse wheel zooms while no
+scrolling panel is open). `AITOWN_PROP_SHEET=<dir> cargo test dump_contact_sheet -- --ignored`
+dumps every model's picture (raw RGBA) for a look.
 
 To check the look without sitting at the screen, `AITOWN_SCREENSHOT=out.png` saves three
 screenshots (`out_0.png`…) a few seconds after start and quits; `AITOWN_SCREENSHOT_WALK=s`
