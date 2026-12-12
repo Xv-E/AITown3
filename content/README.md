@@ -20,6 +20,9 @@ content/
 - `streets`：街头经济 — `cash` 付给摊档时进摊主口袋（不销毁），摊档卖完向码头 `wholesale` 进 `supplies`，
   `rent_book` 记房租，`collect_dues` 收保护费（全是规则：`streets/rules/street.pl`）
 - `homestead`：据点里过日子的居民 — 饿了吃、困了睡、各有职业和爱好、产出进储物处（规则 `homestead/rules/`，见第 8 节）
+- `diner`：一家餐厅的打工经济（世界 `worlds/diner.json`）— 顾客在 `diner_counter` 付一张 `cash` 换一碗 `bowl_of_stew`，钱进老板口袋；
+  厨师从储藏柜拿两筐 `produce`，在 `stove` 上做 `stew_pot`（配方 `stew_pot`），放上柜台补四碗；菜贩从菜园采 `produce`（`pick_produce`）卖给老板。
+  工钱走日程里的 `for` / `pay`（安排契约），钱只转手，全世界的钱数不变。全是数据，没有新规则
 **按世界加载。** 每个世界文件写明自己用哪些包，建世界时只加载这些包和它们依赖的包：
 
 ```json

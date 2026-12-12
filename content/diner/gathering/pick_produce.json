@@ -1,0 +1,12 @@
+{
+  "id": "pick_produce",
+  "label": "Pick produce",
+  "node": "produce_patch",
+  "stock": "stock",
+  "yield": {
+    "archetype": "produce"
+  },
+  "duration": 1,
+  "narrative": "@c picks a basket of produce from @node.",
+  "empty_message": "@node is picked bare; it grows back over the day"
+}

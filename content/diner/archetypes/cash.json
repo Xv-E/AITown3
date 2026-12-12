@@ -1,0 +1,107 @@
+{
+  "archetype": "cash",
+  "name": "Cash",
+  "item_kind": "cash",
+  "portable": true,
+  "value": 1,
+  "description": "A banknote: one unit of money. At the diner one note buys a bowl of stew, and the note goes to the owner.",
+  "effects_on": [
+    {
+      "target": "kind:order_board",
+      "consume": true,
+      "ops": [
+        {
+          "op": "add_prop",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "orders",
+          "delta": 1
+        },
+        {
+          "op": "set_prop",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "last_customer",
+          "value": "@actor"
+        }
+      ]
+    },
+    {
+      "target": "kind:stall",
+      "consume": true,
+      "preconditions": [
+        {
+          "op": "prop_gte",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "stock",
+          "value": 1
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_prop",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "stock",
+          "delta": -1
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "bread",
+          "held_by": "@actor"
+        }
+      ]
+    },
+    {
+      "target": "kind:diner_counter",
+      "consume": false,
+      "preconditions": [
+        {
+          "op": "prop_gte",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "stock",
+          "value": 1
+        }
+      ],
+      "ops": [
+        {
+          "op": "add_prop",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "stock",
+          "delta": -1
+        },
+        {
+          "op": "add_prop",
+          "entity": "@target",
+          "label": "Item",
+          "prop": "takings",
+          "delta": 1
+        },
+        {
+          "op": "unlink",
+          "a": "@actor",
+          "a_label": "Person",
+          "b": "@tool",
+          "b_label": "Item",
+          "rel": "HAS_ITEM"
+        },
+        {
+          "op": "link",
+          "a": "@target.owner",
+          "a_label": "Person",
+          "b": "@tool",
+          "b_label": "Item",
+          "rel": "HAS_ITEM"
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "bowl_of_stew",
+          "held_by": "@actor"
+        }
+      ]
+    }
+  ]
+}

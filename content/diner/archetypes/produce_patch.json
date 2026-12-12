@@ -1,0 +1,25 @@
+{
+  "archetype": "produce_patch",
+  "name": "ProducePatch",
+  "item_kind": "produce_patch",
+  "portable": false,
+  "value": 0,
+  "description": "Rows of vegetables. Baskets of produce can be picked here; they grow back.",
+  "script": {
+    "lore": "Produce grows back slowly over the day.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 6
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.03,
+        "max": 8
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "diner",
+  "description": "A small-town diner economy: customers pay one note a bowl at the counter (the note goes to the owner), the cook turns produce into pots of stew that refill the counter, the grocer picks produce in the garden and sells it. Money only changes hands.",
+  "requires": [
+    "base",
+    "village",
+    "rpg"
+  ]
+}

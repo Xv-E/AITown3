@@ -167,7 +167,7 @@ class TestWorldTemplates(unittest.TestCase):
 
     def test_the_lab_is_the_default_world(self):
         self.assertEqual(default_world_id(), "lab")
-        self.assertEqual([w["id"] for w in list_worlds()], ["lab", "lab_survival"])
+        self.assertEqual([w["id"] for w in list_worlds()], ["lab", "diner", "lab_expedition", "lab_survival"])
 
     def test_unknown_world(self):
         with self.assertRaises(ValueError):

@@ -1,0 +1,12 @@
+{
+  "archetype": "bowl_of_stew",
+  "name": "BowlOfStew",
+  "item_kind": "food",
+  "portable": true,
+  "value": 1,
+  "description": "A hot bowl of the diner's stew.",
+  "props": {
+    "satiety": 45,
+    "hydration": 8
+  }
+}
