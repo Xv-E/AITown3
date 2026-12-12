@@ -45,6 +45,29 @@ pub fn tile_contents<'a>(cell: IVec2, targets: impl Iterator<Item = (Vec2, &'a I
     here
 }
 
+/// Does a person standing at `pos` cover `cursor` on screen? Their figure stands up from their
+/// cell over the cells behind it, so pointing at their body counts, not only at their feet.
+fn on_figure(pos: Vec2, cursor: Vec2) -> bool {
+    let d = crate::iso::to_screen(cursor - pos);
+    let size = crate::anim::FIGURE_SIZE;
+    d.x.abs() <= size * 0.22 && d.y >= -size * 0.08 && d.y <= size * 0.92
+}
+
+/// What the mouse points at: everything on its tile; on an empty tile, the person whose
+/// figure is under the mouse. Never a thing on a neighbouring tile.
+pub fn under_cursor<'a>(cursor: Vec2, targets: impl Iterator<Item = (Vec2, &'a Interactive)>) -> Vec<(Vec2, &'a Interactive)> {
+    let all: Vec<(Vec2, &Interactive)> = targets.collect();
+    let here = tile_contents(cell_at(cursor), all.iter().copied());
+    if !here.is_empty() {
+        return here;
+    }
+    all.into_iter()
+        .filter(|(pos, t)| matches!(t.kind, TargetKind::Person { .. }) && on_figure(*pos, cursor))
+        .min_by(|a, b| a.0.distance(cursor).total_cmp(&b.0.distance(cursor)))
+        .into_iter()
+        .collect()
+}
+
 /// One line about a person or thing, as the hover panel and the chooser show it.
 pub fn describe(target: &Interactive) -> String {
     match &target.kind {
@@ -96,7 +119,10 @@ pub fn hover_tile(
     let window = windows.single().ok();
     let screen_cursor = window.and_then(crate::ui::screen_cursor);
     let cell = if busy || !world.online { None } else { ui.cursor_world.map(cell_at) };
-    let here = cell.map(|c| tile_contents(c, targets.iter().map(|(t, i)| (t.translation.truncate(), i)))).unwrap_or_default();
+    let here = match (cell, ui.cursor_world) {
+        (Some(_), Some(cursor)) => under_cursor(cursor, targets.iter().map(|(t, i)| (t.translation.truncate(), i))),
+        _ => Vec::new(),
+    };
     let names: Vec<String> = here.iter().map(|(_, t)| t.name.clone()).collect();
     if hover.cell != cell || hover.names != names {
         hover.cell = cell;
@@ -105,6 +131,15 @@ pub fn hover_tile(
     if let Some(c) = cell {
         let color = if here.is_empty() { Color::srgba(1.0, 1.0, 1.0, 0.25) } else { Color::srgba(1.0, 0.86, 0.45, 0.8) };
         gizmos.rect_2d(Isometry2d::from_translation(cell_center(c)), Vec2::splat(TILE), color);
+        // A thing on several cells: outline all of them, so its whole size shows.
+        for (pos, target) in &here {
+            if let TargetKind::Item { thing } = &target.kind {
+                let fp = thing.footprint();
+                if thing.is_fixture() && fp != IVec2::ONE {
+                    gizmos.rect_2d(Isometry2d::from_translation(*pos), fp.as_vec2() * TILE, color);
+                }
+            }
+        }
     }
     let Ok((mut text, mut node, mut vis)) = panel.single_mut() else { return };
     match (screen_cursor, window, here.is_empty()) {
@@ -154,5 +189,23 @@ mod tests {
         assert_eq!(names(IVec2::new(0, 1)), ["Stockpile"]);
         assert!(names(IVec2::new(2, 1)).is_empty());
         assert!(names(IVec2::new(5, 5)).is_empty());
+    }
+
+    #[test]
+    fn a_click_next_to_a_thing_is_not_on_it_but_a_click_on_someone_is() {
+        let kale = item("Kale", 3, 4, 1, 1, true);
+        let ada = Interactive { kind: TargetKind::Person { name: "Ada".into() }, prompt: "Ada".into(), name: "Ada".into(), radius: TILE };
+        let ada_at = cell_center(IVec2::new(8, 8));
+        let all = [(cell_center(IVec2::new(3, 4)), &kale), (ada_at, &ada)];
+        let names = |cursor| under_cursor(cursor, all.iter().copied()).iter().map(|(_, t)| t.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(cell_center(IVec2::new(3, 4))), ["Kale"]);
+        for side in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y, IVec2::ONE] {
+            assert!(names(cell_center(IVec2::new(3, 4) + side)).is_empty(), "next to the kale: {side}");
+        }
+        // Ada's head, straight up the screen from her feet (over the cells behind her).
+        let head = ada_at + crate::iso::from_screen(Vec2::new(0.0, crate::anim::FIGURE_SIZE * 0.8));
+        assert_ne!(cell_at(head), IVec2::new(8, 8));
+        assert_eq!(names(head), ["Ada"]);
+        assert!(names(ada_at + crate::iso::from_screen(Vec2::new(crate::anim::FIGURE_SIZE, 0.0))).is_empty());
     }
 }
