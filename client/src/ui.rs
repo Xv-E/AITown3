@@ -1850,7 +1850,8 @@ pub fn update_prompt(
     let value = match (&ui.build, &nearby.target) {
         (Some(build), _) => format!("Placing {}   click to build   right-click to cancel", build.label),
         _ if ui.approach.is_some() => format!("Walking to {}...", ui.approach.clone().unwrap_or_default()),
-        (None, Some(target)) if !ui.blocks_movement() => {
+        // Things say what they are when the mouse points at them (see hover.rs), not when walked up to.
+        (None, Some(target)) if !ui.blocks_movement() && matches!(target.kind, TargetKind::Person { .. }) => {
             let mut line = format!("{}  (click)", target.prompt);
             // Standing next to an NPC: show what they are after and why.
             if let TargetKind::Person { name } = &target.kind {

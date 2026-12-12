@@ -1,11 +1,10 @@
-//! What is on the tile under the mouse. Names are not written over the world all the time:
-//! pointing at a tile outlines it and lists everyone and everything on it in a small panel by
-//! the mouse. A tile with several things stacked on it lets you pick which one to use (see
-//! `ui::interaction_input`).
+//! What is on the tile under the mouse. Things' names are not written over the world (people
+//! keep theirs, place names are not shown): pointing at a tile outlines it and lists everyone
+//! and everything on it in a small panel by the mouse. A tile with several things stacked on
+//! it lets you pick which one to use (see `ui::interaction_input`).
 
 use bevy::prelude::*;
 
-use crate::adapter::NpcAvatar;
 use crate::net::WorldSnapshot;
 use crate::scene::{cell_at, cell_center, item_label, Interactive, TargetKind, TILE};
 use crate::ui::UiState;
@@ -16,12 +15,6 @@ pub struct HoverTile {
     pub cell: Option<IVec2>,
     /// Names of the people and things on it (people first).
     pub names: Vec<String>,
-}
-
-impl HoverTile {
-    pub fn shows(&self, name: &str) -> bool {
-        self.names.iter().any(|n| n == name)
-    }
 }
 
 /// The hover panel by the mouse.
@@ -131,18 +124,6 @@ pub fn hover_tile(
         _ => {
             vis.set_if_neq(Visibility::Hidden);
         }
-    }
-}
-
-/// People's names show only while their tile is pointed at.
-pub fn show_npc_names(
-    hover: Res<HoverTile>,
-    avatars: Query<&NpcAvatar>,
-    mut names: Query<(&crate::adapter::NpcName, &mut Visibility)>,
-) {
-    for (label, mut vis) in &mut names {
-        let shown = avatars.get(label.owner).is_ok_and(|a| hover.shows(a.name()));
-        vis.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 

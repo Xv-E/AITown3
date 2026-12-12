@@ -144,7 +144,7 @@ fn main() {
                 .after(scene::player_input),
         )
         .add_systems(Update, (auto_screenshot, scene::camera_zoom))
-        .add_systems(Update, (hover::hover_tile, hover::show_npc_names).chain().after(ui::interaction_input))
+        .add_systems(Update, hover::hover_tile.after(ui::interaction_input))
         .add_systems(
             PostUpdate,
             (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),

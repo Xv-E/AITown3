@@ -70,8 +70,9 @@ hedges and trees are models too. The camera starts close (mouse wheel zooms whil
 scrolling panel is open). `AITOWN_PROP_SHEET=<dir> cargo test dump_contact_sheet -- --ignored`
 dumps every model's picture (raw RGBA) for a look.
 
-Names are not written over the world: pointing at a tile outlines it and lists who and what
-is on it by the mouse (`src/hover.rs`). Loose things on one cell lie spread a little as a
+Things' names are not written over the world (people keep their name tags; place names are
+not shown, the status bar says where you are): pointing at a tile outlines it and lists who
+and what is on it by the mouse (`src/hover.rs`). Loose things on one cell lie spread a little as a
 pile; clicking a tile (or pressing E at it) with several things on it asks which one to use.
 
 To check the look without sitting at the screen, `AITOWN_SCREENSHOT=out.png` saves three
