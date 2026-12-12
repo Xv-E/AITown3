@@ -428,6 +428,18 @@ def build_from_blueprint(
     except Exception as e:
         logger.warning("起始的钱失败: %s", e)
 
+    try:
+        import arrangements  # agent/ 已在上面加进 sys.path
+
+        # 日程上的每一段记成一份长期约定（契约），Person.routine 成了它的镜像；
+        # 加事件时蓝图重写了某人的日程：照蓝图对齐（没了的结束，新的记上）
+        for person in bp.persons:
+            if getattr(person, "routine", None):
+                arrangements.sync_from(world, person.name, list(person.routine))
+        arrangements.migrate(world)
+    except Exception as e:
+        logger.warning("日程约定失败: %s", e)
+
     summary = {
         "ok": True,
         "title": bp.title,

@@ -856,52 +856,35 @@ def _pay(world: Any, frm: str, to: str, amount: int, todo: Dict[str, Any]) -> st
     return f"{frm} paid {to} {paid} cash"
 
 
-# ---------- 不干了 / 辞掉：结束一份雇佣（日程里写给某人的那几段） ----------
+# ---------- 不干了 / 辞掉：结束一份雇佣（给某人干活的那几份长期约定，arrangements.py） ----------
 
 END_WORK = "End arrangement"
 
 
-def _routine_raw(world: Any, who: str) -> List[Dict[str, Any]]:
-    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.routine AS r", n=who) or []
-    raw = rows[0].get("r") if rows else None
-    try:
-        items = json.loads(raw) if isinstance(raw, str) else (raw or [])
-    except (TypeError, ValueError):
-        return []
-    return [s for s in items if isinstance(s, dict)] if isinstance(items, list) else []
-
-
-def _owed_slots(world: Any, debtor: str, owner: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    slots = _routine_raw(world, debtor)
-    mine = [s for s in slots if str(s.get("for") or "").strip().lower() == owner.lower()]
-    return mine, [s for s in slots if s not in mine]
-
-
 def workers_of(world: Any, me: str) -> List[str]:
-    """谁的日程里有写给 me 的段（me 雇着的人）。"""
-    rows = world.run_query(
-        "MATCH (p:Person) WHERE p.routine CONTAINS $m RETURN p.name AS n", m=f'"{me}"',
-    ) or []
-    return sorted({str(r.get("n")) for r in rows if r.get("n") and _owed_slots(world, str(r["n"]), me)[0]})
+    """谁有给 me 干活的长期约定（me 雇着的人）。"""
+    import arrangements
+
+    return arrangements.workers_of(world, me)
 
 
 def end_arrangement(world: Any, me: str, other: str, *, now: Optional[float] = None) -> Tuple[Optional[Dict[str, Any]], str]:
-    """me 结束和 other 之间的雇佣：other 的日程里有写给 me 的段 → me 辞掉 other；
-    me 的日程里有写给 other 的段 → me 不干了。那几段从日程里拿掉，还没上完的班作废（ended）。
+    """me 结束和 other 之间的雇佣：other 有给 me 干活的约定 → me 辞掉 other；
+    me 有给 other 干活的约定 → me 不干了。那几份约定结束（ended，日程镜像跟着改），还没上完的班作废（ended）。
     返回 ({debtor, owner, by, fired, work}, "") 或 (None, 为什么不行)。"""
+    import arrangements
     import contracts
 
     other = str(other or "").strip()
     if not other or other == me:
         return None, "name who you stop working with"
     for debtor, owner in ((other, me), (me, other)):
-        ended, keep = _owed_slots(world, debtor, owner)
+        ended = [a for a in arrangements.of(world, debtor) if str(a.get("for") or "").strip().lower() == owner.lower()]
         if ended:
             break
     else:
         return None, f"you have no work arrangement with {other}"
-    world.run_query("MATCH (p:Person {name: $n}) SET p.routine = $r", n=debtor,
-                    r=json.dumps(keep, ensure_ascii=False))
+    arrangements.end(world, debtor, ended, by=me, now=now)
     for t in load(world, debtor):
         if is_shift(t) and str(t.get("for") or "").lower() == owner.lower():
             t["ended"], t["ended_by"] = True, me

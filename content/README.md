@@ -327,6 +327,14 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 `after(arrangement_ended(By, Debtor, Owner, Work, Why), E)` 定（base：被辞的人对雇主 -2，雇主对不干了的人 -1，双方都记住）。
 `brain: routine` 的背景 NPC 和规则模式照旧直接照日程走。
 
+日程本身也是契约（`agent/arrangements.py`）：每一段是一份**长期约定**（`:Contract {kind: 'arrangement'}`，`to` = 照它过日子的人，
+`from` = 这段是给谁的，空 = 她自己的安排），每天照它生成一班 shift。`from` 不为空的是硬约定（答应别人的，失约有后果），
+自己的安排是软约定（只是习惯）。约定只有 `open` / `ended`：辞人 / 不干了就是把给对方的那几份结束（`ended_by`、`ended_t` 记着）。
+世界文件里照旧写 `routine`：建世界时照蓝图对齐（加事件重写了某人的日程：没了的结束、新的记上），读旧存档时、
+第一次用到某人的约定时，没有约定的人照 `Person.routine` 记上。之后 **`Person.routine` 是只读镜像**：
+约定一变就照还有效的几段重写，给旧的读取方用（`routine.load_person_routine`、规则里的 `prop(P, routine, _)`、网页、存档）。
+改日程要改约定，直接写 `Person.routine` 会在下一次约定变动时被盖掉。长期约定不在待办清单上，也不在「What Others Owe You」里。
+
 ---
 
 ## 5. PDDL 自动编译 `planning.json`
