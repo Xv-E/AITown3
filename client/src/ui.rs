@@ -16,8 +16,6 @@ const TOAST_DURATION: Duration = Duration::from_secs(4);
 const HISTORY_POLL: Duration = Duration::from_secs(1);
 /// History entries shown at once (the wheel scrolls through the rest).
 const HISTORY_ENTRIES: usize = 40;
-/// How close (px) a click must land to a person / thing to count as clicking it.
-const CLICK_RADIUS: f32 = 40.0;
 const MENU_WIDTH: f32 = 320.0;
 /// Manual save slots (the server also keeps an "autosave").
 const SAVE_SLOTS: [&str; 3] = ["slot1", "slot2", "slot3"];
@@ -999,7 +997,8 @@ pub fn interaction_input(
     if left {
         let Some(cursor) = ui.cursor_world else { return };
         // Everything on the tile under the mouse: several stacked there -> pick one.
-        let here = crate::hover::tile_contents(cell_at(cursor), targets.iter().map(|(t, i)| (t.translation.truncate(), i)));
+        // What is under the mouse: the clicked tile's contents, or someone's figure.
+        let here = crate::hover::under_cursor(cursor, targets.iter().map(|(t, i)| (t.translation.truncate(), i)));
         if here.len() > 1 {
             ui.cancel_travel();
             let menu = tile_chooser(&here);
@@ -1007,15 +1006,8 @@ pub fn interaction_input(
             return;
         }
         // A person or thing under the mouse: talk / use it, walking over first if needed.
-        let mut hit: Option<(f32, Vec2, &Interactive)> = here.first().map(|(pos, i)| (0.0, *pos, *i));
-        for (transform, interactive) in targets.iter().filter(|_| here.is_empty()) {
-            let pos = transform.translation.truncate();
-            let d = cursor.distance(pos);
-            let reach = CLICK_RADIUS.max(interactive.radius - TILE * 1.3);
-            if d <= reach && hit.is_none_or(|(best, _, _)| d < best) {
-                hit = Some((d, pos, interactive));
-            }
-        }
+        // An empty tile is just somewhere to walk, even right next to something.
+        let hit = here.first().map(|(pos, i)| (0.0, *pos, *i));
         ui.cancel_travel();
         match hit {
             Some((_, pos, interactive)) if player_pos.distance(pos) <= interactive.radius => {

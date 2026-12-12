@@ -439,12 +439,16 @@ pub fn model(icon: Icon, fp: Vec2, loose: bool) -> Vec<Part> {
             cube(0.25, -0.07, 0.04, 0.02, 0.8, 0.9, GOLD),
         ],
         Icon::Key => vec![cyl(-0.14, 0.0, 0.12, 0.0, 0.05, GOLD), cube(0.1, 0.0, 0.18, 0.03, 0.0, 0.05, GOLD), cube(0.24, -0.05, 0.03, 0.05, 0.0, 0.05, GOLD)],
-        Icon::Herb => vec![
-            cube(0.0, 0.0, hx.min(0.42), hy.min(0.42), 0.0, 0.12, SOIL).paint(Paint::Grain),
-            blob(-0.15, -0.15, 0.26, Vec3::new(0.15, 0.15, 0.18), LEAF).paint(Paint::Leaves),
-            blob(0.17, -0.05, 0.24, Vec3::new(0.14, 0.14, 0.16), [96, 170, 80]).paint(Paint::Leaves),
-            blob(-0.02, 0.17, 0.25, Vec3::new(0.15, 0.15, 0.17), LEAF).paint(Paint::Leaves),
-        ],
+        Icon::Herb => {
+            // A bed of soil over the whole footprint, a clump of herbs on every cell of it.
+            let mut v = vec![cube(0.0, 0.0, hx, hy, 0.0, 0.12, SOIL).paint(Paint::Grain)];
+            for (cx, cy) in cells(fp) {
+                v.push(blob(cx - 0.15, cy - 0.15, 0.26, Vec3::new(0.15, 0.15, 0.18), LEAF).paint(Paint::Leaves));
+                v.push(blob(cx + 0.17, cy - 0.05, 0.24, Vec3::new(0.14, 0.14, 0.16), [96, 170, 80]).paint(Paint::Leaves));
+                v.push(blob(cx - 0.02, cy + 0.17, 0.25, Vec3::new(0.15, 0.15, 0.17), LEAF).paint(Paint::Leaves));
+            }
+            v
+        }
         Icon::Potion => vec![
             ball(0.0, 0.0, 0.18, 0.17, [170, 84, 214]),
             cyl(0.0, 0.0, 0.06, 0.28, 0.44, [220, 230, 240]),
@@ -475,10 +479,11 @@ pub fn model(icon: Icon, fp: Vec2, loose: bool) -> Vec<Part> {
             cube(0.14, -0.06, 0.08, 0.01, 0.72, 0.92, CREAM),
         ],
         Icon::Stove => vec![
-            cube(0.0, 0.0, hx.min(0.42), hy.min(0.42), 0.0, 0.8, [176, 92, 64]).paint(Paint::Bricks),
-            cube(0.0, -hy.min(0.42) - 0.005, 0.18, 0.01, 0.15, 0.45, [40, 26, 22]),
-            cube(0.0, -hy.min(0.42) - 0.01, 0.12, 0.01, 0.18, 0.32, [250, 150, 40]),
-            cyl(0.22, 0.22, 0.1, 0.8, 1.4, STONE_DARK),
+            // As wide as its footprint (a long kitchen hearth on two cells).
+            cube(0.0, 0.0, hx, hy.min(0.42), 0.0, 0.8, [176, 92, 64]).paint(Paint::Bricks),
+            cube(0.0, -hy.min(0.42) - 0.005, 0.18 * fp.x, 0.01, 0.15, 0.45, [40, 26, 22]),
+            cube(0.0, -hy.min(0.42) - 0.01, 0.12 * fp.x, 0.01, 0.18, 0.32, [250, 150, 40]),
+            cyl(hx - 0.2, 0.22, 0.1, 0.8, 1.4, STONE_DARK),
         ],
         Icon::Field | Icon::Plot => {
             let mut v = vec![cube(0.0, 0.0, hx, hy, 0.0, 0.1, SOIL).paint(Paint::Grain)];
@@ -510,7 +515,7 @@ pub fn model(icon: Icon, fp: Vec2, loose: bool) -> Vec<Part> {
                 ball(0.18, 0.08, 0.1, 0.1, [120, 190, 70]),
             ]
         }
-        Icon::Crate => vec![cube(0.0, 0.0, hx.min(0.4), hy.min(0.4), 0.0, 0.7, WOOD).paint(Paint::Planks)],
+        Icon::Crate => crates(fp),
         Icon::Fish => vec![blob(0.0, 0.0, 0.08, Vec3::new(0.26, 0.1, 0.08), [96, 150, 200]), blob(0.3, 0.0, 0.08, Vec3::new(0.08, 0.1, 0.06), [70, 120, 170])],
         Icon::Water => vec![cyl(0.0, 0.0, hx.max(0.42), 0.0, 0.06, WATER), cyl(-0.1, -0.1, 0.15, 0.06, 0.07, [150, 210, 240])],
         Icon::Drop => vec![
@@ -656,13 +661,26 @@ pub fn model(icon: Icon, fp: Vec2, loose: bool) -> Vec<Part> {
             cyl(0.1, 0.0, 0.1, 0.7, 0.88, WOOD),
         ],
         Icon::Rug => vec![cube(0.0, 0.0, hx, hy, 0.0, 0.03, RED).paint(Paint::Stripes(GOLD))],
-        _ => vec![cube(0.0, 0.0, hx.min(0.4), hy.min(0.4), 0.0, 0.7, WOOD).paint(Paint::Planks)],
+        _ => crates(fp),
     };
     if loose || s != 1.0 {
         // Loose things are smaller; models are drawn at full size around the origin.
         m = m.into_iter().map(|p| shrink(p, s)).collect();
     }
     m
+}
+
+/// The middle of every cell of a footprint, from the footprint's middle.
+fn cells(fp: Vec2) -> Vec<(f32, f32)> {
+    let (w, h) = (fp.x.max(1.0) as i32, fp.y.max(1.0) as i32);
+    (0..w)
+        .flat_map(|x| (0..h).map(move |y| (x as f32 - (w as f32 - 1.0) * 0.5, y as f32 - (h as f32 - 1.0) * 0.5)))
+        .collect()
+}
+
+/// A crate on every cell of the footprint (things with no model of their own).
+fn crates(fp: Vec2) -> Vec<Part> {
+    cells(fp).into_iter().map(|(x, y)| cube(x, y, 0.4, 0.4, 0.0, 0.7, WOOD).paint(Paint::Planks)).collect()
 }
 
 fn shrink(p: Part, k: f32) -> Part {
@@ -800,6 +818,8 @@ mod sheet {
         let Ok(dir) = std::env::var("AITOWN_PROP_SHEET") else { return };
         let mut all: Vec<(String, Rendered)> = ALL.iter().map(|&i| (format!("{i:?}"), render(&model(i, Vec2::ONE, false), true, false))).collect();
         all.push(("Well2".into(), render(&model(Icon::Well, Vec2::splat(2.0), false), true, false)));
+        all.push(("Herb2x1".into(), render(&model(Icon::Herb, Vec2::new(2.0, 1.0), false), true, false)));
+        all.push(("Hearth2x1".into(), render(&model(Icon::Stove, Vec2::new(2.0, 1.0), false), true, false)));
         all.push(("Store2".into(), render(&model(Icon::Crate, Vec2::splat(2.0), false), true, false)));
         all.push(("Stall2".into(), render(&model(Icon::Stall, Vec2::new(2.0, 1.0), false), true, false)));
         for k in [b'#', b'%', b'^'] {
