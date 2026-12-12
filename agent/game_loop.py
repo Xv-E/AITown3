@@ -672,6 +672,19 @@ class GameLoop:
                                                f"{format_clock(self.sim_time)}: {text}" + (f" — {why}" if why else ""),
                                                0.85, self.sim_time)])
 
+    def _ask_for_help(self, state: AgentState, cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """大模型选了 "Ask for help"（args=[那类东西]，target=人或不写）：托人给她弄来（intents.ask）。
+        当面问：返回去找他聊的目标；挂委托板：当场挂上，返回 None。"""
+        import intents
+
+        try:
+            goal, said = intents.ask(self.world, state.agent.name, cand, now=self.sim_time)
+        except Exception as e:  # noqa: BLE001
+            goal, said = None, f"Can't ask for help: {e}"
+        self._log(state, "todo" if goal is not None or said.startswith("Posted") else "decision", said,
+                  reason=str(cand.get("reason") or "").strip() or None)
+        return goal
+
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
         按记下的先后。哪件先办由大模型看清单决定，这里不排轻重。"""
@@ -714,6 +727,11 @@ class GameLoop:
                 continue
             if term == todos.END_WORK:
                 self._end_arrangement(state, c)  # 辞人 / 不干了：当场办完，不进候选
+                continue
+            if term == "Ask for help":
+                asked = self._ask_for_help(state, c)  # 托人：去找他聊（候选），或挂上委托板（当场办完）
+                if asked is not None:
+                    out.append(asked)
                 continue
             if term != todos.DO_TODO:
                 out.append(c)

@@ -100,7 +100,11 @@ class PromptBuilder:
                 stuck,
                 "Something is missing for these (where a thing is, a way there, something to learn first). "
                 "Go find it: explore a place you haven't been, ask someone who may know, read or learn. "
-                "As soon as it becomes possible you will pick it back up by yourself; don't choose it again now.",
+                "As soon as it becomes possible you will pick it back up by yourself; don't choose it again now. "
+                "If what's missing is a thing, you can also have someone get it for you: choose \"Ask for help\" "
+                "with args [the thing] and target_entity the person to ask (you go and ask them), or no target "
+                "to post it on the job board (whoever brings it gets paid from your money). "
+                "If someone is already getting it for you, wait for them.",
                 "",
             ]
         tensions = self._get_tensions_text(agent)

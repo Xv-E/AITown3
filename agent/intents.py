@@ -6,6 +6,11 @@
           已经成了就放下；还不行就更新卡在哪
   lines   决策提示词里的一段：哪些事还卡着、缺什么，先去补（探索 / 问人 / 读 / 学）
 
+托人帮忙：卡在一样东西上（目标就是要它，或缺口是不知道在哪 / 不会做），可以选 Ask for help 托人给她弄来，
+就是一份 deliver 契约（contracts.py）：当面问某人（他答应了就是对话里的 promise），或挂上委托板。
+打算本身不记托了谁，每次从契约里查（waiting_on）：别人答应了 / 挂着委托，提示词里写在等谁，等着的时候不过期；
+东西交到她手上，下次重新规划就做得成了；对方放弃 / 委托撤下，就又是单纯卡着。
+
 存在 Person.intents（JSON 列表，最多 MAX_INTENTS 件，过 KEEP_HOURS 小时还没成就算了）。
 内容无关：任何目标都可以挂，判断能不能做、做没做成全交给 goal_feasibility.assess_goal。
 """
@@ -117,8 +122,11 @@ def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
     keep: List[Dict[str, Any]] = []
     gone: List[Dict[str, Any]] = []
     found: Tuple[Optional[Dict[str, Any]], Any] = (None, None)
+    owed = helpers(world, who)
     for it in items:
         since = it.get("since")
+        if waiting_on(world, who, it, owed):
+            it["since"] = since = float(now)  # 有人答应帮她：等着的时候不算过期，从现在重新算
         if since is not None and now - float(since) > _hours(KEEP_HOURS):
             gone.append(dict(it, outcome="expired"))
             continue
@@ -175,10 +183,123 @@ def short(intent: Dict[str, Any]) -> str:
     return str(intent.get("missing") or "something is missing")[:120]
 
 
+# ---------- 托别人帮忙：卡在一样东西上，可以请人给她弄来（一份 deliver 契约） ----------
+
+THING_GOALS = ("Collect item", "Accumulate items", "Use item")  # 目标本身就是要一样东西
+THING_GAPS = ("find", "learn")  # 缺口说的是一样东西：不知道在哪 / 不会做
+
+
+def wants(world: Any, intent: Dict[str, Any]) -> List[str]:
+    """这件打算卡在哪几样东西上（物品种类）：别人弄来给她就可能不卡了。世界里没有的种类不算。"""
+    g = intent.get("goal_data") or {}
+    words: List[str] = []
+    if g.get("goal") in THING_GOALS:
+        words += [str(g.get("target_entity") or ""), str(g.get("item_kind") or "")]
+    words += [str(x.get("what") or "") for x in intent.get("gaps") or [] if x.get("kind") in THING_GAPS]
+    try:
+        from job_board import known_kind
+        from todos import _kind
+
+        out: List[str] = []
+        for w in words:
+            k = _kind(world, w) if w.strip() else ""
+            if k and k not in out and known_kind(world, k):
+                out.append(k)
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def helpers(world: Any, who: str) -> List[Dict[str, Any]]:
+    """别人还欠着她、没了结的 deliver（对话里答应的、委托板上挂着的）：每件 {kind, by}，by 为 "" = 委托板上还没人接。"""
+    try:
+        import contracts
+
+        return [{"kind": str(c.get("kind") or ""), "by": str(c.get("owed_by") or "")}
+                for c in contracts.owed_to(world, who)
+                if contracts.is_deliver(c) and c.get("status") == contracts.OPEN]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def waiting_on(world: Any, who: str, intent: Dict[str, Any],
+               owed: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """这件打算在等谁：她缺的东西有人答应了 / 挂在委托板上。"""
+    want = set(wants(world, intent))
+    if not want:
+        return []
+    owed = helpers(world, who) if owed is None else owed
+    return [h for h in owed if h["kind"] in want]
+
+
+def waiting_text(waits: List[Dict[str, Any]]) -> str:
+    said = []
+    for h in waits:
+        said.append(f"{h['by']} promised to get you {h['kind']}" if h["by"]
+                    else f"you asked for {h['kind']} on the board, nobody has taken it yet")
+    return "; ".join(said)
+
+
 def lines(world: Any, who: str) -> List[str]:
-    """决策提示词：还卡着的打算和缺什么。"""
+    """决策提示词：还卡着的打算和缺什么；有人在帮的写上在等谁，缺一样东西的提一句可以托人。"""
     out = []
-    for it in load(world, who):
+    items = load(world, who)
+    owed = helpers(world, who) if items else []
+    for it in items:
         why = f" (why: {it['why']})" if it.get("why") else ""
-        out.append(f"- {text(it)}{why}: can't yet, {it.get('missing') or 'something is missing'}")
+        line = f"- {text(it)}{why}: can't yet, {it.get('missing') or 'something is missing'}"
+        waits = waiting_on(world, who, it, owed)
+        if waits:
+            line += f" — waiting: {waiting_text(waits)}"
+        else:
+            want = wants(world, it)
+            if want:
+                line += f" — someone could get you {', '.join(want)} (Ask for help)"
+        out.append(line)
     return out
+
+
+ASK_HELP = "Ask for help"
+
+
+def _is_person(world: Any, name: str) -> bool:
+    if not name:
+        return False
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.name AS n", n=name) or []
+    return bool(rows)
+
+
+def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Optional[Dict[str, Any]], str]:
+    """决策里的 Ask for help（args=[那类东西]，target_entity=人或不写）。返回 (候选目标, 日志里说的话)：
+    - 写了人：换成去找他聊（Gain information，reason 写明来托他什么）；他答应了就是对话里的 promise，一份 deliver 契约。
+    - 没写人：挂上委托板（job_board.post），当场办完，候选为 None。
+    办不了的（东西不认识、已经有人答应了、委托已经挂着）候选为 None，话里说为什么。"""
+    args = [str(a).strip() for a in goal.get("args") or [] if str(a).strip()]
+    stuck = load(world, who)
+    owed = helpers(world, who)
+    word = args[0] if args else next((w for it in stuck if not waiting_on(world, who, it, owed)
+                                      for w in wants(world, it)), "")
+    if not word:
+        return None, "Ask for help needs args naming the thing you want someone to get you"
+    from job_board import known_kind, post
+    from todos import _kind
+
+    kind = _kind(world, word)
+    if not kind or not known_kind(world, kind):
+        return None, f"There is no such thing as {word.removeprefix('kind:')} here to ask for"
+    taken = [h for h in owed if h["kind"] == kind and h["by"]]
+    if taken:
+        return None, f"{taken[0]['by']} already promised to get you {kind}"
+    for_ = next((it for it in stuck if kind in wants(world, it)), None)
+    why = str(goal.get("reason") or "").strip() or (f"I need it to {text(for_)}" if for_ else "")
+    to = str(goal.get("target_entity") or "").strip()
+    if to and to != who and _is_person(world, to):
+        cand = {"goal": "Gain information", "target_entity": to, "source": goal.get("source") or "llm",
+                "priority": goal.get("priority", 0.8),
+                "reason": (f"Ask {to} to get me {kind}" + (f": {why}" if why else ""))[:200]}
+        return cand, f"Going to ask {to} to get {kind}"
+    got = post(world, who, kind, at=now, reason=why)
+    if got is None:
+        return None, f"Your request for {kind} is already on the board"
+    pay = f", paying {got['reward']}" if got.get("reward") else ", no pay"
+    return None, f"Posted a request on the board: {kind}{pay}"

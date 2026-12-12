@@ -1153,9 +1153,18 @@ def situation_brief(world, name: str, topic: str = "") -> str:
         stuck = intents.load(world, name)[:STUCK_IN_TALK]
     except Exception:  # noqa: BLE001
         stuck = []
+    owed = intents.helpers(world, name) if stuck else []
     for it in stuck:
-        lines.append(f"You meant to {intents.text(it)} but can't yet: {intents.short(it)}. "
-                     "If it fits the talk you may bring it up (ask for help, a tip, some work).")
+        waits = intents.waiting_on(world, name, it, owed)
+        if waits:  # 已经托了人：不再到处求，问起来说在等谁
+            lines.append(f"You meant to {intents.text(it)} but can't yet: {intents.short(it)}; "
+                         f"for now {intents.waiting_text(waits)}.")
+        else:
+            want = intents.wants(world, it)
+            ask = f" (ask for help: someone could get you {', '.join(want)}, a tip, some work)" if want \
+                else " (ask for help, a tip, some work)"
+            lines.append(f"You meant to {intents.text(it)} but can't yet: {intents.short(it)}. "
+                         f"If it fits the talk you may bring it up{ask}.")
         about.append(intents.text(it))
     around = surroundings_brief(world, name, " ".join(a for a in about if a))
     if around:
