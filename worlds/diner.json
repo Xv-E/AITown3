@@ -1,0 +1,160 @@
+{
+  "id": "diner",
+  "packs": [
+    "rpg",
+    "diner"
+  ],
+  "survival": true,
+  "title": "The Copper Pot",
+  "premise": "A small town that lives on one diner. Money only changes hands, it is never made or destroyed. Customers pay Marta one note a bowl at the counter. Marta pays her cook Ren a wage for each shift and buys produce from Bo's stall for the pantry. Ren cooks the produce into pots of stew that refill the counter. Bo pays Lin to pick produce in the garden, and sells it. Everyone gets hungry, so the wages come back to the counter. Oskar has a little savings and no work: he can pick produce and sell it to Bo, or find someone who will hire him. Water is free at the tap in the square. Watch who is short of money, whether the counter runs dry, and who turns up late for work.",
+  "locations": [
+    {
+      "name": "Square",
+      "description": "The town square with a water tap.",
+      "tags": "hub,social"
+    },
+    {
+      "name": "Diner",
+      "description": "The Copper Pot: a counter with a pot of stew, a stove and a pantry.",
+      "tags": "work,social,food",
+      "indoor": true,
+      "parent": "Square"
+    },
+    {
+      "name": "Market",
+      "description": "Bo's produce stall under a striped awning.",
+      "tags": "work,social,trade"
+    },
+    {
+      "name": "Garden",
+      "description": "The town garden: long rows of vegetables.",
+      "tags": "work"
+    },
+    {
+      "name": "Lodgings",
+      "description": "A boarding house where everyone has a room.",
+      "tags": "home,rest",
+      "indoor": true,
+      "parent": "Square"
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Square",
+      "b": "Diner"
+    },
+    {
+      "a": "Square",
+      "b": "Market"
+    },
+    {
+      "a": "Market",
+      "b": "Garden"
+    },
+    {
+      "a": "Square",
+      "b": "Lodgings"
+    }
+  ],
+  "persons": [
+    {
+      "name": "Traveller",
+      "located_at": "Square",
+      "role": "player",
+      "personality": "curious",
+      "background": "You have just arrived in town with a few notes in your pocket.",
+      "mood": "hungry",
+      "coins": 10
+    },
+    "diner/marta.json",
+    "diner/ren.json",
+    "diner/bo.json",
+    "diner/lin.json",
+    "diner/oskar.json"
+  ],
+  "items": [
+    {
+      "name": "Counter",
+      "archetype": "diner_counter",
+      "located_at": "Diner",
+      "script": {
+        "initial_state": {
+          "owner": "Marta",
+          "stock": 4,
+          "takings": 0
+        }
+      }
+    },
+    {
+      "name": "Stove",
+      "archetype": "stove",
+      "located_at": "Diner"
+    },
+    {
+      "name": "Pantry",
+      "archetype": "chest",
+      "located_at": "Diner"
+    },
+    {
+      "name": "Produce1",
+      "archetype": "produce",
+      "in": "Pantry"
+    },
+    {
+      "name": "Produce2",
+      "archetype": "produce",
+      "in": "Pantry"
+    },
+    {
+      "name": "ProducePatch",
+      "archetype": "produce_patch",
+      "located_at": "Garden"
+    },
+    {
+      "name": "Produce3",
+      "archetype": "produce",
+      "held_by": "Bo"
+    },
+    {
+      "name": "Produce4",
+      "archetype": "produce",
+      "held_by": "Bo"
+    },
+    {
+      "name": "Produce5",
+      "archetype": "produce",
+      "held_by": "Bo"
+    },
+    {
+      "name": "WaterTap",
+      "archetype": "water_tap",
+      "located_at": "Square"
+    }
+  ],
+  "quests": [],
+  "facts": [
+    {
+      "name": "StewRecipe",
+      "secret_level": 0,
+      "known_by": [
+        "Ren",
+        "Marta"
+      ],
+      "text": "Two baskets of produce cooked on the diner stove make a pot of stew: four bowls for the counter."
+    },
+    {
+      "name": "BoSellsProduce",
+      "secret_level": 0,
+      "known_by": [
+        "Marta",
+        "Ren",
+        "Lin",
+        "Oskar"
+      ],
+      "text": "Bo sells produce at his stall in the market, and buys whatever people bring him for half its price."
+    }
+  ],
+  "rumors": [],
+  "social": [],
+  "factions": []
+}

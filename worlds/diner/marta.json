@@ -1,0 +1,34 @@
+{
+  "name": "Marta",
+  "located_at": "Diner",
+  "coins": 20,
+  "personality": "brisk, warm with regulars, counts every note",
+  "background": "Owns the Copper Pot. Customers pay her a note a bowl at the counter. She pays Ren a wage for each shift and keeps the pantry stocked by buying produce at Bo's stall.",
+  "goal": "Keep the diner open and the counter full without going broke",
+  "values": "reliability, fair pay",
+  "mood": "busy",
+  "speech_style": "quick, practical",
+  "desire": "a second stove and a full dining room",
+  "fear": "an empty pot at lunchtime",
+  "routine": [
+    {
+      "start": 7,
+      "end": 21,
+      "location": "Diner",
+      "activity": "run the diner",
+      "social": true
+    },
+    {
+      "start": 22,
+      "end": 6,
+      "location": "Lodgings",
+      "action": "sleep"
+    }
+  ],
+  "props": {
+    "work": "diner owner",
+    "skills": {
+      "cooking": 1
+    }
+  }
+}

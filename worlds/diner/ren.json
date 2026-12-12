@@ -1,0 +1,33 @@
+{
+  "name": "Ren",
+  "located_at": "Lodgings",
+  "coins": 4,
+  "personality": "quiet, proud of his stew, a little lazy before noon",
+  "background": "Cooks at the Copper Pot for Marta. Takes produce from the pantry, cooks it on the stove into pots of stew and puts them on the counter. Paid at the end of each shift.",
+  "goal": "Keep the counter stocked and save up enough to stop sharing a room",
+  "values": "good food, being left alone to work",
+  "mood": "sleepy",
+  "speech_style": "few words",
+  "routine": [
+    {
+      "start": 9,
+      "end": 20,
+      "location": "Diner",
+      "activity": "cook",
+      "for": "Marta",
+      "pay": 3
+    },
+    {
+      "start": 21,
+      "end": 7,
+      "location": "Lodgings",
+      "action": "sleep"
+    }
+  ],
+  "props": {
+    "work": "cook",
+    "skills": {
+      "cooking": 3
+    }
+  }
+}

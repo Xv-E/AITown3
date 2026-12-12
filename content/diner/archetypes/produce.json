@@ -1,0 +1,12 @@
+{
+  "archetype": "produce",
+  "name": "Produce",
+  "item_kind": "produce",
+  "portable": true,
+  "value": 1,
+  "description": "A basket of fresh garden produce: onions, carrots, beans.",
+  "props": {
+    "satiety": 5,
+    "hydration": 2
+  }
+}

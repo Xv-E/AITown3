@@ -1,0 +1,30 @@
+{
+  "name": "Lin",
+  "located_at": "Garden",
+  "coins": 4,
+  "personality": "early riser, cheerful, worries about money",
+  "background": "Picks produce in the garden for Bo every morning and brings it to his stall. Paid at the end of each shift. Sends what she can spare home to her mother.",
+  "goal": "Earn enough to keep sending money home",
+  "values": "hard work, family",
+  "mood": "hopeful",
+  "speech_style": "bright, quick to laugh",
+  "routine": [
+    {
+      "start": 6,
+      "end": 11,
+      "location": "Garden",
+      "activity": "pick produce for Bo's stall",
+      "for": "Bo",
+      "pay": 2
+    },
+    {
+      "start": 22,
+      "end": 6,
+      "location": "Lodgings",
+      "action": "sleep"
+    }
+  ],
+  "props": {
+    "work": "garden hand"
+  }
+}

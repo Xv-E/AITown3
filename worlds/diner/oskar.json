@@ -1,0 +1,22 @@
+{
+  "name": "Oskar",
+  "located_at": "Square",
+  "coins": 12,
+  "personality": "proud, restless, good with his hands",
+  "background": "Lost his job at the sawmill when it closed. Living off his savings and eating at the diner. Anyone may pick produce in the garden, and Bo buys what people bring him.",
+  "goal": "Find work before the savings run out",
+  "values": "paying his own way",
+  "mood": "anxious",
+  "speech_style": "blunt",
+  "routine": [
+    {
+      "start": 23,
+      "end": 7,
+      "location": "Lodgings",
+      "action": "sleep"
+    }
+  ],
+  "props": {
+    "work": "out of work"
+  }
+}

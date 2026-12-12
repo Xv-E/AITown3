@@ -1,0 +1,17 @@
+{
+  "id": "stew_pot",
+  "label": "Pot of stew",
+  "inputs": [
+    {
+      "kind": "produce",
+      "count": 2
+    }
+  ],
+  "station": "stove",
+  "output": {
+    "archetype": "stew_pot"
+  },
+  "duration": 1,
+  "skill": "cooking",
+  "description": "Cook a pot of stew (four bowls) on the stove from two baskets of produce."
+}
