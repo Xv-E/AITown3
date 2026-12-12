@@ -225,11 +225,8 @@ def after_action(world, actor: str, action: str, params: Dict[str, str], *, at: 
         from job_board import on_give
 
         if world is not None:
-            on_give(world, actor, receiver, params.get("i") or "", at=at)  # 交的是他求的东西：委托完成、付酬劳
-            try:
-                import todos
-
-                todos.on_give(world, actor, receiver, params.get("i") or "")  # 答应给他的东西送到了：待办核销
+            try:  # 答应他的 / 他在委托板上求的东西送到了（契约，见 job_board.on_give）
+                on_give(world, actor, receiver, params.get("i") or "", at=at)
             except Exception:  # noqa: BLE001
                 pass
     if world is None:

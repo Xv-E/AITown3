@@ -32,8 +32,27 @@ def contract_query(world: Any, q: str, k: Dict[str, Any]) -> Optional[List[Dict[
         return [{"k": c["key"]} for c in rows if c["to"] == k["to"] and c["key"] in k["keys"]]
     if "{from: $frm}" in q:
         return [{"d": c["data"], "s": c["status"], "to": c["to"]} for c in rows if c["from"] == k["frm"]]
+    if "c.kind = 'deliver'" in q:  # contracts.deliveries（委托板）
+        got = [c for c in rows if c["kind"] == "deliver" and (not k.get("st") or c["status"] == k["st"])]
+        if "DESC" in q:
+            got = list(reversed(got))
+        if k.get("n"):
+            got = got[:k["n"]]
+        return [{"d": c["data"], "s": c["status"], "to": c["to"]} for c in got]
     raise AssertionError(f"fake_contracts: unknown query {q}")
 
 
 def contracts_of(world: Any) -> List[Dict[str, Any]]:
     return sorted(_store(world).values(), key=lambda c: c["since"])
+
+
+def post_offer(world: Any, poster: str, kind: str, *, reward: int = 0, taker: str = "", since: float = 0.0) -> None:
+    """委托板上挂一张（taker 为空 = 还没人接）：和 job_board.post 记下的一样。"""
+    import json
+
+    data = {"type": "deliver", "for": poster, "kind": kind, "what": kind, "why": "", "since": since,
+            "source": "board", "pay": reward, "had": 0}
+    cid = f"deliver|{poster}|{kind}|{since:g}"
+    data["cid"] = cid
+    _store(world)[cid] = {"id": cid, "from": poster, "to": taker, "kind": "deliver", "key": f"{poster}|{kind}",
+                          "status": "open", "since": since, "data": json.dumps(data)}

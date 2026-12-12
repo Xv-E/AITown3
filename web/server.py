@@ -1213,6 +1213,12 @@ def _resume_last_session() -> None:
             money.migrate(world)
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] money migration failed: {e}")
+        try:  # 旧世界里的委托（:Request）换成契约（agent/job_board.py）
+            import job_board
+
+            job_board.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] request migration failed: {e}")
         body = matching_save(world)
         if body is None:
             return

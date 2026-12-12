@@ -99,3 +99,31 @@ def test_the_loop_ends_it_at_once_and_tells_the_other_side(monkeypatch):
     assert ("Mara", "todo", "Let Ada go (pick apples at Orchard)", "always late") in logs
     assert [t.kind for t in ada.pending_triggers] == ["arrangement_ended"]
     assert "let you go" in ada.pending_triggers[0].text and "always late" in ada.pending_triggers[0].text
+
+
+def test_bringing_what_was_asked_for_counts_more():
+    from rulebook import pure
+
+    def ask(out):
+        return pure("E", f"after(contract({out}, 'Ada', 'Mara', deliver, 0, 0, stew), E)")
+
+    assert _feel(ask("kept")) == [2]  # 委托板原来就是 +2：照旧
+    assert _memory(ask("kept")) == ["Ada brought me the stew I asked for"]
+    assert _memory(ask("dropped")) == ["Ada said they would not get me the stew after all"]
+    assert _feel(ask("broken")) == [-4]
+
+
+def test_the_promise_rule_reads_open_deliveries():
+    import json
+
+    from prolog_engine import fact, solve
+    from rulebook import rule_files
+
+    facts = [fact("g_node", "Contract", "c1")] + [fact("g_prop", "c1", k, v) for k, v in (
+        ("kind", "deliver"), ("status", "open"), ("to", "Ada"), ("from", "Mara"), ("item", "stew"))]
+    facts += [fact("g_node", "Contract", "c2")] + [fact("g_prop", "c2", k, v) for k, v in (  # 还没人接的：不算谁答应的
+        ("kind", "deliver"), ("status", "open"), ("to", ""), ("from", "Mara"), ("item", "fish"))]
+    rows = solve(rule_files(), facts, "answers_json(K, promised('Ada', 'Mara', K), J)")
+    assert json.loads(rows[0]["J"]) == ["stew"]
+    rows = solve(rule_files(), facts, "answers_json(K, promised('', 'Mara', K), J)")
+    assert json.loads(rows[0]["J"]) == []

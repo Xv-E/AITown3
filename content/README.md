@@ -309,6 +309,16 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 没来 -4、说了不来 -1（被欠的人对欠的人的好感），被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
 数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果（如扣工钱）。
 
+给人弄东西也是契约（`kind: deliver`，节点上 `item` = 要的那类东西）：
+- 对话里答应给对方弄一样东西（回话的 `promise`）：她欠对方一份，没有酬劳。
+- 委托板（`agent/job_board.py`）上的委托：还没人接的 deliver 契约（`to` 为空），酬劳 ≈ 市价 × 1.2、不超过挂的人手上的钱。
+  有人决定去办（`Fulfil request`）或对话里答应了这样东西，就接下那张（`to` 换成他，酬劳照旧）；
+  没接过的人直接把东西交过去也算接下、送到了。没人接的一天后撤下（`withdrawn`），挂的人自己弄到了也撤下；
+  接下了的不撤，放不放弃由办的人定（`Drop to-do`）。
+- 东西交到对方手上（`give`）就送到了，收尾时付酬劳（她亲手交的才付），后果走同一条规则：送到 +2，没送 / 说了不送同上。
+- 挂委托的人在「What Others Owe You」里看得到：还没人接、谁接了、送到了没有、付了多少、撤下了（为什么）。
+- 旧存档里的 `:Request {poster, kind, ...}` 节点启动时换成契约；homestead 包自己的委托板（`:Request {who, wants, state}`）不动。
+
 工钱：日程那一段写 `"pay": N`（要有 `for`），这一班到过岗、收工时 `for` 的人付 N 张钞票（最多付他手上有的），
 双方都看得到（她的清单上写 pays N，对方那边写 paid N）。没去的不付。
 
@@ -675,7 +685,7 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 | `seasons.pl` | 一年四季，每季 7 天；每天的天气按季节的概率表（可复现）；天气特性：`waters` 地自己湿、`storm` 户外的活停下、`harsh` / `heat` 户外更累、`cold` 夜里要烧柴（没柴睡不好）、`frost` 庄稼不长；每天早上进新闻；`panel(_, calendar, …)` 含后三天的天气 | `weather_odds/2`、`weather_trait/2` |
 | `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事（声明效果：`needs_care` 变 false，规划器靠它知道去照料）；每小时更新地块的 `needs_care`；以种地为业的人用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
 | `crafting.pl` | 配方是数据（`recipes/*.json`，见上文 RPG 一节），展开成 `craft_<id>` 动作，规划器看得见；这里只管做完练手艺，和配方面板 | 引擎从配方数据生成的 `recipe(Id, _{at, needs, makes, skill})` |
-| `promises.pl`（base 包） | 说到做到：对话里答应给对方弄一样东西（回话 JSON 的 `promise`），引擎挂一张她接手的委托（`Request`，`taker` = 她，没有酬劳）；她就想去办（`Fulfil request`），怎么弄到——拿、采、做、买——交给规划器；交到对方手上委托完成 | 读 `Request` 节点 |
+| `promises.pl`（base 包） | 说到做到：对话里答应给对方弄一样东西（回话 JSON 的 `promise`），或接下了委托板上的委托，引擎记一份契约（`:Contract {kind: deliver, to: 她}`）；她就想去办（`Fulfil request`），怎么弄到——拿、采、做、买——交给规划器；交到对方手上就送到了 | 读 `Contract` 节点 |
 | `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：好感 +3、忠诚 +1、领功的人 `renown` +1；过期：对当家人好感 −2、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |
 | `policies.pl` | 政令：家里立着的告示（`item_kind: edict`，`policy` = 名字，建造菜单放、`revoke` 动作撤）；同时生效 2 + renown / 5 条；休息日、配给、集市日（多出来的卖成铜板）、守夜（烧火把）、节庆、劳动号子；士气（政令系数 × 心情）乘进效率；秋天最后一天总有丰收宴 | `policy/2`、`mood_morale/2` |
 | `events.pl` | 夜里害虫糟蹋庄稼（稻草人、守夜挡得住）、冬夜狼叼走存粮、风暴打坏庄稼；晴天可能来货郎车，待一天、按顺序卖三样，`barter` 动作用手上的铜板买 | `pest/2`、`peddler_offer/2` |

@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from fake_contracts import contract_query, contracts_of  # noqa: F401
+from fake_contracts import contract_query, contracts_of, post_offer  # noqa: F401
 
 
 class Town:
@@ -115,7 +115,7 @@ def test_drop_takes_a_promise_off_but_not_her_work(town):
     import todos
 
     todos.add(town, "Ada", "Keeper", "beans", now=0)
-    todos.sync_chores(town, "Ada", [MEAL], now=0)
+    todos.sync_chores(town, "Ada", [MEAL], now=1)
     assert todos.drop(town, "Ada", ["9"])[0] is None
     t, why_not = todos.drop(town, "Ada", ["2"])
     assert t is None and "your work" in why_not
@@ -127,7 +127,7 @@ def test_choosing_fulfil_request_records_what_was_named_or_the_posted_request(to
     import todos
 
     assert todos.add_goal(town, "Ada", {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["beans"]}, now=0)
-    town.requests = [{"poster": "Oren", "kind": "water", "status": "open", "taker": ""}]
+    post_offer(town, "Oren", "water")
     t = todos.add_goal(town, "Ada", {"goal": "Fulfil request", "target_entity": "Oren"}, now=0)
     assert t["for"] == "Oren" and t["kind"] == "water"
     assert todos.add_goal(town, "Ada", {"goal": "Collect item", "target_entity": "Beans1"}, now=0) is None
@@ -145,7 +145,7 @@ def test_only_what_they_asked_for_counts(town):
     assert not todos.asked_for(town, "Ada", "Keeper", "pot", heard)  # 锅是她自己说的
     assert not todos.asked_for(town, "Ada", "Keeper", "water", heard)
     assert not todos.asked_for(town, "Ada", "Keeper", "beans", [])
-    town.requests = [{"poster": "Keeper", "kind": "water", "status": "open", "taker": ""}]
+    post_offer(town, "Keeper", "water")
     assert todos.asked_for(town, "Ada", "Keeper", "water", [])  # 委托板上挂着
 
 
@@ -213,7 +213,7 @@ def test_the_llm_gives_up_a_promise_with_a_reason(loop):
 
     lp, state = loop
     todos.add(lp.world, "Ada", "Oren", "water", now=0)
-    todos.sync_chores(lp.world, "Ada", [MEAL], now=0)
+    todos.sync_chores(lp.world, "Ada", [MEAL], now=1)
     got = lp._todo_from_llm(state, [{"goal": "Drop to-do", "args": ["1"], "reason": "Oren left town", "source": "llm"},
                                     {"goal": "Drop to-do", "args": ["2"], "source": "llm"},
                                     {"goal": "Go to location", "target_entity": "Yard", "source": "llm"},
@@ -283,7 +283,7 @@ def test_the_llm_picks_a_todo_by_number(loop):
 
     lp, state = loop
     todos.add(lp.world, "Ada", "Keeper", "beans", now=0)
-    todos.sync_chores(lp.world, "Ada", [MEAL], now=0)
+    todos.sync_chores(lp.world, "Ada", [MEAL], now=1)
     got = lp._todo_from_llm(state, [{"goal": "Do to-do", "args": ["2"], "reason": "the hearth is cold", "source": "llm"},
                                     {"goal": "Do to-do", "args": ["5"], "source": "llm"}])
     assert len(got) == 1 and got[0]["goal"] == "Achieve" and got[0]["reason"] == "the hearth is cold"
@@ -307,7 +307,7 @@ def test_todos_wait_behind_urgent_needs_and_go_before_the_routine(loop):
     import todos
 
     lp, state = loop
-    todos.sync_chores(lp.world, "Ada", [MEAL], now=0)
+    todos.sync_chores(lp.world, "Ada", [MEAL], now=1)
     cands = [{"goal": "Use item", "source": "survival"},
              {"goal": "Perform action", "target_entity": "sleep", "priority": 0.8, "source": "needs"},
              {"goal": "Go to location", "source": "routine"}]

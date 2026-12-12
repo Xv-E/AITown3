@@ -9,8 +9,11 @@ class World:
             return [{"doing": "get some fish (because Routine: fish off the pier)", "trader": False}]
         if "item_kind: $k" in q and "count(i)" in q:
             return [{"n": 5}]
-        if "Request {status: 'open'}" in q:
-            return [{"r": {"id": "Pip-fish-1", "poster": "Pip", "kind": "fish", "reward": 4, "reason": "no rod"}}]
+        if "c.kind = 'deliver'" in q:  # 委托板上的委托（契约，还没人接）
+            import json
+
+            return [{"d": json.dumps({"type": "deliver", "for": "Pip", "kind": "fish", "pay": 4, "why": "no rod",
+                                      "cid": "deliver|Pip|fish|1", "since": 1}), "s": "open", "to": ""}]
         return []
 
 
