@@ -13,7 +13,7 @@ use crate::net::{ConversationLine, WorldSnapshot};
 use crate::scene::{PlayerAvatar, TILE};
 
 const BUBBLE_WIDTH: f32 = 230.0;
-const BUBBLE_PAD: Vec2 = Vec2::new(10.0, 6.0);
+const BUBBLE_PAD: Vec2 = Vec2::new(12.0, 8.0);
 /// Over everything standing in the world (depth-sorted things stay far below this).
 const BUBBLE_Z: f32 = 900.0;
 
@@ -123,6 +123,10 @@ pub struct SpeechBubble {
 #[derive(Component)]
 pub struct SpeechText;
 
+/// The point of a speech bubble, under it toward the speaker.
+#[derive(Component)]
+pub struct SpeechTail;
+
 #[derive(Component)]
 pub struct SpeechBackground;
 
@@ -136,7 +140,8 @@ pub fn render_speech_bubbles(
     player: Query<&Transform, (With<PlayerAvatar>, Without<SpeechBubble>)>,
     mut bubbles: Query<(Entity, &SpeechBubble, &mut Transform, &Children)>,
     mut texts: Query<(&mut Text2d, &TextLayoutInfo), With<SpeechText>>,
-    mut backs: Query<&mut Sprite, With<SpeechBackground>>,
+    mut backs: Query<&mut Sprite, (With<SpeechBackground>, Without<SpeechTail>)>,
+    mut tails: Query<(&mut Sprite, &mut Transform), (With<SpeechTail>, Without<SpeechBackground>, Without<SpeechBubble>, Without<NpcAvatar>, Without<PlayerAvatar>)>,
 ) {
     let speaking = speech.speaking();
     let head = |name: &str| -> Option<Vec2> {
@@ -167,10 +172,15 @@ pub fn render_speech_bubbles(
             }
         }
         for child in children.iter() {
+            // Hidden until the text has been laid out once.
+            let color = if size == Vec2::ZERO { Color::NONE } else { Color::WHITE };
             if let Ok(mut sprite) = backs.get_mut(child) {
                 sprite.custom_size = Some(size + BUBBLE_PAD * 2.0);
-                // Hidden until the text has been laid out once.
-                sprite.color = if size == Vec2::ZERO { Color::NONE } else { Color::srgba(0.05, 0.06, 0.08, 0.88) };
+                sprite.color = color;
+            }
+            if let Ok((mut sprite, mut at)) = tails.get_mut(child) {
+                sprite.color = color;
+                at.translation.y = -(size.y * 0.5 + BUBBLE_PAD.y) - 5.0;
             }
         }
     }
@@ -188,15 +198,32 @@ pub fn render_speech_bubbles(
                 SpeechBubble { speaker: speaker.to_string() },
             ))
             .with_children(|b| {
+                let skin = crate::skin::get();
                 b.spawn((
-                    Sprite { color: Color::NONE, custom_size: Some(Vec2::ZERO), ..default() },
+                    Sprite {
+                        image: skin.bubble.clone(),
+                        image_mode: SpriteImageMode::Sliced(TextureSlicer {
+                            border: BorderRect::all(crate::skin::BUBBLE_BORDER),
+                            center_scale_mode: SliceScaleMode::Stretch,
+                            sides_scale_mode: SliceScaleMode::Stretch,
+                            max_corner_scale: 1.0,
+                        }),
+                        color: Color::NONE,
+                        custom_size: Some(Vec2::ZERO),
+                        ..default()
+                    },
                     Transform::from_xyz(0.0, 0.0, 0.0),
                     SpeechBackground,
                 ));
                 b.spawn((
+                    Sprite { image: skin.bubble_tail.clone(), color: Color::NONE, custom_size: Some(Vec2::new(18.0, 14.0)), ..default() },
+                    Transform::from_xyz(-6.0, 0.0, 0.05),
+                    SpeechTail,
+                ));
+                b.spawn((
                     Text2d::new(text),
                     TextFont { font_size: 13.0, ..default() },
-                    TextColor(Color::srgb(0.97, 0.97, 0.94)),
+                    TextColor(crate::skin::BUBBLE_TEXT),
                     TextLayout::new_with_justify(Justify::Center),
                     TextBounds { width: Some(BUBBLE_WIDTH), height: None },
                     Transform::from_xyz(0.0, 0.0, 0.1),

@@ -1,0 +1,23 @@
+{
+  "archetype": "flower_pot",
+  "name": "FlowerPot",
+  "item_kind": "flower_pot",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "A clay pot of bright flowers.",
+  "blueprint": {
+    "label": "Flower pot",
+    "description": "A pot of flowers to brighten the place.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 44
+  },
+  "script": {
+    "lore": "Flowers in a pot. They make a place feel cared for."
+  }
+}

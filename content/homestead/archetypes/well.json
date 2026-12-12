@@ -1,0 +1,23 @@
+{
+  "archetype": "well",
+  "name": "Well",
+  "item_kind": "well",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    2,
+    2
+  ],
+  "description": "A round stone well with a little roof and a bucket on a rope.",
+  "blueprint": {
+    "label": "Well",
+    "description": "A stone well at the heart of the yard.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 47
+  },
+  "script": {
+    "lore": "A stone well; the household's gathering place in the yard."
+  }
+}

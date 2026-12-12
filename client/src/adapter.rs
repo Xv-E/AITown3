@@ -38,6 +38,11 @@ impl NpcAvatar {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// On the way somewhere (following a route or getting back to their cell).
+    pub fn walking(&self) -> bool {
+        self.walk.is_some()
+    }
 }
 
 struct Walk {
@@ -180,7 +185,7 @@ pub fn sync_npcs(
         let existing = avatars.iter_mut().find(|(_, a, _)| a.name == person.name);
         let trader = world.character(&person.name).is_some_and(|c| c.trader);
         let Some((entity, mut avatar, transform)) = existing else {
-            let look = looks.get(&person.name, trader, false, &mut images);
+            let look = looks.look(&person.name, trader, false, &mut images);
             spawn_npc(&mut commands, &person.name, person.alive, person.hp, cell_center(server_cell), look);
             continue;
         };
@@ -272,15 +277,19 @@ fn action_text(activity: &NpcActivity) -> String {
     }
 }
 
-fn spawn_npc(commands: &mut Commands, name: &str, alive: bool, hp: i32, at: Vec2, look: Handle<Image>) {
+fn spawn_npc(commands: &mut Commands, name: &str, alive: bool, hp: i32, at: Vec2, look: crate::icons::PersonLook) {
+    let mut figure = crate::anim::Figure::new(name);
+    let image = look.get(crate::icons::Pose::Stand);
+    figure.look = look;
     let npc = commands
         .spawn((
             Sprite {
-                image: look,
+                image,
                 color: crate::icons::person_tint(alive),
-                custom_size: Some(Vec2::splat(TILE * 1.0)),
+                custom_size: Some(Vec2::splat(crate::anim::FIGURE_SIZE)),
                 ..default()
             },
+            figure,
             crate::iso::feet(crate::scene::PERSON_FEET),
             Transform::from_xyz(at.x, at.y, 5.0),
             crate::iso::Upright,
@@ -327,12 +336,12 @@ fn spawn_npc(commands: &mut Commands, name: &str, alive: bool, hp: i32, at: Vec2
                 ..default()
             },
             TextColor(BUBBLE_COLOR),
-            Transform::from_xyz(0.0, TILE * 1.05, crate::iso::LABEL_LIFT + 0.3),
+            Transform::from_xyz(0.0, TILE * 1.2, crate::iso::LABEL_LIFT + 0.3),
             NpcBubble { owner: npc },
         ));
         parent.spawn((
             Sprite { custom_size: Some(Vec2::splat(TILE * 0.7)), ..default() },
-            Transform::from_xyz(0.0, TILE * 1.65, crate::iso::LABEL_LIFT + 0.4),
+            Transform::from_xyz(0.0, TILE * 1.8, crate::iso::LABEL_LIFT + 0.4),
             Visibility::Hidden,
             NpcMood { owner: npc },
         ));

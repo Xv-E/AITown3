@@ -54,6 +54,8 @@ pub struct NetBridge {
     /// such as an LLM dialogue never holds them up.
     position_tx: Sender<IVec2>,
     pub last_message: String,
+    /// The player's latest action, so their figure can act it out (crate::anim).
+    acted: Mutex<crate::anim::LastAct>,
 }
 
 impl NetBridge {
@@ -82,6 +84,7 @@ impl NetBridge {
             streaming,
             position_tx,
             last_message: "Starting offline; waiting for AITown3 server.".to_string(),
+            acted: Mutex::new(None),
         };
         bridge.send(NetRequestKind::SimulationStatus);
         bridge
@@ -94,7 +97,27 @@ impl NetBridge {
         });
     }
 
+    fn note_act(&self, action: &str, words: String) {
+        if let Ok(mut acted) = self.acted.lock() {
+            *acted = Some((Instant::now(), action.to_string(), words));
+        }
+    }
+
+    /// The player's latest action: when, which, and words naming what it was done with.
+    pub fn last_act(&self) -> crate::anim::LastAct {
+        self.acted.lock().ok().and_then(|a| a.clone())
+    }
+
     pub fn execute(&self, action: &str, params: HashMap<String, String>) {
+        if !matches!(action, "talk" | "move" | "wait") {
+            // What it was done with: the item if there is one, else the thing acted on.
+            let words = ["i", "item", "tool", "target", "box", "body"]
+                .iter()
+                .find_map(|k| params.get(*k))
+                .cloned()
+                .unwrap_or_default();
+            self.note_act(action, words);
+        }
         self.send(NetRequestKind::ExecuteAction {
             action: action.to_string(),
             params,
@@ -178,6 +201,7 @@ impl NetBridge {
 
     /// Gather / craft / buy / sell: the server picks which materials, tool or coins to use.
     pub fn do_action(&self, action: &str, target: &str, other: &str) {
+        self.note_act(action, format!("{target} {other}"));
         self.send(NetRequestKind::Do { action: action.to_string(), target: target.to_string(), other: other.to_string() });
     }
 

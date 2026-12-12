@@ -7,6 +7,7 @@ use std::{
 };
 
 use crate::adapter::thought_line;
+use crate::icons::{Icon, IconAtlas};
 use crate::container::{open_container, ContainerView, Other};
 use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
@@ -1496,10 +1497,12 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             top: px(14),
             left: px(16),
             max_width: px(560),
-            padding: UiRect::all(px(8)),
+            padding: UiRect::all(px(10)),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+        crate::skin::panel(),
         Visibility::Hidden,
         DebugHud,
     ));
@@ -1529,10 +1532,13 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             position_type: PositionType::Absolute,
             top: px(10),
             right: px(16),
-            padding: UiRect::axes(px(12), px(6)),
+            padding: UiRect::axes(px(14), px(6)),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+        crate::skin::panel(),
+        crate::skin::text_shadow(),
         ClockText,
     ));
     commands.spawn((
@@ -1563,10 +1569,12 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             top: px(100),
             right: px(16),
             max_width: px(460),
-            padding: UiRect::axes(px(12), px(8)),
+            padding: UiRect::axes(px(14), px(9)),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.05, 0.07, 0.09, 0.85)),
+        crate::skin::panel(),
         Visibility::Hidden,
         ToastText,
     ));
@@ -1578,9 +1586,11 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             width: px(MENU_WIDTH),
             flex_direction: FlexDirection::Column,
             padding: crate::skin::UiSkin::window_padding(),
+            border_radius: crate::skin::rounded(),
             ..default()
         },
         skin.window_node(),
+        crate::skin::drop_shadow(),
         Interaction::default(),
         FocusPolicy::Block,
         GlobalZIndex(10),
@@ -1600,12 +1610,12 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             left: percent(10),
             width: percent(80),
             min_height: px(150),
-            padding: UiRect::all(px(16)),
-            border: UiRect::all(px(2)),
+            padding: UiRect::all(px(18)),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.10, 0.07, 0.05, 0.94)),
-        BorderColor::all(Color::srgb(0.72, 0.55, 0.26)),
+        crate::skin::panel(),
         Button,
         UiButton(UiAction::CloseDialogue),
         GlobalZIndex(8),
@@ -1621,13 +1631,13 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             bottom: px(64),
             flex_direction: FlexDirection::Column,
             row_gap: px(2),
-            padding: UiRect::all(px(12)),
-            border: UiRect::all(px(2)),
+            padding: UiRect::all(px(14)),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.96)),
-        BorderColor::all(Color::srgb(0.45, 0.75, 0.65)),
+        crate::skin::panel(),
         Interaction::default(),
         FocusPolicy::Block,
         GlobalZIndex(5),
@@ -1642,13 +1652,13 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             width: percent(70),
             bottom: px(64),
             flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(12)),
-            border: UiRect::all(px(2)),
+            padding: UiRect::all(px(14)),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
             overflow: Overflow::clip(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.05, 0.04, 0.08, 0.96)),
-        BorderColor::all(Color::srgb(0.75, 0.55, 0.85)),
+        crate::skin::panel(),
         Interaction::default(),
         FocusPolicy::Block,
         GlobalZIndex(5),
@@ -2066,28 +2076,60 @@ pub struct ButtonColors {
 pub struct Toolbar;
 
 pub(crate) fn button(p: &mut ChildSpawnerCommands, label: impl Into<String>, action: UiAction, font: f32, highlighted: bool, wide: bool) {
-    // Wooden buttons to match the window frames (crate::skin).
-    let base = if highlighted { Color::srgb(0.40, 0.27, 0.14) } else { Color::srgb(0.20, 0.14, 0.09) };
+    skin_button(p, None, label.into(), action, font, highlighted, wide);
+}
+
+/// A toolbar button: a picture and a short word.
+pub(crate) fn icon_button(p: &mut ChildSpawnerCommands, icon: Handle<Image>, label: impl Into<String>, action: UiAction, highlighted: bool) {
+    skin_button(p, Some(icon), label.into(), action, 14.0, highlighted, false);
+}
+
+/// A cartoon button from the skin (crate::skin); `picked` ones stay lit.
+#[derive(Component)]
+pub struct SkinButton {
+    picked: bool,
+}
+
+fn skin_button(p: &mut ChildSpawnerCommands, icon: Option<Handle<Image>>, label: String, action: UiAction, font: f32, picked: bool, wide: bool) {
+    let skin = crate::skin::get();
     p.spawn((
         Button,
         UiButton(action),
-        ButtonColors { base, hover: Color::srgb(0.52, 0.36, 0.18) },
+        SkinButton { picked },
         Node {
-            padding: UiRect::axes(px(10), px(6)),
+            padding: UiRect::new(px(if icon.is_some() { 8 } else { 12 }), px(12), px(6), px(8)),
             margin: UiRect::vertical(px(2)),
             width: if wide { percent(100) } else { Val::Auto },
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            column_gap: px(6),
             ..default()
         },
-        BackgroundColor(base),
+        skin.button_node_for(picked),
     ))
     .with_children(|b| {
-        b.spawn((Text::new(label), TextFont { font_size: font, ..default() }, TextColor(TEXT)));
+        if let Some(icon) = icon {
+            b.spawn((ImageNode::new(icon), Node { width: px(22), height: px(22), ..default() }));
+        }
+        if !label.is_empty() {
+            b.spawn((Text::new(label), TextFont { font_size: font, ..default() }, TextColor(TEXT), crate::skin::text_shadow()));
+        }
     });
 }
 
-pub fn button_hover(mut buttons: Query<(&Interaction, &ButtonColors, &mut BackgroundColor), Changed<Interaction>>) {
+pub fn button_hover(
+    mut buttons: Query<(&Interaction, &ButtonColors, &mut BackgroundColor), Changed<Interaction>>,
+    mut skinned: Query<(&Interaction, &SkinButton, &mut ImageNode, &mut Node), (Changed<Interaction>, Without<ButtonColors>)>,
+) {
     for (interaction, colors, mut bg) in &mut buttons {
         bg.0 = if *interaction == Interaction::None { colors.base } else { colors.hover };
+    }
+    let skin = crate::skin::get();
+    for (interaction, button, mut image, mut node) in &mut skinned {
+        image.image = skin.button_image(button.picked, *interaction != Interaction::None);
+        // Pressed buttons sink a little.
+        let down = if *interaction == Interaction::Pressed { 2.0 } else { 0.0 };
+        node.top = px(down);
     }
 }
 
@@ -2304,6 +2346,7 @@ pub fn update_toolbar(
     mut commands: Commands,
     ui: Res<UiState>,
     world: Res<WorldSnapshot>,
+    icons: Res<IconAtlas>,
     bar: Query<Entity, With<Toolbar>>,
     mut shown: Local<String>,
 ) {
@@ -2317,26 +2360,27 @@ pub fn update_toolbar(
     commands.entity(bar).despawn_related::<Children>();
     commands.entity(bar).with_children(|p| {
         if !world.online {
-            button(p, "Reconnect", UiAction::Refresh, 15.0, false, false);
+            icon_button(p, icons.get(Icon::Globe), "Reconnect", UiAction::Refresh, false);
             return;
         }
-        button(p, format!("Bag ({bag})"), UiAction::Bag, 15.0, false, false);
-        button(p, "Craft", UiAction::Craft, 15.0, false, false);
-        button(p, "Requests", UiAction::Requests, 15.0, false, false);
-        button(p, "Build", UiAction::Build, 15.0, false, false);
-        button(p, "Map", UiAction::Map, 15.0, false, false);
-        button(p, "People", UiAction::History, 15.0, false, false);
-        button(p, "Director", UiAction::TabDirector, 15.0, false, false);
-        button(p, "Factions", UiAction::Factions, 15.0, false, false);
+        let i = |icon: Icon| icons.get(icon);
+        icon_button(p, i(Icon::Bag), format!("Bag {bag}"), UiAction::Bag, false);
+        icon_button(p, i(Icon::Tool), "Craft", UiAction::Craft, false);
+        icon_button(p, i(Icon::Scroll), "Requests", UiAction::Requests, false);
+        icon_button(p, i(Icon::House), "Build", UiAction::Build, false);
+        icon_button(p, i(Icon::Map), "Map", UiAction::Map, false);
+        icon_button(p, i(Icon::People), "People", UiAction::History, false);
+        icon_button(p, i(Icon::Star), "Director", UiAction::TabDirector, false);
+        icon_button(p, i(Icon::Flag), "Factions", UiAction::Factions, false);
         if ui.sim_running {
-            button(p, "Pause NPCs", UiAction::Sim { llm: false }, 15.0, true, false);
+            icon_button(p, i(Icon::Pause), "Pause", UiAction::Sim { llm: false }, true);
         } else {
-            button(p, "Run NPCs (rules)", UiAction::Sim { llm: false }, 15.0, false, false);
-            button(p, "Run NPCs (LLM)", UiAction::Sim { llm: true }, 15.0, false, false);
+            icon_button(p, i(Icon::Play), "Run", UiAction::Sim { llm: false }, false);
+            icon_button(p, i(Icon::Spark), "Run (LLM)", UiAction::Sim { llm: true }, false);
         }
-        button(p, "+1 hour", UiAction::AdvanceTime, 15.0, false, false);
-        button(p, "Save / Load", UiAction::SaveMenu, 15.0, false, false);
-        button(p, "Worlds", UiAction::Worlds, 15.0, false, false);
+        icon_button(p, i(Icon::Hourglass), "+1h", UiAction::AdvanceTime, false);
+        icon_button(p, i(Icon::Disk), "Save", UiAction::SaveMenu, false);
+        icon_button(p, i(Icon::Globe), "Worlds", UiAction::Worlds, false);
     });
 }
 
@@ -2569,15 +2613,16 @@ pub fn update_history_panel(
             } else {
                 summary.push_str(if open { "   [-]" } else { "   [+]" });
             }
-            let base = if open { Color::srgb(0.13, 0.17, 0.22) } else { Color::srgba(0.0, 0.0, 0.0, 0.0) };
+            let base = if open { Color::srgba(1.0, 0.86, 0.6, 0.12) } else { Color::srgba(0.0, 0.0, 0.0, 0.0) };
             p.spawn((
                 Button,
                 UiButton(UiAction::ToggleEntry(key)),
-                ButtonColors { base, hover: Color::srgb(0.17, 0.23, 0.30) },
+                ButtonColors { base, hover: Color::srgba(1.0, 0.80, 0.5, 0.18) },
                 Node {
                     flex_direction: FlexDirection::Column,
                     width: percent(100),
-                    padding: UiRect::axes(px(8), px(4)),
+                    padding: UiRect::axes(px(10), px(5)),
+                    border_radius: BorderRadius::all(px(8)),
                     ..default()
                 },
                 BackgroundColor(base),
@@ -2730,11 +2775,11 @@ fn plan_box(p: &mut ChildSpawnerCommands, data: &History) {
     }
     p.spawn(Node {
         flex_direction: FlexDirection::Column,
-        padding: UiRect::all(px(8)),
+        padding: UiRect::all(px(12)),
         margin: UiRect::bottom(px(6)),
         ..default()
     })
-    .insert(BackgroundColor(Color::srgba(0.10, 0.14, 0.18, 0.9)))
+    .insert(crate::skin::get().slot_node(false))
     .with_children(|b| {
         b.spawn((Text::new(status), TextFont { font_size: 16.0, ..default() }, TextColor(TITLE)));
         if data.steps.is_empty() {
@@ -3465,12 +3510,12 @@ fn stat_bar(p: &mut ChildSpawnerCommands, label: &str, cur: f32, max: f32, color
         .with_children(|row| {
             row.spawn((Text::new(label.to_string()), TextFont { font_size: 13.0, ..default() }, TextColor(MUTED), Node { width: px(56), ..default() }));
             row.spawn((
-                Node { width: px(200), height: px(10), border: UiRect::all(px(1)), ..default() },
-                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
-                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.18)),
+                Node { width: px(200), height: px(12), border: UiRect::all(px(2)), border_radius: BorderRadius::MAX, overflow: Overflow::clip(), ..default() },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
+                BorderColor::all(Color::srgb_u8(46, 30, 26)),
             ))
             .with_children(|track| {
-                track.spawn((Node { width: percent(ratio * 100.0), height: percent(100), ..default() }, BackgroundColor(color)));
+                track.spawn((Node { width: percent(ratio * 100.0), height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(color)));
             });
             row.spawn((Text::new(format!("{cur:.0}/{max:.0}")), TextFont { font_size: 13.0, ..default() }, TextColor(TEXT)));
         });

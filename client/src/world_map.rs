@@ -177,7 +177,7 @@ pub fn render_world_map(
     commands.entity(camera).with_children(|parent| {
         parent.spawn((
             Sprite {
-                color: Color::srgba(0.03, 0.05, 0.07, 0.96),
+                color: Color::srgba(0.24, 0.17, 0.14, 0.97),
                 custom_size: Some(Vec2::new(1400.0, 900.0)),
                 ..default()
             },

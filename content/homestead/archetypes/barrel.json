@@ -1,0 +1,23 @@
+{
+  "archetype": "barrel",
+  "name": "Barrel",
+  "item_kind": "barrel",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "An iron-hooped oak barrel.",
+  "blueprint": {
+    "label": "Barrel",
+    "description": "A barrel to keep water or pickles in.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 42
+  },
+  "script": {
+    "lore": "A storage barrel; homes keep water, pickles or grain in these."
+  }
+}

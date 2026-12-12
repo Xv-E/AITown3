@@ -1,0 +1,23 @@
+{
+  "archetype": "signpost",
+  "name": "Signpost",
+  "item_kind": "signpost",
+  "portable": false,
+  "value": 0,
+  "footprint": [
+    1,
+    1
+  ],
+  "description": "A wooden post with arrows pointing every which way.",
+  "blueprint": {
+    "label": "Signpost",
+    "description": "Points the way for visitors.",
+    "zone_tags": [
+      "homestead"
+    ],
+    "order": 46
+  },
+  "script": {
+    "lore": "A signpost showing visitors the way around the homestead."
+  }
+}

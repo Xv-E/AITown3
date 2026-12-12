@@ -299,7 +299,7 @@ pub struct ItemWindows {
 }
 
 fn window_width() -> f32 {
-    COLUMNS as f32 * (SLOT + GAP) - GAP + 2.0 * (crate::skin::SCALE * 7.0 + 4.0) + 12.0
+    COLUMNS as f32 * (SLOT + GAP) - GAP + 2.0 * (crate::skin::WINDOW_BORDER + 2.0) + 12.0
 }
 
 fn clamp_to_screen(at: Vec2, screen: Vec2) -> Vec2 {
@@ -516,9 +516,11 @@ pub fn setup_item_windows(mut commands: Commands, skin: Res<UiSkin>) {
                 padding: UiSkin::window_padding(),
                 row_gap: px(6),
                 width: px(window_width()),
+                border_radius: crate::skin::rounded(),
                 ..default()
             },
             skin.window_node(),
+            crate::skin::drop_shadow(),
             Interaction::default(),
             FocusPolicy::Block,
             RelativeCursorPosition::default(),
@@ -552,13 +554,13 @@ pub fn setup_item_windows(mut commands: Commands, skin: Res<UiSkin>) {
         TextColor(TEXT),
         Node {
             position_type: PositionType::Absolute,
-            padding: UiRect::axes(px(8), px(5)),
+            padding: UiRect::axes(px(10), px(6)),
             max_width: px(320),
-            border: UiRect::all(px(1)),
+            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
+            border_radius: crate::skin::rounded(),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.07, 0.05, 0.03, 0.96)),
-        BorderColor::all(Color::srgb(0.62, 0.48, 0.22)),
+        crate::skin::panel(),
         GlobalZIndex(41),
         Visibility::Hidden,
         Tooltip,

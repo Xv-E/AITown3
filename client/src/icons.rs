@@ -1,83 +1,107 @@
-//! Item icons: small pixel-art pictures drawn in code (no asset files), picked from an
-//! item's kind and name, so a tree looks like a tree and a key like a key.
+//! Item, toolbar and people pictures: drawn in code (no asset files) as small grids of
+//! palette letters and turned into cartoon stickers by `crate::cartoon`, so they all share
+//! one look. Item icons are picked from an item's kind and name, so a tree looks like a
+//! tree and a key like a key.
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use std::collections::HashMap;
 
+use crate::cartoon::{cartoon, Grid};
 use crate::net::Thing;
 
 const SIZE: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
-    Tree,
-    Berry,
-    Fire,
-    Wood,
-    Coin,
-    Stone,
-    Door,
-    Key,
-    Herb,
-    Potion,
-    Document,
-    Tool,
-    Lantern,
-    Tent,
-    Stall,
-    Board,
-    Stove,
-    Field,
-    Dial,
-    Crate,
-    Fish,
-    Water,
-    Site,
-    Bowl,
-    Veg,
-    Bread,
+    Tree, Berry, Fire, Wood, Coin, Stone, Door, Key, Herb, Potion, Document, Tool, Lantern, Tent,
+    Stall, Board, Stove, Field, Dial, Crate, Fish, Water, Site, Bowl, Veg, Bread,
+    // Furniture and more things
+    Bed, Chest, Barrel, Table, Chair, Bookshelf, FlowerPot, LampPost, Cauldron, Bench, Scarecrow,
+    Cart, Bell, Mushroom, Meat, Cup, Bottle, Toy, Figure, Plot, Rubble, Can, Sword, Axe, Stump,
+    Drop, Tap, House, Well, Signpost, Rug,
+    // Toolbar and HUD
+    Scroll, Bag, Map, People, Star, Flag, Play, Pause, Spark, Hourglass, Disk, Globe, Heart,
 }
 
-const ALL: [Icon; 26] = [
+pub const ALL: [Icon; 70] = [
     Icon::Tree, Icon::Berry, Icon::Fire, Icon::Wood, Icon::Coin, Icon::Stone, Icon::Door,
     Icon::Key, Icon::Herb, Icon::Potion, Icon::Document, Icon::Tool, Icon::Lantern, Icon::Tent,
     Icon::Stall, Icon::Board, Icon::Stove, Icon::Field, Icon::Dial, Icon::Crate, Icon::Fish, Icon::Water,
     Icon::Site, Icon::Bowl, Icon::Veg, Icon::Bread,
+    Icon::Bed, Icon::Chest, Icon::Barrel, Icon::Table, Icon::Chair, Icon::Bookshelf, Icon::FlowerPot,
+    Icon::LampPost, Icon::Cauldron, Icon::Bench, Icon::Scarecrow, Icon::Cart, Icon::Bell, Icon::Mushroom,
+    Icon::Meat, Icon::Cup, Icon::Bottle, Icon::Toy, Icon::Figure, Icon::Plot, Icon::Rubble, Icon::Can,
+    Icon::Sword, Icon::Axe, Icon::Stump, Icon::Drop, Icon::Tap, Icon::House, Icon::Well, Icon::Signpost,
+    Icon::Rug,
+    Icon::Scroll, Icon::Bag, Icon::Map, Icon::People, Icon::Star, Icon::Flag, Icon::Play, Icon::Pause,
+    Icon::Spark, Icon::Hourglass, Icon::Disk, Icon::Globe, Icon::Heart,
 ];
 
-/// Keyword → icon, checked in order (so "DoorKey" is a key and "StoneDial" a dial).
+/// Keyword → icon, checked in order (so "DoorKey" is a key, "StoneDial" a dial and a herb
+/// bed a herb, not a bed).
 const RULES: &[(&[&str], Icon)] = &[
     (&["key"], Icon::Key),
-    (&["soup", "stew", "porridge", "broth", "meal"], Icon::Bowl),
+    (&["edict", "decree", "warrant", "rent_book", "cookbook"], Icon::Document),
+    (&["stall", "market", "shop"], Icon::Stall),
+    (&["cart", "wagon"], Icon::Cart),
+    (&["chopping", "stump"], Icon::Stump),
+    (&["slat"], Icon::Wood),
+    (&["herb_bed", "herb_patch", "herbbed", "herbpatch", "garden"], Icon::Herb),
+    (&["flower_pot", "flowerpot", "planter"], Icon::FlowerPot),
+    (&["bookshelf", "bookcase", "shelf"], Icon::Bookshelf),
+    (&["bed", "cot"], Icon::Bed),
+    (&["table", "desk", "counter"], Icon::Table),
+    (&["chair", "stool"], Icon::Chair),
+    (&["bench", "anvil"], Icon::Bench),
+    (&["rug", "carpet", "mat_"], Icon::Rug),
+    (&["soup", "stew", "porridge", "broth", "meal", "noodle", "fishball"], Icon::Bowl),
     (&["bread", "loaf", "pie", "cake", "bun"], Icon::Bread),
     (&["seed"], Icon::Herb),
-    (&["cabbage", "turnip", "carrot", "pumpkin", "potato", "onion", "vegetable", "veg"], Icon::Veg),
+    (&["cabbage", "turnip", "carrot", "pumpkin", "potato", "onion", "kale", "vegetable", "veg"], Icon::Veg),
+    (&["roast", "meat", "jerky", "drumstick", "ham"], Icon::Meat),
+    (&["mushroom", "fungus", "toadstool"], Icon::Mushroom),
+    (&["canned", "tin_can", "tincan"], Icon::Can),
     (&["site"], Icon::Site),
-    (&["fishing_spot", "pool", "pond", "well"], Icon::Water),
+    (&["water_tap", "watertap", "tap", "pump"], Icon::Tap),
+    (&["well"], Icon::Well),
+    (&["fishing_spot", "pool", "pond"], Icon::Water),
+    (&["water"], Icon::Drop),
     (&["fish"], Icon::Fish),
+    (&["house", "home", "cottage", "hall"], Icon::House),
+    (&["beer", "tea_set", "teaset", "herbal_tea", "herbaltea", "teapot", "cup", "mug", "wine", "milk"], Icon::Cup),
     (&["smoke"], Icon::Stove),
     (&["rod", "spear"], Icon::Tool),
+    (&["sword", "blade"], Icon::Sword),
+    (&["axe", "hatchet"], Icon::Axe),
     (&["door", "gate"], Icon::Door),
     (&["dial", "puzzle", "mechanism", "lever"], Icon::Dial),
+    (&["scarecrow"], Icon::Scarecrow),
     (&["tree", "woodlot", "forest", "oak", "pine"], Icon::Tree),
     (&["berry", "berries", "fruit", "apple"], Icon::Berry),
     (&["wood", "log", "plank", "stick"], Icon::Wood),
+    (&["lamp_post", "lamppost", "street_lamp", "streetlamp"], Icon::LampPost),
+    (&["signpost", "sign_post", "waymark"], Icon::Signpost),
     (&["fire", "torch"], Icon::Fire),
-    (&["coin", "token", "seal", "gold", "money"], Icon::Coin),
-    (&["potion", "salve", "elixir", "consumable", "medicine"], Icon::Potion),
+    (&["bell"], Icon::Bell),
+    (&["coin", "token", "seal", "gold", "money", "cash"], Icon::Coin),
+    (&["potion", "salve", "elixir", "consumable", "medicine", "antibiotic", "pill", "tonic", "bandage"], Icon::Potion),
+    (&["bottle", "flask", "jar"], Icon::Bottle),
     (&["herb", "flower", "leaf", "plant"], Icon::Herb),
-    (&["warrant", "plan", "document", "letter", "book", "scroll", "note", "map"], Icon::Document),
+    (&["plan", "document", "letter", "book", "scroll", "note", "map"], Icon::Document),
     (&["lantern", "lamp", "candle"], Icon::Lantern),
-    (&["tent", "shelter", "bed"], Icon::Tent),
-    (&["stall", "market", "shop"], Icon::Stall),
+    (&["tent", "shelter"], Icon::Tent),
     (&["board", "sign", "notice"], Icon::Board),
-    (&["stove", "oven", "kitchen"], Icon::Stove),
+    (&["stove", "oven", "kitchen", "hearth"], Icon::Stove),
+    (&["cauldron", "kettle"], Icon::Cauldron),
+    (&["plot", "soil", "furrow"], Icon::Plot),
     (&["field", "wheat", "farm", "crop", "grain"], Icon::Field),
+    (&["rubble", "debris"], Icon::Rubble),
     (&["stone", "rock", "ore", "quarry"], Icon::Stone),
-    (&["crowbar", "tool", "hammer", "axe", "pick", "knife"], Icon::Tool),
+    (&["toy", "doll", "ball"], Icon::Toy),
+    (&["carving", "figure", "statue", "idol"], Icon::Figure),
+    (&["chest", "trunk", "coffer"], Icon::Chest),
+    (&["barrel", "keg", "cask"], Icon::Barrel),
+    (&["crowbar", "tool", "hammer", "pick", "knife", "shovel"], Icon::Tool),
 ];
 
 pub fn icon_for(thing: &Thing) -> Icon {
@@ -446,6 +470,622 @@ fn pixels(icon: Icon) -> [&'static str; SIZE] {
             "sSsSsSsSsSsS",
             "............",
         ],
+        Icon::Bed => [
+            "............",
+            "............",
+            "BB..........",
+            "BBww........",
+            "BBwwrrrrrrr.",
+            "BBrrrrrrrrrr",
+            "BBRRRRRRRRRR",
+            "BbbbbbbbbbbB",
+            "BB........BB",
+            "BB........BB",
+            "............",
+            "............",
+        ],
+        Icon::Chest => [
+            "............",
+            "..BBBBBBBB..",
+            ".BbbbbbbbbB.",
+            ".BbbbbbbbbB.",
+            ".yyyyyyyyyy.",
+            ".BbbbyybbbB.",
+            ".BbbbkybbbB.",
+            ".BbbbbbbbbB.",
+            ".BbbbbbbbbB.",
+            ".yyyyyyyyyy.",
+            "............",
+            "............",
+        ],
+        Icon::Barrel => [
+            "............",
+            "...BBBBBB...",
+            "..BbbbbbbB..",
+            "..SSSSSSSS..",
+            ".BbbbbbbbbB.",
+            ".BbtbbbbbbB.",
+            ".BbtbbbbbbB.",
+            ".BbbbbbbbbB.",
+            "..SSSSSSSS..",
+            "..BbbbbbbB..",
+            "...BBBBBB...",
+            "............",
+        ],
+        Icon::Table => [
+            "............",
+            "............",
+            "............",
+            ".tttttttttt.",
+            "TttttttttttT",
+            "BBBBBBBBBBBB",
+            ".Bb......bB.",
+            ".Bb......bB.",
+            ".Bb......bB.",
+            ".Bb......bB.",
+            ".BB......BB.",
+            "............",
+        ],
+        Icon::Chair => [
+            "............",
+            "...B....B...",
+            "...BbbbbB...",
+            "...BbbbbB...",
+            "...B....B...",
+            "...BbbbbB...",
+            "..tttttttt..",
+            "..TTTTTTTT..",
+            "..B......B..",
+            "..B......B..",
+            "..B......B..",
+            "............",
+        ],
+        Icon::Bookshelf => [
+            "BBBBBBBBBBBB",
+            "BruypgrBuyrB",
+            "BruypgrBuyrB",
+            "BBBBBBBBBBBB",
+            "BgruBypguruB",
+            "BgruBypguruB",
+            "BBBBBBBBBBBB",
+            "BypgrruBgpyB",
+            "BypgrruBgpyB",
+            "BBBBBBBBBBBB",
+            "B..........B",
+            "............",
+        ],
+        Icon::FlowerPot => [
+            "............",
+            "..rr....yy..",
+            ".rwrr..yoyy.",
+            "..rr.g..yy..",
+            "...g.g.g....",
+            "....ggg.....",
+            ".....g......",
+            "..mmmmmmmm..",
+            "..MmmmmmmM..",
+            "...mmmmmm...",
+            "...MmmmmM...",
+            "....MMMM....",
+        ],
+        Icon::LampPost => [
+            "....kkkk....",
+            "...kyyyyk...",
+            "...kywwyk...",
+            "...kyyyyk...",
+            "....kkkk....",
+            ".....kk.....",
+            ".....kk.....",
+            ".....kk.....",
+            ".....kk.....",
+            ".....kk.....",
+            "....kkkk....",
+            "...kkkkkk...",
+        ],
+        Icon::Cauldron => [
+            "............",
+            "...w...w....",
+            "....w...w...",
+            "...w...w....",
+            "SSSSSSSSSSSS",
+            "SggggggggggS",
+            ".SSSSSSSSSS.",
+            ".SssssssssS.",
+            ".SssssssssS.",
+            "..SssssssS..",
+            "..SS....SS..",
+            "..oyo..oyo..",
+        ],
+        Icon::Bench => [
+            "............",
+            "............",
+            "..SS........",
+            "..SsS.......",
+            "tttttttttttt",
+            "TTTTTTTTTTTT",
+            "BB........BB",
+            "BBbbbbbbbbBB",
+            "BB........BB",
+            "BB........BB",
+            "BB........BB",
+            "............",
+        ],
+        Icon::Scarecrow => [
+            "....oooo....",
+            "...oooooo...",
+            "....tttt....",
+            "....tkkt....",
+            "....tttt....",
+            "BBBBrrrrBBBB",
+            "....rrrr....",
+            "....rRRr....",
+            "....rrrr....",
+            ".....BB.....",
+            ".....BB.....",
+            ".....BB.....",
+        ],
+        Icon::Cart => [
+            "............",
+            "rwrwrwrwrw..",
+            "rwrwrwrwrw..",
+            ".B.......B..",
+            ".B.......B..",
+            "BBBBBBBBBBBB",
+            "BbbbbbbbbbbB",
+            "BbbbbbbbbbbB",
+            "BBBBBBBBBBBB",
+            "..kk....kk..",
+            ".kSSk..kSSk.",
+            "..kk....kk..",
+        ],
+        Icon::Bell => [
+            ".....BB.....",
+            "....BBBB....",
+            "....yyyy....",
+            "...yywyyy...",
+            "...ywyyyy...",
+            "...yyyyyy...",
+            "..yyyyyyyy..",
+            "..yyyyyyyy..",
+            ".oooooooooo.",
+            ".....oo.....",
+            "............",
+            "............",
+        ],
+        Icon::Mushroom => [
+            "............",
+            "....rrrr....",
+            "..rrwrrwrr..",
+            ".rrrrrrrrrr.",
+            ".rwrrrrrwrr.",
+            "rrrrrrrrrrrr",
+            "....eeee....",
+            "....eeee....",
+            "....eeee....",
+            "...eeeeee...",
+            "............",
+            "............",
+        ],
+        Icon::Meat => [
+            "............",
+            "......mmmm..",
+            ".....mmmmmm.",
+            "....mmmmmmmm",
+            "....mmmmmmMm",
+            "....mmmmmMM.",
+            "...wmmmmMM..",
+            "..ww.mmMM...",
+            ".ww.........",
+            "www.........",
+            ".w..........",
+            "............",
+        ],
+        Icon::Cup => [
+            "............",
+            "....w.w.....",
+            ".....w.w....",
+            "............",
+            "..eeeeeee...",
+            "..bbbbbbbee.",
+            "..eeeeeee.e.",
+            "..eeeeeee.e.",
+            "..eeeeeeeee.",
+            "..eeeeeee...",
+            "...eeeee....",
+            "............",
+        ],
+        Icon::Bottle => [
+            ".....BB.....",
+            ".....tt.....",
+            ".....gg.....",
+            "....gggg....",
+            "...gggggg...",
+            "...gwgggg...",
+            "...gwgggg...",
+            "...gggggg...",
+            "...gggggg...",
+            "...GGGGGG...",
+            "............",
+            "............",
+        ],
+        Icon::Toy => [
+            "............",
+            "....rrrr....",
+            "..rrrryyyy..",
+            ".rrwrryyyyy.",
+            ".rrrrryyyyy.",
+            ".rrrrryyyyy.",
+            ".uuuuuggggg.",
+            ".uuuuuggggg.",
+            ".uuuuuggggg.",
+            "..uuuugggg..",
+            "....uugg....",
+            "............",
+        ],
+        Icon::Figure => [
+            "............",
+            ".....tt.....",
+            "....tttt....",
+            ".....tt.....",
+            "....tttt....",
+            "...tTttTt...",
+            "...t.tt.t...",
+            ".....tt.....",
+            "....t..t....",
+            "....t..t....",
+            "...TTTTTT...",
+            "............",
+        ],
+        Icon::Plot => [
+            "............",
+            "............",
+            "..g...g...g.",
+            ".ggg.ggg.ggg",
+            "..g...g...g.",
+            "BbBbBbBbBbBb",
+            "bBbBbBbBbBbB",
+            "BbBbBbBbBbBb",
+            "bBbBbBbBbBbB",
+            "............",
+            "............",
+            "............",
+        ],
+        Icon::Rubble => [
+            "............",
+            "............",
+            "............",
+            "....SS......",
+            "...SssS.SS..",
+            "..SsssSSssS.",
+            ".SSsSSssssS.",
+            "SssSssSsSSSS",
+            "SsssssssSssS",
+            "SSSSSSSSSSSS",
+            "............",
+            "............",
+        ],
+        Icon::Can => [
+            "............",
+            "...ssssss...",
+            "..sllllllS..",
+            "..SssssssS..",
+            "..rrrrrrrr..",
+            "..rwwyyrrr..",
+            "..rwwyyrrr..",
+            "..rrrrrrrr..",
+            "..SssssssS..",
+            "..sllllllS..",
+            "...SSSSSS...",
+            "............",
+        ],
+        Icon::Sword => [
+            "..........ll",
+            ".........lsl",
+            "........lsl.",
+            ".......lsl..",
+            "......lsl...",
+            ".....lsl....",
+            "..y.lsl.....",
+            "...ysl......",
+            "...By.......",
+            "..B..y......",
+            ".B..........",
+            "............",
+        ],
+        Icon::Axe => [
+            "............",
+            "...SSS......",
+            "..SsslS.....",
+            "..SsssBB....",
+            "..SSSBb.....",
+            ".....Bb.....",
+            "....Bb......",
+            "....Bb......",
+            "...Bb.......",
+            "...Bb.......",
+            "..BB........",
+            "............",
+        ],
+        Icon::Stump => [
+            "............",
+            "......SS....",
+            ".....SsS....",
+            "......BB....",
+            "..tttttttt..",
+            ".tTTttttTTt.",
+            ".BttttttttB.",
+            ".BbBbbbbBbB.",
+            ".BbBbbbbBbB.",
+            ".BbBbbbbBbB.",
+            "..BBBBBBBB..",
+            "............",
+        ],
+        Icon::Drop => [
+            ".....u......",
+            ".....u......",
+            "....uuu.....",
+            "....uuu.....",
+            "...uuuuu....",
+            "...ucuuu....",
+            "..uucuuuu...",
+            "..ucuuuuu...",
+            "..uuuuuuu...",
+            "...uuuuu....",
+            "....uuu.....",
+            "............",
+        ],
+        Icon::Tap => [
+            "............",
+            "....SSSS....",
+            "......S.....",
+            "..SSSSSSS...",
+            ".SsssssssS..",
+            ".SSSSSSSsS..",
+            "........SS..",
+            "........u...",
+            "........u...",
+            "........u...",
+            "......SSSSS.",
+            "......SsssS.",
+        ],
+        Icon::House => [
+            ".....RR.....",
+            "....RrrR....",
+            "...RrrrrR...",
+            "..RrrrrrrR..",
+            ".RrrrrrrrrR.",
+            "RRRRRRRRRRRR",
+            ".tttttttttt.",
+            ".tcctttBBtt.",
+            ".tcctttBBtt.",
+            ".ttttttBBtt.",
+            ".ttttttBBtt.",
+            "TTTTTTTTTTTT",
+        ],
+        Icon::Well => [
+            "..BBBBBBBB..",
+            ".BbbbbbbbbB.",
+            "..B......B..",
+            "..B..S...B..",
+            "..B..S...B..",
+            "..B.lll..B..",
+            "SSSSSSSSSSSS",
+            "SsSsSsSsSsSS",
+            "SuuuuuuuuuuS",
+            "SsSsSsSsSsSS",
+            "SSSSSSSSSSSS",
+            "............",
+        ],
+        Icon::Signpost => [
+            "............",
+            ".....BB.....",
+            "tttttttttt..",
+            "ttSSSSSSttt.",
+            "tttttttttt..",
+            ".....BB.....",
+            "..tttttttttt",
+            ".tttSSSSSStt",
+            "..tttttttttt",
+            ".....BB.....",
+            ".....BB.....",
+            "....BBBB....",
+        ],
+        Icon::Rug => [
+            "............",
+            "............",
+            "............",
+            "rrrrrrrrrrrr",
+            "ryyyyyyyyyyr",
+            "ryrrrnnrrryr",
+            "rynnrrrrnnyr",
+            "ryrrrnnrrryr",
+            "ryyyyyyyyyyr",
+            "rrrrrrrrrrrr",
+            "............",
+            "............",
+        ],
+        Icon::Scroll => [
+            "............",
+            ".tttttttttt.",
+            "TtwwwwwwwwtT",
+            ".twSSSSSSwt.",
+            ".twwwwwwwwt.",
+            ".twSSSSSwwt.",
+            ".twwwwwwwwt.",
+            ".twSSSSSSwt.",
+            ".twwwwwwwwt.",
+            "TtwwwwwwwwtT",
+            ".tttttttttt.",
+            "............",
+        ],
+        Icon::Bag => [
+            "............",
+            "....BBBB....",
+            "...B....B...",
+            "...B....B...",
+            "..bbbbbbbb..",
+            ".bbbbbbbbbb.",
+            ".bBBBBBBBBb.",
+            ".bbbbyybbbb.",
+            ".bbbbbbbbbb.",
+            ".bbbbbbbbbb.",
+            "..bbbbbbbb..",
+            "............",
+        ],
+        Icon::Map => [
+            "............",
+            ".ttTTtttTTt.",
+            ".ttTTtttTTt.",
+            ".tgTTtgtTTt.",
+            ".ggTTgggTTg.",
+            ".gGTTgggTTg.",
+            ".ggTTgrgTTg.",
+            ".guTTuuuTTu.",
+            ".uuTTuuuTTu.",
+            ".uuTTuuuTTu.",
+            ".uuTTuuuTTu.",
+            "............",
+        ],
+        Icon::People => [
+            "............",
+            "..BBB...yyy.",
+            ".Btttt.ytttt",
+            ".Bkttk.ykttk",
+            "..ttt...ttt.",
+            ".ccccc.rrrrr",
+            "cccccc.rrrrr",
+            "cccccc.rrrrr",
+            "cccccc.rrrrr",
+            ".pppp...pppp",
+            ".pp.p...p.pp",
+            "............",
+        ],
+        Icon::Star => [
+            ".....yy.....",
+            ".....yy.....",
+            "....yyyy....",
+            "yyyyyyyyyyyy",
+            ".yyyyyyyyyy.",
+            "..yyyyyyyy..",
+            "...yyyyyy...",
+            "...yyyyyy...",
+            "..yyy..yyy..",
+            "..yy....yy..",
+            ".yy......yy.",
+            "............",
+        ],
+        Icon::Flag => [
+            ".B..........",
+            ".Brrrrrr....",
+            ".Brrrrrrrr..",
+            ".Brrwrrrrrrr",
+            ".Brrrrrrrr..",
+            ".Brrrrrr....",
+            ".B..........",
+            ".B..........",
+            ".B..........",
+            ".B..........",
+            "BBB.........",
+            "............",
+        ],
+        Icon::Play => [
+            "............",
+            "..g.........",
+            "..ggg.......",
+            "..ggggg.....",
+            "..ggggggg...",
+            "..ggggggggg.",
+            "..ggggggggg.",
+            "..ggggggg...",
+            "..ggggg.....",
+            "..ggg.......",
+            "..g.........",
+            "............",
+        ],
+        Icon::Pause => [
+            "............",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "..rrr..rrr..",
+            "............",
+        ],
+        Icon::Spark => [
+            ".......yy...",
+            "......yy....",
+            ".....yy.....",
+            "....yy......",
+            "...yyyyyyy..",
+            "......yy....",
+            ".....yy.....",
+            "....yy......",
+            "...yy.......",
+            "..yy........",
+            "............",
+            "............",
+        ],
+        Icon::Hourglass => [
+            ".BBBBBBBBBB.",
+            "..tcccccct..",
+            "..tyyyyyyt..",
+            "...tyyyyt...",
+            "....tyyt....",
+            ".....ty.....",
+            ".....tt.....",
+            "....tcyt....",
+            "...tccyyt...",
+            "..tyyyyyyt..",
+            ".BBBBBBBBBB.",
+            "............",
+        ],
+        Icon::Disk => [
+            "uuuuuuuuuu..",
+            "uuwwwwwwuuu.",
+            "uuwwwwwwuuuu",
+            "uuwSSSSwuuuu",
+            "uuwwwwwwuuuu",
+            "uuuuuuuuuuuu",
+            "uuSSSSSSSSuu",
+            "uuSllllllSuu",
+            "uuSlkkkllSuu",
+            "uuSlkkkllSuu",
+            "uuSSSSSSSSuu",
+            "uuuuuuuuuuuu",
+        ],
+        Icon::Globe => [
+            "....uuuu....",
+            "..uuggguuu..",
+            ".uugggguuuu.",
+            ".uggggguuggu",
+            "uugggguuuggu",
+            "uuugguuugggu",
+            "uuuuguuugggu",
+            "uuuuuuuugguu",
+            ".uuuggguuuu.",
+            ".uuuggguuuu.",
+            "..uuuuuuuu..",
+            "....uuuu....",
+        ],
+        Icon::Heart => [
+            "............",
+            ".rrrr..rrrr.",
+            "rrwrrrrrrrrr",
+            "rwrrrrrrrrrr",
+            "rrrrrrrrrrrr",
+            "rrrrrrrrrrrr",
+            ".rrrrrrrrrR.",
+            "..rrrrrrRR..",
+            "...rrrrRR...",
+            "....rrRR....",
+            ".....RR.....",
+            "............",
+        ],
         Icon::Crate => [
             "............",
             ".BBBBBBBBBB.",
@@ -484,31 +1124,26 @@ fn palette(c: char) -> Option<[u8; 4]> {
         'p' => [170, 84, 214, 255],
         'P' => [110, 46, 150, 255],
         'c' => [150, 210, 240, 255],
+        'e' => [250, 236, 204, 255],
+        'l' => [214, 218, 222, 255],
+        'm' => [196, 98, 62, 255],
+        'M' => [140, 62, 40, 255],
+        'n' => [240, 150, 170, 255],
         _ => [255, 0, 255, 255],
     })
+}
+
+fn rows_to_grid(rows: &[&str], colour: impl Fn(char) -> Option<[u8; 3]>) -> Grid {
+    rows.iter().map(|row| row.chars().map(&colour).collect()).collect()
 }
 
 fn image_for(icon: Icon) -> Image {
     image_from_rows(&pixels(icon))
 }
 
-/// A 12x12 picture from rows of palette letters ('.' = transparent).
+/// A cartoon picture from rows of palette letters ('.' = transparent).
 pub fn image_from_rows(rows: &[&str; SIZE]) -> Image {
-    let mut data = Vec::with_capacity(SIZE * SIZE * 4);
-    for row in rows {
-        for c in row.chars() {
-            data.extend_from_slice(&palette(c).unwrap_or([0, 0, 0, 0]));
-        }
-    }
-    let mut image = Image::new(
-        Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::nearest(); // crisp pixels when scaled up
-    image
+    cartoon(&rows_to_grid(rows, |c| palette(c).map(|p| [p[0], p[1], p[2]])))
 }
 
 #[derive(Resource, Default)]
@@ -541,15 +1176,35 @@ pub fn use_cjk_font(mut fonts: ResMut<Assets<Font>>) {
 }
 
 // ---------------------------------------------------------------------------
-// People: a little pixel figure; skin, hair and clothes picked from the name
+// People: a little cartoon figure with animation frames; skin, hair and clothes from the name
 // ---------------------------------------------------------------------------
 
+/// The poses a person is drawn in. Front poses look a little to the right (flip the sprite
+/// to look left); back poses are seen from behind (walking up the screen).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Pose {
+    Stand,
+    StepA,
+    StepB,
+    ReachUp,
+    Crouch,
+    BackStand,
+    BackStepA,
+    BackStepB,
+    Lying,
+}
+
+pub const POSES: [Pose; 9] = [
+    Pose::Stand, Pose::StepA, Pose::StepB, Pose::ReachUp, Pose::Crouch,
+    Pose::BackStand, Pose::BackStepA, Pose::BackStepB, Pose::Lying,
+];
+
 /// h hair · s skin · k eyes / shoes · c shirt · p trousers · b satchel (traders)
-const PERSON: [&str; SIZE] = [
+const STAND: [&str; SIZE] = [
     "....hhhh....",
     "...hhhhhh...",
     "...hssssh...",
-    "...skssks...",
+    "...sskssk...",
     "....ssss....",
     "..cccccccc..",
     ".sccccccccs.",
@@ -559,7 +1214,67 @@ const PERSON: [&str; SIZE] = [
     "...pp..pp...",
     "..kkk..kkk..",
 ];
-/// Traders carry a satchel on the hip.
+/// Mid-stride: one arm forward, legs apart.
+const STEP_A: [&str; SIZE] = [
+    "....hhhh....",
+    "...hhhhhh...",
+    "...hssssh...",
+    "...sskssk...",
+    "....ssss....",
+    "..ccccccccs.",
+    ".sccccccccs.",
+    ".scccccccc..",
+    "...pppppp...",
+    "..pp....pp..",
+    ".pp......pp.",
+    "kkk......kkk",
+];
+/// The other stride: the other arm forward.
+const STEP_B: [&str; SIZE] = [
+    "....hhhh....",
+    "...hhhhhh...",
+    "...hssssh...",
+    "...sskssk...",
+    "....ssss....",
+    ".scccccccc..",
+    ".sccccccccs.",
+    "..ccccccccs.",
+    "...pppppp...",
+    "..pp....pp..",
+    ".pp......pp.",
+    "kkk......kkk",
+];
+/// Both arms up: lifting, reaching, swinging a tool.
+const REACH_UP: [&str; SIZE] = [
+    "....hhhh....",
+    "...hhhhhh...",
+    "...hssssh...",
+    ".s.sskssk.s.",
+    ".s..ssss..s.",
+    ".cccccccccc.",
+    "..cccccccc..",
+    "..cccccccc..",
+    "...pppppp...",
+    "...pp..pp...",
+    "...pp..pp...",
+    "..kkk..kkk..",
+];
+/// Bent knees, hands out in front: picking up, putting down, working at something.
+const CROUCH: [&str; SIZE] = [
+    "............",
+    "....hhhh....",
+    "...hhhhhh...",
+    "...hssssh...",
+    "...sskssk...",
+    "..cccccccc..",
+    ".cccccccccc.",
+    ".ccccccccsss",
+    "..pppppppp..",
+    "..pp....pp..",
+    "..pp....pp..",
+    ".kkk....kkk.",
+];
+/// Traders carry a satchel on the hip (row, column).
 const SATCHEL: [(usize, usize); 4] = [(6, 8), (6, 9), (7, 8), (7, 9)];
 
 const SKINS: [[u8; 3]; 4] = [[241, 194, 155], [224, 172, 125], [198, 134, 92], [141, 85, 54]];
@@ -575,51 +1290,104 @@ fn name_hash(name: &str) -> u32 {
     name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
 }
 
-/// The figure for one person (same name -> same look).
-pub fn person_image(name: &str, trader: bool, player: bool) -> Image {
+/// Seen from behind: the face is hair.
+fn from_behind(rows: &[&str; SIZE]) -> Vec<String> {
+    rows.iter()
+        .enumerate()
+        .map(|(y, row)| {
+            row.chars()
+                .enumerate()
+                .map(|(x, c)| if (2..=3).contains(&y) && (3..=8).contains(&x) && (c == 's' || c == 'k') { 'h' } else { c })
+                .collect()
+        })
+        .collect()
+}
+
+/// Lying down (asleep, fallen): the standing figure turned on its side, resting on the ground.
+fn lying(rows: &[&str; SIZE]) -> Vec<String> {
+    let grid: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
+    // Turned a quarter: head to the left.
+    let mut turned: Vec<Vec<char>> = (0..SIZE).map(|r| (0..SIZE).map(|c| grid[c][SIZE - 1 - r]).collect()).collect();
+    let last = turned.iter().rposition(|r| r.iter().any(|c| *c != '.')).unwrap_or(SIZE - 1);
+    turned.rotate_right(SIZE - 1 - last);
+    turned.into_iter().map(|r| r.into_iter().collect()).collect()
+}
+
+fn pose_rows(pose: Pose) -> Vec<String> {
+    let own = |rows: &[&str; SIZE]| rows.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+    match pose {
+        Pose::Stand => own(&STAND),
+        Pose::StepA => own(&STEP_A),
+        Pose::StepB => own(&STEP_B),
+        Pose::ReachUp => own(&REACH_UP),
+        Pose::Crouch => own(&CROUCH),
+        Pose::BackStand => from_behind(&STAND),
+        Pose::BackStepA => from_behind(&STEP_A),
+        Pose::BackStepB => from_behind(&STEP_B),
+        Pose::Lying => lying(&STAND),
+    }
+}
+
+fn person_grid(name: &str, trader: bool, player: bool, pose: Pose) -> Grid {
     let h = name_hash(name);
     let skin = SKINS[(h % 4) as usize];
     let hair = HAIRS[((h >> 3) % 6) as usize];
     let shirt = if player { PLAYER_SHIRT } else { SHIRTS[((h >> 7) % 8) as usize] };
     let trousers = TROUSERS[((h >> 11) % 3) as usize];
-    let mut data = Vec::with_capacity(SIZE * SIZE * 4);
-    for (y, row) in PERSON.iter().enumerate() {
-        for (x, c) in row.chars().enumerate() {
-            let c = if trader && SATCHEL.contains(&(y, x)) { 'b' } else { c };
-            let rgb = match c {
-                'h' => Some(hair),
-                's' => Some(skin),
-                'k' => Some([25, 22, 28]),
-                'c' => Some(shirt),
-                'p' => Some(trousers),
-                'b' => Some([120, 78, 40]),
-                _ => None,
-            };
-            data.extend_from_slice(&rgb.map_or([0, 0, 0, 0], |[r, g, b]| [r, g, b, 255]));
-        }
-    }
-    let mut image = Image::new(
-        Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::nearest();
-    image
+    let satchel = trader && !matches!(pose, Pose::Lying);
+    pose_rows(pose)
+        .iter()
+        .enumerate()
+        .map(|(y, row)| {
+            row.chars()
+                .enumerate()
+                .map(|(x, c)| {
+                    let c = if satchel && SATCHEL.contains(&(y, x)) { 'b' } else { c };
+                    match c {
+                        'h' => Some(hair),
+                        's' => Some(skin),
+                        'k' => Some([25, 22, 28]),
+                        'c' => Some(shirt),
+                        'p' => Some(trousers),
+                        'b' => Some([120, 78, 40]),
+                        _ => None,
+                    }
+                })
+                .collect()
+        })
+        .collect()
 }
 
-/// One figure per person, made the first time they are drawn.
+/// The figure for one person in one pose (same name -> same look).
+pub fn person_image(name: &str, trader: bool, player: bool, pose: Pose) -> Image {
+    cartoon(&person_grid(name, trader, player, pose))
+}
+
+/// Every pose of one person.
+#[derive(Clone, Default)]
+pub struct PersonLook {
+    frames: HashMap<Pose, Handle<Image>>,
+}
+
+impl PersonLook {
+    pub fn get(&self, pose: Pose) -> Handle<Image> {
+        self.frames.get(&pose).cloned().unwrap_or_default()
+    }
+}
+
+/// One set of figures per person, made the first time they are drawn.
 #[derive(Resource, Default)]
 pub struct PersonIcons {
-    images: HashMap<(String, bool, bool), Handle<Image>>,
+    looks: HashMap<(String, bool, bool), PersonLook>,
 }
 
 impl PersonIcons {
-    pub fn get(&mut self, name: &str, trader: bool, player: bool, images: &mut Assets<Image>) -> Handle<Image> {
-        self.images
+    pub fn look(&mut self, name: &str, trader: bool, player: bool, images: &mut Assets<Image>) -> PersonLook {
+        self.looks
             .entry((name.to_string(), trader, player))
-            .or_insert_with(|| images.add(person_image(name, trader, player)))
+            .or_insert_with(|| PersonLook {
+                frames: POSES.iter().map(|&p| (p, images.add(person_image(name, trader, player, p)))).collect(),
+            })
             .clone()
     }
 }
@@ -639,12 +1407,27 @@ mod tests {
 
     #[test]
     fn people_look_different_but_always_the_same() {
-        let a = person_image("Ash", false, false);
-        let b = person_image("Sage", false, false);
-        assert_eq!(a.data, person_image("Ash", false, false).data, "same name, same look");
+        let a = person_image("Ash", false, false, Pose::Stand);
+        let b = person_image("Sage", false, false, Pose::Stand);
+        assert_eq!(a.data, person_image("Ash", false, false, Pose::Stand).data, "same name, same look");
         assert_ne!(a.data, b.data, "different people look different");
-        assert_ne!(a.data, person_image("Ash", true, false).data, "traders carry a satchel");
-        assert!(PERSON.iter().all(|r| r.chars().count() == SIZE));
+        assert_ne!(a.data, person_image("Ash", true, false, Pose::Stand).data, "traders carry a satchel");
+        for pose in POSES {
+            let rows = pose_rows(pose);
+            assert_eq!(rows.len(), SIZE, "{pose:?}");
+            assert!(rows.iter().all(|r| r.chars().count() == SIZE), "{pose:?}: {rows:?}");
+        }
+        assert_ne!(a.data, person_image("Ash", false, false, Pose::StepA).data, "walking moves the legs");
+    }
+
+    #[test]
+    fn lying_down_rests_on_the_ground_head_to_the_left() {
+        let rows = lying(&STAND);
+        assert!(rows[SIZE - 1].chars().any(|c| c != '.'), "on the bottom row: {rows:?}");
+        let hair_col = rows.iter().filter_map(|r| r.find('h')).min().unwrap();
+        assert!(hair_col <= 3, "head on the left: {rows:?}");
+        let back = from_behind(&STAND);
+        assert!(!back[3].contains('k'), "no eyes from behind");
     }
 
     #[test]

@@ -1,0 +1,103 @@
+//! See-through walls: a wall, hedge, tree or big fixture standing in front of a person
+//! (drawn over them on screen) fades out so the person stays visible behind it, and comes
+//! back once they have walked out from behind it.
+
+use bevy::prelude::*;
+use bevy::sprite::Anchor;
+
+use crate::anim::Figure;
+use crate::iso;
+use crate::scene::PlayerAvatar;
+
+/// How see-through something is while it hides a person (the player sees most clearly).
+const HIDING_PLAYER: f32 = 0.28;
+const HIDING_NPC: f32 = 0.45;
+/// How fast the fade goes (per second).
+const FADE_RATE: f32 = 9.0;
+
+/// Something tall enough to hide people behind it.
+#[derive(Component, Default)]
+pub struct Occluder {
+    alpha: f32,
+}
+
+impl Occluder {
+    pub fn new() -> Self {
+        Self { alpha: 1.0 }
+    }
+}
+
+/// Screen-space rectangle (min, max) of a sprite standing at `pos`.
+fn screen_rect(pos: Vec2, size: Vec2, anchor: &Anchor) -> (Vec2, Vec2) {
+    let at = iso::to_screen(pos);
+    let min = at - (anchor.0 + Vec2::splat(0.5)) * size;
+    (min, min + size)
+}
+
+fn overlap(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> bool {
+    a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y
+}
+
+/// The middle of a person's body: what must stay visible.
+fn body_rect(rect: (Vec2, Vec2)) -> (Vec2, Vec2) {
+    let size = rect.1 - rect.0;
+    (rect.0 + size * Vec2::new(0.3, 0.12), rect.1 - size * Vec2::new(0.3, 0.2))
+}
+
+#[allow(clippy::type_complexity)]
+pub fn see_through(
+    time: Res<Time>,
+    people: Query<(&Transform, &Sprite, &Anchor, Has<PlayerAvatar>), (With<Figure>, Without<Occluder>)>,
+    mut walls: Query<(&Transform, &mut Sprite, &Anchor, &mut Occluder)>,
+) {
+    let bodies: Vec<((Vec2, Vec2), f32, bool)> = people
+        .iter()
+        .filter_map(|(t, s, a, player)| {
+            let size = s.custom_size?;
+            Some((body_rect(screen_rect(t.translation.truncate(), size, a)), t.translation.z, player))
+        })
+        .collect();
+    let step = (time.delta_secs() * FADE_RATE).min(1.0);
+    for (t, mut sprite, anchor, mut occ) in &mut walls {
+        let Some(size) = sprite.custom_size else { continue };
+        let rect = screen_rect(t.translation.truncate(), size, anchor);
+        let z = t.translation.z;
+        let mut want: f32 = 1.0;
+        for (body, body_z, player) in &bodies {
+            // In front (drawn later) and over the body.
+            if z > *body_z + 0.01 && overlap(rect, *body) {
+                want = want.min(if *player { HIDING_PLAYER } else { HIDING_NPC });
+            }
+        }
+        if (occ.alpha - want).abs() < 0.002 {
+            if occ.alpha == want {
+                continue;
+            }
+            occ.alpha = want;
+        } else {
+            occ.alpha += (want - occ.alpha) * step;
+        }
+        let color = sprite.color.with_alpha(occ.alpha);
+        if sprite.color != color {
+            sprite.color = color;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wall_in_front_overlaps_the_body_behind_it() {
+        let feet = iso::feet(0.1);
+        let person = body_rect(screen_rect(Vec2::ZERO, Vec2::splat(38.0), &feet));
+        // One cell nearer the viewer (south-east on the grid is down the screen).
+        let wall_at = Vec2::new(0.0, -crate::scene::TILE);
+        let wall = screen_rect(wall_at, Vec2::new(iso::CELL_W, 45.0), &iso::feet(0.18));
+        assert!(overlap(wall, person));
+        assert!(iso::depth_z(wall_at) > iso::depth_z(Vec2::ZERO), "and drawn in front");
+        let far = screen_rect(Vec2::new(10.0 * crate::scene::TILE, 0.0), Vec2::new(iso::CELL_W, 45.0), &iso::feet(0.18));
+        assert!(!overlap(far, person), "a wall off to the side hides nothing");
+    }
+}
