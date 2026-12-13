@@ -302,3 +302,20 @@ def test_real_lending_is_not_theft_until_the_deal_ends(town):
     todos.settle(town, "Traveller", lend, "dropped")  # 主人反悔：整笔作废
     assert town.run_query("MATCH ()-[r:ENTRUSTED]->() RETURN count(r) AS n") == [{"n": 0}]
     assert rulebook.holds(town, "theft('Ren', 'Letter1', _)")
+
+
+def test_real_working_on_a_deal_term_does_not_add_a_free_copy(town):
+    import todos
+
+    deals.make(town, ("Traveller", "Ren"), [T("pay", "Traveller", "Ren", cash=1, step=1),
+                                           T("give", "Ren", "Traveller", what="spoon", step=2)], now=1.0)
+    # 她决定去办（Fulfil request → Traveller）：add_goal 记的那条就是约定里那条，不再记一份白给的
+    assert todos.add(town, "Ren", "Traveller", "spoon", now=2.0, source="asked") is None
+    assert len(todos.load(town, "Ren")) == 1
+
+
+def test_a_delivered_thing_closes_as_done_not_broken():
+    import contracts
+
+    assert contracts.closed_status({"type": "deliver", "given": "BowlOfStew"}) == "done"
+    assert contracts.closed_status({"type": "deliver"}) == "broken"

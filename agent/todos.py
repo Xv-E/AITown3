@@ -210,6 +210,9 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
         return None
+    if not todo.get("deal") and any(is_deliver(t) and t.get("for") == for_whom and t.get("kind") == kind
+                                    and not t.get("given") for t in items):
+        return None  # 已经欠着他这类东西（比如约定里的那条）：这是在办那一条，不是再答应一份
     from job_board import offer_for
 
     offer = None if todo.get("deal") else offer_for(world, for_whom, kind)

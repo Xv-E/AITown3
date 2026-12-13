@@ -53,8 +53,8 @@ def closed_status(todo: Dict[str, Any]) -> str:
         return "ended"
     if todo.get("dropped"):
         return "dropped"
-    if todo.get("done") or todo.get("arrived"):
-        return "done"
+    if todo.get("done") or todo.get("arrived") or todo.get("given"):
+        return "done"  # given：交到了的东西（on_give 记的；review 拿掉时存着的那份没有 done）
     if todo.get("withdrawn"):
         return "withdrawn"
     return "broken"
