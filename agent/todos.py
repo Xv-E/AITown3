@@ -100,9 +100,12 @@ def key(todo: Dict[str, Any]) -> str:
     if is_chore(todo):
         return f"chore|{todo.get('key')}"
     if is_task(todo):
-        return f"task|{todo.get('for')}|{goal_key(todo['goal'])}"
+        tail = f"|{todo['deal']}#{todo.get('term')}" if todo.get("deal") else ""
+        return f"task|{todo.get('for')}|{goal_key(todo['goal'])}{tail}"
     if is_shift(todo):
         return f"shift|{todo.get('key')}"
+    if todo.get("deal"):  # 约定里的一条：跟别的答应分开算（同一样东西可以是两笔约定）
+        return f"{todo.get('for')}|{todo.get('kind')}|{todo['deal']}#{todo.get('term')}"
     return f"{todo.get('for')}|{todo.get('kind')}"
 
 
@@ -187,9 +190,10 @@ def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
 
 
 def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str = "",
-        source: str = "asked", pay: int = 0) -> Optional[Dict[str, Any]]:
+        source: str = "asked", pay: int = 0, extra: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """记一条「给 for_whom 弄 what」。已经记着就不再记；对不上世界里的东西也不记。返回新记的那条。
-    pay > 0：这是 for_whom 下的单，交到他手上时他付 who 这么多（settle 里付，跟委托板的酬劳一样）。"""
+    pay > 0：交到他手上时他付 who 这么多（settle 里付，跟委托板的酬劳一样）。
+    extra：一起记上的（约定里的一条：deal / term，见 deals.py）；约定里的不去接委托板上的那张。"""
     for_whom, what = str(for_whom or "").strip(), str(what or "").strip().lower().removeprefix("kind:")
     if not for_whom or not what or for_whom == who:
         return None
@@ -202,12 +206,13 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
             "since": float(now), "source": source, "had": _held(world, for_whom, kind)}
     if int(pay or 0) > 0:
         todo["pay"] = int(pay)
+    todo.update(extra or {})
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
         return None
     from job_board import offer_for
 
-    offer = offer_for(world, for_whom, kind)
+    offer = None if todo.get("deal") else offer_for(world, for_whom, kind)
     if offer is not None:  # 他在委托板上正好挂着这个：接下那张（酬劳照旧）
         offer.update({"what": what, "taken_t": float(now)})
         if why:
@@ -270,16 +275,46 @@ def on_give(world: Any, giver: str, receiver: str, item: str) -> List[Dict[str, 
     return []
 
 
+def set_waiting(world: Any, who: str, todo_key: str, waiting: str) -> None:
+    """约定里的一条：还没轮到（waiting = 在等什么）/ 轮到了（""）。"""
+    items = load(world, who)
+    for t in items:
+        if key(t) == todo_key and (t.get("waiting") or "") != (waiting or ""):
+            if waiting:
+                t["waiting"] = waiting
+            else:
+                t.pop("waiting", None)
+            save(world, who, items)
+            return
+
+
+def close(world: Any, who: str, todo_key: str, *, status: str = "cancelled") -> Optional[Dict[str, Any]]:
+    """不经 settle 拿掉一条（约定作废时对方那几条：不算谁违约）。返回拿掉的那条。"""
+    import contracts
+
+    items = load(world, who)
+    hit = next((t for t in items if key(t) == todo_key), None)
+    if hit is None:
+        return None
+    if contracts.is_contract(hit):
+        contracts.put(world, who, hit, key=key(hit), status=status)
+    save(world, who, [t for t in items if t is not hit])
+    return hit
+
+
 def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: float, text_: str = "",
-             why: str = "", source: str = "promise") -> Optional[Dict[str, Any]]:
+             why: str = "", source: str = "promise",
+             extra: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """记一条「替 for_whom 做 goal」（goal 是决策用的目标：goal / target_entity / args）。
-    已经记着就不再记。目标对不对（有没有这个地方、这个动作）由调用方先查。返回新记的那条。"""
+    已经记着就不再记。目标对不对（有没有这个地方、这个动作）由调用方先查。返回新记的那条。
+    extra 同 add（约定里的一条）。"""
     for_whom = str(for_whom or "").strip()
     if not for_whom or for_whom == who or not isinstance(goal, dict) or not goal.get("goal"):
         return None
     goal = {k: goal[k] for k in ("goal", "target_entity", "args") if goal.get(k)}
     todo = {"type": "task", "for": for_whom, "goal": goal, "text": str(text_ or "").strip()[:80],
             "why": str(why or "")[:200], "since": float(now), "source": source}
+    todo.update(extra or {})
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
         return None
@@ -600,6 +635,8 @@ def goal_of(todo: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def doable_now(todo: Dict[str, Any]) -> bool:
+    if todo.get("waiting"):
+        return False  # 约定里还没轮到的一条（对方那几条先办）
     if is_task(todo):
         return not todo.get("done")
     if is_shift(todo):
@@ -633,7 +670,7 @@ def pick(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str
     """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。
     shown：大模型看到的那份清单（序号按它算；同一拍里先放下了一条，后面的序号也不会错位）。"""
     t = _numbered(shown if shown is not None else listed(load(world, who)), args)
-    if t is None or not any(key(x) == key(t) for x in listed(load(world, who))):
+    if t is None or not any(key(x) == key(t) for x in listed(load(world, who))) or t.get("waiting"):
         return None
     return dict(goal_of(t), todo_key=key(t), reason=f"To do: {text(t)}")
 
@@ -666,7 +703,11 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
         else:
             age = _age(t.get("since"), now)
             pay = f"; pays {t['pay']} cash" if t.get("pay") else ""
-            tail = f" (you promised {t['for']}{', ' + age if age else ''}{pay})"
+            if t.get("deal"):
+                wait = f"; not yet: {t['waiting']}" if t.get("waiting") else ""
+                tail = f" (your part of a deal with {t['for']}{', ' + age if age else ''}{wait})"
+            else:
+                tail = f" (you promised {t['for']}{', ' + age if age else ''}{pay})"
         out.append(head + tail)
     return out
 
@@ -812,6 +853,8 @@ def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]
                 progress = _deliver_progress(t) if t.get("status") != "open" else "nobody has taken it yet"
             else:
                 pay = f", you pay {t['pay']} cash when you get it" if t.get("pay") else ""
+                if t.get("deal"):
+                    pay = " (your deal)"
                 what = f"{who} promised to get you {thing}{pay}" + (f" ({age})" if age else "")
                 progress = _deliver_progress(t)
             out.append(f"- {what} — {progress}")
@@ -838,6 +881,10 @@ def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str
     earned = outcome == "kept" and (todo.get("given") or not is_deliver(todo)) and todo.get("paid") is None
     if earned and int(todo.get("pay") or 0) > 0:
         notes.append(_pay(world, str(todo["for"]), who, int(todo["pay"]), todo))
+    if todo.get("deal"):  # 约定里的一条：付该付的、轮到下一条，或者整笔作废（deals.py）
+        import deals
+
+        notes += deals.on_settled(world, who, todo, outcome)
     from rulebook import happen
 
     got = happen(world, "contract", outcome, who, str(todo["for"]), str(todo.get("type")),

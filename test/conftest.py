@@ -86,3 +86,18 @@ def pytest_pyfunc_call(pyfuncitem):
     if result is False:
         pytest.fail(f"{pyfuncitem.name} returned False (see captured output for the failing check)")
     return True
+
+
+@pytest.fixture(autouse=True)
+def _no_agreement_llm(monkeypatch):
+    """对话后「谁答应了谁什么」那一问（agreements.extract）不去真的大模型：测试里默认问不到。
+    要测它的自己传 invoke 或 monkeypatch agreements._invoke。"""
+    try:
+        import agreements
+    except Exception:  # noqa: BLE001
+        return
+
+    def _offline(prompt):
+        raise RuntimeError("no LLM in tests")
+
+    monkeypatch.setattr(agreements, "_invoke", _offline)

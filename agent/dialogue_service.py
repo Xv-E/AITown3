@@ -247,24 +247,25 @@ PROMISE_NOTE = (
     'If you agree to get or make something for them, put what it is in "promise", the thing\'s own name per thing '
     '(e.g. "bowl of stew", or "beans, water" for two things); otherwise leave it "". '
     "Only promise what you mean to deliver yourself. "
-    'If they are buying it from you (an order, a purchase), put the cash they pay you when you hand it over '
-    'in "price" (a whole number: the real price you know, e.g. 1 for a bowl that costs one note); 0 if it is free. '
-    "They pay on handover, so don't ask for the money first or tell them to fetch it themselves."
+    'If they are buying it from you (an order, a purchase), put what they pay you in "price" '
+    '(a whole number: the real price you know, e.g. 1 for a bowl that costs one note); 0 if it is free. '
+    "They pay you right away when they order, then you get it and hand it over; "
+    "don't tell them to fetch it themselves."
 )
 
 PRICE_MAX = 99
 
 
 def promise_price(raw: Any) -> int:
-    """"price"：对方拿到东西时付她几张钞票（下单 / 买东西）。认 1、"1"、"1 cash"；不像价钱就是 0（白给）。"""
+    """"price"：对方下单时先付她几张钞票（买东西）。认 1、"1"、"1 cash"；不像价钱就是 0（白给）。"""
     m = re.search(r"-?\d+", str(raw if raw is not None else ""))
     if not m:
         return 0
     return max(0, min(PRICE_MAX, int(m.group(0))))
 
 
-def will_do_note() -> str:
-    """回话里答应替对方做的事（不是递一样东西）：去哪、读什么、照料什么……能做的动作从内容包里列出来。"""
+def deed_verbs() -> str:
+    """答应替人做的事能用的动词（内容包里的动作，最多点名一样）：go <place>, read <item>, ..."""
     try:
         from goal_terms import performable_actions
 
@@ -272,12 +273,18 @@ def will_do_note() -> str:
                  for a in performable_actions() if len(a["args"]) <= 1]
     except Exception:  # noqa: BLE001
         verbs = []
+    return ", ".join(["go <place>"] + verbs)
+
+
+def will_do_note() -> str:
+    """回话里答应替对方做的事（不是递一样东西）：去哪、读什么、照料什么……能做的动作从内容包里列出来。"""
     return (
         'If you agree to do something for them other than handing over a thing, list it in "will_do", '
         'one {"do": verb, "what": place or thing} per deed, e.g. [{"do":"read","what":"letter"}] or '
         '[{"do":"go","what":"old ruin"}, {"do":"read","what":"cookbook"}]; otherwise []. '
-        f"Verbs: go <place>{', ' if verbs else ''}{', '.join(verbs)}. "
-        "Only list what you mean to do yourself; something you do right now in this reply needs no will_do."
+        f"Verbs: {deed_verbs()}. "
+        "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "
+        'If they pay you for it, put the cash in "price" too; they pay you first.'
     )
 
 
@@ -1197,31 +1204,40 @@ def situation_brief(world, name: str, topic: str = "") -> str:
     return "\n".join(lines)
 
 
-def on_sale_here(world, name: str, *, limit: int = 3) -> List[str]:
-    """她所在的地方能直接买到的东西（交互表里「Buy …」那种用法）：有人跟她要 / 跟她点，
-    最近的门路是自己买一份递过去（钱对方交货时付），而不是叫人家去找材料。"""
+def sold_here(world, name: str) -> List[Dict[str, Any]]:
+    """她所在的地方能拿钞票直接买到的东西（交互表里「Buy …」那种用法），每样一条：
+    {"thing": 递到手上的那种（archetype）, "price": 几张钞票, "label": 菜单上的说法, "at": 在哪件东西上买, "here": 地点}。"""
     try:
-        from world_interactions import list_interactions, target_location, use_label
+        from world_interactions import list_interactions, spawned_archetype, target_location, use_label
 
         here = _person_location(world, name)
         if not here:
             return []
-        out: List[str] = []
+        out: List[Dict[str, Any]] = []
         seen = set()
         for inter in list_interactions() or []:
             label = use_label(inter)
-            if not label.startswith("Buy ") or (inter.target, label) in seen:
+            thing = spawned_archetype(inter)
+            if not label.startswith("Buy ") or not thing or (inter.target, label) in seen:
                 continue
             if target_location(world, inter.target) != here:
                 continue
             seen.add((inter.target, label))
-            out.append(f"Here at {here}: {label[0].lower()}{label[1:]} at the {inter.target}. If someone orders "
-                       "that from you, you can buy one yourself and hand it over; they pay you when they get it.")
-            if len(out) >= limit:
-                break
+            m = SALE_PRICE.search(label)
+            out.append({"thing": thing, "price": int(m.group(1)) if m else 1, "label": label,
+                        "at": inter.target, "here": here})
         return out
     except Exception:  # noqa: BLE001
         return []
+
+
+def on_sale_here(world, name: str, *, limit: int = 3) -> List[str]:
+    """她所在的地方能直接买到的东西（谁都能买）：有人跟她要这个，她知道最近的门路。"""
+    return [f"Here at {x['here']}: {x['label'][0].lower()}{x['label'][1:]} at the {x['at']}."
+            for x in sold_here(world, name)[:limit]]
+
+
+SALE_PRICE = re.compile(r"\((\d+)\s")
 
 
 def _person_location(world, name: str) -> str:
@@ -2246,138 +2262,119 @@ def write_dialogue_memories(
             )
 
 
-def _handed_over_already(world, dialogue: Dict[str, Any], to: str, kind: str) -> bool:
-    """这次回话里（工具 give_item）已经把这类东西交给 to 了吗。"""
-    items = [str(g.get("item") or "") for g in dialogue.get("given") or [] if g.get("to") == to]
-    items = [i for i in items if i and not i.startswith("$")]
-    if not items:
-        return False
-    from job_board import IS_KIND
-
-    rows = world.run_query(
-        f"MATCH (i:Item) WHERE i.name IN $names AND {IS_KIND} RETURN count(i) AS n",
-        names=items, k=kind.strip().lower(),
-    ) or []
-    return bool(rows and int(rows[0].get("n") or 0) > 0)
-
-
 def _keep_promise(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
-    """回话的人答应给对方弄一样东西：记一份契约（deliver，她欠对方的，双方都看得到）。怎么弄到她自己规划。"""
-    from combat import now
-    from job_board import known_kind
-
-    kept = []
-    # 下单：价钱是这一单的（几样一起买也只付一次），记在第一样上
-    price = promise_price(dialogue.get("price"))
-    for what in promised_things(dialogue.get("promise")):
-        if _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind,
-                             price=price):
-            kept.append(what)
-        if dialogue.get("order"):
-            price = 0  # 这一单的钱记上了（或当场收了）
-    if kept:
-        dialogue["promised"] = ", ".join(kept)
-    note = order_note(dialogue.get("order"), buyer=speaker_a)
-    if note:
-        dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), note) if x)
-
-
-def order_note(order: Any, *, buyer: str) -> str:
-    """给买的人看的一句（客户端在回话上方灰字显示）：下了什么单、交货时付多少；当场交了货就是付了多少。"""
-    if not isinstance(order, dict) or not order.get("what"):
-        return ""
-    thing = str(order["what"]).replace("_", " ")
-    seller = str(order.get("from") or "they")
-    if "paid" in order:
-        return f"{buyer} paid {seller} {int(order['paid'])} cash for the {thing}"
-    return f"Order placed: {seller} will bring {buyer} the {thing}, {int(order.get('price') or 0)} cash on handover"
-
-
-def _keep_one_promise(world, memory, dialogue, speaker_a, speaker_b, location, what, now, known_kind,
-                      *, price: int = 0) -> bool:
-    """答应的其中一样：记一份契约（她的待办清单上一条，对方也看得到）、记进双方记忆。返回记上了没有。
-    price > 0 是一笔买卖（对方下单）：契约上记着对方交货时付她这么多（todos.settle 交到了才付）。"""
-    try:
-        if not known_kind(world, what):
-            logger.info("promise of unknown thing %r ignored", what)
-            return False
-        if _handed_over_already(world, dialogue, speaker_a, what):
-            # 这句话里已经用工具（npc_tools.give_item）递过去了：不用再记一件去弄；是买卖就当场收钱
-            if price > 0:
-                _collect_on_handover(world, memory, dialogue, buyer=speaker_a, seller=speaker_b, what=what,
-                                     price=price, location=location)
-            return False
-        import todos
-
-        # 他在委托板上正好挂着这个：就是接下那张（带酬劳）；办成或放弃都有个交代
-        todo = todos.add(world, speaker_b, speaker_a, what, now=now(world), why=f"I promised {speaker_a} at {location}",
-                         source="promise", pay=price)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("promise failed: %s", e)
-        return False
-    if not todo:
-        return False
-    pay = int(todo.get("pay") or 0)
-    deal = f" for {pay} cash (paid when I hand it over)" if pay else ""
-    their = f" for {pay} cash (I pay when I get it)" if pay else ""
-    if pay:
-        dialogue["order"] = {"what": what, "price": pay, "from": speaker_b}
-    if memory is not None:
-        memory.add(speaker_b, f"I promised {speaker_a} at {location} to get them {what}{deal}.", type="promise",
-                   location=location, actor=speaker_a)
-        memory.add(speaker_a, f"{speaker_b} promised at {location} to get me {what}{their}.", type="promise",
-                   location=location, actor=speaker_b)
-    return True
-
-
-def _collect_on_handover(world, memory, dialogue, *, buyer: str, seller: str, what: str, price: int,
-                         location: str) -> None:
-    """一手交货一手交钱：东西这句话里已经递过去了，买的人当场付（最多付他手上有的，钱只是转手）。"""
-    import money
-
-    paid = money.pay(world, buyer, seller, price)
-    dialogue["order"] = {"what": what, "price": price, "from": seller, "paid": paid}
-    if memory is None or paid <= 0:
-        return
-    short = f" of the {price} agreed" if paid < price else ""
-    memory.add(seller, f"{buyer} paid me {paid} cash{short} for {what} at {location}.", type="trade",
-               location=location, actor=buyer)
-    memory.add(buyer, f"I paid {seller} {paid} cash{short} for {what} at {location}.", type="trade",
-               location=location, actor=seller)
+    """回话的人答应给对方弄东西（promise；对方付钱就是 price）：记成一笔约定（deals.py）。怎么弄到她自己规划。"""
+    _make_deal(world, memory, dialogue, speaker_a, speaker_b, location,
+               reply_terms(world, dialogue, speaker_a, speaker_b, deeds=False))
 
 
 def _keep_will_do(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
-    """回话的人答应替对方做几件事（去哪、读什么……）：每件对到一个决策目标，记成她的待办。
+    """回话的人答应替对方做几件事（will_do：去哪、读什么……）：记成一笔约定，每件对到一个决策目标。
     对不上的（没有这个动作、地方、东西）不记，只打日志。"""
-    import todos
+    _make_deal(world, memory, dialogue, speaker_a, speaker_b, location,
+               reply_terms(world, dialogue, speaker_a, speaker_b, things=False))
+
+
+def reply_terms(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, *, things: bool = True,
+                deeds: bool = True) -> List[Dict[str, Any]]:
+    """回话 JSON 里回话那方自己填的（promise / will_do / price）→ 约定的条款：
+    有价钱就是对方先付（第 1 步），她再给 / 再做（第 2 步）；这句话里已经递过去的那样记成办完了。"""
+    import deals
+
+    price = promise_price(dialogue.get("price"))
+    step = 2 if price else 1
+    terms = [deals.term("pay", speaker_a, speaker_b, cash=price, step=1)] if price else []
+    for what in promised_things(dialogue.get("promise")) if things else []:
+        terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
+    for deed in will_do_list(dialogue.get("will_do")) if deeds else []:
+        terms.append(deals.term("do", speaker_b, speaker_a, do=deed, step=step))
+    return terms if len(terms) > (1 if price else 0) else []
+
+
+def _handed_item(world, dialogue: Dict[str, Any], to: str, kind: str) -> str:
+    """这次回话里（工具 give_item）交给 to 的、是这类东西的那件；没有就是 ""。"""
+    items = [str(g.get("item") or "") for g in dialogue.get("given") or [] if g.get("to") == to]
+    items = [i for i in items if i and not i.startswith("$")]
+    if not items:
+        return ""
+    from job_board import IS_KIND
+
+    for item in items:
+        rows = world.run_query(
+            f"MATCH (i:Item) WHERE i.name IN $names AND {IS_KIND} RETURN count(i) AS n",
+            names=[item], k=kind.strip().lower(),
+        ) or []
+        if rows and int(rows[0].get("n") or 0) > 0:
+            return item
+    return ""
+
+
+def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str,
+               terms: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """把一笔约定的条款记下来（deals.make）：玩家答应去做的事不记（没人替他过待办，了结不了）；
+    这句话里已经交过去的东西那条记成办完了。结果写回 dialogue：promised / will_do_kept / deals / aside。"""
+    import deals
     from combat import now
 
-    kept = []
-    for deed in will_do_list(dialogue.get("will_do")):
-        try:
-            goal, said = todos.task_goal(world, speaker_b, deed["do"], deed["what"])
-        except Exception as e:  # noqa: BLE001
-            logger.debug("will_do %r failed: %s", deed, e)
-            continue
-        if goal is None:
-            logger.info("will_do %r ignored: %s", deed, said)
-            continue
-        try:
-            todo = todos.add_task(world, speaker_b, speaker_a, goal, now=now(world), text_=said,
-                                  why=f"I promised {speaker_a} at {location}")
-        except Exception as e:  # noqa: BLE001
-            logger.debug("will_do todo failed: %s", e)
-            continue
-        if todo is None:
-            continue  # 已经记着了
-        kept.append(said)
-        if memory is not None:
-            memory.add(speaker_b, f"I told {speaker_a} at {location} I would {said}.", type="promise",
-                       location=location, actor=speaker_a)
-            memory.add(speaker_a, f"{speaker_b} told me at {location} they would {said}.", type="promise",
-                       location=location, actor=speaker_b)
-    if kept:
-        dialogue["will_do_kept"] = kept
+    terms = [t for t in terms if not (t["kind"] == "do" and _is_player_name(world, t["by"]))]
+    for t in terms:
+        if t["kind"] == "give" and t["by"] == speaker_b:
+            item = _handed_item(world, dialogue, speaker_a, t["what"])
+            if item:
+                t.update(state="done", given=item)
+    if not any(t["kind"] != "pay" for t in terms):
+        return None
+    one_sided = all(t["by"] == speaker_b and t["kind"] in ("give", "do") for t in terms)
+    try:
+        deal, note = deals.make(world, (speaker_a, speaker_b), terms, now=now(world), location=location,
+                                memory=None if one_sided else memory)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("deal between %s and %s failed: %s", speaker_a, speaker_b, e)
+        return None
+    if deal is None:
+        if "can't pay" in note:
+            dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), f"No deal: {note}") if x)
+        return None
+    mine = [t for t in deal["terms"] if t["by"] == speaker_b and t.get("todo")]
+    things = [t["what"] for t in mine if t["kind"] == "give"]
+    done = [t.get("said") or "" for t in mine if t["kind"] == "do"]
+    if things:
+        dialogue["promised"] = ", ".join(x for x in (dialogue.get("promised"), ", ".join(things)) if x)
+    if done:
+        dialogue["will_do_kept"] = list(dialogue.get("will_do_kept") or []) + done
+    dialogue.setdefault("deals", []).append(deal["id"])
+    if not one_sided or any(t["kind"] == "pay" for t in deal["terms"]):
+        dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), note) if x)
+    if one_sided and memory is not None:  # 只是她答应对方：照原来的说法记进双方记忆
+        for t in mine:
+            if t["kind"] == "give":
+                mine_line = f"I promised {speaker_a} at {location} to get them {t['what']}."
+                their_line = f"{speaker_b} promised at {location} to get me {t['what']}."
+            else:
+                mine_line = f"I told {speaker_a} at {location} I would {t.get('said')}."
+                their_line = f"{speaker_b} told me at {location} they would {t.get('said')}."
+            memory.add(speaker_b, mine_line, type="promise", location=location, actor=speaker_a)
+            memory.add(speaker_a, their_line, type="promise", location=location, actor=speaker_b)
+    return deal
+
+
+def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
+    """这次对话里谈成的约定，一律记成约定（deals.py）：谁答应谁、给东西还是做事、借出 / 准拿、要不要钱、
+    谁先谁后都写在条款里。像是谈成了什么（或回话填了 promise / will_do），再问一次大模型把整笔条款列出来
+    （agreements.extract，双方的都算）；问不到就用回话那方自己填的。"""
+    import agreements
+
+    history = dialogue.pop("_history", None)
+    talk = {**dialogue, "_history": history or []}
+    found: List[List[Dict[str, Any]]] = []
+    if (dialogue.get("source") == "llm" and os.getenv("AGREEMENT_EXTRACT", "1").strip().lower() not in ("0", "false", "no")
+            and agreements.need_extract(talk, speaker_a, speaker_b)):
+        found = agreements.extract(talk, speaker_a, speaker_b, location)
+    if not found:
+        own = reply_terms(world, dialogue, speaker_a, speaker_b)
+        found = [own] if own else []
+    for terms in found:
+        _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
 
 
 def _apply_heart_outcomes(
@@ -2394,10 +2391,7 @@ def _apply_heart_outcomes(
     for who, key in ((speaker_b, "mood"), (speaker_a, "speaker_mood")):
         if dialogue.get(key):
             apply_mood(world, who, dialogue[key])
-    if dialogue.get("promise"):
-        _keep_promise(world, memory, dialogue, speaker_a, speaker_b, location)
-    if dialogue.get("will_do"):
-        _keep_will_do(world, memory, dialogue, speaker_a, speaker_b, location)
+    _keep_agreements(world, memory, dialogue, speaker_a, speaker_b, location)
     for giver, helper, key in (
         (speaker_b, speaker_a, "favor"),
         (speaker_a, speaker_b, "speaker_favor"),
@@ -2469,6 +2463,8 @@ def handle_talk_dialogue(
         apply_trust=False,
         loop=loop,
     )
+    if history:
+        dialogue["_history"] = list(history)[-6:]  # 约定可能是前几句谈下来的（_keep_agreements 用完就拿掉）
     return apply_talk_dialogue(
         world, dialogue, speaker_a, speaker_b, location, memory=memory, player_message=player_message
     )
