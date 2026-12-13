@@ -173,31 +173,22 @@ def test_goals_about_money_itself_are_not_split(every_pack):
 # ---------- 钞票：查钱、付钱、发钱、旧存档换算 ----------
 
 class Bank:
-    """假图：只认 money.py 发的那几条查询。"""
+    """假图：钞票一叠一叠的（test/fake_stacks.py），外加 migrate 里旧存档那几条查询。"""
 
     def __init__(self, people=None):
-        self.held = {}  # 钞票名 -> 谁
-        self.items = {}  # 名字 -> 属性
+        from fake_stacks import StackStore
+
+        self.store = StackStore()
         self.people = dict(people or {})  # 名字 -> 属性（coins 之类）
 
-    def cash_of(self, who):
-        return sorted(n for n, h in self.held.items() if h == who and self.items[n].get("item_kind") == "cash")
+    @property
+    def items(self):
+        return self.store.items
 
     def run_query(self, q, **k):
-        if "RETURN count(i) AS n" in q and "DELETE h" not in q and "SET i.item_kind" not in q:
-            return [{"n": len(self.cash_of(k["w"]))}]
-        if "DELETE h" in q:
-            moved = self.cash_of(k["f"])[:k["n"]]
-            for n in moved:
-                self.held[n] = k["t"]
-            return [{"n": len(moved)}]
-        if "STARTS WITH 'Cash_'" in q:
-            return [{"name": n} for n in self.items if n == "Cash" or n.startswith("Cash_")]
-        if "UNWIND $names" in q:
-            for n in k["names"]:
-                self.items[n] = dict(k["props"])
-                self.held[n] = k["w"]
-            return []
+        got = self.store.query(q, k)
+        if got is not None:
+            return got
         if "SET i.item_kind = $k" in q:
             old = [n for n, p in self.items.items() if p.get("item_kind") in k["old"]]
             for n in old:
@@ -214,27 +205,94 @@ class Bank:
 def test_cash_changes_hands_and_never_appears_from_nowhere():
     bank = Bank()
     assert money.mint(bank, "Mara", 3) == 3 and money.have(bank, "Mara") == 3
-    assert sorted(bank.items) == ["Cash", "Cash_2", "Cash_3"]
+    assert sorted(bank.items) == ["Cash"] and bank.items["Cash"]["count"] == 3  # 一叠，不是三个节点
     assert money.pay(bank, "Mara", "Ada", 2) == 2
     assert (money.have(bank, "Mara"), money.have(bank, "Ada")) == (1, 2)
+    assert len(bank.items) == 2  # 每人一叠
     assert money.pay(bank, "Mara", "Ada", 5) == 1  # 只付得出手上有的
+    assert bank.store.stacks_of("Mara") == [] and len(bank.store.stacks_of("Ada")) == 1  # 付光了那叠就没了，合进对方那叠
     assert money.pay(bank, "Ada", "Ada", 1) == 0 and money.pay(bank, "Ada", "Mara", 0) == 0
-    assert money.mint(bank, "Ada", 1) == 1 and "Cash_4" in bank.items  # 名字不重复
-    assert len(bank.items) == 4  # 付钱只是转手
+    assert money.pay(bank, "Mara", "Ada", 1) == 0  # 没钱付不出
+    assert money.mint(bank, "Ada", 1) == 1 and money.have(bank, "Ada") == 4 and len(bank.items) == 1  # 加到那叠上
+    assert money.pay(bank, "Ada", "Mara", 4) == 4 and money.have(bank, "Mara") == 4  # 整叠递过去
 
 
 def test_old_saves_turn_coins_into_cash():
     bank = Bank(people={"Mara": {"coins": 2.7}, "Ada": {}})
     bank.items["Coin1"] = {"item_kind": "coin"}
-    bank.held["Coin1"] = "Ada"
-    assert money.migrate(bank) == {"coins_items": 1, "people": 1, "minted": 2}
+    bank.store.where["Coin1"] = ("person", "Ada")
+    got = money.migrate(bank)
+    assert {k: got[k] for k in ("coins_items", "people", "minted")} == {"coins_items": 1, "people": 1, "minted": 2}
     assert money.have(bank, "Mara") == 2 and money.have(bank, "Ada") == 1
     assert "coins" not in bank.people["Mara"]
-    assert money.migrate(bank) == {"coins_items": 0, "people": 0, "minted": 0}  # 再来一遍没事
+    assert bank.items["Coin1"]["count"] == 1  # 旧的一张也写上 count
+    again = money.migrate(bank)
+    assert {k: again[k] for k in ("coins_items", "people", "minted", "merged")} == \
+        {"coins_items": 0, "people": 0, "minted": 0, "merged": 0}  # 再来一遍没事
+
+
+def test_old_per_note_saves_fold_into_one_stack_each():
+    """旧存档：一张钞票一个节点（Cash、Cash_2……）。读回来每人 / 每处合成一叠，钱数不变。"""
+    bank = Bank()
+    bank.store.give("Mara", "cash", 3, per_note=True)
+    bank.store.give("Ada", "cash", 2, per_note=True)
+    bank.items["Cash_9"] = {"item_kind": "cash", "archetype": "cash"}
+    bank.store.where["Cash_9"] = ("loc", "Square")  # 地上一张
+    bank.items["Cash_10"] = {"item_kind": "cash", "archetype": "cash"}
+    bank.store.where["Cash_10"] = ("loc", "Square")
+    assert money.have(bank, "Mara") == 3  # 合之前也照数
+    got = money.migrate(bank)
+    assert got["merged"] == 1 + 2 + 1
+    assert (money.have(bank, "Mara"), money.have(bank, "Ada")) == (3, 2)
+    assert len(bank.store.stacks_of("Mara")) == 1 and len(bank.store.stacks_of("Ada")) == 1
+    ground = [n for n, w in bank.store.where.items() if w == ("loc", "Square")]
+    assert ground == ["Cash_9"] and bank.items["Cash_9"]["count"] == 2  # 留下名字最早的那张
+    assert money.migrate(bank)["merged"] == 0
+
+
+def test_a_stack_is_split_off_one_and_merged_where_it_lands():
+    """通用的挪动（give / drop / pick_up 的 unlink + link）：从一叠里拆一张，到了那边合进那边的一叠。"""
+    import stacks
+
+    bank = Bank()
+    bank.store.give("Mara", "cash", 5, name="Cash")
+    bank.store.give("Ada", "cash", 2, name="Cash_2")
+    piece = stacks.split(bank, "Cash", 1)
+    assert piece != "Cash" and bank.items["Cash"]["count"] == 4 and bank.items[piece]["count"] == 1
+    assert piece not in bank.store.where  # 拆出来的还没挂在哪
+    bank.store.where[piece] = ("person", "Ada")
+    assert stacks.merge(bank, piece) == "Cash_2" and piece not in bank.items
+    assert (money.have(bank, "Mara"), money.have(bank, "Ada")) == (4, 3)
+    # 整叠不超过要拆的数：不拆，整叠拿走
+    assert stacks.split(bank, "Cash_2", 3) == "Cash_2" and stacks.split(bank, "Cash_2", 9) == "Cash_2"
+    # 不是成叠的东西不拆不合
+    bank.items["Knife"] = {"item_kind": "knife"}
+    bank.store.where["Knife"] = ("person", "Ada")
+    assert stacks.split(bank, "Knife", 1) == "Knife" and stacks.merge(bank, "Knife") == "Knife"
+    # 用掉：减一张，用光了删掉
+    assert stacks.consume(bank, "Cash_2", 1) == 1 and money.have(bank, "Ada") == 2
+    assert stacks.consume(bank, "Cash_2", 5) == 2 and "Cash_2" not in bank.items
+
+
+def test_only_kinds_marked_stackable_stack(every_pack):
+    import stacks
+
+    assert stacks.stackable_kinds() == {"cash"}  # 先只有钞票（cash.json 里 "stackable": true）
+    assert stacks.is_stackable({"item_kind": "cash"}) and not stacks.is_stackable({"item_kind": "produce"})
+    assert stacks.count_of({"count": 12}) == 12 and stacks.count_of({}) == 1
+
+
+def test_planning_counts_the_stack_not_the_node():
+    snap = Snap(coins=0)
+    snap.objects["KaiCash"] = ("Item", {"item_kind": "cash", "archetype": "cash", "count": 7})
+    snap.holder["KaiCash"] = "Kai"
+    assert money.coins_of(snap, "Kai") == 7
+    assert money.with_cash_counts(snap).objects["Kai"][1]["coins"] == 7
 
 
 def test_lists_fold_cash_into_one_entry():
     assert money.fold([("Knife", "knife"), ("Cash", "cash"), ("Cash_2", "cash")]) == ["Knife", "2 cash"]
+    assert money.fold([("Knife", "knife"), ("Cash", "cash", 12)]) == ["Knife", "12 cash"]  # 一叠按 count
     assert money.fold([("Knife", "knife")]) == ["Knife"]
 
 
@@ -252,3 +310,74 @@ def test_actions_pay_and_check_cash(monkeypatch):
     assert ok
     graph_ops.apply_op(bank, {"op": "pay", "from": "@c", "to": "@seller", "amount": "@i.price", "scale": 0.5}, ctx)
     assert (money.have(bank, "Kai"), money.have(bank, "Reed")) == (1, 4)
+
+
+class Street(Bank):
+    """够 graph_ops 的 link / unlink / delete_entity / transfer 用：人手上、地上、箱子里。"""
+
+    _REL = {("Person", "Item", "HAS_ITEM"): ("person", "a", "b"), ("Item", "Item", "CONTAINS"): ("box", "a", "b"),
+            ("Item", "Location", "LOCATED_AT"): ("loc", "b", "a")}
+
+    def link_entities(self, a, al, b, bl, rel):
+        kind, at, item = self._REL[(al, bl, rel)]
+        self.store.where[{"a": a, "b": b}[item]] = (kind, {"a": a, "b": b}[at])
+
+    def delete_entity(self, name, label="Item"):
+        self.store._drop(name)
+
+    def run_query(self, q, **k):
+        import re
+
+        m = re.match(r"\s*MATCH \(a:(\w+) \{name: \$a\}\)-\[r:(\w+)\]->\(b:(\w+) \{name: \$b\}\)\s+DELETE r", q)
+        if m:
+            kind, at, item = self._REL[(m.group(1), m.group(3), m.group(2))]
+            name, holder = (k["b"], k["a"]) if item == "b" else (k["a"], k["b"])
+            if self.store.where.get(name) == (kind, holder):
+                del self.store.where[name]
+            return []
+        return super().run_query(q, **k)
+
+
+def test_giving_dropping_and_paying_at_a_stall_move_one_note_at_a_time(every_pack):
+    import graph_ops
+
+    acts = every_pack.actions
+    w = Street()
+    w.store.give("Mara", "cash", 5, name="Cash")
+    w.store.give("Ada", "cash", 1, name="Cash_2")
+    # give：从 Mara 那叠拆一张，合进 Ada 那叠
+    graph_ops.apply_all(w, acts["give"]["effects"], {"giver": "Mara", "i": "Cash", "receiver": "Ada", "l": "Square"})
+    assert (w.store.held("Mara"), w.store.held("Ada")) == (4, 2) and len(w.items) == 2
+    # drop 两次：地上一叠 2 张
+    for _ in range(2):
+        graph_ops.apply_all(w, acts["drop"]["effects"], {"c": "Mara", "i": "Cash", "l": "Square"})
+    ground = [n for n, at in w.store.where.items() if at == ("loc", "Square")]
+    assert len(ground) == 1 and w.items[ground[0]]["count"] == 2 and w.store.held("Mara") == 2
+    # pick_up：从地上那叠拿一张
+    graph_ops.apply_all(w, acts["pick_up"]["effects"], {"c": "Ada", "i": ground[0], "l": "Square"})
+    assert w.store.held("Ada") == 3 and w.items[ground[0]]["count"] == 1
+    # 摊档（streets 的 cash 原型：unlink @tool、link 给摊主）：一张进摊主口袋
+    ops = [{"op": "unlink", "a": "@actor", "a_label": "Person", "b": "@tool", "b_label": "Item", "rel": "HAS_ITEM"},
+           {"op": "link", "a": "@owner", "a_label": "Person", "b": "@tool", "b_label": "Item", "rel": "HAS_ITEM"}]
+    graph_ops.apply_all(w, ops, {"actor": "Ada", "tool": w.store.stacks_of("Ada")[0], "owner": "Lin"})
+    assert (w.store.held("Ada"), w.store.held("Lin")) == (2, 1)
+    # consume: true（delete_entity @tool）：用掉一张，不是整叠
+    graph_ops.apply_all(w, [{"op": "delete_entity", "entity": "@tool", "label": "Item"}],
+                        {"tool": w.store.stacks_of("Ada")[0]})
+    assert w.store.held("Ada") == 1
+    # transfer 带 count（街头规则交保护费）：按数量一次挪
+    graph_ops.apply_all(w, [{"op": "transfer", "from": "@a", "to": "@b", "kind": "cash", "count": 2}],
+                        {"a": "Mara", "b": "Lin"})
+    assert (w.store.held("Mara"), w.store.held("Lin")) == (0, 3)
+    # 钱的总数不变：5 + 1 - 1（用掉的）
+    assert sum(w.store._units(n) for n in w.items) == 5
+
+
+def test_lists_and_sightings_count_the_stack():
+    from alike import Alike, entity_refs, fold
+    from knowledge import describe_sighting
+
+    alike = Alike({"Cash": "cash", "Kale1": "kale", "Kale2": "kale"}, counts={"Cash": 12})
+    assert fold(["Cash", "Kale1", "Kale2"], alike) == ["12 cash", "2 kale"]
+    assert entity_refs(["Cash", "Kale1"], alike) == ["kind:cash (x12)", "kind:kale (x1)"]
+    assert describe_sighting("Pier", {"Cash": "Lin"}, [], {"Cash": "cash"}, alike) == "Saw Lin holding 12 cash at Pier."

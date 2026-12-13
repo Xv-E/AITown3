@@ -1567,9 +1567,17 @@ pub struct ItemInfo {
     pub risk: Option<f32>,
     #[serde(default)]
     pub cure_power: Option<f32>,
+    /// A stack (cash): how many are in this one node. Missing / 0 = one thing.
+    #[serde(default, deserialize_with = "lenient_i32")]
+    pub count: i32,
 }
 
 impl ItemInfo {
+    /// How many things this entry is (a stack of cash is one entry with a count).
+    pub fn units(&self) -> usize {
+        self.count.max(1) as usize
+    }
+
     /// How it is used up, if it can be (the server's use_item takes only these: food, drink,
     /// medicine; never money, tools or materials).
     pub fn consume_verb(&self) -> Option<&'static str> {

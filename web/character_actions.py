@@ -24,7 +24,7 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
                coalesce(p.role, 'npc') AS role,
                l.name AS location,
                collect(DISTINCT CASE WHEN coalesce(i.item_kind, '') <> 'cash' THEN i.name END) AS held_items,
-               size([(p)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | c]) AS coins,
+               reduce(t = 0, x IN [(p)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | coalesce(c.count, 1)] | t + x) AS coins,
                p.personality AS personality,
                p.background AS background,
                p.parent_goal AS parent_goal,
@@ -227,7 +227,7 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
                coalesce(i.footprint_w, 1) AS w, coalesce(i.footprint_h, 1) AS h,
                coalesce(i.archetype, '') AS archetype,
                [k IN keys(i) WHERE k STARTS WITH 'need_' AND i[k] > 0 | substring(k, 5) + ' ' + toString(i[k])] AS needs,
-               i.stock AS stock,
+               i.stock AS stock, coalesce(i.count, 1) AS count,
                i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
                i.disease AS disease, i.cure_power AS cure_power
         ORDER BY name
@@ -268,6 +268,7 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
             "w": int(r.get("w") or 1),
             "h": int(r.get("h") or 1),
             "archetype": r.get("archetype") or "",
+            "count": int(r.get("count") or 1),  # 一叠钞票有几张（agent/stacks.py）
             "_loc": loc,
         }
         for k in _CONSUMABLE_PROPS:
@@ -285,7 +286,7 @@ _ITEM_DETAIL = """
                coalesce(i.description, '') AS description,
                coalesce(i.value, 0) AS value,
                coalesce(i.for_sale, false) AS for_sale,
-               i.price AS price,
+               i.price AS price, coalesce(i.count, 1) AS count,
                [(o:Person)-[:OWNS]->(i) | o.name][0] AS owner,
                i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
                i.disease AS disease, i.cure_power AS cure_power
@@ -300,6 +301,7 @@ def _item_detail(r: Dict[str, Any]) -> Dict[str, Any]:
         "description": r.get("description") or "",
         "value": int(float(r.get("value") or 0)),
         "owner": r.get("owner") or "",  # "" = 没主，谁拿归谁
+        "count": int(r.get("count") or 1),  # 成叠的（钞票）有几件
     }
     if r.get("for_sale"):
         d["for_sale"] = True
@@ -335,7 +337,7 @@ def containers_at_location(world, loc: str) -> List[Dict[str, Any]]:
                collect(CASE WHEN i IS NULL THEN NULL ELSE {
                    name: i.name, item_kind: coalesce(i.item_kind, ''),
                    description: coalesce(i.description, ''), value: coalesce(i.value, 0),
-                   for_sale: coalesce(i.for_sale, false), price: i.price,
+                   for_sale: coalesce(i.for_sale, false), price: i.price, count: coalesce(i.count, 1),
                    owner: [(o:Person)-[:OWNS]->(i) | o.name][0]
                } END) AS items
         ORDER BY box

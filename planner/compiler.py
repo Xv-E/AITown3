@@ -87,6 +87,16 @@ def _widen(a: str, b: str) -> str:
     return "object"
 
 
+def _units(obj: "Obj") -> int:
+    """这个对象算几件：一叠（count，agent/stacks.py）按数量，别的 1 件；预留的生成位 1 件。"""
+    if obj.pool:
+        return 1
+    try:
+        return max(1, int((obj.props or {}).get("count") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 # ---------- 手动剪枝配置 ----------
 
 @dataclass
@@ -1484,8 +1494,10 @@ class Compiler:
             if o.type == "item" and o.ptype not in _MEMBERS:
                 classes.setdefault(o.ptype, []).append(o)
         for cls, members in list(classes.items()):
-            if (len(members) < self.cfg.count_min or any(m.id in named for m in members)
-                    or not self._uniform(members, dynamic)):
+            # 一叠（钞票，count = 几张，agent/stacks.py）一个节点就是好几件：不够 count_min 也按数量算，不然一叠只当一件
+            stacked = any(_units(m) > 1 for m in members)
+            if ((sum(_units(m) for m in members) < self.cfg.count_min and not stacked)
+                    or any(m.id in named for m in members) or not self._uniform(members, dynamic)):
                 classes.pop(cls)
         if not classes:
             return
@@ -1512,7 +1524,7 @@ class Compiler:
                 self.objs.pop(m.id, None)
                 if not m.pool:
                     self.by_name.pop(m.name, None)
-            self.report.add(cls, "", f"{len(members)} interchangeable items counted instead of listed")
+            self.report.add(cls, "", f"{sum(_units(m) for m in members)} interchangeable items counted instead of listed")
         if not self._counts_as_numbers():
             for i in range(self._count_cap + 1):
                 self.objs[f"n{i}"] = Obj(f"n{i}", f"n{i}", "num", {}, "", "num")
@@ -1530,7 +1542,7 @@ class Compiler:
         top = need
         made = getattr(self, "_spawned", set())
         for cls, members in classes.items():
-            real = len([m for m in members if not m.pool])
+            real = sum(_units(m) for m in members if not m.pool)
             top = max(top, real + (supply if cls in made else 0))  # 有动作会生成它，才加上能生成的
         for sch in schemas:
             for lit in sch.pre:
@@ -1595,7 +1607,7 @@ class Compiler:
                     key = (cls, "pool", "")
                 else:
                     continue
-                out[key] = out.get(key, 0) + 1
+                out[key] = out.get(key, 0) + _units(m)  # 一叠按 count 算
             if any(m.pool for m in members):
                 out[(cls, "pool", "")] = self._count_cap  # 能生成多少就生成多少，不再受预留个数限制
         return out

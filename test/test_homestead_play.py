@@ -233,7 +233,8 @@ def test_market_day_sells_the_surplus_for_cash():
     facts = home() + edict("E1", "market_day") + goods
     effs = phase(facts, "homestead", t(3, 5.5), t(3, 6.5))
     assert len(find(effs, op="delete_entity")) == 3, "keep 5"
-    assert len(find(effs, op="spawn_item", archetype="cash")) == 9, "3 × 6 / 2"
+    (cash,) = find(effs, op="spawn_item", archetype="cash")
+    assert cash["count"] == 9, "3 × 6 / 2, one stack of notes"
 
 
 def test_a_feast_at_the_end_of_autumn():
@@ -267,6 +268,14 @@ def test_the_peddler_sells_one_thing_after_another_for_coins():
     assert {"op": "spawn_item", "archetype": "toy", "held_by": "Keeper"} in effs
     assert len(find(effs, op="delete_entity")) == 6
     assert {"op": "set_prop", "entity": "Cart", "label": "Item", "prop": "sold", "value": 1} in effs
+    # 钞票是一叠（count = 7）：从那叠里扣 6 张
+    stack = node("Item", "Cash", item_kind="cash", count=7) + rel("HAS_ITEM", "Keeper", "Cash")
+    effs = answers(home() + cart + stack, "E", "after(barter('Keeper', 'Cart'), E)")
+    assert {"op": "delete_entity", "entity": "Cash", "label": "Item", "count": 6} in effs
+    assert {"op": "spawn_item", "archetype": "toy", "held_by": "Keeper"} in effs
+    short = node("Item", "Cash", item_kind="cash", count=5) + rel("HAS_ITEM", "Keeper", "Cash")
+    (note,) = find(answers(home() + cart + short, "E", "after(barter('Keeper', 'Cart'), E)"), op="note")
+    assert "you have 5" in note["text"]
     (note,) = answers(home() + cart, "E", "after(barter('Keeper', 'Cart'), E)")
     assert "wants 6 coins" in note["text"]
     leaving = phase(home() + cart, "events", t(3, 5.5), t(3, 6.5))

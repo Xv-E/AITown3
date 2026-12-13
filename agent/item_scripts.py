@@ -515,7 +515,7 @@ def _count_kind(world: "Neo4jWorld", kind: str) -> int:
         """
         MATCH (i:Item)
         WHERE coalesce(i.item_kind, '') = $k
-        RETURN count(i) AS n
+        RETURN sum(coalesce(i.count, 1)) AS n
         """,
         k=kind,
     )

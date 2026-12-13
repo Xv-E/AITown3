@@ -7,7 +7,7 @@ class World:
     def run_query(self, q, **k):
         if "p.doing" in q:
             return [{"doing": "get some fish (because Routine: fish off the pier)", "trader": False}]
-        if "item_kind: $k" in q and "count(i)" in q:
+        if "stacks:held" in q:  # money.have：那叠钞票几张
             return [{"n": 5}]
         if "c.kind = 'deliver'" in q:  # 委托板上的委托（契约，还没人接）
             import json

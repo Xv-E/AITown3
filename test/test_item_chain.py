@@ -174,3 +174,20 @@ def test_alert_conditions_turn_into_the_change_wanted():
     assert wanted_change({"prop_gt": ["need_log", 0]}) == {"prop": "need_log", "dir": "down"}
     assert wanted_change({"prop_false": "lit"}) == {"prop": "lit", "dir": "up"}
     assert wanted_change({}) is None
+
+
+def test_kind_placeholders_can_share_one_stack():
+    """成叠的（钞票，agent/stacks.py）：一叠 3 张能绑两个占位；一张的那叠只够绑一个。"""
+    from item_chain import resolve_step_args
+
+    class Wallet:
+        def __init__(self, units):
+            self.units = units
+
+        def run_query(self, q, **k):
+            return [{"name": "Cash", "units": self.units}] if "Cash" not in k["skip"] else []
+
+    assert resolve_step_args(Wallet(3), "Kai", ["Kai", "kind:cash", "kind:cash", "Stall"], "use_on") == \
+        ["Kai", "Cash", "Cash", "Stall"]
+    assert resolve_step_args(Wallet(1), "Kai", ["Kai", "kind:cash", "kind:cash", "Stall"], "use_on") == \
+        ["Kai", "Cash", "kind:cash", "Stall"]

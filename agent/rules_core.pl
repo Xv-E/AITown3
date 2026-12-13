@@ -96,6 +96,9 @@ rel(T, A, B, Props) :-
 
 rel_prop(T, A, B, K, V) :- rel(T, A, B, Props), memberchk(K-V, Props).
 
+% 一个物品节点算几件：成叠的（钞票，count = 几张，agent/stacks.py）按 count，别的 1 件
+item_units(I, N) :- ( prop(I, count, N0), number(N0) -> N is integer(N0) ; N = 1 ).
+
 now(T) :- g_now(T), !.
 now(0).
 

@@ -195,11 +195,11 @@ class AgentProfile:
             import money
 
             rows = self.world.run_query(
-                "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {item_kind: $k}) RETURN i.name AS n",
+                "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {item_kind: $k}) RETURN i.name AS n, i.count AS c",
                 n=self.name, k=money.KIND,
             ) if self.world else []
-            cash = {r.get("n") for r in rows or []}
-            items = money.fold((i, money.KIND if i in cash else "") for i in items or [])
+            cash = {r.get("n"): r.get("c") for r in rows or []}
+            items = money.fold((i, money.KIND if i in cash else "", cash.get(i)) for i in items or [])
         except Exception:
             pass
         parts.append(f"bag: {items if items else []}")

@@ -383,7 +383,7 @@ def count_items(
         WHERE ($loc IS NULL OR l IS NOT NULL)
           AND (size($arch) = 0 OR toLower(coalesce(i.archetype, '')) IN $arch)
           AND (size($kinds) = 0 OR toLower(coalesce(i.item_kind, '')) IN $kinds)
-        RETURN count(i) AS n
+        RETURN sum(coalesce(i.count, 1)) AS n
         """,
         loc=location,
         arch=archetypes or [],
@@ -421,6 +421,24 @@ def _money_amount(raw: Any, scale: Any, ctx: Dict[str, Any]) -> int:
         return max(0, int(math.floor(float(resolve_token(raw, ctx) or 0) * float(1 if scale is None else scale) + 1e-9)))
     except (TypeError, ValueError):
         return 0
+
+
+_HOLDS = {("Person", "Item", "HAS_ITEM"): 1, ("Item", "Item", "CONTAINS"): 1, ("Item", "Location", "LOCATED_AT"): 0}
+
+
+def _moved_item(op_spec: Dict[str, Any], a: Any, b: Any, a_label: str, b_label: str, rel: str) -> Tuple[str, str]:
+    """这条 link / unlink 是不是在挪物品（手上 / 容器里 / 地上）：是就给 (物品名, 它的占位如 "@tool")，不是给 ("", "")。"""
+    side = _HOLDS.get((a_label, b_label, str(rel).upper()))
+    if side is None:
+        return "", ""
+    name, token = (b, op_spec.get("b")) if side == 1 else (a, op_spec.get("a"))
+    return (str(name), str(token or "")) if name else ("", "")
+
+
+def _repoint(ctx: Dict[str, Any], token: str, new: str) -> None:
+    """拆出 / 合并一叠以后，这个占位（@tool / @i）改指新的那个节点；后面的 op 用的就是它。写死的名字不用改。"""
+    if token.startswith("@") and "." not in token and token[1:]:
+        dict.__setitem__(ctx, token[1:], new)
 
 
 def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
@@ -510,10 +528,16 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         return
 
     if op == "transfer":
-        # from 身上至多 count 件 kind 类物品交给 to（如付钱：一张钞票一件）
+        # from 身上至多 count 件 kind 类物品交给 to（如付钱：一张钞票一件）；成叠的（钞票）按数量挪（agent/stacks.py）
         frm = resolve_token(op_spec["from"], ctx)
         to = resolve_token(op_spec["to"], ctx)
         n = int(float(resolve_token(op_spec.get("count", 1), ctx) or 0))
+        kind = str(resolve_token(op_spec["kind"], ctx))
+        import stacks
+
+        if kind.lower() in stacks.stackable_kinds():
+            stacks.move_units(world, str(frm), str(to), kind, n)
+            return
         if n > 0 and frm and to and frm != to:
             world.run_query(
                 """
@@ -523,7 +547,7 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
                 DELETE h
                 MERGE (b)-[:HAS_ITEM]->(i)
                 """,
-                f=frm, t=to, k=str(resolve_token(op_spec["kind"], ctx)), n=n,
+                f=frm, t=to, k=kind, n=n,
             )
         return
 
@@ -606,6 +630,14 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
             loc = resolve_token(located_at, ctx)
             world.link_entities(name, "Item", loc, "Location", "LOCATED_AT")
             _place_spawned(world, name, op_spec, ctx)
+        if props.get("item_kind") or archetype:
+            import stacks
+
+            if stacks.is_stackable({"item_kind": props.get("item_kind"), "archetype": archetype}):
+                # 成叠的（钞票）：count 张一叠（默认 1），合进那里已有的那叠
+                n = max(1, int(float(resolve_token(op_spec.get("count", 1), ctx) or 1)))
+                world.run_query("MATCH (i:Item {name: $n}) SET i.count = $c", n=name, c=n)
+                stacks.merge(world, name)
         return
 
     if op == "spawn_location":
@@ -633,6 +665,7 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         a_label = op_spec.get("a_label") or "Location"
         b_label = op_spec.get("b_label") or "Location"
         rel = op_spec.get("rel") or "ADJACENT_TO"
+        moved, token = _moved_item(op_spec, a, b, a_label, b_label, rel)
         # 注意：world.has_relationship 是无向匹配；双向时必须各建一条有向边，
         # 否则 Courtyard→Cellar 建完后会误判反向已存在，导致进地窖出不来。
         if op_spec.get("props"):
@@ -645,6 +678,10 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         world.link_entities(a, a_label, b, b_label, rel)
         if op_spec.get("bidirectional"):
             world.link_entities(b, b_label, a, a_label, rel)
+        if moved:  # 一叠东西挪到这儿：跟这儿的同类合成一叠
+            import stacks
+
+            _repoint(ctx, token, stacks.merge(world, moved))
         return
 
     if op == "unlink":
@@ -653,6 +690,15 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         a_label = op_spec.get("a_label") or "Location"
         b_label = op_spec.get("b_label") or "Location"
         rel = op_spec.get("rel") or "ADJACENT_TO"
+        moved, token = _moved_item(op_spec, a, b, a_label, b_label, rel)
+        if moved:
+            # 从一叠里拿一份：拆出来的那份不挂在原处，后面的 link 用它（@i / @tool 改指拆出来的）
+            import stacks
+
+            piece = stacks.split(world, moved, 1)
+            if piece != moved:
+                _repoint(ctx, token, piece)
+                return
         world.run_query(
             f"""
             MATCH (a:{a_label} {{name: $a}})-[r:{rel}]->(b:{b_label} {{name: $b}})
@@ -679,6 +725,13 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
     if op == "delete_entity":
         entity = resolve_token(op_spec["entity"], ctx)
         label = op_spec.get("label") or "Item"
+        if label == "Item":
+            import stacks
+
+            if stacks.stack_props(world, entity) is not None:
+                # 一叠用掉 count 份（默认一张钞票），用光了才删
+                stacks.consume(world, entity, max(1, int(float(resolve_token(op_spec.get("count", 1), ctx) or 1))))
+                return
         world.delete_entity(entity, label=label)
         return
 
@@ -687,6 +740,15 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         entity = resolve_token(op_spec["entity"], ctx)
         label = op_spec.get("label") or "Item"
         to = resolve_token(op_spec["to"], ctx)
+        stacked = False
+        if label == "Item":
+            import stacks
+
+            if stacks.stack_props(world, entity) is not None:  # 一叠挪一份
+                stacked = True
+                piece = stacks.split(world, entity, 1)
+                _repoint(ctx, str(op_spec["entity"]), piece)
+                entity = piece
         world.run_query(
             f"MATCH (n:{label} {{name: $n}})-[r:LOCATED_AT]->() DELETE r", n=entity
         )
@@ -694,6 +756,8 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
             world.run_query("MATCH (:Person)-[r:HAS_ITEM]->(i:Item {name: $n}) DELETE r", n=entity)
             world.run_query("MATCH (:Item)-[r:CONTAINS]->(i:Item {name: $n}) DELETE r", n=entity)  # 从容器里拿出来
         world.link_entities(entity, label, to, "Location", "LOCATED_AT")
+        if stacked:
+            _repoint(ctx, str(op_spec["entity"]), stacks.merge(world, entity))
         return
 
     if op == "set_state":

@@ -62,7 +62,7 @@ def _kind(world: Any, word: str) -> str:
 
 def _held(world: Any, person: str, kind: str) -> int:
     rows = world.run_query(
-        f"MATCH (:Person {{name: $p}})-[:HAS_ITEM]->(i:Item) WHERE {IS_KIND} RETURN count(i) AS n",
+        f"MATCH (:Person {{name: $p}})-[:HAS_ITEM]->(i:Item) WHERE {IS_KIND} RETURN sum(coalesce(i.count, 1)) AS n",
         p=person, k=kind,
     ) or []
     return int((rows[0] or {}).get("n") or 0) if rows else 0

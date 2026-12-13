@@ -528,7 +528,9 @@ Respond with a JSON object:
                         shown_piles.add(pile_key)
                         owner = r.get("owner")
                         whose = f", {owner}'s" if owner and owner != name else (", yours" if owner == name else "")
-                        n = len(piles[pile_key])
+                        from alike import units_of
+
+                        n = sum(units_of(alike, x) for x in piles[pile_key])  # 一叠钞票按 count
                         bits.append(f"{kind_ref(pile_key[0])}{' x' + str(n) if n > 1 else ''}[{pile_key[0]}{whose}]")
                         continue
                     kind = r.get("kind") or "item"
@@ -602,7 +604,7 @@ Respond with a JSON object:
             held = self.world.run_query(
                 """
                 MATCH (p:Person {name: $me})-[:HAS_ITEM]->(i:Item)
-                RETURN i.name AS n, i.item_kind AS k ORDER BY n
+                RETURN i.name AS n, i.item_kind AS k, i.count AS c ORDER BY n
                 """,
                 me=name,
             ) or []
@@ -610,7 +612,7 @@ Respond with a JSON object:
             from money import KIND as CASH, fold
 
             alike = {n: k for n, k in interchangeable(self.world).items() if k != CASH}
-            bag = fold((r.get("n"), r.get("k")) for r in held)
+            bag = fold((r.get("n"), r.get("k"), r.get("c")) for r in held)  # 钞票一叠按 count
             bag = fold_alike(bag, alike)
             lines.append(f"Inventory: {', '.join(bag) if bag else '(empty)'}")
         except Exception:

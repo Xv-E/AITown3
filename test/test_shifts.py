@@ -41,7 +41,9 @@ class World:
         if "SET p.routine = $r" in q:
             self.routines[k["n"]] = k["r"]
             return []
-        if "DELETE h" in q and "item_kind: $k" in q:  # money.pay：钞票转手
+        if "stacks:held" in q:
+            return [{"n": self.coins.get(k["w"], 0)}]
+        if "stacks:move" in q:  # money.pay：钞票转手（一叠减、一叠加）
             n = min(k["n"], self.coins.get(k["f"], 0))
             self.coins[k["f"]] = self.coins.get(k["f"], 0) - n
             self.coins[k["t"]] = self.coins.get(k["t"], 0) + n
