@@ -166,10 +166,21 @@ fn transfer_verb(mv: &Move, other: &str) -> String {
     }
 }
 
+/// How many things a slot holds: a stack of cash is one entry with a count.
+pub fn unit_count(items: &[ItemInfo]) -> usize {
+    items.iter().map(ItemInfo::units).sum()
+}
+
+/// One entry per thing, in order (a stack of 3 cash is its entry three times: each move
+/// asks the server for one, and the server takes one off the stack).
+pub fn each_unit(items: &[ItemInfo]) -> impl Iterator<Item = &ItemInfo> {
+    items.iter().flat_map(|i| std::iter::repeat_n(i, i.units()))
+}
+
 /// The right-click menu of a slot holding `items` (a stack, first one first).
 pub fn slot_menu(world: &WorldSnapshot, other: Option<&Other>, side: Side, items: &[ItemInfo]) -> Vec<(String, MenuAct)> {
     let Some(first) = items.first() else { return Vec::new() };
-    let n = items.len();
+    let n = unit_count(items);
     let mut out = Vec::new();
     if side == Side::Bag {
         if let Some(verb) = first.consume_verb() {
@@ -196,10 +207,12 @@ pub fn slot_menu(world: &WorldSnapshot, other: Option<&Other>, side: Side, items
             out.push(("Drop".into(), MenuAct::Drop(1)));
         }
     }
-    if n > 1 {
+    // Splitting regroups separate things; a stack (one entry with a count) can't be split here.
+    let parts = items.len();
+    if parts > 1 {
         out.push(("Split off one".into(), MenuAct::Split(1)));
-        if n >= 3 {
-            out.push((format!("Split in half ({} / {})", n - n / 2, n / 2), MenuAct::Split(n / 2)));
+        if parts >= 3 {
+            out.push((format!("Split in half ({} / {})", parts - parts / 2, parts / 2), MenuAct::Split(parts / 2)));
         }
     }
     out.push(("View info".into(), MenuAct::Info));
@@ -210,7 +223,7 @@ pub fn slot_menu(world: &WorldSnapshot, other: Option<&Other>, side: Side, items
 /// The info card for a slot: what it is, worth, whose, what using it does, what the rules say.
 pub fn item_info(items: &[ItemInfo], me: &str, side: Side) -> String {
     let Some(item) = items.first() else { return String::new() };
-    let n = items.len();
+    let n = unit_count(items);
     let mut lines = Vec::new();
     let mut head = Vec::new();
     if !item.item_kind.is_empty() {
@@ -247,9 +260,9 @@ pub fn item_info(items: &[ItemInfo], me: &str, side: Side) -> String {
         lines.push(String::new());
         lines.push(item.description.clone());
     }
-    if n > 1 {
+    if items.len() > 1 {
         let mut names: Vec<&str> = items.iter().take(4).map(|i| i.name.as_str()).collect();
-        if n > 4 {
+        if items.len() > 4 {
             names.push("...");
         }
         lines.push(String::new());
@@ -672,9 +685,10 @@ pub fn item_windows_input(
             let one = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
             let mut items: Vec<ItemInfo> = slot.items.iter().filter(|i| !layout.moving.contains_key(&i.name)).cloned().collect();
             if one || items.is_empty() {
-                items = vec![slot.item.clone()];
+                items = vec![ItemInfo { count: 1, ..slot.item.clone() }];
             }
-            let label = if items.len() > 1 { format!("{} x{}", base_name(&slot.item.name), items.len()) } else { slot.item.name.clone() };
+            let n = unit_count(&items);
+            let label = if n > 1 { format!("{} x{n}", base_name(&slot.item.name)) } else { slot.item.name.clone() };
             layout.drag = Some(Drag { from: slot.side, item: slot.item.clone(), items, label });
             return;
         }
@@ -711,7 +725,7 @@ pub fn item_windows_input(
         None
     };
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    for item in &drag.items {
+    for item in each_unit(&drag.items) {
         let planned = match (target, &ui.container) {
             (Some(to), Some(view)) => plan_move(&world, &view.other, drag.from, to, item, shift),
             (Some(_), None) => Err(String::new()), // dropped back into the bag
@@ -745,12 +759,12 @@ fn run_menu(act: &MenuAct, menu: &SlotMenu, world: &WorldSnapshot, layout: &mut 
             return;
         }
         MenuAct::Use => menu.items.first().map(|i| plan_use(world, i)).into_iter().collect(),
-        MenuAct::Drop(count) => menu.items.iter().take(*count).map(|i| plan_drop(world, i)).collect(),
+        MenuAct::Drop(count) => each_unit(&menu.items).take(*count).map(|i| plan_drop(world, i)).collect(),
         MenuAct::Transfer(count) => {
             let Some(other) = ui.container.as_ref().map(|v| v.other.clone()) else { return };
             let to = if menu.side == Side::Bag { Side::Other } else { Side::Bag };
             let mut out = Vec::new();
-            for item in menu.items.iter().take(*count) {
+            for item in each_unit(&menu.items).take(*count) {
                 match plan_move(world, &other, menu.side, to, item, false) {
                     Ok(mv) => out.push(mv),
                     Err(why) => {
@@ -768,7 +782,7 @@ fn run_menu(act: &MenuAct, menu: &SlotMenu, world: &WorldSnapshot, layout: &mut 
         ui.toast("Offline - start the AITown3 server first.");
         return;
     }
-    for (mv, item) in sends.into_iter().zip(&menu.items) {
+    for (mv, item) in sends.into_iter().zip(each_unit(&menu.items)) {
         layout.moving.insert(item.name.clone(), Instant::now());
         send(net, mv);
     }
@@ -1086,7 +1100,7 @@ fn signature(c: &Contents, moving: &HashMap<String, Instant>, dragged: Option<&s
     let items = c
         .items
         .iter()
-        .map(|i| format!("{}:{}:{}:{}:{}", i.name, i.owner, i.for_sale, i.stealing, apart.get(&i.name).copied().unwrap_or(0)))
+        .map(|i| format!("{}:{}:{}:{}:{}:{}", i.name, i.units(), i.owner, i.for_sale, i.stealing, apart.get(&i.name).copied().unwrap_or(0)))
         .collect::<Vec<_>>()
         .join(",");
     let mut moving: Vec<&String> = moving.keys().collect();
@@ -1288,7 +1302,7 @@ fn grid(
                 Side::Other => item.stealing,
                 Side::Bag => !item.owner.is_empty() && item.owner != me, // carrying someone else's
             };
-            let n = stack.items.len();
+            let n = unit_count(&stack.items);
             let label = if n > 1 { format!("{} x{n}", stack.label) } else { stack.label.clone() };
             g.spawn((
                 Node { width: px(SLOT), height: px(SLOT), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
@@ -1450,6 +1464,24 @@ mod tests {
         let bread = vec![ItemInfo { satiety: Some(30.0), ..item("Bread1", "Tom") }];
         let text = item_info(&bread, "Hero", Side::Bag);
         assert!(text.contains("Eat: Food +30") && text.contains("Tom's"), "{text}");
+    }
+
+    #[test]
+    fn a_counted_stack_of_cash_is_one_slot_of_twelve() {
+        let w = world();
+        let wallet = vec![ItemInfo { item_kind: "cash".into(), value: 1, count: 12, ..item("Cash", "Hero") }];
+        assert_eq!(unit_count(&wallet), 12);
+        let labels: Vec<String> = slot_menu(&w, None, Side::Bag, &wallet).into_iter().map(|(l, _)| l).collect();
+        // One node with a count: drop one or all twelve, but no splitting (only separate things regroup).
+        assert_eq!(labels, ["Drop one", "Drop all 12", "View info", "Cancel"]);
+        let text = item_info(&wallet, "Hero", Side::Bag);
+        assert!(text.contains("Count: 12") && text.contains("(12 in all)") && !text.contains("In this slot"), "{text}");
+        // Each of the twelve moves asks the server for one note off the same stack.
+        let names: Vec<&str> = each_unit(&wallet).take(3).map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["Cash", "Cash", "Cash"]);
+        assert_eq!(stacks(&wallet).len(), 1);
+        // An old entry without a count is one thing.
+        assert_eq!(item("Knife", "Hero").units(), 1);
     }
 
     #[test]

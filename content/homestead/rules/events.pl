@@ -115,15 +115,21 @@ current_offer(C, A, Price) :-
 
 money(I) :- prop(I, item_kind, cash).
 coins(Who, Cs) :- findall(I, ( rel('HAS_ITEM', Who, I), money(I) ), Cs0), sort(Cs0, Cs).
+% 手上几张：钞票是一叠（count），旧存档一张一个节点也照数
+coin_count(Who, N) :- coins(Who, Cs), aggregate_all(sum(K), ( member(I, Cs), item_units(I, K) ), N).
+% 从这几叠里付 Need 张：[叠-张数]
+take_units(_, Need, []) :- Need =< 0, !.
+take_units([], _, []).
+take_units([I|Is], Need, [I-T|Rest]) :- item_units(I, K), T is min(K, Need), N1 is Need - T, take_units(Is, N1, Rest).
 
 after(barter(Who, C), E) :-
     cart(C),
     (   current_offer(C, A, Price)
-    ->  coins(Who, Cs), length(Cs, Have),
+    ->  coins(Who, Cs), coin_count(Who, Have),
         (   Have >= Price
-        ->  length(Pay, Price), append(Pay, _, Cs), ( prop(C, sold, S0), number(S0) -> true ; S0 = 0 ), S1 is S0 + 1,
+        ->  take_units(Cs, Price, Pay), ( prop(C, sold, S0), number(S0) -> true ; S0 = 0 ), S1 is S0 + 1,
             format(atom(T), "~w buys ~w from the peddler for ~w coins.", [Who, A, Price]),
-            (   member(I, Pay), E = _{op: delete_entity, entity: I, label: 'Item'}
+            (   member(I-K, Pay), E = _{op: delete_entity, entity: I, label: 'Item', count: K}
             ;   E = _{op: spawn_item, archetype: A, held_by: Who}
             ;   E = _{op: set_prop, entity: C, label: 'Item', prop: sold, value: S1}
             ;   E = _{op: note, text: T}

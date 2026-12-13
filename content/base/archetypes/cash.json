@@ -2,6 +2,7 @@
   "archetype": "cash",
   "name": "Cash",
   "item_kind": "cash",
+  "stackable": true,
   "portable": true,
   "value": 1,
   "description": "A banknote: one unit of money.",

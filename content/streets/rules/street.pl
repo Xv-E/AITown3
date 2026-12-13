@@ -42,7 +42,7 @@ tick_phase(230, rent).
 % ---------------------------------------------------------------------
 
 money_world :- once(( node('Item', I), prop(I, item_kind, cash) )).
-cash(P, N) :- aggregate_all(count, (rel('HAS_ITEM', P, I), prop(I, item_kind, cash)), N).
+cash(P, N) :- aggregate_all(sum(K), (rel('HAS_ITEM', P, I), prop(I, item_kind, cash), item_units(I, K)), N).  % 一叠按 count
 
 business(B, Owner, Loc, Fee) :-
     node('Item', B), prop(B, protection_fee, Fee), number(Fee), Fee > 0,

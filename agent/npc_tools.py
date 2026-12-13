@@ -439,11 +439,11 @@ class NpcToolbox:
             self.world,
             """
             MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item)
-            RETURN i.name AS name, coalesce(i.item_kind, '') AS kind
+            RETURN i.name AS name, coalesce(i.item_kind, '') AS kind, coalesce(i.count, 1) AS count
             """,
             n=self.me,
         )
-        cash = sum(1 for r in rows if r.get("kind") == "cash")
+        cash = sum(int(r.get("count") or 1) for r in rows if r.get("kind") == "cash")  # 一叠按 count
         kept = self._kept()
         items = [
             {"name": r["name"], "kind": r.get("kind") or "", **({"still_needed": True} if r["name"] in kept else {})}
@@ -597,18 +597,25 @@ class NpcToolbox:
             return {"ok": False, "refused": "amount must be at least 1"}
         if amount > GIVE_CASH_MAX:
             return {"ok": False, "refused": f"at most ${GIVE_CASH_MAX} at a time"}
-        bills = [r["name"] for r in _rows(
-            self.world,
-            """
-            MATCH (:Person {name: $n})-[:HAS_ITEM]->(c:Item) WHERE c.item_kind = 'cash'
-            RETURN c.name AS name ORDER BY name LIMIT $k
-            """,
-            n=self.me, k=amount,
-        )]
-        if len(bills) < amount:
-            return {"ok": False, "refused": f"you only have ${len(bills)}"}
+        import money
+
+        have = money.have(self.world, self.me)
+        if have < amount:
+            return {"ok": False, "refused": f"you only have ${have}"}
         given, reason, notes = 0, "", []
-        for bill in bills:
+        for _ in range(amount):
+            # 钞票是一叠（agent/stacks.py）：每次 give 那一叠，动作从里面拆一张递过去
+            bill = next((r["name"] for r in _rows(
+                self.world,
+                """
+                MATCH (:Person {name: $n})-[:HAS_ITEM]->(c:Item) WHERE c.item_kind = 'cash'
+                RETURN c.name AS name ORDER BY name LIMIT 1
+                """,
+                n=self.me,
+            )), None)
+            if bill is None:
+                reason = "no cash left"
+                break
             ok, reason, more = self._give(bill, to)
             if not ok:
                 break

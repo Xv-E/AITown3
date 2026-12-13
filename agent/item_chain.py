@@ -500,7 +500,8 @@ def plan_use_self(
 def resolve_step_args(world: "Neo4jWorld", actor: str, args: List[str], action: str = "") -> List[str]:
     """执行期把 `kind:x` 占位绑定到一件真的同类物品。
     动作参数写着从哪来（source）：ground = 这里地上的；held = 自己手上的；别的先找手上、再找这里地上的。
-    同一步里好几个同类占位（做菜要两颗甘蓝）绑到不同的物品上。"""
+    同一步里好几个同类占位（做菜要两颗甘蓝）绑到不同的物品上；成叠的（钞票，agent/stacks.py）
+    一叠够几件就能绑几个占位，动作执行时每次从那叠里拆一件。"""
     sources: List[str] = []
     if action:
         try:
@@ -510,42 +511,50 @@ def resolve_step_args(world: "Neo4jWorld", actor: str, args: List[str], action: 
         except Exception:  # noqa: BLE001
             sources = []
     used: List[str] = []
+    left: Dict[Tuple[str, str], int] = {}  # (种类, 那叠的名字) -> 叠里还能再绑几个占位
     out: List[str] = []
     for idx, a in enumerate(args):
         kind = parse_kind_ref(a)
         if not kind:
             out.append(a)
             continue
+        again = next((n for (k, n), c in left.items() if k == kind and c > 0), None)
+        if again is not None:
+            left[(kind, again)] -= 1
+            out.append(again)
+            continue
         source = sources[idx] if idx < len(sources) else ""
-        picks: List[str] = []
+        picks: List[Dict[str, Any]] = []
         for where in (("ground",) if source == "ground" else ("held",) if source == "held" else ("held", "ground")):
             picks = _kind_items(world, actor, kind, where, used)
             if picks:
                 break
-        name = picks[0] if picks else a
+        name = str(picks[0]["name"]) if picks else a
         if picks:
             used.append(name)
+            left[(kind, name)] = max(0, int(picks[0].get("units") or 1) - 1)
         out.append(name)
     return out
 
 
-def _kind_items(world: "Neo4jWorld", actor: str, kind: str, where: str, skip: List[str]) -> List[str]:
+def _kind_items(world: "Neo4jWorld", actor: str, kind: str, where: str, skip: List[str]) -> List[Dict[str, Any]]:
+    """这个种类的一件：[{name, units}]（units = 一叠有几件，别的 1）。"""
     if where == "held":
         q = """
             MATCH (p:Person {name: $n})-[:HAS_ITEM]->(i:Item)
             WHERE (toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)
               AND NOT i.name IN $skip
-            RETURN i.name AS name ORDER BY i.name LIMIT 1
+            RETURN i.name AS name, coalesce(i.count, 1) AS units ORDER BY i.name LIMIT 1
             """
     else:
         q = """
             MATCH (p:Person {name: $n})-[:LOCATED_AT]->(l:Location)<-[:LOCATED_AT]-(i:Item)
             WHERE (toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)
               AND NOT ()-[:HAS_ITEM]->(i) AND NOT i.name IN $skip
-            RETURN i.name AS name ORDER BY i.name LIMIT 1
+            RETURN i.name AS name, coalesce(i.count, 1) AS units ORDER BY i.name LIMIT 1
             """
     rows = world.run_query(q, n=actor, k=kind, skip=list(skip)) or []
-    return [r["name"] for r in rows if r.get("name")]
+    return [r for r in rows if r.get("name")]
 
 
 # ----- 给 LLM 读的通用描述 -----

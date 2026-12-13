@@ -39,9 +39,9 @@ class Town:
         if "SET p.todos = $v" in q:
             self.props[k["n"]] = k["v"]
             return []
-        if "-[:HAS_ITEM]->(i:Item)" in q and "count(i)" in q:
+        if "-[:HAS_ITEM]->(i:Item)" in q and "i.count" in q:
             return [{"n": sum(1 for i in self.held.get(k["p"], []) if k["k"] in self._kind_of(i))}]
-        if q.startswith("MATCH (i:Item) WHERE") and "count(i)" in q:
+        if q.startswith("MATCH (i:Item) WHERE") and ("count(i)" in q or "i.count" in q):
             return [{"n": sum(1 for i in self.items if k["k"] in self._kind_of(i))}]
         if "RETURN i.name AS name, i.item_kind AS kind" in q:
             return [{"name": n, "kind": v[0], "archetype": v[1], "description": v[2]} for n, v in self.items.items()]

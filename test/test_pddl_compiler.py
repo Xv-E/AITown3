@@ -416,6 +416,16 @@ def test_alike_items_are_counted_not_listed():
     assert all(args[1] == "kind:log" for a, args in plan if a in ("pick_up", "use_on"))
 
 
+def test_a_stack_counts_as_many_as_it_holds():
+    # 一叠（count，agent/stacks.py；先给钞票用）：一个节点算 count 件，少于 count_min 个节点也按数量算
+    snap = _logs_needed(12, 0)
+    snap.objects["Logs"] = _item("log", count=14)
+    snap.location["Logs"] = "Forest"
+    c = compile_pddl(snap, "Kai", NO_LOGS_NEEDED, config=PlanningConfig())
+    assert "(= (cnt-k-log-at Forest) 14)" in c.problem and "Logs" not in c.problem
+    assert "interchangeable items counted" in c.report.text()
+
+
 def test_a_counted_tool_is_only_needed_not_used_up():
     c = compile_pddl(_logs_needed(4, 1, tree=3, axe=True), "Kai", NO_LOGS_NEEDED, config=PlanningConfig())
     _, plan = _solve(c)

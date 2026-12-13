@@ -44,7 +44,7 @@ def _coins(world, name: str) -> int:
 
 def _held(world, who: str, kind: str) -> int:
     rows = world.run_query(
-        f"MATCH (:Person {{name: $p}})-[:HAS_ITEM]->(i:Item) WHERE {IS_KIND} RETURN count(i) AS n", p=who, k=kind,
+        f"MATCH (:Person {{name: $p}})-[:HAS_ITEM]->(i:Item) WHERE {IS_KIND} RETURN sum(coalesce(i.count, 1)) AS n", p=who, k=kind,
     ) or []
     return int((rows[0] or {}).get("n") or 0) if rows else 0
 
@@ -111,7 +111,7 @@ def known_kind(world, kind: str) -> bool:
     # 原型的种类（bowl_of_stew 是 food）：一碗刚吃完、眼下世界里一碗都没有，也还是能弄到的东西
     if any(str(spec.get("item_kind") or "").strip().lower() == kind for spec in content.archetypes.values()):
         return True
-    rows = world.run_query(f"MATCH (i:Item) WHERE {IS_KIND} RETURN count(i) AS n", k=kind) or []
+    rows = world.run_query(f"MATCH (i:Item) WHERE {IS_KIND} RETURN sum(coalesce(i.count, 1)) AS n", k=kind) or []
     return bool(rows and int(rows[0]["n"] or 0) > 0)
 
 

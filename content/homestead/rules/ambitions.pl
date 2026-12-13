@@ -42,7 +42,7 @@ ambition_done(full_larder, P) :- household(P, G), store_count(G, food, N), N >= 
 ambition_fits(belong, P) :- household(P, G), loyalty(P, G, L), L < 9.
 ambition_done(belong, P) :- household(P, G), loyalty(P, G, L), L >= 9.
 ambition_fits(prosper, _).
-ambition_done(prosper, P) :- coins(P, Cs), length(Cs, N), N >= 10.
+ambition_done(prosper, P) :- coin_count(P, N), N >= 10.
 
 const(restless_after, 10).
 const(restless_loyalty, -0.3).

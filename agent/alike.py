@@ -8,6 +8,9 @@
 （门只认 BrassKey 这种：别的物品的 accepts_from / key_item 里写着它的名字）。
 跟规划器的 count_items 一个意思（planner/compiler.py _collapse_counts），只是看图、不看 PDDL。
 提示词里写成 kind:<种类>（Collect item / Use item 的目标就能这么写，规划器去找最近的一件）。
+
+成叠的东西（钞票，agent/stacks.py）一个节点就是好几件：interchangeable 给的表带着 counts（名字 -> 几件），
+fold / entity_refs 按它数——"12 cash"、"Saw Lin holding 12 cash"，不是"1 cash"。
 """
 
 from __future__ import annotations
@@ -35,30 +38,49 @@ def _names_in(raw: Any) -> List[str]:
     return [str(raw)]
 
 
+class Alike(dict):
+    """{物品名: 种类}，外加 counts：成叠的那几个节点各算几件（没列的 = 1 件）。"""
+
+    def __init__(self, *args: Any, counts: Optional[Dict[str, int]] = None, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        self.counts: Dict[str, int] = dict(counts or {})
+
+
+def units_of(alike: Dict[str, str], name: str) -> int:
+    """这个名字算几件：成叠的按 count，别的 1 件。"""
+    return int(getattr(alike, "counts", {}).get(name, 1))
+
+
 def interchangeable(world: Any) -> Dict[str, str]:
-    """{物品名: 种类}：可以按种类说、拿哪件都行的那些。查不到就是空的（照旧一件件点名）。"""
+    """{物品名: 种类}：可以按种类说、拿哪件都行的那些。查不到就是空的（照旧一件件点名）。
+    返回的是 Alike：成叠的（钞票）还带着 counts。"""
     if world is None:
-        return {}
+        return Alike()
     try:
         rows = world.run_query(
             """
             MATCH (i:Item)
             RETURN i.name AS name, toLower(coalesce(i.item_kind, '')) AS kind,
                    coalesce(i.archetype, '') AS archetype, coalesce(i.portable, true) AS portable,
-                   i.accepts_from AS accepts, i.key_item AS key
+                   i.accepts_from AS accepts, i.key_item AS key, i.count AS count
             """
         ) or []
     except Exception:  # noqa: BLE001
-        return {}
+        return Alike()
     named = set()
     for r in rows:
         named.update(n for n in _names_in(r.get("accepts")) if not n.startswith(KIND_PREFIX))
         named.update(_names_in(r.get("key")))
-    out: Dict[str, str] = {}
+    out = Alike()
     for r in rows:
         name, kind = str(r.get("name") or ""), str(r.get("kind") or "")
         if name and kind and r.get("archetype") and r.get("portable") is not False and name not in named:
             out[name] = kind
+            if r.get("count") is not None:
+                try:
+                    out.counts[name] = max(0, int(r["count"]))
+                except (TypeError, ValueError):
+                    pass
     return out
 
 
@@ -77,9 +99,9 @@ def fold(names: Iterable[str], alike: Dict[str, str], *, tags: Optional[Dict[str
             continue
         key = (kind, tags.get(name, ""))
         if key in groups:
-            groups[key][0] += 1
+            groups[key][0] += units_of(alike, name)
         else:
-            groups[key] = [1]
+            groups[key] = [units_of(alike, name)]
             out.append(key)
     lines: List[str] = []
     for x in out:
@@ -100,10 +122,10 @@ def entity_refs(names: Sequence[str], alike: Dict[str, str]) -> List[str]:
         if not kind:
             order.append(name)
         elif kind not in counts:
-            counts[kind] = 1
+            counts[kind] = units_of(alike, name)
             order.append(kind_ref(kind))
         else:
-            counts[kind] += 1
+            counts[kind] += units_of(alike, name)
     return [f"{x} (x{counts[x[len(KIND_PREFIX):]]})" if x.startswith(KIND_PREFIX) else x for x in order]
 
 

@@ -81,9 +81,11 @@ class FakeWorld:
             if self.holder.get(p["b"]) == p["a"]:
                 del self.holder[p["b"]]
             return []
+        if "stacks:held" in flat:  # money.have（这里还是旧存档那样一张一个节点：照样数得对）
+            return [{"n": sum(1 for i, h in self.holder.items() if h == p["w"] and self.items[i]["item_kind"] == "cash")}]
         if "WHERE c.item_kind = 'cash' RETURN c.name AS name" in flat:
             bills = sorted(i for i, h in self.holder.items() if h == p["n"] and self.items[i]["item_kind"] == "cash")
-            return [{"name": b} for b in bills[: p["k"]]]
+            return [{"name": b} for b in bills[: p.get("k", 1)]]
         if flat.startswith("MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) RETURN i.name AS name"):
             return [{"name": i, "kind": self.items[i]["item_kind"]} for i, h in self.holder.items() if h == p["n"]]
         if flat.startswith("MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $l})"):

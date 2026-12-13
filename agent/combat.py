@@ -121,6 +121,12 @@ def _drop_everything(world, name: str, location: str) -> List[str]:
                 spatial.place_item(world, item, near=near)
             except Exception:  # noqa: BLE001
                 pass
+    try:  # 掉下的那叠钞票跟地上已有的合成一叠（agent/stacks.py）
+        import stacks
+
+        dropped = list(dict.fromkeys(stacks.merge(world, item) for item in dropped))
+    except Exception:  # noqa: BLE001
+        pass
     return dropped
 
 

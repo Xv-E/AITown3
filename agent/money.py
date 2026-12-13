@@ -1,4 +1,5 @@
-"""钱：世界里一张张的钞票（item_kind = cash），谁手上有几张就是有多少钱。
+"""钱：世界里的钞票（item_kind = cash），谁手上有几张就是有多少钱。
+每个人 / 地方的钞票是一叠：一个节点，count = 几张（agent/stacks.py）；旧存档一张一个节点的 migrate 时合成一叠。
 付钱、查钱、发钱只走这里：have(world, 谁)、pay(world, 谁, 给谁, 几张)、mint(world, 谁, 几张)。
 动作里写 {"op": "money_gte", "person": "@c", "value": "@i.price"} 和 {"op": "pay", "from": .., "to": .., "amount": ..}。
 
@@ -25,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 MONEY = "coins"  # 旧存档里人身上的钱数（只在 migrate 里换成钞票）
 KIND = "cash"  # 钱：item_kind = cash 的物品，一张一块；所有付钱、查钱都走下面的 have / pay / mint
+BASE_NAME = "Cash"  # 一叠钞票的节点名：Cash、Cash_2……（每个持有者一叠，数量在 count 上，见 agent/stacks.py）
 LEGACY_KINDS = ("coin",)  # 旧的铜板：migrate 时改成钞票
 
 
@@ -80,10 +82,13 @@ def money_actions(content: Any) -> Tuple[Dict[str, MoneyAction], Dict[str, Money
 def with_cash_counts(snap: Any) -> Any:
     """规划用：每个人手上几张钞票写成快照里的 coins（只在规划里用，不写回世界）。
     主规划把 coins 去掉不管；钱不够时带上钱再求一次，规划器就按这个数排"先挣后花"。"""
+    from stacks import count_of
+
     counts: Dict[str, int] = {}
     for i, h in snap.holder.items():
-        if ((snap.objects.get(i) or ("", {}))[1] or {}).get("item_kind") == KIND:
-            counts[h] = counts.get(h, 0) + 1
+        props = (snap.objects.get(i) or ("", {}))[1] or {}
+        if props.get("item_kind") == KIND:
+            counts[h] = counts.get(h, 0) + count_of(props)
     for name, (label, props) in list(snap.objects.items()):
         if label == "Person":
             snap.objects[name] = (label, {**(props or {}), MONEY: counts.get(name, 0)})
@@ -123,7 +128,9 @@ def price_of(props: Optional[Dict[str, Any]]) -> float:
 
 def coins_of(snap: Any, who: str) -> float:
     """快照里 who 手上几张钞票。"""
-    return float(sum(1 for i, h in snap.holder.items()
+    from stacks import count_of
+
+    return float(sum(count_of((snap.objects.get(i) or ("", {}))[1]) for i, h in snap.holder.items()
                      if h == who and ((snap.objects.get(i) or ("", {}))[1] or {}).get("item_kind") == KIND))
 
 
@@ -266,45 +273,37 @@ def text(n: Any) -> str:
     return f"{int(n or 0)} cash"
 
 
-def fold(pairs: Iterable[Tuple[str, Any]]) -> List[str]:
-    """(名字, item_kind) 列成清单：钞票不一张张列，合成一项 "N cash"。"""
+def fold(pairs: Iterable[Tuple[Any, ...]]) -> List[str]:
+    """(名字, item_kind[, 几张]) 列成清单：钞票不一张张列，合成一项 "N cash"（一叠按 count 算）。"""
     names, cash = [], 0
-    for name, kind in pairs:
+    for pair in pairs:
+        name, kind = pair[0], pair[1]
         if str(kind or "") == KIND:
-            cash += 1
+            cash += int(pair[2]) if len(pair) > 2 and pair[2] is not None else 1
         elif name:
             names.append(str(name))
     return names + ([text(cash)] if cash else [])
 
 
 def have(world: Any, who: str) -> int:
-    """who 手上几张钞票。"""
-    rows = world.run_query(
-        "MATCH (:Person {name: $w})-[:HAS_ITEM]->(i:Item {item_kind: $k}) RETURN count(i) AS n", w=who, k=KIND,
-    ) or []
-    return int(rows[0].get("n") or 0) if rows else 0
+    """who 手上几张钞票（那一叠的 count；旧存档一张一个节点也照数）。"""
+    import stacks
+
+    return stacks.held(world, who, KIND)
 
 
 def pay(world: Any, frm: str, to: str, n: Any) -> int:
-    """frm 给 to 至多 n 张钞票（手上不够就给有的那些）；返回给了几张。"""
+    """frm 给 to 至多 n 张钞票（手上不够就给有的那些）；返回给了几张。
+    一条查询做完：frm 那叠减掉、to 那叠加上（没有就新建），减到 0 的那叠删掉。"""
+    import stacks
+
     try:
         n = int(math.floor(float(n or 0)))
     except (TypeError, ValueError):
         return 0
     if n <= 0 or not frm or not to or frm == to:
         return 0
-    rows = world.run_query(
-        """
-        MATCH (a:Person {name: $f})-[h:HAS_ITEM]->(i:Item {item_kind: $k})
-        WITH h, i ORDER BY i.name LIMIT $n
-        MATCH (b:Person {name: $t})
-        DELETE h
-        MERGE (b)-[:HAS_ITEM]->(i)
-        RETURN count(i) AS n
-        """,
-        f=frm, t=to, k=KIND, n=n,
-    ) or []
-    return int(rows[0].get("n") or 0) if rows else 0
+    return stacks.move_units(world, frm, to, KIND, n, base=BASE_NAME)
 
 
 def _cash_props() -> Dict[str, Any]:
@@ -327,44 +326,22 @@ def _cash_props() -> Dict[str, Any]:
     return props
 
 
-def _fresh_names(world: Any, n: int) -> List[str]:
-    rows = world.run_query(
-        "MATCH (i:Item) WHERE i.name = 'Cash' OR i.name STARTS WITH 'Cash_' RETURN i.name AS name",
-    ) or []
-    taken = {str(r.get("name")) for r in rows}
-    out: List[str] = []
-    k = 1
-    while len(out) < n:
-        name = "Cash" if k == 1 else f"Cash_{k}"
-        if name not in taken:
-            out.append(name)
-        k += 1
-    return out
-
-
 def mint(world: Any, who: str, n: Any) -> int:
-    """凭空给 who n 张钞票（建世界时的起始钱、旧存档换算）。平时付钱用 pay，钱不会凭空多出来。"""
+    """凭空给 who n 张钞票（建世界时的起始钱、旧存档换算）：加到她那一叠上。平时付钱用 pay，钱不会凭空多出来。"""
+    import stacks
+
     try:
         n = int(n or 0)
     except (TypeError, ValueError):
         return 0
     if n <= 0 or not who:
         return 0
-    world.run_query(
-        """
-        MATCH (p:Person {name: $w})
-        UNWIND $names AS nm
-        CREATE (i:Item {name: nm})
-        SET i += $props
-        CREATE (p)-[:HAS_ITEM]->(i)
-        """,
-        w=who, names=_fresh_names(world, n), props=_cash_props(),
-    )
-    return n
+    return stacks.add(world, who, n, _cash_props(), base=BASE_NAME)
 
 
 def migrate(world: Any) -> Dict[str, int]:
-    """旧存档：铜板物品改成钞票；人身上的 coins 数换成同样多张钞票，coins 属性去掉。可以反复调用。"""
+    """旧存档：铜板物品改成钞票；人身上的 coins 数换成同样多张钞票，coins 属性去掉；
+    一张一个节点的钞票合成一叠（count）。可以反复调用。"""
     rows = world.run_query(
         "MATCH (i:Item) WHERE i.item_kind IN $old SET i.item_kind = $k, i.archetype = $k RETURN count(i) AS n",
         old=list(LEGACY_KINDS), k=KIND,
@@ -381,4 +358,7 @@ def migrate(world: Any) -> Dict[str, int]:
             n = 0
         minted += mint(world, str(r["name"]), n)
         world.run_query("MATCH (p:Person {name: $w}) REMOVE p.coins", w=str(r["name"]))
-    return {"coins_items": coins, "people": len(people), "minted": minted}
+    import stacks
+
+    folded = stacks.normalize(world, [KIND])  # 一张一个节点的旧存档：每人 / 每处合成一叠
+    return {"coins_items": coins, "people": len(people), "minted": minted, "merged": folded["merged"]}

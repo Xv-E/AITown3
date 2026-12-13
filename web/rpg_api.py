@@ -46,8 +46,8 @@ def trade_view(world, me: str, npc: str) -> Dict[str, Any]:
         """
         MATCH (n:Person {name: $npc}), (m:Person {name: $me})
         RETURN coalesce(n.trader, false) AS trader,
-               size([(n)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | c]) AS npc_coins,
-               size([(m)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | c]) AS my_coins
+               reduce(t = 0, x IN [(n)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | coalesce(c.count, 1)] | t + x) AS npc_coins,
+               reduce(t = 0, x IN [(m)-[:HAS_ITEM]->(c:Item {item_kind: 'cash'}) | coalesce(c.count, 1)] | t + x) AS my_coins
         """,
         npc=npc, me=me,
     ) or []
