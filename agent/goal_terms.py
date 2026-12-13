@@ -163,7 +163,7 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
     ),
     GoalTerm.ASK_HELP: GoalDefinition(
         term=GoalTerm.ASK_HELP,
-        description="托别人给你弄一样你卡住的东西（args=[那类东西]，如 [\"stew\"]）：target_entity 写一个人就去当面问他（他答应了算他欠你的）；不写就挂上委托板，谁送来你付酬劳",
+        description="托别人给你弄一样你卡住的东西（args=[那类东西]，如 [\"stew\"]）：target_entity 写一个人就当面问他（他在身边就去问；不在身边记进待办，下次碰上他再问，不用专门去找；他答应了算他欠你的）；不写就挂上委托板，谁送来你付酬劳",
         pddl_predicates=[],
         example="Ask for help Reed (stew)",
     ),

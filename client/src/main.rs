@@ -59,7 +59,7 @@ fn main() {
             }),
             ..default()
         }))
-        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
+        .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, icons::load_card_font, scene::setup_scene, anim::setup_anim))
         .add_systems(Startup, (skin::setup_skin, ui::setup_ui, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
         .add_systems(
             Update,
@@ -108,6 +108,7 @@ fn main() {
                 ui::update_toolbar,
                 ui::button_hover,
                 ui::update_dialogue_panel,
+                ui::update_offer_panel,
                 ui::update_debug_hud,
                 ui::update_night_overlay,
             )

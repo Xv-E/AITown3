@@ -152,6 +152,12 @@ class WorldSimulator:
         self.tick_count = 0
         self.sim_time = 0.0
         self._last_result = None
+        try:  # 待答复的委托、提前写好的话：换了世界就作废
+            import commissions
+
+            commissions.reset()
+        except Exception:  # noqa: BLE001
+            pass
 
     def dedupe_agents(self) -> None:
         """Remove duplicate-named agents from GameLoop (keep the first)."""
