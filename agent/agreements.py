@@ -1,0 +1,159 @@
+"""
+对话里谈成了什么：再问一次大模型，把这几句里谈成的每一笔约定按条款列出来（deals.py 的条款），双方的都算。
+
+回话的 JSON 里 promise / price / will_do 是回话那方自己填的，只能说「我给你什么、你付我多少」；
+「你先把 produce 给我、我再给你炖一锅」「你把信借我、我读给你听」「我替你跑一趟、你付我两张」这种
+双方都有份、有先有后的，要这一问才列得全。问不到（没有大模型 / 出错）就用回话那方自己填的。
+
+什么时候问（need_extract）：回话那方填了 promise / will_do，或者双方谁的台词像是答应了、谈成了、报了价。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+# 像是答应了 / 谈成了 / 报了价（中英）：只用来决定要不要问这一次，不直接记约定
+COMMIT = re.compile(
+    r"\b(i'?ll|i will|i can|i'?m going to|let me|i promise|deal|agreed|you'?ve got it|will do|on it|"
+    r"leave it (to|with) me|count on me|sure thing|here'?s|take it|you can (take|have|use))\b"
+    r"|我会|我去|我来|我帮|帮你|给你|答应|成交|没问题|包在我身上|一言为定|交给我|拿去|借你",
+    re.IGNORECASE,
+)
+QUOTE = re.compile(r"\b(\d+|one|two|three|four|five)\s+(cash|notes?|coins?)\b|\d+\s*(张|块|元)", re.IGNORECASE)
+
+
+def _texts(lines: List[Dict[str, Any]], who: str) -> str:
+    return " ".join(str(ln.get("text") or "") for ln in lines if isinstance(ln, dict) and ln.get("speaker") == who)
+
+
+def looks_agreed(lines: List[Dict[str, Any]], who: str) -> bool:
+    """who 这几句里像是答应了什么 / 报了价。"""
+    said = _texts(lines, who)
+    return bool(said and (COMMIT.search(said) or QUOTE.search(said)))
+
+
+def need_extract(dialogue: Dict[str, Any], a: str, b: str) -> bool:
+    """要不要问：回话那方填了答应的字段（整笔条款可能不止这些），或者哪一方的台词像是谈成了什么。"""
+    lines = list(dialogue.get("lines") or [])
+    filled = bool(dialogue.get("promise") or dialogue.get("will_do"))
+    return filled or looks_agreed(lines, b) or looks_agreed(lines, a)
+
+
+AGREE_PROMPT = """Read this conversation between {a} and {b} at {location}.
+{talk}
+List every deal they actually agreed on (said yes, took an order, struck a bargain); not offers still open,
+questions, refusals, or things already done in these lines.
+A deal is its terms, in the order they happen. Each term is one of:
+  {{"step": 1, "by": "<who>", "pays": <cash, a whole number>}}
+  {{"step": 1, "by": "<who>", "gives": "<thing>", "count": 1}}      (hand over a thing they have or will get/make)
+  {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place or thing>"}}}}   verbs: {verbs}
+  {{"step": 1, "by": "<who>", "lends": "<their own thing>", "count": 1}}   (handed over, to be given back after)
+  {{"step": 1, "by": "<who>", "lets_take": "<their own thing>", "count": 1}}   (the other may take it themselves)
+"by" is {a} or {b}; the term is for the other one. A term waits for every term with a smaller step;
+terms with the same step can happen in any order.
+Examples: buying a bowl for one cash = [{{"step":1,"by":"<buyer>","pays":1}}, {{"step":2,"by":"<seller>","gives":"bowl of stew"}}];
+cooking someone's produce = [{{"step":1,"by":"<owner>","gives":"produce","count":2}}, {{"step":2,"by":"<cook>","gives":"pot of stew"}}];
+reading someone's letter = [{{"step":1,"by":"<owner>","lends":"letter"}}, {{"step":2,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}].
+Return ONLY JSON: {{"deals": [{{"terms": [...]}}]}}  ({{"deals": []}} if nothing was agreed)
+JSON:"""
+
+
+def _talk(dialogue: Dict[str, Any]) -> str:
+    rows = [ln for ln in list(dialogue.get("_history") or []) + list(dialogue.get("lines") or [])
+            if isinstance(ln, dict) and str(ln.get("text") or "").strip()]
+    return "\n".join(f'{ln.get("speaker")}: "{str(ln.get("text")).strip()[:240]}"' for ln in rows[-8:])
+
+
+def _invoke(prompt: str) -> str:
+    from llm_router import invoke_primary
+
+    raw = invoke_primary(prompt, max_tokens=int(os.getenv("AGREEMENT_MAX_TOKENS", "300")),
+                         timeout=float(os.getenv("AGREEMENT_LLM_TIMEOUT", "20")))
+    return raw if isinstance(raw, str) else str(raw or "")
+
+
+def _trace(**kwargs) -> None:
+    try:
+        import sys
+        from pathlib import Path
+
+        web_path = str(Path(__file__).resolve().parent.parent / "web")
+        if web_path not in sys.path:
+            sys.path.insert(0, web_path)
+        from llm_trace import record_llm_trace
+
+        record_llm_trace(kind="agreement", **kwargs)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _count(raw: Any) -> int:
+    m = re.search(r"\d+", str(raw if raw is not None else ""))
+    return max(1, min(20, int(m.group(0)))) if m else 1
+
+
+def _one_term(r: Dict[str, Any], a: str, b: str) -> Optional[Dict[str, Any]]:
+    import deals
+    from dialogue_service import promise_price, promised_things, will_do_list
+
+    by = str(r.get("by") or "").strip()
+    if by not in (a, b):
+        return None
+    to = b if by == a else a
+    step = _count(r.get("step"))
+    if r.get("pays") not in (None, "", 0, "0"):
+        cash = promise_price(r.get("pays"))
+        return deals.term("pay", by, to, cash=cash, step=step) if cash else None
+    for key, kind in (("gives", "give"), ("lends", "lend"), ("lets_take", "let_take")):
+        if r.get(key):
+            things = promised_things(r.get(key))
+            return deals.term(kind, by, to, what=things[0], count=_count(r.get("count")), step=step) if things else None
+    if r.get("does"):
+        deeds = will_do_list(r.get("does"))
+        return deals.term("do", by, to, do=deeds[0], step=step) if deeds else None
+    return None
+
+
+def parse(raw: str, a: str, b: str) -> List[List[Dict[str, Any]]]:
+    """大模型的回答 → 每笔约定的条款（by 只认 a / b，for 是另一方）。认不出就是 []。"""
+    from dialogue_service import _extract_json_objects, _strip_reasoning
+
+    for obj in _extract_json_objects(_strip_reasoning(raw or "")):
+        try:
+            data = json.loads(obj)
+        except ValueError:
+            continue
+        rows = data.get("deals") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            continue
+        out = []
+        for d in rows:
+            terms = [t for t in (_one_term(r, a, b) for r in (d.get("terms") if isinstance(d, dict) else None) or []
+                                 if isinstance(r, dict)) if t]
+            if any(t["kind"] != "pay" for t in terms):
+                out.append(terms)
+        return out
+    return []
+
+
+def extract(dialogue: Dict[str, Any], a: str, b: str, location: str,
+            invoke: Optional[Any] = None) -> List[List[Dict[str, Any]]]:
+    """问一次大模型：这几句里谈成了哪几笔、各是哪些条款。出错 / 没有大模型就是 []。"""
+    from dialogue_service import deed_verbs
+
+    prompt = AGREE_PROMPT.format(a=a, b=b, location=location, talk=_talk(dialogue), verbs=deed_verbs())
+    try:
+        raw = (invoke or _invoke)(prompt)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("agreement extract failed: %s", e)
+        _trace(prompt=prompt, raw="", ok=False, error=str(e))
+        return []
+    got = parse(raw, a, b)
+    _trace(prompt=prompt, raw=raw, ok=True, parsed={"deals": got})
+    return got

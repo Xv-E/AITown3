@@ -16,13 +16,16 @@ const(trade, 1).                % 做成一笔买卖：双方好感
 after(Event, _{op: link, a: A, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
     compound(Event), arg(1, Event, A), rel('HAS_ITEM', A, I), \+ owner(I, _).
 
-% 送东西：是自己的才转给对方；收到的人好感上升；还给失主再多一些
+% 送东西：是自己的才转给对方（借出的不转）；收到的人好感上升；还给失主再多一些
 after(give(G, I, R, _), E) :- now(T), given(G, I, R, T, E).
 
-given(G, I, _, _, _{op: unlink, a: G, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :- owner(I, G).
-given(G, I, R, _, _{op: link, a: R, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :- owner(I, G).
+% 借出去的（约定里 ENTRUSTED 给了对方）交过去还是主人的
+given(G, I, R, _, _{op: unlink, a: G, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
+    owner(I, G), \+ entrusted(I, R).
+given(G, I, R, _, _{op: link, a: R, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
+    owner(I, G), \+ entrusted(I, R).
 given(G, I, R, T, _{op: feel, a: R, b: G, delta: D, reason: Why, at: T}) :-
-    gift_delta(G, D), format(atom(Why), "gave me ~w", [I]).
+    \+ entrusted(I, R), gift_delta(G, D), format(atom(Why), "gave me ~w", [I]).  % 借给他的不算礼物
 given(G, I, R, T, _{op: feel, a: R, b: G, delta: D, reason: Why, at: T}) :-
     owner(I, R), const(returned, D), format(atom(Why), "gave my ~w back", [I]).
 given(G, I, R, _, _{op: note, text: Text}) :-

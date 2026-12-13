@@ -6,11 +6,13 @@
     to      要去办的人；委托板上还没人接的委托为 ""
     kind    task（对话里答应做的事）| shift（日程上的一班）| deliver（给他弄一样东西：对话里答应的，或委托板上的）
             | arrangement（长期约定：日程上的一段，每天照它生成一班 shift；见 arrangements.py）
+            | deal（两个人谈成的一笔：一串条款，要人办的条款各是一份 deliver / task；见 deals.py）
     status  open | done | dropped（她说不办了）| broken（到期没办：没去上班）| ended（不干了 / 被辞了，没上完的班作废）
-            | withdrawn（委托板上没人接、撤下了）
+            | withdrawn（委托板上没人接、撤下了）| cancelled（约定作废了，这一条撤掉，不算她违约；见 deals.py）
             arrangement 只有 open / ended（不干了 / 被辞了 / 改了）
     item    deliver：要的那类东西（规则里读）
     data    待办那一条的全部内容（JSON：目标、时段、几点到岗、离岗记录、酬劳……）
+    deal / waiting  约定里的一条：属于哪笔（deals.py）、还没轮到时在等什么（"" = 轮到了；规则读它）
 
 委托板（job_board.py）上的委托就是 to 为空的 deliver：谁决定去办（或直接把东西交过去）就成了他的。
 
@@ -51,8 +53,8 @@ def closed_status(todo: Dict[str, Any]) -> str:
         return "ended"
     if todo.get("dropped"):
         return "dropped"
-    if todo.get("done") or todo.get("arrived"):
-        return "done"
+    if todo.get("done") or todo.get("arrived") or todo.get("given"):
+        return "done"  # given：交到了的东西（on_give 记的；review 拿掉时存着的那份没有 done）
     if todo.get("withdrawn"):
         return "withdrawn"
     return "broken"
@@ -86,7 +88,7 @@ def _parse(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def open_for(world: Any, to: str) -> List[Dict[str, Any]]:
     """她还欠着的（open），待办清单上的那几种（长期约定不算）。"""
     rows = world.run_query(
-        "MATCH (c:Contract {to: $to, status: 'open'}) WHERE c.kind <> 'arrangement' "
+        "MATCH (c:Contract {to: $to, status: 'open'}) WHERE NOT c.kind IN ['arrangement', 'deal'] "
         "RETURN c.data AS d, c.status AS s ORDER BY c.since",
         to=to,
     )
@@ -110,7 +112,8 @@ def put(world: Any, who: str, todo: Dict[str, Any], *, key: str, status: Optiona
     world.run_query(
         "MERGE (c:Contract {id: $id}) "
         "SET c.name = $id, c.from = $frm, c.to = $to, c.kind = $kind, c.key = $key, c.status = $status, "
-        "c.since = $since, c.item = $item, c.data = $data",
+        "c.since = $since, c.item = $item, c.data = $data, c.waiting = $waiting, c.deal = $deal",
+        waiting=str(todo.get("waiting") or ""), deal=str(todo.get("deal") or ""),
         id=todo["cid"], frm=str(todo.get("for") or ""), to=who, kind=str(todo.get("type")), key=key,
         status=st, since=float(todo.get("since") or 0), item=str(todo.get("kind") or "") if is_deliver(todo) else "",
         data=json.dumps(todo, ensure_ascii=False),
@@ -139,7 +142,7 @@ def owed_to(world: Any, frm: str) -> List[Dict[str, Any]]:
     if not frm:
         return []
     rows = world.run_query(
-        "MATCH (c:Contract {from: $frm}) WHERE c.kind <> 'arrangement' "
+        "MATCH (c:Contract {from: $frm}) WHERE NOT c.kind IN ['arrangement', 'deal'] "
         "RETURN c.data AS d, c.status AS s, c.to AS to ORDER BY c.since",
         frm=frm,
     ) or []
