@@ -281,7 +281,7 @@ def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Opti
                                       for w in wants(world, it)), "")
     if not word:
         return None, "Ask for help needs args naming the thing you want someone to get you"
-    from job_board import known_kind, post
+    from job_board import helping_with, known_kind, post
     from todos import _kind
 
     kind = _kind(world, word)
@@ -298,6 +298,10 @@ def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Opti
                 "priority": goal.get("priority", 0.8),
                 "reason": (f"Ask {to} to get me {kind}" + (f": {why}" if why else ""))[:200]}
         return cand, f"Going to ask {to} to get {kind}"
+    helped = helping_with(world, who, kind)
+    if helped:
+        return None, (f"{kind} is what {helped} asked for; putting it back on the board won't get it. "
+                      f"Get {kind} yourself, or drop the to-do")
     got = post(world, who, kind, at=now, reason=why)
     if got is None:
         return None, f"Your request for {kind} is already on the board"

@@ -1078,9 +1078,12 @@ class EventBlueprint:
         actions_path = str(Path(__file__).resolve().parent.parent / "actions")
         if actions_path not in sys.path:
             sys.path.insert(0, actions_path)
-        from content import apply_archetype
+        from content import apply_archetype, content_for
 
-        raw_items = [apply_archetype(dict(x)) for x in (data.get("items") or []) if isinstance(x, dict)]
+        # 原型按这个世界自己的包解析：进程里眼下加载的可能是上一个世界的包（里面没有这个世界的原型）
+        packs = [str(p).strip() for p in data.get("packs") or [] if str(p).strip()]
+        content = content_for(packs)
+        raw_items = [apply_archetype(dict(x), content) for x in (data.get("items") or []) if isinstance(x, dict)]
         items = [
             ItemSpec(
                 name=str(x.get("name", "")),
@@ -1177,7 +1180,7 @@ class EventBlueprint:
             social=social,
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
-            packs=[str(p).strip() for p in data.get("packs") or [] if str(p).strip()],
+            packs=packs,
             factions=[
                 FactionSpec(
                     name=str(x.get("name", "")),
