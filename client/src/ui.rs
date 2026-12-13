@@ -472,11 +472,21 @@ pub struct DialogueView {
     pub input: String,
     /// Text still being composed in the input method (e.g. pinyin), not yet committed.
     pub preedit: String,
+    /// A request they put to the player in this talk: shown as a card with accept / decline / keep talking.
+    pub offer: Option<crate::net::Offer>,
 }
 
 impl DialogueView {
     pub fn shown(partner: impl Into<String>, lines: Vec<(String, String)>) -> Self {
-        Self { partner: partner.into(), lines, waiting: false, chat: false, input: String::new(), preedit: String::new() }
+        Self {
+            partner: partner.into(),
+            lines,
+            waiting: false,
+            chat: false,
+            input: String::new(),
+            preedit: String::new(),
+            offer: None,
+        }
     }
 
     fn chat(partner: impl Into<String>) -> Self {
@@ -550,6 +560,11 @@ enum Command {
         person: String,
     },
     Deliver {
+        id: String,
+    },
+    /// Talk to them about one of their requests: they say what they prepared, then the request card.
+    Commission {
+        person: String,
         id: String,
     },
     SaveGame(String),
@@ -647,6 +662,13 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
             if alive {
                 let label = if waiting.contains_key(name) { "Talk  (they have something to tell you)" } else { "Talk" };
                 menu.add(label, Command::Talk { person: name.clone() });
+                // Whatever they want you to do for them: pick one and they tell you about it.
+                for offer in world.commissions.get(name).into_iter().flatten() {
+                    menu.add(
+                        trim_line(&format!("Request: {}  ({})", offer.title, offer.reward), 46),
+                        Command::Commission { person: name.clone(), id: offer.id.clone() },
+                    );
+                }
                 menu.add("Items", Command::OpenItems(Other::Person(name.clone())));
                 menu.add("Attack", act("attack", &[("attacker", me), ("target", name), ("l", here)]));
             } else {
@@ -865,7 +887,7 @@ pub fn interaction_input(
         let key = [KeyCode::Escape, KeyCode::Space, KeyCode::KeyE, KeyCode::Enter]
             .iter()
             .any(|k| keys.just_pressed(*k));
-        let (waiting, chat) = ui.dialogue.as_ref().map_or((false, false), |d| (d.waiting, d.chat));
+        let (waiting, chat) = ui.dialogue.as_ref().map_or((false, false), |d| (d.waiting, d.chat || d.offer.is_some()));
         if keys.just_pressed(KeyCode::Escape) || right || (!chat && (key || left) && !waiting) {
             ui.dialogue = None;
         }
@@ -1371,7 +1393,23 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             // Open the chat box; whatever they came over to say is waiting at the top.
             let mut view = DialogueView::chat(person.clone());
             view.lines = ui.waiting_chats.remove(&person).unwrap_or_default();
+            // They came over and asked you for help: the request card comes with what they said.
+            if !view.lines.is_empty() {
+                view.offer = world.commissions.get(&person).and_then(|list| list.iter().find(|o| o.source == "favor")).cloned();
+            }
             ui.dialogue = Some(view);
+        }
+        Command::Commission { person, id } => {
+            ui.menu = None;
+            if !ensure_online(world, ui) {
+                return;
+            }
+            // A chat box with them: what they prepared to say about it comes in, then the card.
+            let mut view = DialogueView::chat(person.clone());
+            view.lines = ui.waiting_chats.remove(&person).unwrap_or_default();
+            view.waiting = true;
+            ui.dialogue = Some(view);
+            net.commission_pitch(&id);
         }
         Command::Act { action, params } => {
             ui.menu = None;
@@ -1497,6 +1535,10 @@ pub struct MenuPanel;
 
 #[derive(Component)]
 pub struct DialoguePanel;
+
+/// The request card shown with a conversation (accept / decline / keep talking).
+#[derive(Component)]
+pub struct OfferPanel;
 
 #[derive(Component)]
 pub struct NightOverlay;
@@ -1657,6 +1699,29 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
         GlobalZIndex(8),
         Visibility::Hidden,
         DialoguePanel,
+    ));
+    // A request card: like a paper notice pinned above the conversation.
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: percent(14),
+            left: percent(31),
+            width: percent(38),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(6),
+            padding: UiRect::axes(px(22), px(16)),
+            border: UiRect::all(px(3)),
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BackgroundColor(CARD_PAPER),
+        BorderColor::all(CARD_INK.with_alpha(0.75)),
+        BoxShadow::new(Color::srgba(0.0, 0.0, 0.0, 0.45), px(0), px(6), px(0), px(14)),
+        Interaction::default(),
+        FocusPolicy::Block,
+        GlobalZIndex(9),
+        Visibility::Hidden,
+        OfferPanel,
     ));
     commands.spawn((
         Node {
@@ -1971,6 +2036,60 @@ pub fn update_dialogue_panel(
     *shown = runs;
 }
 
+const CARD_PAPER: Color = Color::srgb(0.93, 0.87, 0.72);
+const CARD_INK: Color = Color::srgb(0.30, 0.18, 0.09);
+const CARD_SEAL: Color = Color::srgb(0.62, 0.14, 0.10);
+
+/// The request card under discussion: what they want, why, what they give; accept / decline / keep talking.
+pub fn update_offer_panel(
+    mut commands: Commands,
+    ui: Res<UiState>,
+    font: Option<Res<crate::icons::CardFont>>,
+    mut query: Query<(Entity, &mut Visibility), With<OfferPanel>>,
+    mut shown: Local<Option<(crate::net::Offer, bool)>>,
+) {
+    let Ok((panel, mut vis)) = query.single_mut() else {
+        return;
+    };
+    let now = ui.dialogue.as_ref().and_then(|d| d.offer.clone().map(|o| (o, d.waiting)));
+    if *shown == now {
+        return;
+    }
+    commands.entity(panel).despawn_related::<Children>();
+    let Some((offer, waiting)) = now.clone() else {
+        set_visible(&mut vis, false);
+        *shown = None;
+        return;
+    };
+    set_visible(&mut vis, true);
+    let face = font.map(|f| f.0.clone()).unwrap_or_default();
+    let text = |size: f32| TextFont { font: face.clone(), font_size: size, ..default() };
+    let from = if offer.source == "board" { "posted on the request board" } else { "asked in person" };
+    commands.entity(panel).with_children(|p| {
+        p.spawn((Text::new("~ REQUEST ~"), text(24.0), TextColor(CARD_SEAL), Node { align_self: AlignSelf::Center, ..default() }));
+        p.spawn((Text::new(offer.title.clone()), text(21.0), TextColor(CARD_INK), Node { align_self: AlignSelf::Center, ..default() }));
+        p.spawn((Text::new(format!("from {}  ·  {from}", offer.from)), text(14.0), TextColor(CARD_INK.with_alpha(0.7)),
+                 Node { align_self: AlignSelf::Center, margin: UiRect::bottom(px(6)), ..default() }));
+        for (label, value) in [("Wants", &offer.what), ("Why", &offer.why), ("Reward", &offer.reward)] {
+            p.spawn(Node { column_gap: px(10), ..default() }).with_children(|row| {
+                row.spawn((Text::new(format!("{label}:")), text(17.0), TextColor(CARD_SEAL), Node { width: px(70), flex_shrink: 0.0, ..default() }));
+                row.spawn((Text::new(value.clone()), text(17.0), TextColor(CARD_INK), Node { flex_grow: 1.0, ..default() }));
+            });
+        }
+        if waiting {
+            p.spawn((Text::new("..."), text(17.0), TextColor(CARD_INK), Node { align_self: AlignSelf::Center, margin: UiRect::top(px(8)), ..default() }));
+        } else {
+            p.spawn(Node { margin: UiRect::top(px(10)), column_gap: px(10), justify_content: JustifyContent::Center, ..default() })
+                .with_children(|row| {
+                    button(row, "Accept", UiAction::OfferAccept, 16.0, true, false);
+                    button(row, "Decline", UiAction::OfferDecline, 16.0, false, false);
+                    button(row, "Keep talking", UiAction::OfferKeepTalking, 16.0, false, false);
+                });
+        }
+    });
+    *shown = now;
+}
+
 pub fn update_debug_hud(
     world: Res<WorldSnapshot>,
     net: Res<NetBridge>,
@@ -2098,6 +2217,10 @@ pub enum UiAction {
     ApplyQuestline,
     DiscardDraft,
     CloseDialogue,
+    /// The request card in the chat box.
+    OfferAccept,
+    OfferDecline,
+    OfferKeepTalking,
 }
 
 #[derive(Component, Clone)]
@@ -2371,8 +2494,24 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
             }
         }
         UiAction::CloseDialogue => {
-            if ui.dialogue.as_ref().is_some_and(|d| !d.waiting && !d.chat) {
+            if ui.dialogue.as_ref().is_some_and(|d| !d.waiting && !d.chat && d.offer.is_none()) {
                 ui.dialogue = None;
+            }
+        }
+        UiAction::OfferAccept | UiAction::OfferDecline => {
+            let Some(view) = ui.dialogue.as_mut() else { return };
+            let Some(offer) = view.offer.as_ref() else { return };
+            if view.waiting {
+                return;
+            }
+            net.answer_commission(&offer.id, matches!(action, UiAction::OfferAccept));
+            view.waiting = true;
+        }
+        UiAction::OfferKeepTalking => {
+            if let Some(view) = ui.dialogue.as_mut() {
+                // Put the card away (it stays in their menu) and keep the conversation going.
+                view.offer = None;
+                view.chat = true;
             }
         }
     }
@@ -2904,7 +3043,11 @@ pub fn npc_chat_requests(
             continue;
         }
         match ui.dialogue.as_mut() {
-            Some(view) if view.chat && view.partner == convo.a => view.lines.extend(lines),
+            Some(view) if view.chat && view.partner == convo.a => {
+                // Already shown (a request they told you about comes back on the conversation list too).
+                let tail: Vec<(String, String)> = view.lines.iter().rev().take(6).cloned().collect();
+                view.lines.extend(lines.into_iter().filter(|l| !tail.contains(l)));
+            }
             _ => {
                 // Don't pop the chat open: the player finds out what they want by going over and talking.
                 let first = !ui.waiting_chats.contains_key(&convo.a);

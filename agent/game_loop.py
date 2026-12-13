@@ -10,7 +10,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from action_timing import get_action_duration
 from agent_profile import AgentProfile
@@ -27,6 +27,7 @@ HARD_INTERRUPT_HP = 20
 DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
 LEAD_PLACES_TRIED = 2  # 卡住时顺着线索最多试走几个没看过的地方
+MEET_TRIGGER_PRIORITY = 0.85  # 碰上了清单上等着的那个人 / 那样东西：打断手上的小事，先办它
 STUCK_TRIGGER_PRIORITY = 0.6  # 新卡住的打算：下次决策时先想想（低于打断线，不打断手上的事）
 EARN_JOBS_TRIED = 2  # 钱不够时最多试几件有偿委托
 # LLM 模式下闲置多久（游戏小时）没有任何触发，就主动想一次
@@ -317,6 +318,8 @@ class GameLoop:
         # （不挂在 PendingAction 上：存档会 asdict 它，Future 拷不了）
         self._talk_pool: Optional[ThreadPoolExecutor] = None
         self._talk_prefetch: Dict[str, Dict[str, Any]] = {}
+        # 碰上了再说的事：提前写好的开场白，(说的人, 对方) -> {future, purpose, location, t0}
+        self._prepared_talk: Dict[Tuple[str, str], Dict[str, Any]] = {}
         # 每拍回调（例如任务线进度）：对象实现 on_tick(loop)；出错只记日志，不影响模拟
         self.hooks: List[Any] = []
         # 最近的对话（逐句台词），给客户端在头顶一句一句地放气泡
@@ -691,9 +694,98 @@ class GameLoop:
             goal, said = intents.ask(self.world, state.agent.name, cand, now=self.sim_time)
         except Exception as e:  # noqa: BLE001
             goal, said = None, f"Can't ask for help: {e}"
-        self._log(state, "todo" if goal is not None or said.startswith("Posted") else "decision", said,
+        self._log(state, "todo" if goal is not None or said.startswith(("Posted", "Will ask")) else "decision", said,
                   reason=str(cand.get("reason") or "").strip() or None)
+        if goal is None and said.startswith("Will ask"):
+            self._prepare_meets(state)  # 碰上了再托：要说的话现在就写好
         return goal
+
+    def _prepare_meets(self, state: AgentState) -> None:
+        """清单上碰上了再找的人：要跟他说的话提前在后台写好（还没写的才写）。"""
+        import todos
+
+        try:
+            waiting = todos.meets(self.world, state.agent.name)
+        except Exception:  # noqa: BLE001
+            return
+        for t in waiting:
+            if t.get("meet_type") != "thing" and t.get("topic"):
+                self._prepare_talk(state.agent.name, str(t["meet"]), str(t["topic"]), state.agent.location or "")
+
+    def _meet_check(self, state: AgentState, people: Iterable[str]) -> List[Dict[str, Any]]:
+        """被动的待办：等着的人 / 东西来到身边了就标上（进候选），返回刚碰上的。"""
+        import todos
+
+        name = state.agent.name
+        try:
+            waiting = todos.meets(self.world, name)
+            if not waiting:
+                return []
+            things: List[str] = []
+            if any(t.get("meet_type") == "thing" for t in waiting):
+                rows = self.world.run_query(
+                    "MATCH (:Person {name: $n})-[:LOCATED_AT]->(l)<-[:LOCATED_AT]-(i:Item) "
+                    "RETURN i.name AS n, coalesce(i.item_kind, '') AS k, coalesce(i.archetype, '') AS a",
+                    n=name,
+                ) or []
+                things = [str(v) for r in rows for v in (r.get("n"), r.get("k"), r.get("a")) if v]
+            met = todos.on_meet(self.world, name, list(people), things)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] meet check {name}: {e}")
+            return []
+        for t in met:
+            self._log(state, "todo", f"Ran into {t['meet']}: {todos.text(t)}")
+            if t.get("meet_type") != "thing" and t.get("topic"):
+                self._prepare_talk(name, str(t["meet"]), str(t["topic"]), state.agent.location or "")
+        return met
+
+    def _prepare_talk(self, speaker: str, listener: str, purpose: str, location: str) -> None:
+        """要专门跟 listener 说一件事（purpose）：在后台先把开场白写好（只生成不写图），
+        真去搭话时 _prefetch_talk 直接拿来用。同一件事已经在写 / 写好了就不再写。"""
+        key = (speaker, listener)
+        old = self._prepared_talk.get(key)
+        if old is not None and old["purpose"] == purpose:
+            fut = old["future"]
+            if not fut.done() or (not fut.cancelled() and fut.exception() is None):
+                return
+        if old is not None:
+            old["future"].cancel()
+        state = self.get_agent_state(speaker)
+        if state is None or (self._rule_based_name(state.agent) and not self._story_talk(speaker, listener)):
+            return  # 照规则说话的人不用大模型：没什么好提前写的
+        from dialogue_service import generate_talk_dialogue
+
+        other = self.get_agent_state(listener)
+        to_player = other is not None and self._is_player(other)
+        if self._talk_pool is None:
+            self._talk_pool = ThreadPoolExecutor(
+                max_workers=max(1, TALK_PREFETCH_WORKERS), thread_name_prefix="npc-talk"
+            )
+        future = self._talk_pool.submit(
+            generate_talk_dialogue, self.world, speaker, listener, location,
+            memory=self.memory, listener_speaks=not to_player, apply_trust=False,
+            loop=self, tool_actions=False, purpose=purpose,
+        )
+        self._prepared_talk[key] = {"future": future, "purpose": purpose, "location": location,
+                                    "t0": time.monotonic()}
+
+    def _take_prepared_talk(self, speaker: str, listener: str) -> Optional[Dict[str, Any]]:
+        """提前写好的、还用得上的开场白（清单上还等着跟他说那件事）；没有返回 None。"""
+        entry = self._prepared_talk.pop((speaker, listener), None)
+        if entry is None or entry["future"].cancelled():
+            return None
+        import todos
+
+        try:
+            still = any(t.get("meet") == listener and t.get("topic") == entry["purpose"]
+                        for t in todos.meets(self.world, speaker))
+        except Exception:  # noqa: BLE001
+            still = False
+        if not still:
+            entry["future"].cancel()
+            return None
+        return entry
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
@@ -1229,6 +1321,7 @@ class GameLoop:
             self._plan_pool.shutdown(wait=False)
             self._plan_pool = None
         self._talk_prefetch.clear()
+        self._prepared_talk.clear()
         if self._talk_pool is not None:
             self._talk_pool.shutdown(wait=False)
             self._talk_pool = None
@@ -2100,6 +2193,13 @@ class GameLoop:
                     f"{clock}: on your to-do list now: {todos.text(t)} ({todos.shift_when(t, self.sim_time)}).",
                     0.6, self.sim_time,
                 ))
+            for t in self._meet_check(state, obs.people):
+                new.append(Trigger(
+                    "event", "todo_met",
+                    f"{clock}: {t['meet']} is right here — on your to-do list: {todos.text(t)}"
+                    + (f" ({t['why']})" if t.get("why") else "") + ". Now is the time to do it.",
+                    MEET_TRIGGER_PRIORITY, self.sim_time, {"meet": t["meet"]},
+                ))
             for t in got.get("kept", []) + got.get("missed", []):
                 # 收工了要说一声：不然她以为还在班上，接着干
                 new.append(Trigger(
@@ -2905,6 +3005,10 @@ class GameLoop:
         if action_name != act("converse") or len(args) < 3 or (
             self._rule_based_name(state.agent) and not self._story_talk(args[0], args[1])
         ):
+            return
+        prepared = self._take_prepared_talk(args[0], args[1])
+        if prepared is not None:  # 碰上了再说的那件事：开场白早写好了（还在写就接着等它）
+            self._talk_prefetch[name] = {"key": tuple(args), "future": prepared["future"], "t0": time.monotonic()}
             return
         from dialogue_service import generate_talk_dialogue
 

@@ -594,6 +594,79 @@ def player_chat_end(req: ChatEndRequest):
     return {"ok": True}
 
 
+def _commission_ctx(cid: str):
+    """(world, 玩家名, 玩家在哪儿, 委托卡)；委托不在了 404。"""
+    import commissions
+
+    world = get_world()
+    player = get_player(world) or {}
+    me = str(player.get("name") or "")
+    if not me:
+        raise HTTPException(status_code=400, detail="No player in this world")
+    card = commissions.find(world, me, cid)
+    if card is None:
+        raise HTTPException(status_code=404, detail="That request is no longer open.")
+    return world, me, str(player.get("location") or ""), card
+
+
+@app.get("/api/commissions")
+def api_commissions():
+    """每个 NPC 想托玩家办的事（右键菜单用）。"""
+    import commissions
+
+    world = get_world()
+    me = str((get_player(world) or {}).get("name") or "")
+    return {"player": me, "by_npc": commissions.by_npc(world, me) if me else {}}
+
+
+@app.post("/api/commissions/{cid}/pitch")
+async def api_commission_pitch(cid: str):
+    """玩家右键挑了这件委托：NPC 说出提前写好的话（做什么、为什么、给什么），附上委托卡。"""
+    import commissions
+    from dialogue_service import apply_talk_dialogue
+    from llm_service import get_web_memory
+
+    world, me, loc, card = _commission_ctx(cid)
+    npc = card["from"]
+    sim = get_world_simulator()
+    sim.chat(npc, me)  # 对方站着等你回话
+    mem = get_web_memory()
+    loop = asyncio.get_running_loop()
+    lines, source = await loop.run_in_executor(_executor, lambda: commissions.pitch(world, me, card, loc, mem))
+    try:  # 真说出口了：记进双方记忆、进对话列表（气泡、下次不再从头说）
+        apply_talk_dialogue(world, {"lines": list(lines)}, npc, me, loc, memory=mem)
+        sim.record_conversation(world, npc, me, loc, list(lines))
+    except Exception as e:  # noqa: BLE001
+        print(f"[COMMISSION] pitch memory: {e}")
+    return {"npc": npc, "lines": lines, "offer": card, "source": source}
+
+
+def _commission_answer(cid: str, accept: bool):
+    import commissions
+    from llm_service import get_web_memory
+
+    world, me, _loc, card = _commission_ctx(cid)
+    sim = get_world_simulator()
+    if accept:
+        ok, message = commissions.accept(world, me, cid, at=sim.sim_time, memory=get_web_memory())
+    else:
+        ok, message = commissions.decline(world, me, cid, memory=get_web_memory())
+    if ok:  # 他要想想你这个答复（接下了就等你送来，拒绝了另想办法）
+        said = f"({'agreed to' if accept else 'turned down'}: {card['title']})"
+        sim.heard(card["from"], me, [{"speaker": me, "text": said}])
+    return {"success": ok, "message": message, "offer": card, "accepted": bool(ok and accept)}
+
+
+@app.post("/api/commissions/{cid}/accept")
+def api_commission_accept(cid: str):
+    return _commission_answer(cid, True)
+
+
+@app.post("/api/commissions/{cid}/decline")
+def api_commission_decline(cid: str):
+    return _commission_answer(cid, False)
+
+
 @app.post("/api/actions/execute")
 async def api_execute(req: ExecuteActionRequest):
     reg = get_registry()

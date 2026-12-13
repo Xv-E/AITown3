@@ -269,9 +269,15 @@ def _is_person(world: Any, name: str) -> bool:
     return bool(rows)
 
 
+def _where(world: Any, name: str) -> str:
+    rows = world.run_query("MATCH (p:Person {name: $n})-[:LOCATED_AT]->(l) RETURN l.name AS l", n=name) or []
+    return str((rows[0] or {}).get("l") or "") if rows else ""
+
+
 def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Optional[Dict[str, Any]], str]:
     """决策里的 Ask for help（args=[那类东西]，target_entity=人或不写）。返回 (候选目标, 日志里说的话)：
-    - 写了人：换成去找他聊（Gain information，reason 写明来托他什么）；他答应了就是对话里的 promise，一份 deliver 契约。
+    - 写了人：他就在身边就去找他聊（Gain information，reason 写明来托他什么）；不在身边记成碰上了再问的待办
+      （todos.add_meet，被动的：不专门跑去找）。他答应了就是对话里的 promise，一份 deliver 契约。
     - 没写人：挂上委托板（job_board.post），当场办完，候选为 None。
     办不了的（东西不认识、已经有人答应了、委托已经挂着）候选为 None，话里说为什么。"""
     args = [str(a).strip() for a in goal.get("args") or [] if str(a).strip()]
@@ -294,10 +300,19 @@ def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Opti
     why = str(goal.get("reason") or "").strip() or (f"I need it to {text(for_)}" if for_ else "")
     to = str(goal.get("target_entity") or "").strip()
     if to and to != who and _is_person(world, to):
+        reason = (f"Ask {to} to get me {kind}" + (f": {why}" if why else ""))[:200]
         cand = {"goal": "Gain information", "target_entity": to, "source": goal.get("source") or "llm",
-                "priority": goal.get("priority", 0.8),
-                "reason": (f"Ask {to} to get me {kind}" + (f": {why}" if why else ""))[:200]}
-        return cand, f"Going to ask {to} to get {kind}"
+                "priority": goal.get("priority", 0.8), "reason": reason}
+        if _where(world, to) and _where(world, to) == _where(world, who):
+            return cand, f"Going to ask {to} to get {kind}"
+        # 不在身边：不专门去找，记成碰上了再问（被动的待办，台词提前写好，见 todos.add_meet / game_loop）
+        from todos import add_meet
+
+        got = add_meet(world, who, to, {"goal": "Gain information", "target_entity": to}, now=now,
+                       text_=f"ask {to} to get you {kind}", why=why, topic=reason)
+        if got is None:
+            return None, f"You are already waiting to ask {to} for {kind} when you meet"
+        return None, f"Will ask {to} to get {kind} next time you run into them"
     got = post(world, who, kind, at=now, reason=why)
     if got is None:
         return None, f"Your request for {kind} is already on the board"

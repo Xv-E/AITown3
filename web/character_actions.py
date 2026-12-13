@@ -1052,9 +1052,13 @@ def get_play_state(world) -> Dict[str, Any]:
         if it["name"] in told:
             it.update(told[it["name"]])
 
+    offers = _commissions_for(world, name, loc, people)
+
     return {
         "found": True,
         "player": player,
+        # 每个 NPC 想托你办的事（右键他就能挑出来谈），见 agent/commissions.py
+        "commissions": offers,
         "current_location": loc_info or {"name": loc, "description": "", "tags": ""},
         "adjacent": context.get("adjacent_locations") or [],
         "locked_exits": context.get("locked_exits") or [],
@@ -1087,6 +1091,27 @@ def get_play_state(world) -> Dict[str, Any]:
         "simulation": _play_simulation_snapshot(world),
         "characters": list_characters(world),
     }
+
+
+def _commissions_for(world, me: str, loc: Optional[str], people: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """NPC -> 他想托你办的委托（卡）；身边这些人的，要说的话在后台提前写好。"""
+    try:
+        import commissions
+
+        offers = commissions.by_npc(world, me)
+        here = [p["name"] for p in people if p.get("alive", True) and p["name"] in offers]
+        if here:
+            try:
+                from llm_service import get_web_memory
+
+                memory = get_web_memory()
+            except Exception:  # noqa: BLE001
+                memory = None
+            commissions.warm(world, me, here, loc or "", memory)
+        return offers
+    except Exception as e:  # noqa: BLE001
+        print(f"[COMMISSIONS] {e}")
+        return {}
 
 
 def _player_known_clues(world, person: str) -> List[Dict[str, Any]]:

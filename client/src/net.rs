@@ -186,6 +186,16 @@ impl NetBridge {
         self.send(NetRequestKind::FetchRequests);
     }
 
+    /// The player picked one of an NPC's requests from their menu: get what they prepared to say.
+    pub fn commission_pitch(&self, id: &str) {
+        self.send(NetRequestKind::CommissionPitch { id: id.to_string() });
+    }
+
+    /// Accept or turn down a request shown on the card in the chat box.
+    pub fn answer_commission(&self, id: &str, accept: bool) {
+        self.send(NetRequestKind::CommissionAnswer { id: id.to_string(), accept });
+    }
+
     /// Hand the thing a request asks for to whoever posted it.
     pub fn deliver(&self, request_id: &str) {
         self.send(NetRequestKind::Social { path: format!("/api/requests/{}/deliver", url_encode(request_id)) });
@@ -322,6 +332,13 @@ enum NetRequestKind {
     },
     FetchCrafting,
     FetchRequests,
+    CommissionPitch {
+        id: String,
+    },
+    CommissionAnswer {
+        id: String,
+        accept: bool,
+    },
     Social {
         path: String,
     },
@@ -380,6 +397,10 @@ enum NetResponse {
     Mind(String, Result<MindData, String>),
     Crafting(Result<Vec<RecipeView>, String>),
     Requests(Result<Vec<RequestView>, String>),
+    /// What an NPC says about a request of theirs, and the request card.
+    Pitch(Result<Pitch, String>),
+    /// The answer to a request: (accepted, the request, what happened).
+    Answered(Result<(bool, bool, Offer, String), String>),
     Trade(Result<TradeView, String>),
     Did(String, Result<(bool, String), String>),
     Saved(Result<String, String>),
@@ -477,6 +498,25 @@ fn handle_request(request: NetRequest) -> NetResponse {
                     .map_err(|err| format!("Bad requests JSON: {err}"))
             }),
         ),
+        NetRequestKind::CommissionPitch { id } => NetResponse::Pitch(
+            http_json(server, "POST", &format!("/api/commissions/{}/pitch", url_encode(&id)), Some("{}".to_string()))
+                .and_then(|v| serde_json::from_value::<Pitch>(v).map_err(|err| format!("Bad request JSON: {err}"))),
+        ),
+        NetRequestKind::CommissionAnswer { id, accept } => {
+            let verb = if accept { "accept" } else { "decline" };
+            NetResponse::Answered(
+                http_json(server, "POST", &format!("/api/commissions/{}/{verb}", url_encode(&id)), Some("{}".to_string()))
+                    .map(|v| {
+                        let offer = v.get("offer").cloned().and_then(|o| serde_json::from_value::<Offer>(o).ok()).unwrap_or_default();
+                        (
+                            v.get("success").and_then(Value::as_bool).unwrap_or(false),
+                            v.get("accepted").and_then(Value::as_bool).unwrap_or(false),
+                            offer,
+                            v.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
+                        )
+                    }),
+            )
+        }
         NetRequestKind::Social { path } => NetResponse::Did(
             "social".into(),
             http_json(server, "POST", &path, Some("{}".to_string())).map(|v| {
@@ -726,6 +766,8 @@ pub struct ActionResult {
     pub lines: Vec<(String, String)>,
     /// What the NPC looked up or handed over before replying (tool calls); shown as a grey aside.
     pub aside: String,
+    /// They asked the player for help in this reply: the request card (accept / decline / keep talking).
+    pub offer: Option<Offer>,
 }
 
 impl ActionResult {
@@ -761,12 +803,18 @@ impl ActionResult {
             .and_then(Value::as_str)
             .map(|s| s.trim().trim_end_matches('.').to_string())
             .unwrap_or_default();
+        let offer = dialogue
+            .and_then(|d| d.get("offers"))
+            .and_then(Value::as_array)
+            .and_then(|list| list.first())
+            .and_then(|o| serde_json::from_value::<Offer>(o.clone()).ok());
         Self {
             action: action.to_string(),
             success,
             message,
             lines,
             aside,
+            offer,
         }
     }
 }
@@ -839,6 +887,9 @@ pub fn receive_network_messages(
                                 view.lines.push((crate::ui::ASIDE.to_string(), result.aside.clone()));
                             }
                             view.lines.extend(result.lines.into_iter().filter(|(who, _)| *who != me));
+                            if let Some(offer) = result.offer {
+                                view.offer = Some(offer); // they asked for help: show the request card
+                            }
                         }
                     }
                 } else if result.action == "talk" && !result.success {
@@ -862,7 +913,9 @@ pub fn receive_network_messages(
                         }
                         lines
                     };
-                    ui.dialogue = Some(DialogueView::shown(partner, lines));
+                    let mut view = DialogueView::shown(partner, lines);
+                    view.offer = result.offer;
+                    ui.dialogue = Some(view);
                 } else if result.success {
                     if !ui.travelling() {
                         ui.toast(result.message);
@@ -891,6 +944,51 @@ pub fn receive_network_messages(
             NetResponse::Crafting(Ok(list)) => ui.open_craft_menu(list),
             NetResponse::Requests(Ok(list)) => ui.open_requests_menu(list),
             NetResponse::Requests(Err(err)) => ui.toast(format!("Can't load requests: {err}")),
+            NetResponse::Pitch(result) => {
+                let me = world.player.name.clone();
+                match (result, ui.dialogue.as_mut()) {
+                    (Ok(pitch), Some(view)) if view.partner == pitch.npc => {
+                        view.waiting = false;
+                        for line in pitch.lines.iter().filter(|l| !l.text.trim().is_empty() && l.speaker != me) {
+                            let said = (line.speaker.clone(), line.text.clone());
+                            if !view.lines.contains(&said) {
+                                view.lines.push(said);
+                            }
+                        }
+                        view.offer = Some(pitch.offer);
+                    }
+                    (Err(err), Some(view)) => {
+                        view.waiting = false;
+                        view.lines.push((crate::ui::ASIDE.to_string(), format!("can't talk about it: {err}")));
+                    }
+                    (Err(err), None) => ui.toast(format!("Can't talk about it: {err}")),
+                    _ => {}
+                }
+            }
+            NetResponse::Answered(result) => {
+                net.refresh_now();
+                let Some(view) = ui.dialogue.as_mut() else {
+                    if let Ok((_, _, _, message)) = result {
+                        ui.toast(message);
+                    }
+                    continue;
+                };
+                view.waiting = false;
+                match result {
+                    Ok((success, _accepted, offer, message)) => {
+                        if success || view.offer.as_ref().is_some_and(|o| o.id == offer.id) {
+                            view.offer = None;
+                        }
+                        // Keep talking after answering (thank them, haggle, say why not...).
+                        view.chat = true;
+                        view.lines.push((crate::ui::ASIDE.to_string(), message.trim_end_matches('.').to_string()));
+                    }
+                    Err(err) => {
+                        view.offer = None;
+                        view.lines.push((crate::ui::ASIDE.to_string(), format!("can't answer: {err}")));
+                    }
+                }
+            }
             NetResponse::Crafting(Err(err)) => ui.toast(format!("Can't load recipes: {err}")),
             NetResponse::Trade(Ok(view)) => ui.open_trade_menu(view),
             NetResponse::Trade(Err(err)) => ui.toast(format!("Can't trade: {err}")),
@@ -1057,6 +1155,8 @@ pub struct WorldSnapshot {
     pub simulation: Simulation,
     /// The seamless world: regions, everything on the ground and everyone, in world cells.
     pub world: WorldView,
+    /// NPC name -> what they want the player to do for them.
+    pub commissions: HashMap<String, Vec<Offer>>,
     pub online: bool,
     pub revision: u64,
 }
@@ -1103,6 +1203,7 @@ impl WorldSnapshot {
             characters: Vec::new(),
             simulation: Simulation::default(),
             world: WorldView::default(),
+            commissions: HashMap::new(),
             online: false,
             revision: 0,
         }
@@ -1250,6 +1351,7 @@ impl From<PlayState> for WorldSnapshot {
             characters: state.characters.unwrap_or_default(),
             simulation: state.simulation.unwrap_or_default(),
             world: state.world.unwrap_or_default(),
+            commissions: state.commissions.unwrap_or_default(),
             online: true,
             revision: 0,
         }
@@ -1286,6 +1388,42 @@ struct PlayState {
     simulation: Option<Simulation>,
     #[serde(default)]
     world: Option<WorldView>,
+    #[serde(default)]
+    commissions: Option<HashMap<String, Vec<Offer>>>,
+}
+
+/// Something an NPC wants the player to do for them (a request on the board, or a favour they asked):
+/// shown in their right-click menu and as a card in the chat box.
+#[derive(Deserialize, Clone, Default, Debug, PartialEq)]
+pub struct Offer {
+    #[serde(default)]
+    pub id: String,
+    /// "board" (posted on the request board) or "favor" (asked in conversation).
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub what: String,
+    #[serde(default)]
+    pub why: String,
+    #[serde(default)]
+    pub reward: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// What an NPC says about one of their requests (prepared ahead), with the card.
+#[derive(Deserialize, Clone, Default)]
+pub struct Pitch {
+    #[serde(default)]
+    pub npc: String,
+    #[serde(default)]
+    pub lines: Vec<ConversationLine>,
+    #[serde(default)]
+    pub offer: Offer,
 }
 
 #[derive(Deserialize, Clone, Default)]

@@ -1193,6 +1193,28 @@ pub fn use_cjk_font(mut fonts: ResMut<Assets<Font>>) {
     }
 }
 
+/// The handwritten-looking font request cards are written in (KaiTi / FangSong; the default font if none).
+#[derive(Resource, Clone, Default)]
+pub struct CardFont(pub Handle<Font>);
+
+pub fn load_card_font(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
+    const CANDIDATES: [&str; 5] = [
+        "C:/Windows/Fonts/simkai.ttf",
+        "C:/Windows/Fonts/STKAITI.TTF",
+        "C:/Windows/Fonts/simfang.ttf",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/usr/share/fonts/truetype/arphic/ukai.ttc",
+    ];
+    for path in CANDIDATES {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        if let Ok(font) = Font::try_from_bytes(bytes) {
+            commands.insert_resource(CardFont(fonts.add(font)));
+            return;
+        }
+    }
+    commands.insert_resource(CardFont::default());
+}
+
 // ---------------------------------------------------------------------------
 // People: a little cartoon figure with animation frames; skin, hair and clothes from the name
 // ---------------------------------------------------------------------------

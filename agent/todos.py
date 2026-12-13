@@ -5,6 +5,9 @@
   分内的杂务（chore）：职业在乎的事没做到（储物处没饭、地要照料），由内容规则 chore/2 列出来
   日程上的班（shift）：几点到几点该在哪儿（Person.routine 的一段），可以写是对谁的约定（for）；
     去不去、晚不晚由她定（也能 Drop 说不去），代码只记几点到的、没去的
+  碰上了再办（meet）：被动的优先级——要找某个人（托他办事）或某样东西才办得了的事，不专门跑去找，
+    等那个人 / 那样东西来到身边（on_meet 记 met）才排进候选、推触发器；找人说的话提前写好（game_loop）。
+    清单上照样列着（写明在等谁），她想主动去也能 "Do to-do"
 清单不排轻重：先办哪件、要不要先顾自己，由大模型决策时看着清单自己定（"Do to-do" + 序号）。
 放不放弃也由它定（"Drop to-do" + 序号，说为什么）：代码不设期限，清单上写着每件答应了多久。
 
@@ -25,6 +28,8 @@
   sync_chores 按规则这一刻列出的杂务更新：新的记上，不再列出的算办成
   sync_shifts 日程上的班：开工前一个钟头记上，人到了岗算到了，收工时拿掉（没去的记一笔）
   pick        决策里的 "Do to-do"（args = 清单上的序号）换成那条的目标
+  add_meet    记一条碰上了再办的（meet）
+  on_meet     她身边这一刻有谁 / 有什么：碰上的标 met（走开了又摘掉），返回刚碰上的
   drop        决策里的 "Drop to-do"：大模型决定不办了，拿掉那条（分内的活不能放下）
 
 存放：deliver / task / shift 是两个人之间的契约，存在图里（:Contract，contracts.py），请她办事的人也看得到
@@ -80,6 +85,11 @@ def is_shift(todo: Dict[str, Any]) -> bool:
     return todo.get("type") == "shift"
 
 
+def is_meet(todo: Dict[str, Any]) -> bool:
+    """碰上了再办：等 meet（一个人，或一样东西 / 一类东西）来到身边。"""
+    return todo.get("type") == "meet"
+
+
 def is_deliver(todo: Dict[str, Any]) -> bool:
     """给人弄一样东西（旧存档里没写 type 的也是）。"""
     return todo.get("type") == "deliver" or (not todo.get("type") and bool(todo.get("for") and todo.get("kind")))
@@ -104,6 +114,8 @@ def key(todo: Dict[str, Any]) -> str:
         return f"task|{todo.get('for')}|{goal_key(todo['goal'])}{tail}"
     if is_shift(todo):
         return f"shift|{todo.get('key')}"
+    if is_meet(todo):
+        return f"meet|{todo.get('key')}"
     if todo.get("deal"):  # 约定里的一条：跟别的答应分开算（同一样东西可以是两笔约定）
         return f"{todo.get('for')}|{todo.get('kind')}|{todo['deal']}#{todo.get('term')}"
     return f"{todo.get('for')}|{todo.get('kind')}"
@@ -116,6 +128,8 @@ def text(todo: Dict[str, Any]) -> str:
         return f"{todo.get('text') or goal_key(todo['goal'])} for {todo.get('for')}"
     if is_shift(todo):
         return str(todo.get("text") or f"be at {todo.get('location')}")
+    if is_meet(todo):
+        return str(todo.get("text") or f"see {todo.get('meet')}")
     return f"get {todo.get('what') or todo.get('kind')} for {todo.get('for')}"
 
 
@@ -130,6 +144,9 @@ def memory_note(todo: Dict[str, Any], *, done: bool, why: str = "") -> str:
     elif is_task(todo):
         what = todo.get("text") or goal_key(todo["goal"])
         line = f"I did what I told {who} I would: {what}." if done else f"I gave up on what I told {who} I would do: {what}."
+    elif is_meet(todo):
+        what = text(todo)
+        line = f"I got to {what} when I ran into {todo.get('meet')}." if done else f"I gave up on: {what}."
     else:
         what = todo.get("what") or todo.get("kind")
         line = f"I got {who} the {what} I said I would." if done else f"I gave up on getting {who} the {what} I said I would."
@@ -142,7 +159,8 @@ def _valid(t: Any) -> bool:
         (is_deliver(t) and t.get("for") and t.get("kind"))
         or (is_chore(t) and t.get("key") and isinstance(t.get("goal"), dict))
         or (is_task(t) and t.get("for") and isinstance(t.get("goal"), dict))
-        or (is_shift(t) and t.get("key") and t.get("location") and isinstance(t.get("goal"), dict)))
+        or (is_shift(t) and t.get("key") and t.get("location") and isinstance(t.get("goal"), dict))
+        or (is_meet(t) and t.get("key") and t.get("meet") and isinstance(t.get("goal"), dict)))
 
 
 def _own(world: Any, who: str) -> List[Dict[str, Any]]:
@@ -437,7 +455,7 @@ def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capabil
     args = [str(a) for a in args or []]
     done = []
     for t in items:
-        if is_task(t) and not t.get("done") and _matches(t["goal"], str(action or ""), args, capability):
+        if (is_task(t) or is_meet(t)) and not t.get("done") and _matches(t["goal"], str(action or ""), args, capability):
             t["done"] = True
             done.append(t)
     if done:
@@ -456,7 +474,7 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     for t in items:
         if is_chore(t):
             keep.append(t)  # 杂务由 sync_chores 管
-        elif is_task(t):
+        elif is_task(t) or is_meet(t):
             (done if t.get("done") else keep).append(t)
         elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
             t["done"] = True
@@ -632,7 +650,7 @@ def lateness(todo: Dict[str, Any]) -> str:
 
 
 def goal_of(todo: Dict[str, Any]) -> Dict[str, Any]:
-    if is_chore(todo) or is_task(todo) or is_shift(todo):
+    if is_chore(todo) or is_task(todo) or is_shift(todo) or is_meet(todo):
         return dict(todo["goal"])
     return {"goal": GOAL, "target_entity": todo["for"], "args": [todo["kind"]]}
 
@@ -644,6 +662,8 @@ def doable_now(todo: Dict[str, Any]) -> bool:
         return not todo.get("done")
     if is_shift(todo):
         return not (todo.get("arrived") or todo.get("dropped"))
+    if is_meet(todo):
+        return bool(todo.get("met")) and not todo.get("done")  # 被动：碰上了才办，平常不进候选
     return not is_chore(todo) or bool(todo.get("now", True))
 
 
@@ -654,10 +674,65 @@ def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
     for t in items:
         if is_chore(t) or is_shift(t):
             why = f"To do: {text(t)}"
+        elif is_meet(t):
+            why = f"{t['meet']} is right here: {text(t)}" + (f" ({t['why']})" if t.get("why") else "")
         else:
             why = f"I said I'd {text(t)}" + (f" ({t['why']})" if t.get("why") else "")
         out.append(dict(goal_of(t), reason=why[:240], confidence=0.9, source="todo", todo_key=key(t)))
     return out
+
+
+def add_meet(world: Any, who: str, meet: str, goal: Dict[str, Any], *, now: float, text_: str = "",
+             why: str = "", topic: str = "", thing: bool = False) -> Optional[Dict[str, Any]]:
+    """记一条碰上了再办的：等 meet（人名；thing=True 时是东西的名字 / 类别）来到身边再办 goal。
+    同一件（同一个人、同一个目标）已经记着就不再记。topic：碰上时要跟他说的事（提前写台词用）。返回新记的那条。"""
+    meet = str(meet or "").strip()
+    if not meet or meet == who or not isinstance(goal, dict) or not goal.get("goal"):
+        return None
+    todo = {"type": "meet", "key": f"{meet}|{goal_key(goal)}".lower(), "meet": meet,
+            "meet_type": "thing" if thing else "person", "goal": dict(goal),
+            "text": str(text_ or "")[:160] or f"{goal.get('goal')} ({meet})", "why": str(why or "")[:200],
+            "topic": str(topic or text_ or "")[:240], "since": float(now)}
+    items = load(world, who)
+    if any(key(t) == key(todo) for t in items):
+        return None
+    items.append(todo)
+    save(world, who, items)
+    return todo
+
+
+def _present(t: Dict[str, Any], people: Iterable[str], things: Iterable[str]) -> bool:
+    want = str(t.get("meet") or "").lower()
+    if t.get("meet_type") == "thing":
+        return want in {str(x).lower() for x in things}
+    return want in {str(x).lower() for x in people}
+
+
+def on_meet(world: Any, who: str, people: Iterable[str], things: Iterable[str] = ()) -> List[Dict[str, Any]]:
+    """她身边这一刻的人（名字）和东西（名字、类别都算）：等着的那个来了就标 met（排进候选），
+    走开了摘掉（不追着跑：被动的就是被动的）。返回刚碰上的那些。"""
+    people, things = list(people or []), list(things or [])
+    items = load(world, who)
+    met, changed = [], False
+    for t in items:
+        if not is_meet(t) or t.get("done"):
+            continue
+        here = _present(t, people, things)
+        if here and not t.get("met"):
+            t["met"] = True
+            met.append(t)
+            changed = True
+        elif not here and t.get("met"):
+            t["met"] = False
+            changed = True
+    if changed:
+        save(world, who, items)
+    return met
+
+
+def meets(world: Any, who: str) -> List[Dict[str, Any]]:
+    """还在等着碰上的（没办成的）。"""
+    return [t for t in load(world, who) if is_meet(t) and not t.get("done")]
 
 
 def _numbered(items: List[Dict[str, Any]], args: List[Any]) -> Optional[Dict[str, Any]]:
@@ -703,6 +778,11 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
                     + (f"; pays {t["pay"]} cash" if t.get("pay") else "") + ")")
         elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
+        elif is_meet(t):
+            age = _age(t.get("since"), now)
+            when = (f"{t['meet']} is here now" if t.get("met")
+                    else f"when you next run into {t['meet']}; no need to go looking")
+            tail = f" ({when}{', noted ' + age if age else ''})"
         else:
             age = _age(t.get("since"), now)
             pay = f"; pays {t['pay']} cash" if t.get("pay") else ""

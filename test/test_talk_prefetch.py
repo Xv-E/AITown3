@@ -118,3 +118,34 @@ def test_trust_is_settled_only_when_the_talk_happens(monkeypatch):
     assert settled == [3] and "trust_base" not in out
     ds.apply_talk_dialogue(None, {"lines": [], "source": "error"}, "Reed", "Sage", "Camp")
     assert settled == [3], "nothing to settle without a deferred trust"
+
+
+def test_lines_prepared_for_a_passive_todo_are_used_when_they_meet(loop, slow_llm, monkeypatch):
+    """碰上了再托的事：台词在记下那条待办时就写好，真去搭话时直接用（不再写一遍）。"""
+    import todos
+
+    release, calls = slow_llm
+    topic = "Ask Sage to get me water: the pot is dry"
+    monkeypatch.setattr(todos, "meets", lambda world, who: [{"meet": "Sage", "topic": topic}])
+    loop._prepare_talk("Reed", "Sage", topic, "Mill")
+    loop._prepare_talk("Reed", "Sage", topic, "Mill")  # 同一件事已经在写
+    release.set()
+    loop._prepared_talk[("Reed", "Sage")]["future"].result(timeout=5)
+    _converse(loop, ["Reed", "Sage", "Camp"])
+    assert len(calls) == 1 and calls[0][3]["purpose"] == topic
+    got = loop._take_prefetched_talk("Reed", ["Reed", "Sage", "Camp"])
+    assert [ln["text"] for ln in got["lines"]] == ["Hi.", "Hello."]
+
+
+def test_prepared_lines_for_a_todo_she_no_longer_has_are_not_used(loop, slow_llm, monkeypatch):
+    import todos
+
+    release, calls = slow_llm
+    release.set()
+    monkeypatch.setattr(todos, "meets", lambda world, who: [{"meet": "Sage", "topic": "old business"}])
+    loop._prepare_talk("Reed", "Sage", "old business", "Mill")
+    loop._prepared_talk[("Reed", "Sage")]["future"].result(timeout=5)
+    monkeypatch.setattr(todos, "meets", lambda world, who: [])  # 那件事已经办了 / 放下了
+    _converse(loop, ["Reed", "Sage", "Camp"])
+    loop._talk_prefetch["Reed"]["future"].result(timeout=5)  # 重新写了一份
+    assert len(calls) == 2 and "purpose" not in calls[1][3]

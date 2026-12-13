@@ -18,6 +18,7 @@ class Stuck(Board):
         super().__init__()
         self.cash["Ada"] = 5
         self.people = {"Ada", "Oren", "Bea"}
+        self.where = {}  # 人 -> 在哪儿（没写的不知道在哪）
 
     def run_query(self, q, **k):
         if "RETURN p.intents AS v" in q:
@@ -25,6 +26,8 @@ class Stuck(Board):
         if "SET p.intents = $v" in q:
             self.props[("intents", k["n"])] = k["v"]
             return []
+        if "-[:LOCATED_AT]->(l) RETURN l.name AS l" in q:
+            return [{"l": self.where[k["n"]]}] if k["n"] in self.where else []
         if "MATCH (p:Person {name: $n}) RETURN p.name AS n" in q:
             return [{"n": k["n"]}] if k["n"] in self.people else []
         return super().run_query(q, **k)
@@ -79,16 +82,68 @@ def test_asking_with_no_one_named_posts_it_on_the_board(town):
     assert len(contracts_of(town)) == 1
 
 
-def test_asking_a_person_means_going_to_talk_to_them(town):
+def test_asking_a_person_right_here_means_going_to_talk_to_them(town):
     import intents
 
     _stuck(town)
+    town.where.update(Ada="Yard", Bea="Yard")
     goal, said = intents.ask(town, "Ada", {"goal": "Ask for help", "target_entity": "Bea", "args": []}, now=1)
     # 没写东西：用卡着的打算缺的那样
     assert goal["goal"] == "Gain information" and goal["target_entity"] == "Bea"
     assert goal["reason"].startswith("Ask Bea to get me water: I need it to")
     assert said == "Going to ask Bea to get water"
     assert contracts_of(town) == []  # 他还没答应：没有契约
+
+
+def test_asking_someone_elsewhere_waits_until_she_runs_into_them(town):
+    """不在身边的人：不专门跑去找，记成碰上了再问（被动的待办），碰上了才进候选。"""
+    import intents
+    import todos
+
+    _stuck(town)
+    town.where.update(Ada="Yard", Bea="Mill")
+    goal, said = intents.ask(town, "Ada", {"goal": "Ask for help", "target_entity": "Bea", "args": ["water"]}, now=1)
+    assert goal is None and said == "Will ask Bea to get water next time you run into them"
+    [t] = todos.meets(town, "Ada")
+    assert t["meet"] == "Bea" and t["goal"] == {"goal": "Gain information", "target_entity": "Bea"}
+    assert t["topic"].startswith("Ask Bea to get me water")
+    assert todos.candidates(town, "Ada") == []  # 被动：平常不进候选
+    [line] = todos.lines(town, "Ada", now=1)
+    assert "when you next run into Bea; no need to go looking" in line
+    # 同一件不重复记
+    _, said = intents.ask(town, "Ada", {"goal": "Ask for help", "target_entity": "Bea", "args": ["water"]}, now=2)
+    assert said == "You are already waiting to ask Bea for water when you meet"
+
+    # 碰上了：标上，进候选；走开了又摘掉
+    [met] = todos.on_meet(town, "Ada", ["Bea"])
+    assert met["meet"] == "Bea"
+    assert todos.on_meet(town, "Ada", ["Bea"]) == []  # 已经标过了
+    [c] = todos.candidates(town, "Ada")
+    assert c["goal"] == "Gain information" and c["target_entity"] == "Bea" and c["reason"].startswith("Bea is right here")
+    assert "Bea is here now" in todos.lines(town, "Ada", now=2)[0]
+    todos.on_meet(town, "Ada", [])
+    assert todos.candidates(town, "Ada") == []
+
+    # 跟她说上话就办成了
+    assert todos.on_action(town, "Ada", "talk", ["Ada", "Bea", "Yard"])
+    [done] = todos.review(town, "Ada")
+    assert done["meet"] == "Bea" and todos.meets(town, "Ada") == []
+
+
+def test_waiting_for_a_thing(town):
+    import todos
+
+    t = todos.add_meet(town, "Ada", "herb_patch", {"goal": "Collect item", "target_entity": "kind:herbs"},
+                       now=0, text_="pick herbs when you pass a herb patch", thing=True)
+    assert t["meet_type"] == "thing"
+    assert todos.on_meet(town, "Ada", ["herb_patch"]) == []  # 人名不算东西
+    [met] = todos.on_meet(town, "Ada", [], ["Patch1", "herb_patch"])
+    assert met["key"] == t["key"]
+    # 想主动去也行：Do to-do 照样换成那条的目标
+    goal = todos.pick(town, "Ada", ["1"])
+    assert goal["goal"] == "Collect item"
+    removed, _ = todos.drop(town, "Ada", ["1"], why="no time")
+    assert removed["key"] == t["key"] and todos.meets(town, "Ada") == []
 
 
 def test_unknown_things_and_not_a_person(town):
@@ -125,5 +180,6 @@ def test_a_promise_makes_her_wait_and_not_ask_again(town):
     # 她放弃了：就又是单纯卡着，可以再托别人
     todos.drop(town, "Bea", ["1"], why="the well is dry")
     assert not intents.waiting_on(town, "Ada", it)
+    town.where.update(Ada="Yard", Oren="Yard")
     goal, _ = intents.ask(town, "Ada", {"goal": "Ask for help", "target_entity": "Oren", "args": ["water"]}, now=4)
     assert goal["target_entity"] == "Oren"

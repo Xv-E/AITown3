@@ -634,9 +634,13 @@ def _build_speaker_utterance_prompt(
     situation: str = "",
     heart_block: str = "",
     favor_block: str = "",
+    purpose: str = "",
 ) -> str:
     retry = f"{retry_note}\n" if retry_note else ""
     hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
+    # 专门来跟他说一件事（碰上了再托的事、要交给他的委托）：这句就说这件事
+    came = (f"You came over to talk about this: {purpose}\nSay it now: what you need, why it matters to you, "
+            "and what you would give in return (if anything).\n") if purpose else ""
     goal = (getattr(agent_a, "goal", "") or "").strip() or "(none set)"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
@@ -651,7 +655,7 @@ What you know (do not invent beyond this):
 {facts_block}
 Memory hints: {hints}
 {DIALOGUE_CRAFT}
-Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in English only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
+{came}Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in English only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
 {favor}Return ONLY JSON: {fmt}
 JSON:"""
 
@@ -663,9 +667,10 @@ def _llm_speaker_utterance(
     location: str,
     *,
     memory=None,
+    purpose: str = "",
 ) -> tuple[str, Dict[str, Any]]:
     """
-    第一次 LLM call：生成发起方发言。
+    第一次 LLM call：生成发起方发言。purpose：专门来说的那件事（写进提示词）。
     返回 (utterance, meta)；失败时 utterance 为空字符串。
     """
     import time as _time
@@ -726,6 +731,7 @@ def _llm_speaker_utterance(
         situation=situation_a,
         heart_block=heart_block,
         favor_block=favor_block,
+        purpose=purpose,
     )
 
     t0 = _time.perf_counter()
@@ -782,6 +788,7 @@ def _llm_speaker_utterance(
             ),
             heart_block=heart_block,
             favor_block=favor_block,
+            purpose=purpose,
         )
         try:
             raw2, _ = _invoke_dialogue_primary(retry_prompt)
@@ -2024,8 +2031,10 @@ def generate_talk_dialogue(
     apply_trust: bool = True,
     loop=None,
     tool_actions: bool = True,
+    purpose: str = "",
 ) -> Dict[str, Any]:
     """
+    purpose：发起方专门来说的事（碰上了再托的事、委托），开口那句就说它。
     返回:
       summary, lines, trust_delta, source, trust
       player_message, utterance_source (provided|llm|empty)
@@ -2085,6 +2094,7 @@ def generate_talk_dialogue(
                 speaker_b,
                 location,
                 memory=memory,
+                purpose=purpose,
             )
             msg = (msg or "").strip()
             utterance_source = "llm" if msg else "empty"
@@ -2399,41 +2409,61 @@ def _apply_heart_outcomes(
         favor = dialogue.get(key)
         if not favor:
             continue
-        try:
-            quest = register_favor(world, giver, helper, favor, location=location)
-        except Exception as e:
-            logger.debug("register favor failed: %s", e)
-            quest = None
-        if not quest:
-            continue
-        try:
-            from storyteller import on_favor_registered
+        if _is_player(world, helper) and not _is_player(world, giver):
+            # 求玩家帮忙：先不落成任务，在对话里给玩家一张委托卡（接受 / 拒绝 / 继续聊，见 commissions.py）
+            try:
+                import commissions
 
-            on_favor_registered(world, giver, helper, favor, quest)
-        except Exception as e:  # noqa: BLE001
-            logger.debug("story favor link failed: %s", e)
-        dialogue.setdefault("quests_created", []).append(quest)
-        if memory is None:
+                card = commissions.offer_favor(giver, helper, favor, location=location)
+            except Exception as e:  # noqa: BLE001
+                logger.debug("offer favor failed: %s", e)
+                card = None
+            if card:
+                dialogue.setdefault("offers", []).append(card)
             continue
-        why = favor.get("why") or ""
-        reward = favor.get("reward") or ""
-        memory.add(
-            giver,
-            f"You asked {helper} at {location} for {favor['item']}: {why}",
-            type="favor",
-            location=location,
-            actor=giver,
-            target=helper,
-        )
-        memory.add(
-            helper,
-            f"{giver} asked you at {location} for {favor['item']}: {why}"
-            + (f" They offered: {reward}" if reward else ""),
-            type="favor",
-            location=location,
-            actor=giver,
-            target=helper,
-        )
+        quest = register_favor_outcome(world, memory, giver, helper, favor, location)
+        if quest:
+            dialogue.setdefault("quests_created", []).append(quest)
+
+
+def register_favor_outcome(world, memory, giver: str, helper: str, favor: Dict[str, Any], location: str) -> Optional[str]:
+    """giver 托 helper 办的事落成 favor 任务，写进双方记忆。返回任务名（无效 / 重复时 None）。"""
+    try:
+        quest = register_favor(world, giver, helper, favor, location=location)
+    except Exception as e:
+        logger.debug("register favor failed: %s", e)
+        quest = None
+    if not quest:
+        return None
+    try:
+        from storyteller import on_favor_registered
+
+        on_favor_registered(world, giver, helper, favor, quest)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("story favor link failed: %s", e)
+    if memory is None:
+        return quest
+    why = favor.get("why") or ""
+    reward = favor.get("reward") or ""
+    where = f" at {location}" if location else ""
+    memory.add(
+        giver,
+        f"You asked {helper}{where} for {favor['item']}: {why}",
+        type="favor",
+        location=location,
+        actor=giver,
+        target=helper,
+    )
+    memory.add(
+        helper,
+        f"{giver} asked you{where} for {favor['item']}: {why}"
+        + (f" They offered: {reward}" if reward else ""),
+        type="favor",
+        location=location,
+        actor=giver,
+        target=helper,
+    )
+    return quest
 
 
 def handle_talk_dialogue(
