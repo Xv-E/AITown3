@@ -69,6 +69,9 @@ lit, outlined picture (also used, squared, for bag slots). Walls are two cells t
 hedges and trees are models too. The camera starts close (mouse wheel zooms while no
 scrolling panel is open). `AITOWN_PROP_SHEET=<dir> cargo test dump_contact_sheet -- --ignored`
 dumps every model's picture (raw RGBA) for a look.
+People are chibi anime figures (big head and eyes, bangs, sailor collar); hair, eyes, skin and
+clothes come from the name. `AITOWN_PEOPLE_SHEET=<file.ppm> cargo test dump_people_sheet -- --ignored`
+draws a sheet of people in every pose.
 
 Things' names are not written over the world (people keep their name tags; place names are
 not shown, the status bar says where you are): pointing at a tile outlines it and lists who

@@ -1217,144 +1217,233 @@ pub const POSES: [Pose; 9] = [
     Pose::BackStand, Pose::BackStepA, Pose::BackStepB, Pose::Lying,
 ];
 
-/// Rows of a person's figure (12 wide, 20 tall: slim and tall); drawn centred on a square.
-const BODY_W: usize = 12;
-const BODY_H: usize = 20;
-const CANVAS: usize = 20;
-type Rows = [&'static str; BODY_H];
+/// A person's figure in a chibi anime style: the head is half the height, with big shiny
+/// eyes, bangs and blush; a sailor-collar top with a ribbon, a skirt or shorts, short legs.
+/// 24 wide and 32 tall, drawn centred on a 32 square.
+const BODY_W: usize = 24;
+const BODY_H: usize = 32;
+const CANVAS: usize = 32;
 
-const LEGS: [&str; 8] = [
-    "...pppppp...",
-    "...pp..pp...",
-    "...pp..pp...",
-    "...pp..pp...",
-    "...pp..pp...",
-    "...pp..pp...",
-    "...kk..kk...",
-    "..kkk..kkk..",
-];
-const STRIDE: [&str; 8] = [
-    "...pppppp...",
-    "...pp..pp...",
-    "..pp....pp..",
-    "..pp....pp..",
-    ".pp......pp.",
-    ".pp......pp.",
-    ".kk......kk.",
-    "kkk......kkk",
-];
+// Letters: h hair · H hair shade · s skin · r blush · w eye white / shine · e iris · E iris
+// light · k lashes, pupils, shoes · m mouth · c top · l collar · R ribbon · p skirt or shorts
+// · g socks · b satchel (traders)
 
-/// h hair · s skin · k eyes / shoes · c shirt · p trousers · b satchel (traders)
-const STAND: Rows = [
-    "....hhhh....",
-    "...hhhhhh...",
-    "...hssssh...",
-    "...sskssk...",
-    "....ssss....",
-    ".....ss.....",
-    "..cccccccc..",
-    "..cccccccc..",
-    "..sccccccs..",
-    "..sccccccs..",
-    "..sccccccs..",
-    "..spppppps..",
-    LEGS[0], LEGS[1], LEGS[2], LEGS[3], LEGS[4], LEGS[5], LEGS[6], LEGS[7],
+/// A tuft of hair sticking up (the "ahoge"), on the row above the head.
+const AHOGE: &str = ".............hh.........";
+/// The head, front view (rows 1..=15 of the figure), then the neck (row 16).
+const HEAD: [&str; 16] = [
+    "........hhhhhhhh........",
+    ".....hhhhhhhhhhhhhh.....",
+    "....hhhhhhhhhhhhhhhh....",
+    "...hhhhhhHhhhhhHhhhhh...",
+    "..hhhhhhHhhhhhhHhhhhhh..",
+    "..hhhhhhhhhhhhhhhhhhhh..",
+    "..hhhhsHhhhssHhhhsHhhh..",
+    "..hhhssshhsssshhssshhh..",
+    "..hhskkkksssssskkkkshh..",
+    "..hhsewkessssssewkeshh..",
+    "..hhseeeesssssseeeeshh..",
+    "..hhssEEssssssssEEsshh..",
+    "..hhsrrssssmmssssrrshh..",
+    "...hssssssssssssssssh...",
+    ".....hhsssssssssshh.....",
+    "...........ss...........",
 ];
-/// Mid-stride: legs apart, the right hand swung forward.
-const STEP_A: Rows = [
-    "....hhhh....",
-    "...hhhhhh...",
-    "...hssssh...",
-    "...sskssk...",
-    "....ssss....",
-    ".....ss.....",
-    "..cccccccc..",
-    "..cccccccc..",
-    "..sccccccs..",
-    "..sccccccs..",
-    "..scccccc.s.",
-    "..spppppp...",
-    STRIDE[0], STRIDE[1], STRIDE[2], STRIDE[3], STRIDE[4], STRIDE[5], STRIDE[6], STRIDE[7],
+/// Shoulders, sailor collar and ribbon (rows 17..=20).
+const CHEST: [&str; 4] = [
+    "......ccllllllllcc......",
+    ".....ccccllllllcccc.....",
+    ".....ccccclRRlccccc.....",
+    "....cccccccRRccccccc....",
+];
+/// Arms beside the waist (rows 21..=23), one set per way of holding them.
+const ARMS_DOWN: [&str; 3] = [
+    "....cc.cccccccccc.cc....",
+    "....cc.cccccccccc.cc....",
+    "....ss.pppppppppp.ss....",
+];
+/// Mid-stride: the right hand swung forward.
+const ARMS_RIGHT: [&str; 3] = [
+    "....cc.cccccccccc..cc...",
+    ".....c.cccccccccc...cc..",
+    ".....s.pppppppppp...ss..",
 ];
 /// The other stride: the left hand forward.
-const STEP_B: Rows = [
-    "....hhhh....",
-    "...hhhhhh...",
-    "...hssssh...",
-    "...sskssk...",
-    "....ssss....",
-    ".....ss.....",
-    "..cccccccc..",
-    "..cccccccc..",
-    "..sccccccs..",
-    "..sccccccs..",
-    ".s.ccccccs..",
-    "...pppppps..",
-    STRIDE[0], STRIDE[1], STRIDE[2], STRIDE[3], STRIDE[4], STRIDE[5], STRIDE[6], STRIDE[7],
+const ARMS_LEFT: [&str; 3] = [
+    "...cc..cccccccccc.cc....",
+    "..cc...cccccccccc.c.....",
+    "..ss...pppppppppp.s.....",
 ];
-/// Both arms up: lifting, reaching, swinging a tool.
-const REACH_UP: Rows = [
-    "....hhhh....",
-    ".s.hhhhhh.s.",
-    ".s.hssssh.s.",
-    ".s.sskssk.s.",
-    "..s.ssss.s..",
-    "..s..ss..s..",
-    "..cccccccc..",
-    "..cccccccc..",
-    "...cccccc...",
-    "...cccccc...",
-    "...cccccc...",
-    "...pppppp...",
-    LEGS[0], LEGS[1], LEGS[2], LEGS[3], LEGS[4], LEGS[5], LEGS[6], LEGS[7],
+/// The waist with the arms raised (they are drawn up beside the head).
+const NO_ARMS: [&str; 3] = [
+    ".......cccccccccc.......",
+    ".......cccccccccc.......",
+    ".......pppppppppp.......",
+];
+/// The skirt or shorts (rows 24..=25).
+const SKIRT: [&str; 2] = [
+    "......pppppppppppp......",
+    ".....pppppppppppppp.....",
+];
+/// Legs (rows 26..=31): standing, and mid-stride.
+const LEGS: [&str; 6] = [
+    "........ss....ss........",
+    "........gg....gg........",
+    "........gg....gg........",
+    "........gg....gg........",
+    ".......kkk....kkk.......",
+    ".......kkk....kkk.......",
+];
+const STRIDE: [&str; 6] = [
+    "........ss....ss........",
+    ".......gg......gg.......",
+    "......gg........gg......",
+    "......gg........gg......",
+    ".....kkk........kkk.....",
+    ".....kkk........kkk.....",
 ];
 /// Knees bent, hands out in front: picking up, putting down, working at something.
-const CROUCH: Rows = [
-    "............",
-    "............",
-    "............",
-    "....hhhh....",
-    "...hhhhhh...",
-    "...hssssh...",
-    "...sskssk...",
-    "....ssss....",
-    "..cccccccc..",
-    "..cccccccc..",
-    "..cccccccc..",
-    "..cccccccsss",
-    "..pppppppp..",
-    "..pppppppp..",
-    ".pp......pp.",
-    ".pp......pp.",
-    "..pp....pp..",
-    "..pp....pp..",
-    "..kk....kk..",
-    ".kkk....kkk.",
+const CROUCH_ARMS: &str = "....cccccccccccccccccss.";
+const CROUCH_LEGS: [&str; 6] = [
+    "......ss........ss......",
+    ".....gg..........gg.....",
+    ".....gg..........gg.....",
+    "......gg........gg......",
+    "......kkk......kkk......",
+    "......kkk......kkk......",
 ];
 /// Traders carry a satchel on the hip (row, column of the figure).
-const SATCHEL: [(usize, usize); 4] = [(10, 8), (10, 9), (11, 8), (11, 9)];
+const SATCHEL: [(usize, usize); 6] = [(22, 15), (22, 16), (23, 15), (23, 16), (24, 15), (24, 16)];
 
-const SKINS: [[u8; 3]; 4] = [[241, 194, 155], [224, 172, 125], [198, 134, 92], [141, 85, 54]];
-const HAIRS: [[u8; 3]; 6] = [[40, 30, 25], [110, 70, 35], [205, 165, 85], [150, 55, 30], [125, 125, 130], [30, 30, 45]];
-const SHIRTS: [[u8; 3]; 8] = [
-    [196, 62, 62], [70, 150, 80], [210, 150, 50], [140, 80, 170],
-    [60, 140, 150], [190, 100, 140], [120, 110, 70], [200, 200, 190],
+/// How the hair is worn, beyond the bob every head has.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hairdo {
+    Bob,
+    Long,
+    TwinTails,
+}
+
+/// What a person looks like apart from the pose.
+#[derive(Clone, Copy, Debug)]
+struct Style {
+    hairdo: Hairdo,
+    ahoge: bool,
+}
+
+fn style_for(name: &str) -> Style {
+    let h = name_hash(name);
+    let hairdo = match (h >> 16) % 4 {
+        0 | 1 => Hairdo::Bob,
+        2 => Hairdo::Long,
+        _ => Hairdo::TwinTails,
+    };
+    Style { hairdo, ahoge: (h >> 21) % 3 == 0 }
+}
+
+const SKINS: [[u8; 3]; 4] = [[255, 228, 208], [250, 212, 184], [228, 180, 142], [172, 114, 82]];
+const HAIRS: [[u8; 3]; 9] = [
+    [245, 150, 185], [105, 165, 235], [215, 218, 232], [48, 46, 72], [140, 86, 52],
+    [250, 214, 115], [205, 62, 76], [170, 130, 218], [115, 200, 172],
 ];
-const TROUSERS: [[u8; 3]; 3] = [[60, 60, 90], [85, 62, 40], [55, 72, 52]];
+const EYES: [[u8; 3]; 6] = [[55, 115, 220], [60, 165, 105], [200, 55, 70], [145, 85, 200], [220, 145, 45], [40, 165, 190]];
+const SHIRTS: [[u8; 3]; 8] = [
+    [235, 105, 120], [110, 185, 125], [240, 190, 90], [165, 125, 215],
+    [95, 175, 195], [240, 150, 190], [245, 245, 240], [80, 95, 150],
+];
+const BOTTOMS: [[u8; 3]; 4] = [[52, 62, 112], [150, 52, 64], [62, 62, 74], [112, 82, 56]];
+const RIBBONS: [[u8; 3]; 3] = [[222, 48, 70], [242, 200, 60], [60, 92, 182]];
+const SOCKS: [[u8; 3]; 2] = [[246, 246, 246], [42, 42, 58]];
 const PLAYER_SHIRT: [u8; 3] = [64, 184, 255];
 
 fn name_hash(name: &str) -> u32 {
     name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619))
 }
 
-/// Seen from behind: the face is hair.
-fn from_behind(rows: &Rows) -> Vec<String> {
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
+}
+
+/// Rows of the figure in one pose (BODY_W wide, BODY_H tall), before centring.
+fn figure_rows(pose: Pose, style: Style) -> Vec<String> {
+    let top = if style.ahoge { AHOGE } else { "........................" };
+    let mut rows: Vec<String> = Vec::with_capacity(BODY_H);
+    let mut push = |rs: &[&str]| rows.extend(rs.iter().map(|r| r.to_string()));
+    let crouch = pose == Pose::Crouch;
+    if crouch {
+        push(&["........................"; 3]);
+    }
+    push(&[top]);
+    push(&HEAD);
+    if crouch {
+        push(&CHEST[..3]);
+        push(&[CROUCH_ARMS]);
+        push(&SKIRT);
+        push(&CROUCH_LEGS);
+    } else {
+        push(&CHEST);
+        push(match pose {
+            Pose::StepA | Pose::BackStepA => &ARMS_RIGHT,
+            Pose::StepB | Pose::BackStepB => &ARMS_LEFT,
+            Pose::ReachUp => &NO_ARMS,
+            _ => &ARMS_DOWN,
+        });
+        push(&SKIRT);
+        push(if matches!(pose, Pose::StepA | Pose::StepB | Pose::BackStepA | Pose::BackStepB) { &STRIDE } else { &LEGS });
+    }
+    let mut grid: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
+    let head_top = if crouch { 4 } else { 1 };
+    let paint = |grid: &mut Vec<Vec<char>>, y: usize, x: usize, c: char, over: bool| {
+        if y < BODY_H && x < BODY_W && (over || grid[y][x] == '.') {
+            grid[y][x] = c;
+        }
+    };
+    // Hair beyond the bob: long locks down past the shoulders, or a bunch on each side.
+    match style.hairdo {
+        Hairdo::Bob => {}
+        Hairdo::Long => {
+            for y in head_top + 12..head_top + 22 {
+                for x in [3, 4, 19, 20] {
+                    paint(&mut grid, y, x, 'h', false);
+                }
+            }
+        }
+        Hairdo::TwinTails => {
+            for y in head_top + 3..head_top + 14 {
+                let spread = if y < head_top + 5 || y > head_top + 11 { 1 } else { 2 };
+                for d in 0..spread {
+                    paint(&mut grid, y, 1 - d, 'h', false);
+                    paint(&mut grid, y, 22 + d, 'h', false);
+                }
+            }
+        }
+    }
+    if pose == Pose::ReachUp {
+        for y in 7..=18 {
+            let c = if y <= 8 { 's' } else { 'c' };
+            for x in [0, 1, 22, 23] {
+                paint(&mut grid, y, x, c, true);
+            }
+        }
+        for x in [2, 3, 4, 19, 20, 21] {
+            paint(&mut grid, 18, x, 'c', true);
+        }
+    }
+    grid.into_iter().map(|r| r.into_iter().collect()).collect()
+}
+
+/// Seen from behind: the face is hair, the collar is the top, and long hair falls down the back.
+fn from_behind(rows: &[String], style: Style) -> Vec<String> {
     rows.iter()
         .enumerate()
         .map(|(y, row)| {
             row.chars()
                 .enumerate()
-                .map(|(x, c)| if (2..=3).contains(&y) && (3..=8).contains(&x) && (c == 's' || c == 'k') { 'h' } else { c })
+                .map(|(x, c)| match c {
+                    's' | 'w' | 'e' | 'E' | 'k' | 'r' | 'm' | 'H' if y <= 15 => 'h',
+                    'c' | 'l' | 'R' if style.hairdo == Hairdo::Long && (16..=22).contains(&y) && (7..=16).contains(&x) => 'h',
+                    'l' | 'R' => 'c',
+                    _ => c,
+                })
                 .collect()
         })
         .collect()
@@ -1362,7 +1451,7 @@ fn from_behind(rows: &Rows) -> Vec<String> {
 
 /// Lying down (asleep, fallen): the standing figure turned on its side, head to the left,
 /// resting on the bottom of the canvas.
-fn lying(rows: &Rows) -> Vec<String> {
+fn lying(rows: &[String]) -> Vec<String> {
     let grid: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
     // A quarter turn: BODY_W rows of BODY_H columns.
     let turned: Vec<String> = (0..BODY_W).map(|r| (0..BODY_H).map(|c| grid[c][BODY_W - 1 - r]).collect()).collect();
@@ -1378,43 +1467,52 @@ fn centred(rows: Vec<String>) -> Vec<String> {
     rows.into_iter().map(|r| format!("{}{}{}", ".".repeat(side), r, ".".repeat(side))).collect()
 }
 
-fn pose_rows(pose: Pose) -> Vec<String> {
-    let own = |rows: &Rows| rows.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+fn pose_rows(pose: Pose, style: Style) -> Vec<String> {
     match pose {
-        Pose::Stand => centred(own(&STAND)),
-        Pose::StepA => centred(own(&STEP_A)),
-        Pose::StepB => centred(own(&STEP_B)),
-        Pose::ReachUp => centred(own(&REACH_UP)),
-        Pose::Crouch => centred(own(&CROUCH)),
-        Pose::BackStand => centred(from_behind(&STAND)),
-        Pose::BackStepA => centred(from_behind(&STEP_A)),
-        Pose::BackStepB => centred(from_behind(&STEP_B)),
-        Pose::Lying => lying(&STAND),
+        Pose::BackStand | Pose::BackStepA | Pose::BackStepB => centred(from_behind(&figure_rows(pose, style), style)),
+        Pose::Lying => lying(&figure_rows(Pose::Stand, style)),
+        _ => centred(figure_rows(pose, style)),
     }
 }
 
 fn person_grid(name: &str, trader: bool, player: bool, pose: Pose) -> Grid {
     let h = name_hash(name);
     let skin = SKINS[(h % 4) as usize];
-    let hair = HAIRS[((h >> 3) % 6) as usize];
+    let hair = HAIRS[((h >> 3) % 9) as usize];
     let shirt = if player { PLAYER_SHIRT } else { SHIRTS[((h >> 7) % 8) as usize] };
-    let trousers = TROUSERS[((h >> 11) % 3) as usize];
+    let bottoms = BOTTOMS[((h >> 11) % 4) as usize];
+    let eye = EYES[((h >> 13) % 6) as usize];
+    let ribbon = RIBBONS[((h >> 18) % 3) as usize];
+    let socks = SOCKS[((h >> 20) % 2) as usize];
     let satchel = trader && !matches!(pose, Pose::Lying);
+    // A white top gets a navy collar so it still shows.
+    let collar = if shirt[0] > 230 && shirt[1] > 230 { [60, 80, 140] } else { [248, 246, 240] };
     let side = (CANVAS - BODY_W) / 2;
-    pose_rows(pose)
+    let top = if pose == Pose::Crouch { 3 } else { 0 };
+    pose_rows(pose, style_for(name))
         .iter()
         .enumerate()
         .map(|(y, row)| {
             row.chars()
                 .enumerate()
                 .map(|(x, c)| {
-                    let c = if satchel && x >= side && SATCHEL.contains(&(y, x - side)) { 'b' } else { c };
+                    let on_hip = satchel && x >= side && y >= top && SATCHEL.contains(&(y - top, x - side));
+                    let c = if on_hip && c != '.' { 'b' } else { c };
                     match c {
                         'h' => Some(hair),
+                        'H' => Some(mix(hair, [30, 20, 40], 0.3)),
                         's' => Some(skin),
-                        'k' => Some([25, 22, 28]),
+                        'r' => Some(mix(skin, [255, 120, 140], 0.45)),
+                        'w' => Some([255, 255, 255]),
+                        'e' => Some(eye),
+                        'E' => Some(mix(eye, [255, 255, 255], 0.45)),
+                        'k' => Some([38, 26, 42]),
+                        'm' => Some([190, 70, 82]),
                         'c' => Some(shirt),
-                        'p' => Some(trousers),
+                        'l' => Some(collar),
+                        'R' => Some(ribbon),
+                        'p' => Some(bottoms),
+                        'g' => Some(socks),
                         'b' => Some([120, 78, 40]),
                         _ => None,
                     }
@@ -1479,7 +1577,7 @@ mod tests {
         assert_ne!(a.data, b.data, "different people look different");
         assert_ne!(a.data, person_image("Ash", true, false, Pose::Stand).data, "traders carry a satchel");
         for pose in POSES {
-            let rows = pose_rows(pose);
+            let rows = pose_rows(pose, style_for("Ash"));
             assert_eq!(rows.len(), CANVAS, "{pose:?}");
             assert!(rows.iter().all(|r| r.chars().count() == CANVAS), "{pose:?}: {rows:?}");
         }
@@ -1488,12 +1586,20 @@ mod tests {
 
     #[test]
     fn lying_down_rests_on_the_ground_head_to_the_left() {
-        let rows = lying(&STAND);
-        assert!(rows[CANVAS - 1].chars().any(|c| c != '.'), "on the bottom row: {rows:?}");
-        let hair_col = rows.iter().filter_map(|r| r.find('h')).min().unwrap();
-        assert!(hair_col <= 3, "head on the left: {rows:?}");
-        let back = from_behind(&STAND);
-        assert!(!back[3].contains('k'), "no eyes from behind");
+        for hairdo in [Hairdo::Bob, Hairdo::Long, Hairdo::TwinTails] {
+            let style = Style { hairdo, ahoge: true };
+            let rows = lying(&figure_rows(Pose::Stand, style));
+            assert!(rows[CANVAS - 1].chars().any(|c| c != '.'), "on the bottom row: {rows:?}");
+            let hair_col = rows.iter().filter_map(|r| r.find('h')).min().unwrap();
+            assert!(hair_col <= 3, "head on the left: {rows:?}");
+            let back = from_behind(&figure_rows(Pose::BackStand, style), style);
+            assert!(back[..16].iter().all(|r| !r.contains(['k', 'e', 'w'])), "no face from behind: {back:?}");
+            for pose in POSES {
+                let rows = figure_rows(pose, style);
+                assert_eq!(rows.len(), BODY_H, "{pose:?}");
+                assert!(rows.iter().all(|r| r.chars().count() == BODY_W), "{pose:?}: {rows:?}");
+            }
+        }
     }
 
     #[test]
@@ -1527,5 +1633,44 @@ mod tests {
         assert_eq!(icon_for(&thing("HealingSalve", "consumable")), Icon::Potion);
         assert_eq!(icon_for(&thing("RedHerb", "herb")), Icon::Herb);
         assert_eq!(icon_for(&thing("Mystery", "")), Icon::Crate);
+    }
+}
+
+#[cfg(test)]
+mod people_sheet {
+    use super::*;
+
+    /// `AITOWN_PEOPLE_SHEET=<file.ppm> cargo test dump_people_sheet -- --ignored` draws people.
+    #[test]
+    #[ignore]
+    fn dump_people_sheet() {
+        let names = ["Ash", "Sage", "Marta", "Bram", "Lio", "Wren", "Ivy", "Tomas"];
+        let mut tiles = Vec::new();
+        for (i, n) in names.iter().enumerate() {
+            for pose in POSES {
+                let (w, h, d) = crate::cartoon::cartoon_pixels(&person_grid(n, i == 3, i == 0, pose));
+                tiles.push((w, h, d));
+            }
+        }
+        let (tw, th) = (tiles[0].0, tiles[0].1);
+        let (cols, rows) = (POSES.len(), names.len());
+        let (w, h) = (tw * cols, th * rows);
+        let mut out = vec![200u8; w * h * 3];
+        for (k, (_, _, d)) in tiles.iter().enumerate() {
+            let (ox, oy) = ((k % cols) * tw, (k / cols) * th);
+            for y in 0..th {
+                for x in 0..tw {
+                    let a = d[(y * tw + x) * 4 + 3] as u32;
+                    for c in 0..3 {
+                        let v = d[(y * tw + x) * 4 + c] as u32;
+                        let o = ((oy + y) * w + ox + x) * 3 + c;
+                        out[o] = ((v * a + 200 * (255 - a)) / 255) as u8;
+                    }
+                }
+            }
+        }
+        let mut file = format!("P6 {w} {h} 255\n").into_bytes();
+        file.extend(out);
+        std::fs::write(std::env::var("AITOWN_PEOPLE_SHEET").unwrap(), file).unwrap();
     }
 }
