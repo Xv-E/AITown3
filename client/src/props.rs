@@ -12,7 +12,7 @@ use bevy::sprite::Anchor;
 use std::collections::HashMap;
 use std::f32::consts::SQRT_2;
 
-use crate::cartoon::{rgba_image, Rgb, INK};
+use crate::cartoon::{line_for, rgba_image, Rgb, INK};
 use crate::icons::Icon;
 use crate::scene::TILE;
 
@@ -280,6 +280,49 @@ fn light(c: Rgb, n: Vec3) -> Rgb {
     scale(c, 0.46 + 0.62 * n.dot(l).max(0.0))
 }
 
+/// Anime cel shading for items: flat light and shadow bands instead of a smooth falloff
+/// (the shadow cooled towards violet, the lit band warmed), and a white glint where a round
+/// surface faces the light.
+fn cel(c: Rgb, n: Vec3) -> Rgb {
+    let l = Vec3::new(-0.5, -0.22, 0.84).normalize();
+    let half = (l - VIEW.normalize()).normalize();
+    if n.dot(half) > 0.975 {
+        return [255, 255, 255];
+    }
+    let d = n.dot(l);
+    let mix = |a: Rgb, b: Rgb, t: f32| [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8);
+    if d > 0.78 {
+        mix(c, [255, 250, 235], 0.22)
+    } else if d > 0.3 {
+        c
+    } else {
+        mix(scale(c, 0.72), [72, 58, 140], 0.22)
+    }
+}
+
+/// A little four-pointed sparkle in the top right corner of a square item picture.
+fn sparkle(data: &mut [u8], w: usize, h: usize) {
+    let r = (w.min(h) as f32 * 0.11).max(4.0);
+    let c = Vec2::new(w as f32 - r - 2.0, r + 2.0);
+    for y in 0..h {
+        for x in 0..w {
+            let d = (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - c).abs();
+            // A star: thin along both axes, pinched in the middle.
+            let star = (d.x / r).sqrt() + (d.y / r).sqrt();
+            let a = ((1.0 - star) * 4.0).clamp(0.0, 1.0);
+            if a > 0.0 {
+                let i = (y * w + x) * 4;
+                let under = data[i + 3] as f32 / 255.0;
+                let glow = [255.0, 246.0, 196.0];
+                for k in 0..3 {
+                    data[i + k] = (glow[k] * a + data[i + k] as f32 * under * (1.0 - a)).min(255.0) as u8;
+                }
+                data[i + 3] = ((a + under * (1.0 - a)) * 255.0) as u8;
+            }
+        }
+    }
+}
+
 /// A rendered model: its picture, where its origin is in the picture, and its screen size.
 pub struct Rendered {
     pub image: Image,
@@ -292,6 +335,16 @@ pub struct Rendered {
 /// Render parts seen from the game camera. `outline`: ink around the silhouette (walls go
 /// without, so neighbouring blocks join up seamlessly).
 pub fn render(parts: &[Part], outline: bool, square: bool) -> Rendered {
+    render_in(parts, outline, square, false)
+}
+
+/// Render an item in the anime icon style: cel shaded with glints, outlined in its own
+/// colours, and (square pictures) a sparkle in the corner.
+pub fn render_anime(parts: &[Part], square: bool) -> Rendered {
+    render_in(parts, true, square, true)
+}
+
+fn render_in(parts: &[Part], outline: bool, square: bool, anime: bool) -> Rendered {
     let pts: Vec<Vec2> = parts.iter().flat_map(|p| p.corners()).map(project).collect();
     let pad = if outline { OUTLINE_PX.ceil() + 2.0 } else { 1.0 };
     let mut min = pts.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p)) - Vec2::splat(pad);
@@ -326,7 +379,8 @@ pub fn render(parts: &[Part], outline: bool, square: bool) -> Rendered {
             }
             if let Some((t, i, n)) = best {
                 let p = o + dir * t;
-                hits[row * w + col] = Some((i, n, light(surface(&parts[i], p, n), n)));
+                let base = surface(&parts[i], p, n);
+                hits[row * w + col] = Some((i, n, if anime { cel(base, n) } else { light(base, n) }));
             }
         }
     }
@@ -345,26 +399,39 @@ pub fn render(parts: &[Part], outline: bool, square: bool) -> Rendered {
                         Some((other, m, _)) => other != part && m.dot(n) < 0.98 || m.dot(n) < 0.8,
                         None => false,
                     });
-                    let c = if crease { scale(color, 0.62) } else { color };
+                    let c = match (crease, anime) {
+                        (false, _) => color,
+                        (true, false) => scale(color, 0.62),
+                        (true, true) => line_for(color),
+                    };
                     data[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
                 }
                 None if outline => {
                     let mut nearest = f32::MAX;
+                    let mut near_color = INK;
                     for dr in -reach..=reach {
                         for dc in -reach..=reach {
-                            if at(col + dc, row + dr).is_some() {
-                                nearest = nearest.min(((dc * dc + dr * dr) as f32).sqrt());
+                            if let Some((_, _, c)) = at(col + dc, row + dr) {
+                                let d = ((dc * dc + dr * dr) as f32).sqrt();
+                                if d < nearest {
+                                    nearest = d;
+                                    near_color = c;
+                                }
                             }
                         }
                     }
                     let a = (OUTLINE_PX + 0.5 - nearest).clamp(0.0, 1.0);
+                    let ink = if anime { line_for(near_color) } else { INK };
                     if a > 0.0 {
-                        data[i..i + 4].copy_from_slice(&[INK[0], INK[1], INK[2], (a * 255.0) as u8]);
+                        data[i..i + 4].copy_from_slice(&[ink[0], ink[1], ink[2], (a * 255.0) as u8]);
                     }
                 }
                 None => {}
             }
         }
+    }
+    if anime && square {
+        sparkle(&mut data, w, h);
     }
     let size = Vec2::new(w as f32, h as f32);
     // The origin's spot: x from the left, y from the bottom.
@@ -740,7 +807,11 @@ impl Props {
         let fp = footprint.max(IVec2::ONE);
         self.things
             .entry((icon, fp.x, fp.y, loose))
-            .or_insert_with(|| Prop::from(render(&model(icon, fp.as_vec2(), loose), true, false), images))
+            .or_insert_with(|| {
+                // Loose things are items: they keep the anime item look on the ground too.
+                let parts = model(icon, fp.as_vec2(), loose);
+                Prop::from(if loose { render_anime(&parts, false) } else { render(&parts, true, false) }, images)
+            })
             .clone()
     }
 
@@ -803,7 +874,7 @@ mod tests {
 
 /// A square picture of an item's model, for bag slots and things held in hand.
 pub fn item_picture(icon: Icon) -> Image {
-    render(&model(icon, Vec2::ONE, false), true, true).image
+    render_anime(&model(icon, Vec2::ONE, false), true).image
 }
 
 #[cfg(test)]

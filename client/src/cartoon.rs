@@ -1,9 +1,10 @@
 //! One look for every little picture in the game: items, people, moods and the toolbar.
 //!
 //! Pictures are still drawn as tiny grids of palette letters (easy to write in code), then
-//! turned into a cartoon sticker here: smoothed up 4x (Scale2x twice, so steps become
-//! curves), given a thick dark ink outline, a lit upper-left rim and a shaded lower-right
-//! rim. Everything goes through [`cartoon`], so nothing can end up in a different style.
+//! turned into an anime-style sticker here: smoothed up 4x (Scale2x twice, so steps become
+//! curves), cel shaded (a bright lit rim upper left, a flat cool shadow band lower right)
+//! and outlined in each part's own colour, darkened towards the ink. Everything goes
+//! through [`cartoon`], so nothing can end up in a different style.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -67,6 +68,20 @@ fn lighten(c: Rgb, k: f32) -> Rgb {
     [f(c[0]), f(c[1]), f(c[2])]
 }
 
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
+}
+
+/// The line colour next to a colour: its own hue, darkened, leaning to the ink.
+pub fn line_for(c: Rgb) -> Rgb {
+    mix(shade(c, 0.42), INK, 0.5)
+}
+
+/// A cel shadow: darker and cooled towards violet.
+fn cel_shadow(c: Rgb) -> Rgb {
+    mix(shade(c, 0.74), [72, 58, 140], 0.2)
+}
+
 fn luma(c: Rgb) -> f32 {
     0.3 * c[0] as f32 + 0.59 * c[1] as f32 + 0.11 * c[2] as f32
 }
@@ -94,28 +109,34 @@ pub fn cartoon_pixels(grid: &Grid) -> (usize, usize, Vec<u8>) {
                         .filter_map(|(dx, dy)| get(x + dx, y + dy))
                         .any(|n| n != c && luma(n) > luma(c) + 28.0);
                     if darker_edge {
-                        c = shade(c, 0.80);
+                        c = mix(c, line_for(c), 0.45);
                     }
                     if get(x - 2, y - 2).is_none() {
-                        c = lighten(c, 0.28); // lit rim, upper left
-                    } else if get(x + 2, y + 2).is_none() || get(x + 1, y + 3).is_none() {
-                        c = shade(c, 0.74); // shaded rim, lower right
+                        c = lighten(c, 0.34); // lit rim, upper left
+                    } else if [(3, 3), (2, 4), (4, 2), (1, 4), (4, 1)].iter().any(|(dx, dy)| get(x + dx, y + dy).is_none()) {
+                        c = cel_shadow(c); // flat shadow band, lower right
                     }
                     data[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
                 }
                 None => {
                     // Ink outline: as opaque as it is close to the picture (smooth edge).
                     let mut nearest = f32::MAX;
+                    let mut near = INK;
                     for dy in -reach..=reach {
                         for dx in -reach..=reach {
-                            if get(x + dx, y + dy).is_some() {
-                                nearest = nearest.min(((dx * dx + dy * dy) as f32).sqrt());
+                            if let Some(c) = get(x + dx, y + dy) {
+                                let d = ((dx * dx + dy * dy) as f32).sqrt();
+                                if d < nearest {
+                                    nearest = d;
+                                    near = c;
+                                }
                             }
                         }
                     }
                     let a = (OUTLINE + 0.5 - nearest).clamp(0.0, 1.0);
+                    let ink = line_for(near);
                     if a > 0.0 {
-                        data[i..i + 4].copy_from_slice(&[INK[0], INK[1], INK[2], (a * 255.0) as u8]);
+                        data[i..i + 4].copy_from_slice(&[ink[0], ink[1], ink[2], (a * 255.0) as u8]);
                     }
                 }
             }
@@ -164,7 +185,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_dot_becomes_a_round_sticker_with_an_ink_outline() {
+    fn a_dot_becomes_a_round_sticker_with_a_dark_outline_of_its_own_colour() {
         let mut g: Grid = vec![vec![None; 4]; 4];
         for y in 1..3 {
             for x in 1..3 {
@@ -179,7 +200,7 @@ mod tests {
         assert!(mid[0] > mid[1], "still red inside");
         // Just outside the red square (which spans 4..12 of the 16 smoothed pixels) is ink.
         let edge = px(w / 2, PAD + 3);
-        assert_eq!(&edge[..3], &INK, "outline");
+        assert_eq!(&edge[..3], &line_for([200, 40, 40]), "outline in a dark red");
         assert_eq!(px(0, 0)[3], 0, "corners stay clear");
     }
 }
