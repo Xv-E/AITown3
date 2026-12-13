@@ -57,8 +57,8 @@ reasoning.
 ## Look and animation
 
 Every picture (items, people, moods, toolbar, HUD) is drawn in code as a tiny palette grid
-and turned into a cartoon sticker by `src/cartoon.rs` (smoothed, ink outline, lit and shaded
-rims); every window, button and bubble uses the shared skin in `src/skin.rs`. People animate
+and turned into a cartoon sticker by `src/cartoon.rs` (smoothed, cel shaded, outlined in its own
+darkened colours); every window, button and bubble uses the shared skin in `src/skin.rs`. People animate
 in `src/anim.rs` (walk cycle, facing, breathing, talking, lying down, working with the item in
 hand; handled items wobble), and walls / big fixtures in front of someone fade out
 (`src/occlude.rs`; around the player a wider window is cut through the walls in front).
@@ -69,9 +69,14 @@ lit, outlined picture (also used, squared, for bag slots). Walls are two cells t
 hedges and trees are models too. The camera starts close (mouse wheel zooms while no
 scrolling panel is open). `AITOWN_PROP_SHEET=<dir> cargo test dump_contact_sheet -- --ignored`
 dumps every model's picture (raw RGBA) for a look.
-People are chibi anime figures (big head and eyes, bangs, sailor collar); hair, eyes, skin and
-clothes come from the name. `AITOWN_PEOPLE_SHEET=<file.ppm> cargo test dump_people_sheet -- --ignored`
-draws a sheet of people in every pose.
+People are chibi anime figures (big head and eyes, bangs): girls in a sailor collar and
+skirt, boys with spiky hair, an open jacket and tie; whether a person is a boy or a girl,
+their hair, eyes, skin and clothes come from the name. Items have the anime icon look: bag-slot
+pictures and loose things on the ground are cel shaded (flat light and cool shadow bands, white
+glints, outlines in their own darkened colours, a sparkle in the bag), and the flat icons and
+people get the same cel shadow and coloured outline. `AITOWN_PEOPLE_SHEET=<file.ppm> cargo test
+dump_people_sheet -- --ignored` draws a sheet of people in every pose, and `<file>_items.ppm`
+with every item icon.
 
 Things' names are not written over the world (people keep their name tags; place names are
 not shown, the status bar says where you are): pointing at a tile outlines it and lists who
