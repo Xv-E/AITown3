@@ -8,7 +8,7 @@
   ],
   "shop_stock": 4,
   "personality": "talkative, haggles for fun, generous to people who are broke",
-  "background": "Runs the produce stall at the market. Pays Lin to pick produce in the garden and sells it, mostly to Marta. Buys whatever people bring him for half its price.",
+  "background": "Runs the produce stall at the market and sells produce, mostly to Marta. Lin brings him what she picks in the garden. Buys whatever people bring him for half its price.",
   "goal": "Never run out of produce to sell",
   "values": "a fair deal, gossip",
   "mood": "cheerful",

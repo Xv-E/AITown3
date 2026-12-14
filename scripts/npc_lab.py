@@ -1,16 +1,16 @@
-"""NPC 实验室：一张小地图、一个 NPC，NPC 全写在一个文本文件里（默认 worlds/lab/npc.json）。
+"""NPC 实验室：一个世界（默认 diner），跟着其中一个 NPC 看，NPC 全写在一个文本文件里（如 worlds/diner/marta.json）。
 改那个文件，再跑一遍，看她怎么想、怎么做。需要 Neo4j（会清空并重建库）。
 
 用法:
   python scripts/npc_lab.py                      跑 4 个游戏小时（从早上 6 点起），打印每一次决策和每一个动作
   python scripts/npc_lab.py --hours 24 --at 18   从傍晚 6 点起跑一整天
   python scripts/npc_lab.py --prompt             另外打印：规则给她的提示词句子、她想做的事、大模型会看到的完整提示词
-  python scripts/npc_lab.py --say "How's the field?"   玩家对她说一句话（要配好大模型）
+  python scripts/npc_lab.py --say "How's business?"   玩家对她说一句话（要配好大模型）
   python scripts/npc_lab.py --ask pie            她已经答应给玩家弄一个派（像对话里答应了一样；不用大模型）
   python scripts/npc_lab.py --npc my_npc.json    换一个 NPC 文件（顶替世界里第一个非玩家角色）
   python scripts/npc_lab.py --watch              NPC 文件、世界文件或内容包规则一改就自动重跑
   python scripts/npc_lab.py --llm                用大模型做决策（配好了才行；默认用规则决策，不花钱、可复现）
-  python scripts/npc_lab.py --world homestead --who Wren   在别的世界里看别的 NPC
+  python scripts/npc_lab.py --world diner --who Ren   看别的 NPC
 
 决策那一行的标记：* 选中的目标；候选按引擎的优先顺序列出，source 是它从哪来（routine 日程 / rules 规则 want /
 llm 大模型 / ephemeral_action 身边物品 / profile 性格兜底）。
@@ -320,7 +320,7 @@ def main() -> None:
     for noisy in ("neo4j", "neo4j.notifications"):
         logging.getLogger(noisy).setLevel(logging.ERROR)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--world", default="lab", help="world id (default: lab)")
+    ap.add_argument("--world", default="diner", help="world id (default: diner)")
     ap.add_argument("--npc", help="an NPC file to use instead of the world's first NPC")
     ap.add_argument("--who", help="which NPC to follow (default: the first NPC)")
     ap.add_argument("--all", action="store_true", help="let every NPC act, not just the one followed")

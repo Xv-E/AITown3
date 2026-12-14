@@ -77,10 +77,12 @@ def test_different_problems_in_a_row_dont_leak_into_each_other():
             del s.objects[k]
             s.location.pop(k)
         s.objects["Kai"] = ("Person", {"hp": 100, "coins": 20})
-        s.objects["Axe1"] = _item("axe", for_sale=True, price=8)
+        s.objects["Axe1"] = _item("axe", price=8)
         s.holder["Axe1"] = "Reed"
+        from rule_facts import deals_for  # 买是规则说的一笔：Reed 挂着卖斧子
+
         return compile_pddl(s, "Kai", [{"op": "has_item", "person": "@self", "item": "kind:axe"}],
-                            config=PlanningConfig())
+                            config=PlanningConfig(extra_actions=deals_for(s, "Kai", offers=[("Reed", "axe")])))
 
     for make in (village, camp_buy, oren_wants_a_log, village, camp_buy, oren_wants_a_log):
         c = make()

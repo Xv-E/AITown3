@@ -4,11 +4,15 @@
 图里两种关系（只是信念，可能过时）：
   (:Person)-[:KNOWS_PLACE]->(:Location)
   (:Person)-[:SAW {loc, holder, t, source}]->(:Item)   最后一次看到 / 听说它在 loc 的地上或 holder 手里
+  门（item_kind = door）的 SAW 还带 locked：上次看到时锁没锁
 
 规划时用信念代替真相（filter_view / filter_snapshot）：
   - 只用知道的地点；物品只用有信念的，位置取信念里的位置；
   - 自己背包里的东西总是知道的。
 信念过时（东西被拿走了）要到现场才会发现：observe 会删掉不再成立的信念，执行失败后重新规划。
+
+门锁也是信念：规划时门按她上次看到的算，没见过的门当它开着（filter_snapshot / door_pairs）。
+所以锁着的门要走到跟前才发现；看到了（observe 看两边的门）记下来，再规划时就绕开、或者先去拿钥匙开。
 
 planning.json 的 "knowledge": "belief"（默认）| "omniscient"；Person.knows_all = true 的人全知。
 """
@@ -28,7 +32,11 @@ class Knowledge:
     items: Dict[str, Belief] = field(default_factory=dict)
     kinds: Dict[str, str] = field(default_factory=dict)
     times: Dict[str, float] = field(default_factory=dict)
+    doors: Dict[str, bool] = field(default_factory=dict)  # 门 -> 上次看到时锁着没有（没见过的不在这里：当它开着）
     omniscient: bool = False
+
+    def thinks_locked(self, door: str) -> bool:
+        return bool(self.doors.get(door, False))
 
 
 def knowledge_mode() -> str:
@@ -215,16 +223,48 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
                 continue
             out.objects[name] = (label, props)
     # 箱子里的东西：箱子在她知道的地方，而且是她的或没主的，就知道里面有什么（自己家的箱子心里有数）。
-    # 别人的箱子不算：里面有什么她不知道，也不该去翻。
+    # 别人的箱子不算：里面有什么她不知道，也不该去翻。店面容器（shop: true，diner 柜台）例外：东西摆在外面卖。
     owner = {b: a for a, b in snap.edges.get("OWNS", ())}
     for box, name in snap.edges.get("CONTAINS", ()):
-        if box in out.objects and name in snap.objects and owner.get(box, me) == me:
+        shop = bool(((out.objects.get(box) or ("", {}))[1] or {}).get("shop"))
+        if box in out.objects and name in snap.objects and (shop or owner.get(box, me) == me):
             out.objects[name] = snap.objects[name]
     for rel, pairs in snap.edges.items():
         kept = {(a, b) for a, b in pairs if a in out.objects and b in out.objects}
         if kept:
             out.edges[rel] = kept
+    _believed_doors(snap, out, k)
     return out
+
+
+def _door_sides(snap: Any, name: str, props: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    here, there = snap.location.get(name), str(props.get("connects_to") or "")
+    return (here, there) if here and there and here != there else None
+
+
+def _believed_doors(snap: Any, out: Any, k: Knowledge) -> None:
+    """门按她的信念：上次看到锁着就当锁着（两边不通），没见过 / 看到开着就当开着（两边通）。
+    规划器看到的 is-locked（门的 locked）和 ADJACENT_TO 都换成信念；真相要走到门前才知道。"""
+    adj = set(out.edges.get("ADJACENT_TO", set()))
+    for name, (label, props) in list(out.objects.items()):
+        if label != "Item" or str((props or {}).get("item_kind") or "").lower() != "door":
+            continue
+        sides = _door_sides(snap, name, props or {})
+        if sides is None:
+            continue
+        locked = k.thinks_locked(name)
+        out.objects[name] = (label, {**(props or {}), "locked": locked})
+        a, b = sides
+        if a not in out.objects or b not in out.objects:
+            continue
+        if locked:
+            adj -= {(a, b), (b, a)}
+        else:
+            adj |= {(a, b), (b, a)}
+    if adj:
+        out.edges["ADJACENT_TO"] = adj
+    else:
+        out.edges.pop("ADJACENT_TO", None)
 
 
 def _mentions(text: str, word: str, plural: bool = False) -> bool:
@@ -294,7 +334,8 @@ def load_knowledge(world: Any, me: str, *, _seed_missing: bool = True) -> Knowle
         WITH p, collect(l.name) AS places
         OPTIONAL MATCH (p)-[s:SAW]->(i:Item)
         RETURN coalesce(p.knows_all, false) AS all, places,
-               collect({item: i.name, loc: s.loc, holder: s.holder, t: s.t, kind: i.item_kind}) AS seen
+               collect({item: i.name, loc: s.loc, holder: s.holder, t: s.t, kind: i.item_kind,
+                        locked: s.locked}) AS seen
         """,
         me=me,
     ) or []
@@ -310,6 +351,8 @@ def load_knowledge(world: Any, me: str, *, _seed_missing: bool = True) -> Knowle
         k.items[s["item"]] = (s.get("loc") or None, s.get("holder") or None)
         k.kinds[s["item"]] = str(s.get("kind") or "").lower()
         k.times[s["item"]] = float(s.get("t") or 0.0)
+        if s.get("locked") is not None:
+            k.doors[s["item"]] = bool(s["locked"])
     if not k.places and _seed_missing:
         seed(world, me)
         return load_knowledge(world, me, _seed_missing=False)
@@ -423,11 +466,15 @@ def forget(world: Any, me: str, items: Iterable[str]) -> None:
         )
 
 
-def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: bool = False
-            ) -> Tuple[Dict[str, Optional[str]], List[str], Dict[str, str]]:
-    """看一眼当前地点：更新信念。返回 (新看到的, 不再成立的（不含自己拿走的）, 类别)。"""
+def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: bool = False,
+            doors: Optional[List[str]] = None) -> Tuple[Dict[str, Optional[str]], List[str], Dict[str, str]]:
+    """看一眼当前地点：更新信念。返回 (新看到的, 不再成立的（不含自己拿走的）, 类别)。
+    doors：给一个列表就把门锁跟她以为的不一样的那几句（"The door to Vault is locked."）加进去。"""
     if not loc:
         return {}, [], {}
+    got = see_doors(world, me, loc, t=t)
+    if doors is not None:
+        doors.extend(got)
     if places:
         know_places(world, me, [loc], with_neighbors=True)
         _mark_looked(world, me, loc)
@@ -470,6 +517,72 @@ def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: 
     learn(world, me, {i: (None if h else loc, h) for i, h in new.items()}, t=t)
     forget(world, me, gone)
     return new, [i for i in gone if i not in mine], kinds
+
+
+def see_doors(world: Any, me: str, loc: str, *, t: float = 0.0) -> List[str]:
+    """站在 loc 看得到的门（在这边的、通到这边的）：锁没锁记进信念。
+    返回跟她原来以为的不一样的那几句（没见过的门原来当它开着，看到锁着才算一句）。没变就不写库。"""
+    rows = world.run_query(
+        """
+        MATCH (d:Item)-[:LOCATED_AT]->(here:Location)
+        WHERE toLower(coalesce(d.item_kind, '')) = 'door' AND (here.name = $loc OR d.connects_to = $loc)
+        OPTIONAL MATCH (:Person {name: $me})-[s:SAW]->(d)
+        RETURN d.name AS door, here.name AS here, coalesce(d.connects_to, '') AS there,
+               coalesce(d.locked, false) AS locked, s.locked AS believed
+        """,
+        loc=loc, me=me,
+    ) or []
+    notes, changed = [], []
+    for r in rows:
+        if not r.get("door"):
+            continue
+        locked = bool(r.get("locked"))
+        believed = r.get("believed")
+        if believed is not None and bool(believed) == locked:
+            continue
+        changed.append({"door": r["door"], "loc": r.get("here") or "", "locked": locked})
+        if locked != bool(believed or False):  # 没见过的当它开着：看到开着不用说
+            other = r["there"] if r.get("here") == loc else r.get("here")
+            notes.append(f"The door to {other} ({r['door']}) is {'locked' if locked else 'open now'}.")
+    if changed:
+        world.run_query(
+            """
+            MATCH (p:Person {name: $me})
+            UNWIND $rows AS r
+            MATCH (d:Item {name: r.door})
+            MERGE (p)-[s:SAW]->(d)
+            SET s.locked = r.locked, s.t = $t, s.loc = coalesce(s.loc, r.loc), s.holder = coalesce(s.holder, ''),
+                s.source = coalesce(s.source, 'seen')
+            """,
+            me=me, rows=changed, t=float(t),
+        )
+    return notes
+
+
+def door_pairs(world: Any, me: str, k: Optional[Knowledge] = None) -> Tuple[Set[Tuple[str, str]], Set[Tuple[str, str]]]:
+    """寻路（只有 move 的那种）用：门按她的信念，跟真相不一样的那几对地点。
+    返回 (她以为通、其实锁着的, 她以为锁着、其实开着的)，每对两个方向都有。全知的人两个都空。"""
+    k = k if k is not None else load_knowledge(world, me)
+    if k.omniscient:
+        return set(), set()
+    rows = world.run_query(
+        """
+        MATCH (d:Item)-[:LOCATED_AT]->(here:Location)
+        WHERE toLower(coalesce(d.item_kind, '')) = 'door' AND coalesce(d.connects_to, '') <> ''
+        RETURN d.name AS door, here.name AS here, d.connects_to AS there, coalesce(d.locked, false) AS locked
+        """,
+    ) or []
+    extra, shut = set(), set()
+    for r in rows:
+        a, b = r.get("here"), r.get("there")
+        if not a or not b or a == b:
+            continue
+        locked, believed = bool(r.get("locked")), k.thinks_locked(str(r["door"]))
+        if locked and not believed:
+            extra |= {(a, b), (b, a)}
+        elif believed and not locked:
+            shut |= {(a, b), (b, a)}
+    return extra, shut
 
 
 def seed(world: Any, me: str, spec: Optional[Dict[str, Any]] = None) -> None:

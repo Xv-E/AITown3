@@ -1,9 +1,0 @@
-{
-  "archetype": "firewood",
-  "name": "Firewood",
-  "item_kind": "firewood",
-  "replaces_item_kind": "wood",
-  "portable": true,
-  "value": 2,
-  "description": "An armful of split logs."
-}

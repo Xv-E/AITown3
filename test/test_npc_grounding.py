@@ -84,19 +84,3 @@ def test_things_she_still_needs_are_not_handed_out_after_a_chat(monkeypatch):
     monkeypatch.setattr(rulebook, "keeps", lambda world, me: set())
     plan = goal_planner._maybe_append_give(World(), "Ada", "Keeper", talk)
     assert plan[-1] == (act("give"), ["Ada", "TurnipSeed1", "Keeper", "Yard"]), "nothing kept: the old gift"
-
-
-# ---------------------------------------------------------------------
-# 规则：种地的人留着种子（homestead/farming.pl 的 keeps/2）
-# ---------------------------------------------------------------------
-
-def test_farmers_keep_the_seed_they_hold():
-    pytest.importorskip("pyswip")
-    from test_homestead import home
-    from test_social_rules import answers, node, rel
-
-    seed = node("Item", "Seed1", item_kind="seed", crop="turnip") + rel("HAS_ITEM", "Wren", "Seed1")
-    assert answers(home() + seed, "I", "keeps('Wren', I)") == ["Seed1"]
-    assert answers(home(work="woodcutter") + seed, "I", "keeps('Wren', I)") == [], "not a farmer: may give it"
-    carving = node("Item", "Fox", item_kind="carving") + rel("HAS_ITEM", "Wren", "Fox")
-    assert answers(home() + carving, "I", "keeps('Wren', I)") == [], "a carving is fine to give"

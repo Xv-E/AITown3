@@ -1,0 +1,83 @@
+{
+  "name": "buy_from",
+  "category": "trade",
+  "description": "Buy something on sale in a shop counter or stall here (the money goes to its owner)",
+  "duration": 0.5,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "i",
+      "type": "Item",
+      "source": "contained_here"
+    },
+    {
+      "name": "box",
+      "type": "Item",
+      "source": "containers_here"
+    },
+    {
+      "name": "seller",
+      "type": "Person",
+      "source": "shop_owners"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "item_at",
+      "entity": "@box",
+      "location": "@l",
+      "message": "@box is not here"
+    },
+    {
+      "op": "has_rel",
+      "a": "@box",
+      "a_label": "Item",
+      "b": "@i",
+      "b_label": "Item",
+      "rel": "CONTAINS",
+      "directed": true,
+      "message": "@i is not in @box"
+    },
+    {
+      "op": "has_rel",
+      "a": "@seller",
+      "a_label": "Person",
+      "b": "@box",
+      "b_label": "Item",
+      "rel": "OWNS",
+      "directed": true,
+      "message": "@box is not @seller's"
+    },
+    {
+      "op": "neq",
+      "a": "@c",
+      "b": "@seller",
+      "message": "It's yours already: just take it out"
+    }
+  ],
+  "effects": [
+    {
+      "op": "contract",
+      "type": "buy",
+      "args": {
+        "item": "@i",
+        "seller": "@seller"
+      }
+    }
+  ],
+  "narrative": "@c buys @i from @box and pays @seller."
+}

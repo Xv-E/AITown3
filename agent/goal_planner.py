@@ -37,6 +37,9 @@ class PlanResult:
     # 换了目标才做得成（点名的那件弄不到，换成同类随便一件 kind:<种类>）：新的 target_entity，
     # 采纳这个计划的人（goal_feasibility.assess_goal）把目标也改过去，办成没有按新的算
     retarget: str = ""
+    # 这个计划的得失（planner/ledger.py 的 Ledger：交出 / 用掉 / 得到的东西 + 付出 / 收进的钱、几步）；
+    # 编译 PDDL 规划出来的才有，规则规划的是 None
+    ledger: Optional[Any] = None
 
 
 def _get_person_location(world: "Neo4jWorld", person: str) -> Optional[str]:
@@ -514,6 +517,24 @@ def _suggest_location(
     return locations[0]
 
 
+def _locked_doors_known(world: "Neo4jWorld", character: str) -> List[str]:
+    """她看到过锁着的门（按信念，不是真相）："VaultDoor (Hall–Vault)"。"""
+    try:
+        from knowledge import load_knowledge
+
+        k = load_knowledge(world, character)
+    except Exception:  # noqa: BLE001
+        return []
+    names = sorted(d for d, locked in k.doors.items() if locked)
+    if not names:
+        return []
+    rows = world.run_query(
+        "MATCH (d:Item)-[:LOCATED_AT]->(l:Location) WHERE d.name IN $n "
+        "RETURN d.name AS d, l.name AS a, coalesce(d.connects_to, '') AS b", n=names,
+    ) or []
+    return [f"{r['d']} ({r['a']}–{r['b']})" if r.get("b") else str(r["d"]) for r in rows if r.get("d")]
+
+
 def _plan_go_to_location(
     world: "Neo4jWorld",
     character: str,
@@ -553,13 +574,35 @@ def _plan_go_to_location(
     if cur == resolved:
         return PlanResult(success=True, plan=[], engine="rule:goto", used_rule_based=True)
 
-    domain, problem = build_pathfinding_pddl(world, character, resolved)
+    # 门按她的信念：没见过的锁门当它开着（走到跟前才发现），看到锁着的就不走那儿（knowledge.door_pairs）
+    try:
+        from knowledge import door_pairs
+
+        doors = door_pairs(world, character)
+    except Exception:  # noqa: BLE001
+        doors = None
+    domain, problem = build_pathfinding_pddl(world, character, resolved, doors=doors)
     result = solve_pddl(domain, problem, engines=["bfs"])
     if not result["success"]:
+        # 光走走不到：可能隔着她知道锁着的门。交给编译规划（能先去拿钥匙、开门再过去），按她知道的
+        there = [{"op": "person_at", "person": character, "location": resolved}]
+        try:
+            via = _plan_compiled(world, character, there, {}, None)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("go-to via compiled planner failed", exc_info=True)
+            via = PlanResult(success=False, error=str(e))
+        if via.success and via.plan:
+            via.engine = f"rule:goto+{via.engine}"
+            return via
+        locked = _locked_doors_known(world, character)
+        why = result.get("error", "Pathfinding failed")
+        if locked:
+            why = f"{why}. Locked doors you know of: {', '.join(locked)}"
         return PlanResult(
             success=False,
-            error=result.get("error", "Pathfinding failed"),
+            error=why,
             used_rule_based=True,
+            gaps=[{"kind": "locked", "what": d} for d in locked] + list(via.gaps or []),
         )
     engine = "rule:explore" if explore else "rule:goto"
     return PlanResult(
@@ -1062,6 +1105,26 @@ def _plan_compiled_once(
     pay = {n: (a.params.index(a.item), abs(a.scale)) for n, a in spend.items() if a.item} if use_money else {}
     weight = _coin_weight(props)
     must = {"require_actions": [require]} if require else {}
+    # 固定价的花钱动作进上层代价：价钱 × coin_weight
+    import contract_types
+
+    extra = {n: -a.fixed * weight for n, a in spend.items() if not a.item and a.fixed < 0} if use_money else {}
+    # 这次规划临时加的合约动作（contract_types.planning_actions）：规则说她能做的交易（买、卖、点菜：
+    # 代价 = 净付的钱 × coin_weight + 她要办的 + 要等别人办的）、接委托板上的有偿委托（交东西、拿酬劳）、
+    # 挂委托求她要的东西（代价 = 酬劳 + 要等人接）、请人代做
+    try:
+        offered, offer_costs = contract_types.planning_actions(world, character, conditions, weight=weight)
+    except Exception:  # noqa: BLE001
+        offered, offer_costs = [], {}
+    if offered:
+        extra.update(offer_costs)
+        for a in offered:  # 计划里写的是还原后的动作名（post_request）：代价也记在它名下（交易按那一步另算）
+            src = str((a.get("decode_as") or {}).get("action") or "")
+            if src and src != contract_types.DEAL and a["name"] in offer_costs:
+                extra[src] = max(extra.get(src, 0.0), offer_costs[a["name"]])
+        # 她收钱的交易（卖东西给商人）是挣钱的办法：主规划不带，钱不够时再挑
+        earn = {**earn, **money.earning_deals(offered)}
+        must = dict(must, extra_actions=offered)
     # 两层规划自己处理没学会的动作，所以它的覆盖里不排除 hidden
     upper_over = money.main_overrides(earn, must) if use_money else (must or None)
     base: Optional[Dict[str, Any]] = dict(must)
@@ -1076,12 +1139,13 @@ def _plan_compiled_once(
         import hierarchy
 
         two = hierarchy.plan_two_level(snap, character, conditions, hidden=hidden, overrides=upper_over,
-                                       pay=pay, coin_weight=weight)
+                                       pay=pay, coin_weight=weight, extra=extra)
         if two is not None and two.success:
             buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
             done = PlanResult(success=True, plan=list(two.plan), engine="two-level",
-                              domain_str=two.lower_domain, problem_str=two.lower_problem)
-            return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) \
+                              domain_str=two.lower_domain, problem_str=two.lower_problem,
+                              ledger=money.settle_ledger(two.ledger, two.plan, snap, spend, earn))
+            return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf, extra) \
                 if use_money else done
         if two is not None and any(g.kind == "method" for g in two.gaps):
             # 挑的办法做不完整件事：不悄悄换一种更复杂的做法（平面规划），说出来让她自己想
@@ -1102,7 +1166,7 @@ def _plan_compiled_once(
 
             try:
                 gaps = hierarchy.diagnose(snap, character, conditions, hidden=hidden, overrides=upper_over,
-                                          pay=pay, coin_weight=weight)
+                                          pay=pay, coin_weight=weight, extra=extra)
             except Exception:  # noqa: BLE001
                 gaps = []
         content = get_content()
@@ -1138,14 +1202,48 @@ def _plan_compiled_once(
                 err = f"{'; '.join(_lead_text(g) for g in leads)}. {err}"
                 found += leads
         return PlanResult(success=False, error=err, gaps=found)
+    result = _cheaper_without(world, character, conditions, overrides, snap, result, extra)
     done = PlanResult(
         success=True,
         plan=list(result["plan"]),
         engine=f"compiled:{result.get('engine', '')}",
         domain_str=result.get("domain") or "",
         problem_str=result.get("problem") or "",
+        ledger=money.settle_ledger(result.get("ledger"), result["plan"], snap, spend, earn),
     )
-    return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf) if use_money else done
+    return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf, extra) if use_money else done
+
+
+def _cheaper_without(world, character: str, conditions: List[Dict[str, Any]],
+                     overrides: Optional[Dict[str, Any]], snap: Any, result: Dict[str, Any],
+                     extra: Dict[str, float]) -> Dict[str, Any]:
+    """平面规划不比代价（只求办得成）：计划里用了另有代价的动作（点菜：净付的钱 × coin_weight + 转交几步），
+    就再求一次不用它们的，两份按"步数 + 另加的代价"取省的。没用到、或不用就办不成，照原计划。"""
+    from compiler import load_config, plan_compiled
+
+    import contract_types
+
+    def more(n: str, args: Any) -> float:
+        got = contract_types.step_cost(n, list(args))  # 交易：那一笔规划时算的代价
+        return extra.get(n, 0.0) if got is None else got
+
+    used = {n for n, args in result.get("plan") or [] if more(n, args)}
+    if not used:
+        return result
+
+    def cost(plan) -> float:
+        return sum(1.0 + more(n, args) for n, args in plan)
+
+    cfg = load_config(overrides)
+    # 临时加的动作（post_request--stew）还原成 post_request：不用它们要把这些也排除掉
+    over = dict(overrides or {}, exclude_actions=sorted(cfg.exclude_actions | used | {f"{n}--*" for n in used}))
+    try:
+        alt = plan_compiled(world, character, conditions, overrides=over, snapshot=snap)
+    except Exception:  # noqa: BLE001
+        return result
+    if alt.get("success") and cost(alt["plan"]) < cost(result["plan"]):
+        return alt
+    return result
 
 
 LEAD_PLACES = 4  # 没去看过的地方最多提几个
@@ -1202,7 +1300,8 @@ def _coin_weight(props: Dict[str, Any]) -> float:
 
 
 def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]], done: PlanResult,
-                  spend, earn, base: Optional[Dict[str, Any]], buf: Dict[str, str]) -> PlanResult:
+                  spend, earn, base: Optional[Dict[str, Any]], buf: Dict[str, str],
+                  extra: Optional[Dict[str, float]] = None) -> PlanResult:
     """算账：钱够就照原计划；不够就挑挣钱的办法（不动计划要用的东西），带上钱整个再求一次，
     先挣后花的顺序交给规划器。挣不够就如实说差多少、她知道的挣钱门路。"""
     import money
@@ -1213,27 +1312,44 @@ def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]],
         return done
     items = {n for n, (label, _) in snap.objects.items() if label == "Item"}
     reserved = {a for _, args in done.plan for a in args if a in items}
-    picked = money.choose(money.earning_options(snap, character, earn, reserved), b.need)
+    weight = _coin_weight((snap.objects.get(character) or ("", {}))[1] or {})
+    picked = money.choose(money.earning_options(snap, character, earn, reserved, weight), b.need)
     jobs = money.paid_jobs(world, character)
     short = money.short_text(b, [j["text"] for j in jobs])
     gap: Dict[str, Any] = {"kind": "money", "what": b.need}
     if jobs:
         gap["next"] = [j["goal"] for j in jobs]  # 去做就有钱的委托
-    if picked is None:
-        return PlanResult(success=False, error=f"What's missing: {short}.", gaps=[gap])
-    sold = {o.item for o in picked if o.item}
-    keep_out = sorted(i for i, h in snap.holder.items() if h == character and i not in reserved and i not in sold)
     cfg = load_config(base)
+    jobs_planned = any(str(a.get("name", "")).startswith("fulfil_request--") for a in cfg.extra_actions)
+    if picked is None and not jobs_planned:
+        return PlanResult(success=False, error=f"What's missing: {short}.", gaps=[gap])
+    # 卖东西凑不够、但委托板上有能接的有偿委托：带上钱再求一次，接委托挣钱也排进计划（规划器自己算够不够）
+    only_jobs = picked is None
+    picked = picked or []
+    sold = {o.item for o in picked if o.item}
+    wanted = {str(j["kind"]).lower() for j in jobs} if jobs_planned else set()  # 委托板上有人出钱要的：可以交过去
+
+    def _for_a_job(i: str) -> bool:
+        p = (snap.objects.get(i) or ("", {}))[1] or {}
+        return bool(wanted & {str(p.get("item_kind") or "").lower(), str(p.get("archetype") or "").lower()})
+
+    keep_out = sorted(i for i, h in snap.holder.items()
+                      if h == character and i not in reserved and i not in sold and not _for_a_job(i))
     over = {
         "exclude_actions": sorted(cfg.exclude_actions | (set(earn) - {o.action for o in picked})),
         "exclude_items": sorted(cfg.exclude_items | set(keep_out)),
         "keep_items": sorted(cfg.keep_items | sold),  # 要卖的东西：类别没被别的动作用到也不能剪掉
         "require_actions": sorted(cfg.require_actions),
+        "extra_actions": list(cfg.extra_actions),
     }
     result = plan_compiled(world, character, conditions, overrides=over, snapshot=snap)
+    if result["success"]:
+        result = _cheaper_without(world, character, conditions, over, snap, result, extra or {})
     buf["domain"] = result.get("domain") or ""
     buf["problem"] = result.get("problem") or ""
     if not result["success"]:
+        if only_jobs:  # 只是试了试接委托：办不成就照实说差多少钱、有哪些门路
+            return PlanResult(success=False, error=f"What's missing: {short}.", gaps=[gap])
         return PlanResult(success=False, gaps=[gap],
                           error=f"What's missing: {short}. Compiled PDDL (earning first): {result.get('error')}")
     return PlanResult(
@@ -1242,6 +1358,7 @@ def _settle_money(world, snap, character: str, conditions: List[Dict[str, Any]],
         engine=f"money:{result.get('engine', '')}",
         domain_str=result.get("domain") or "",
         problem_str=result.get("problem") or "",
+        ledger=money.settle_ledger(result.get("ledger"), result["plan"], snap, spend, earn),
     )
 
 

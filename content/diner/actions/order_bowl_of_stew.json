@@ -1,0 +1,54 @@
+{
+  "name": "order_bowl_of_stew",
+  "category": "service",
+  "description": "Order a bowl of stew at the diner counter: the diner makes it and brings it to you; you pay when it arrives",
+  "duration": 0.5,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "k",
+      "type": "Item",
+      "source": "ground"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "item_at",
+      "entity": "@k",
+      "location": "@l",
+      "message": "@k is not here"
+    },
+    {
+      "op": "prop_eq",
+      "entity": "@k",
+      "prop": "item_kind",
+      "value": "diner_counter",
+      "message": "@k is not a diner counter"
+    }
+  ],
+  "effects": [
+    {
+      "op": "contract",
+      "type": "order",
+      "args": {
+        "dish": "bowl_of_stew"
+      },
+      "price": 4
+    }
+  ],
+  "narrative": "@c orders a bowl of stew."
+}

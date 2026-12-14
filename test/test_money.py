@@ -20,12 +20,23 @@ def every_pack():
     return content.use_packs(None)  # 默认全部包（别的测试可能只留了 homestead）
 
 
+# 计划里的交易（contract_types.planning_deals 翻译的，还原成 deal）：cash 参数是她这一笔净付多少
+BUY_AXE = ("deal", ["Kai", "buy", '{"kind":"axe","seller":"Reed"}', "8"])
+
+
+def sell(item, cash):
+    return ("deal", ["Kai", "sell", f'{{"buyer":"Reed","item":"{item}"}}', f"{-cash}"])
+
+
 def test_spending_and_earning_actions_are_read_from_content(every_pack):
+    """买卖是合约：钱数不从动作里认，在计划那一步（deal 的 cash 参数）；卖东西挣钱是规则说她能做的交易。"""
     spend, earn = money.money_actions(every_pack)
-    assert spend["buy"].item == "i" and spend["buy"].scale == -1
-    assert earn["sell"].item == "i" and earn["sell"].scale == 0.5
-    assert earn["sell"].others == {"buyer": {"trader": True}}  # 得卖给商人
-    assert "sell" not in spend and "buy" not in earn
+    assert spend["deal"].cash_arg == 3
+    assert not {"buy", "sell", "buy_from"} & (set(spend) | set(earn))
+    deals = [{"name": "deal--sell--Reed--Fish1", "deal": {"net": -6.0, "at": "River", "gives": "Fish1"}},
+             {"name": "deal--buy--axe--Reed", "deal": {"net": 8.0, "at": "River", "gives": ""}}]
+    (got,) = money.earning_deals(deals).values()
+    assert (got.name, got.fixed, got.at, got.gives) == ("deal--sell--Reed--Fish1", 6.0, "River", "Fish1")
 
 
 def give_cash(snap, who, n):
@@ -51,17 +62,25 @@ class Snap:
             self.holder[name] = "Kai"
 
 
+def _selling(*items):
+    return money.earning_deals([{"name": f"deal--sell--Reed--{i}", "deal": {"net": -(p // 2), "at": "River", "gives": i}}
+                                for i, p in items])
+
+
 def test_budget_and_the_cheapest_way_to_cover_it(every_pack):
-    spend, earn = money.money_actions(every_pack)
-    b = money.budget([("move", ["Kai", "Forest", "River"]), ("buy", ["Kai", "Axe1", "Reed", "River"])],
-                     Snap(coins=2), "Kai", spend)
+    spend, _ = money.money_actions(every_pack)
+    b = money.budget([("move", ["Kai", "Forest", "River"]), BUY_AXE], Snap(coins=2), "Kai", spend)
     assert (b.spend, b.have, b.need) == (8, 2, 6)
+    assert money.cash_flow([sell("Fish1", 6), BUY_AXE], None, spend) == (8.0, 6.0)
+    earn = _selling(("Fish1", 12), ("Twig1", 2), ("Kale1", 40))
     opts = money.earning_options(Snap(held=[("Fish1", 12), ("Twig1", 2), ("Kale1", 40)]), "Kai", earn,
                                  reserved={"Kale1"})  # 计划要用的不卖
-    assert sorted((o.item, o.amount, o.cost) for o in opts) == [("Fish1", 6, 2), ("Twig1", 1, 2)]  # 钞票不拿去卖
+    # 钞票不拿去卖；代价 = 路程（1 跳 + 1）+ 卖掉的东西本身值多少（卖了就没了）
+    assert sorted((o.item, o.amount, o.cost) for o in opts) == [("Fish1", 6, 14), ("Twig1", 1, 4)]
     assert [o.item for o in money.choose(opts, 6)] == ["Fish1"]
     assert money.choose(opts, 8) is None  # 全卖了也不够
-    assert money.earning_options(Snap(held=[("Fish1", 12)], traders=()), "Kai", earn) == []  # 没有知道的买家
+    lost = money.earning_deals([{"name": "x", "deal": {"net": -6, "at": "Moon", "gives": "Fish1"}}])
+    assert money.earning_options(Snap(held=[("Fish1", 12)]), "Kai", lost) == []  # 去不了买家那里
 
 
 # ---------- 接进 goal_planner（rpg 营地，ENHSP 求解） ----------
@@ -95,7 +114,7 @@ def camp(every_pack, monkeypatch):
         s.objects["Kai"] = ("Person", {"hp": 100})
         give_cash(s, "Kai", state["coins"])
         give_cash(s, "Reed", 30)  # 商人收东西得付得起
-        s.objects["Axe1"] = _item("axe", for_sale=True, price=8)
+        s.objects["Axe1"] = _item("axe", price=8)
         s.holder["Axe1"] = "Reed"
         for name, (arch, price) in state["held"].items():
             s.objects[name] = _item(arch, price=price)
@@ -103,6 +122,9 @@ def camp(every_pack, monkeypatch):
         return s
 
     monkeypatch.setattr(compiler, "load_snapshot", snap)
+    from rule_facts import see
+
+    see(monkeypatch, lambda: snap(None), offers=[("Reed", "axe")])  # 规则看同一个营地：Reed 挂着卖斧子
     monkeypatch.setattr(knowledge, "load_knowledge", lambda world, me: knowledge.Knowledge(omniscient=True))
     return state
 
@@ -113,7 +135,7 @@ def test_with_enough_coins_she_just_buys(camp):
     camp["coins"] = 10
     camp["held"] = {"Fish1": ("fish", 12)}
     res = goal_planner._plan_compiled(World(), "Kai", AXE, {})
-    assert res.success and res.plan == [("move", ["Kai", "Forest", "River"]), ("buy", ["Kai", "Axe1", "Reed", "River"])]
+    assert res.success and res.plan == [("move", ["Kai", "Forest", "River"]), BUY_AXE], res.plan
     assert not res.engine.startswith("money")
 
 
@@ -123,8 +145,7 @@ def test_short_of_coins_she_sells_something_first(camp):
     camp["held"] = {"Fish1": ("fish", 12), "Twig1": ("firewood", 2)}
     res = goal_planner._plan_compiled(World(), "Kai", AXE, {})
     assert res.success and res.engine.startswith("money"), res.error
-    assert res.plan == [("move", ["Kai", "Forest", "River"]), ("sell", ["Kai", "Fish1", "Reed", "River"]),
-                        ("buy", ["Kai", "Axe1", "Reed", "River"])]  # 一趟办完，木柴留着
+    assert res.plan == [("move", ["Kai", "Forest", "River"]), sell("Fish1", 6), BUY_AXE], res.plan  # 一趟办完，木柴留着
 
 
 def test_earning_is_not_only_selling(camp, monkeypatch):
@@ -149,7 +170,7 @@ def test_earning_is_not_only_selling(camp, monkeypatch):
     res = goal_planner._plan_compiled(World(), "Kai", AXE, {})
     assert res.success, res.error
     names = [a for a, _ in res.plan]
-    assert names.count("busk") == 2 and names.index("busk") < names.index("buy") and "sell" not in names
+    assert names.count("busk") == 2 and names.index("busk") < names.index("deal") and res.plan[-1] == BUY_AXE, res.plan
 
 
 def test_when_nothing_covers_it_she_is_told_how_much_and_where_money_might_be(camp, monkeypatch):
@@ -159,8 +180,9 @@ def test_when_nothing_covers_it_she_is_told_how_much_and_where_money_might_be(ca
     camp["held"] = {"Twig1": ("firewood", 2)}
     monkeypatch.setattr(job_board, "open_requests", lambda world, exclude=None: [
         {"poster": "Oren", "kind": "fish", "reward": 5}, {"poster": "Bo", "kind": "rope", "reward": 0}])
+    monkeypatch.setattr(money, "have", lambda world, who: 10 if who == "Oren" else 2)  # Oren 付得出说好的 5
     res = goal_planner._plan_compiled(World(), "Kai", AXE, {})
-    assert not res.success
+    assert not res.success, res.plan  # 2 块钱挂不出像样的委托求斧子：照实说差多少
     assert res.error == ("What's missing: you're short 6 cash (this costs 8, you have 2); "
                          "ways to earn you know of: Oren pays 5 for fish.")
 

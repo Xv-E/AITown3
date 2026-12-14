@@ -57,11 +57,13 @@ def trade_view(world, me: str, npc: str) -> Dict[str, Any]:
 
     def goods(owner: str, only_for_sale: bool) -> List[Dict[str, Any]]:
         out = []
+        from sales import ON_SALE_CYPHER
+
         for g in world.run_query(
             """
             MATCH (:Person {name: $o})-[:HAS_ITEM]->(i:Item) WHERE coalesce(i.item_kind, '') <> 'cash'
             RETURN i.name AS name, coalesce(i.item_kind, '') AS kind, coalesce(i.price, i.value, 0) AS value,
-                   coalesce(i.for_sale, false) AS for_sale, coalesce(i.description, '') AS description
+                   """ + ON_SALE_CYPHER + """ AS for_sale, coalesce(i.description, '') AS description
             ORDER BY i.name
             """,
             o=owner,

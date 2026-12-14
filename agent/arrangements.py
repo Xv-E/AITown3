@@ -1,13 +1,12 @@
 """
 长期约定：日程上的每一段都是一份契约（:Contract {kind: 'arrangement'}），每天照它生成一班 shift（todos.sync_shifts）。
 
-  (:Contract {kind: 'arrangement', from, to, status, data})
+  (:Contract {kind: 'arrangement', to, status, data})
     to      照这段过日子的人
-    from    这段是给谁的：雇主（给人干活）；"" = 她自己的安排（睡觉、吃饭、串门……）
-    status  open | ended（不干了 / 被辞了）
-    data    这一段：{start, end, location, activity, social, action, for, pay, since, order}
+    status  open | ended（日程改了，这一段不要了）
+    data    这一段：{start, end, location, activity, social, action, since, order}
 
-硬约定 / 软约定：from 不为空的是答应别人的（上班），失约有后果；自己的安排只是习惯，不去也没有契约后果。
+都是她自己的安排（干活、睡觉、吃饭、串门……）：只是习惯，不去也没有契约后果。不记雇佣：没有雇主、没有工钱。
 
 Person.routine 是只读镜像：约定一变就照还有效的那几段重写一遍，给旧的读取方用
 （routine.load_person_routine、内容规则 prop(P, routine, _)、网页、存档）。改日程要改约定，不要直接写 Person.routine。
@@ -19,7 +18,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-TERMS = ("start", "end", "location", "activity", "social", "action", "for", "pay")
+TERMS = ("start", "end", "location", "activity", "social", "action")
 
 
 def _slot(terms: Dict[str, Any]) -> Any:
@@ -37,11 +36,6 @@ def _key(terms: Dict[str, Any]) -> str:
 def terms_of(raw: Dict[str, Any]) -> Dict[str, Any]:
     """日程一段（世界文件 / Person.routine 的写法）只留约定里的那几项，空的不写。"""
     return {k: raw[k] for k in TERMS if raw.get(k) not in (None, "", False, 0) or k in ("start", "end")}
-
-
-def is_hard(a: Dict[str, Any]) -> bool:
-    """答应别人的（上班）：失约有后果。"""
-    return bool(str(a.get("for") or "").strip())
 
 
 def _raw_routine(world: Any, who: str) -> List[Dict[str, Any]]:
@@ -123,23 +117,6 @@ def end(world: Any, who: str, items: List[Dict[str, Any]], *, by: str, now: Opti
             a["ended_t"] = float(now)
         put(world, who, a, status="ended")
     mirror(world, who)
-
-
-def employers_of(world: Any, who: str) -> List[str]:
-    return sorted({str(a.get("for")) for a in of(world, who) if is_hard(a)})
-
-
-def workers_of(world: Any, me: str) -> List[str]:
-    """谁有给 me 干活的约定（me 雇着的人）。还没记成约定的人（日程里写着 me）也先记上再看。"""
-    rows = world.run_query(
-        "MATCH (c:Contract {from: $frm, kind: 'arrangement', status: 'open'}) RETURN c.to AS to", frm=me,
-    ) or []
-    names = {str(r.get("to")) for r in rows if r.get("to")}
-    rows = world.run_query(
-        "MATCH (p:Person) WHERE p.routine CONTAINS $m RETURN p.name AS n", m=f'"{me}"',
-    ) or []
-    names |= {str(r.get("n")) for r in rows if r.get("n")}
-    return sorted(n for n in names if any(str(a.get("for") or "").lower() == me.lower() for a in of(world, n)))
 
 
 def sync_from(world: Any, who: str, raw: List[Dict[str, Any]], *, now: float = 0.0, by: str = "") -> None:

@@ -57,19 +57,6 @@
       "message": "@buyer doesn't trade"
     },
     {
-      "op": "prop_gte",
-      "entity": "@i",
-      "prop": "price",
-      "value": 1,
-      "message": "@i is worthless right now"
-    },
-    {
-      "op": "money_gte",
-      "person": "@buyer",
-      "value": "@i.price",
-      "message": "@buyer can't afford @i right now"
-    },
-    {
       "op": "holds",
       "goal": "\\+ at_war(@c, @buyer)",
       "message": "@buyer won't trade with someone from a hostile alliance"
@@ -77,33 +64,12 @@
   ],
   "effects": [
     {
-      "op": "pay",
-      "from": "@buyer",
-      "to": "@c",
-      "amount": "@i.price",
-      "scale": 0.5
-    },
-    {
-      "op": "unlink",
-      "a": "@c",
-      "a_label": "Person",
-      "b": "@i",
-      "b_label": "Item",
-      "rel": "HAS_ITEM"
-    },
-    {
-      "op": "link",
-      "a": "@buyer",
-      "a_label": "Person",
-      "b": "@i",
-      "b_label": "Item",
-      "rel": "HAS_ITEM"
-    },
-    {
-      "op": "set_prop",
-      "entity": "@i",
-      "prop": "for_sale",
-      "value": true
+      "op": "contract",
+      "type": "sell",
+      "args": {
+        "item": "@i",
+        "buyer": "@buyer"
+      }
     }
   ],
   "narrative": "@c sells @i to @buyer."

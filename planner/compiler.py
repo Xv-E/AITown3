@@ -125,6 +125,9 @@ class PlanningConfig:
     prune_objects: bool = True
     max_hops: Optional[int] = None
     max_per_kind: Optional[int] = None
+    # 这次规划临时加的动作（同内容包格式；可带 decode_as = {"action", "args"} 还原成哪个游戏动作），
+    # 如委托板上的委托（agent/contract_types.py 的 planning_actions）
+    extra_actions: List[Dict[str, Any]] = field(default_factory=list)
 
     @staticmethod
     def from_dict(d: Optional[Dict[str, Any]]) -> "PlanningConfig":
@@ -158,6 +161,7 @@ class PlanningConfig:
             prune_objects=bool(d.get("prune_objects", True)),
             max_hops=None if d.get("max_hops") is None else int(d["max_hops"]),
             max_per_kind=None if d.get("max_per_kind") is None else int(d["max_per_kind"]),
+            extra_actions=[dict(a) for a in d.get("extra_actions") or [] if isinstance(a, dict) and a.get("name")],
         )
 
 
@@ -207,6 +211,22 @@ def load_snapshot(world) -> Snapshot:
     ) or []:
         snap.edges.setdefault(str(r["t"]), set()).add((r["a"], r["b"]))
     return snap
+
+
+def mark_theirs(snap: Snapshot, me: str) -> Snapshot:
+    """规划用：归别人（还活着的人）的东西记 theirs = true。拿东西的动作（take_out / pick_up / loot）
+    的 plan_requires 不拿 theirs 的：规划器不替她计划去偷；她自己（大模型）要拿照样能拿，后果走偷窃规则。
+    返回新的快照（objects 是新的 dict），不改传进来的。"""
+    owner = {b: a for a, b in snap.edges.get("OWNS", ())}
+    objects = dict(snap.objects)
+    for item, who in owner.items():
+        if who == me or item not in objects or objects[item][0] != "Item":
+            continue
+        label, props = objects.get(who) or ("", {})
+        if label != "Person" or float((props or {}).get("hp", 1) or 0) <= 0:
+            continue
+        objects[item] = ("Item", {**(objects[item][1] or {}), "theirs": True})
+    return Snapshot(objects=objects, location=snap.location, holder=snap.holder, edges=snap.edges)
 
 
 # ---------- 中间表示 ----------
@@ -446,6 +466,12 @@ def _as_planned(op: Dict[str, Any]) -> Dict[str, Any]:
     return op
 
 
+def _planned_effects(effects: Any) -> List[Dict[str, Any]]:
+    """规划器眼里的效果：合约（contract）不算——交易由规则说的条款另外翻译成规划动作
+    （agent/contract_types.py 的 planning_deals，extra_actions 带进来）。其余原样。"""
+    return [e for e in effects or [] if not (isinstance(e, dict) and e.get("op") == "contract")]
+
+
 _MONEY = "coins"  # 规划里钱数的名字：手上几张钞票（agent/money.py 的 with_cash_counts 写进快照）
 
 
@@ -453,7 +479,10 @@ def _effects_on(props: Dict[str, Any]) -> List[Dict[str, Any]]:
     from world_interactions import _parse_json_field, normalize_effect
 
     data = _parse_json_field(props.get("effects_on"))
-    return [normalize_effect(e) for e in data or [] if isinstance(e, dict)]
+    out = [normalize_effect(e) for e in data or [] if isinstance(e, dict)]
+    for e in out:  # 规划器眼里：合约不算（见 _planned_effects）
+        e["ops"] = _planned_effects(e.get("ops"))
+    return out
 
 
 # ---------- 编译器 ----------
@@ -472,7 +501,7 @@ class Compiler:
         self.cfg = cfg
         self.content = content
         # 调用方额外给的动作（同内容包格式），例如任务线验证里的「完成第 k 阶段」
-        self.extra_actions = list(extra_actions or [])
+        self.extra_actions = list(extra_actions or []) + list(getattr(cfg, "extra_actions", None) or [])
         self.report = CompileReport()
         self.objs: Dict[str, Obj] = {}
         self.by_name: Dict[str, str] = {}
@@ -609,10 +638,10 @@ class Compiler:
         queue: List[Dict[str, Any]] = []
         conds: List[Dict[str, Any]] = list(goal)
         for spec in self._active_actions():
-            queue += list(spec.get("effects") or [])
+            queue += _planned_effects(spec.get("effects"))
             if spec.get("enter_state"):
                 queue.append({"op": "set_state", "entity": "@actor", "state": spec["enter_state"]})
-            conds += list(spec.get("requires") or [])
+            conds += list(spec.get("requires") or []) + list(spec.get("plan_requires") or [])
         use_on = not self._excluded("use_on")
         if use_on:
             for obj in list(self.objs.values()):
@@ -620,7 +649,7 @@ class Compiler:
                     queue += e.get("ops") or []
                     conds += e.get("preconditions") or []
         while queue:
-            op = queue.pop()
+            op = _as_planned(queue.pop())
             conds += op.get("when") or []
             self._scan_op(op)
             if op.get("op") != "spawn_item":
@@ -969,6 +998,9 @@ class Compiler:
                 holder = self._term(op["held_by"], env)
                 w.eff.append(Eff(self._rel("HAS_ITEM", holder, new).text, "has-item"))
                 w.eff.append(Eff(self._held(new).text, "held"))
+            elif op.get("in"):  # 放进容器（柜台里多一碗）
+                box = self._term(op["in"], env)
+                w.eff.append(Eff(self._rel("CONTAINS", box, new).text, "contains"))
             elif op.get("located_at"):
                 loc = self._term(op["located_at"], env)
                 w.eff.append(Eff(self._rel("LOCATED_AT", new, loc).text, "located-at"))
@@ -1057,6 +1089,7 @@ class Compiler:
         extra: Optional[List[Lit]] = None,
     ) -> None:
         self._where = name
+        effects = _planned_effects(effects)
         variants = [Variant([self._me(env["actor"])] + list(extra or []))]
         for idx, cond in enumerate(requires):
             part = f"requires[{idx}] {cond.get('op')}"
@@ -1119,6 +1152,9 @@ class Compiler:
         spec = self.content.actions.get(name) if hasattr(self.content, "actions") else None
         if isinstance(spec, dict) and spec.get("planning") is False:
             return True  # 动作自己声明不给规划器用（如 loot：别为了搜身去杀人）
+        if isinstance(spec, dict) and any(isinstance(e, dict) and e.get("op") == "contract"
+                                          for e in spec.get("effects") or []):
+            return True  # 合约动作（买、卖、点菜）：规划器用规则翻译的交易（contract_types.planning_deals）
         return any(fnmatchcase(name, pat) for pat in self.cfg.exclude_actions)
 
     def _compile_action(self, spec: Dict[str, Any]) -> None:
@@ -1135,11 +1171,20 @@ class Compiler:
             params.append((t.text, t.type))
         env["actor"] = env[spec["params"][0]["name"]]
         decode = [v for v, _ in params]
+        source = name
+        how = spec.get("decode_as")
+        if isinstance(how, dict) and how.get("action"):
+            # 临时加的动作还原成游戏里的哪个动作、哪些参数（@x = 这个动作的参数，别的原样）
+            source = str(how["action"])
+            decode = [env[a[1:]].text if isinstance(a, str) and a.startswith("@") and a[1:] in env else str(a)
+                      for a in how.get("args") or []]
         effects = list(spec.get("effects") or [])
         if spec.get("enter_state"):
             effects.append({"op": "set_state", "entity": "@actor", "state": spec["enter_state"]})
         n = len(self.schemas)
-        self._build(name, name, env, params, decode, list(spec.get("requires") or []), effects, over)
+        # plan_requires：只在规划时加的条件（规划器不替她去偷：拿东西的动作不拿别人的，见 mark_theirs）
+        requires = list(spec.get("requires") or []) + list(spec.get("plan_requires") or [])
+        self._build(name, source, env, params, decode, requires, effects, over)
         if over.get("pddl"):
             # 自动版本只用来登记谓词词汇，随后换成手写的
             del self.schemas[n:]
@@ -2464,7 +2509,8 @@ def compile_pddl(
 ) -> Compiled:
     from content import get_content
 
-    comp = Compiler(snap, character, config or load_config(), content or get_content(), extra_actions)
+    comp = Compiler(mark_theirs(snap, character), character, config or load_config(), content or get_content(),
+                    extra_actions)
     comp.compile(_as_goal(goal))
     return Compiled(comp.domain(), comp.problem(), comp.report, comp)
 
@@ -2487,7 +2533,16 @@ def plan_compiled(
     except ValueError as e:
         return {"success": False, "error": str(e), "plan": [], "domain": "", "problem": "", "report": ""}
     result = solve_pddl(compiled.domain, compiled.problem, engines=["unified_planning"])
+    led = None
+    if result.get("success"):
+        try:
+            from ledger import trace
+
+            led = trace(compiled.compiler, list(result.get("plan") or []), character)
+        except Exception:  # noqa: BLE001  （算不出账不影响计划）
+            led = None
     return {
+        "ledger": led,
         "success": bool(result.get("success")),
         "error": result.get("error"),
         "engine": result.get("engine", ""),

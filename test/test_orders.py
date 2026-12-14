@@ -132,10 +132,9 @@ def test_the_catalog_sends_the_labels_to_the_client():
 def test_diner_content_names_its_uses():
     import json
 
-    cash = json.loads((ROOT / "content/diner/archetypes/cash.json").read_text(encoding="utf-8"))
+    cash = json.loads((ROOT / "content/base/archetypes/cash.json").read_text(encoding="utf-8"))
     pot = json.loads((ROOT / "content/diner/archetypes/stew_pot.json").read_text(encoding="utf-8"))
-    labels = {e["target"]: e.get("label") for e in cash["effects_on"]}
-    assert labels["kind:diner_counter"] == "Buy a bowl of stew (1 cash)"
+    assert "effects_on" not in cash, "nothing is bought by using a note on something: buying is a contract"
     assert pot["effects_on"][0]["label"] == "Put the pot of stew on the counter"
 
 

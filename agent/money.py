@@ -13,8 +13,9 @@
     b = budget(plan, snap, "Ada", acts)      # 算账：花多少、有多少、差多少
     picked = choose(earning_options(snap, "Ada", acts, reserved), b.need)   # 差的从哪来
 
-挣钱的办法 = 任何让本人 coins 增加的内容动作：卖东西（按那件东西的价格）、
-或者不带东西、每次挣固定数目的（打零工、卖艺……可以做好几次）。
+挣钱的办法 = 任何让本人 coins 增加的内容动作：不带东西、每次挣固定数目的（打零工、卖艺……可以做好几次）；
+或者规则说她能做、她收钱的交易（卖东西给商人：contract_types.planning_deals 翻译的 deal--sell--…，earning_deals）。
+计划里的交易还原成 deal 动作，它的 cash 参数就是她这一笔净付多少（负的是收钱）。
 有偿的委托（委托板）另算：做那件事要另外规划，这一版只当线索告诉她（paid_requests）。
 """
 
@@ -38,6 +39,9 @@ class MoneyAction:
     scale: float = 1.0  # 价格的几倍（卖：0.5；买：-1）
     fixed: float = 0.0  # 不按价格时每次多少
     others: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # 别的人参数 -> 他得满足的属性（trader = true）
+    cash_arg: int = -1  # 计划里这一步的第几个参数就是她净付多少（deal 动作；负的是收钱）
+    at: str = ""  # 交易：要到哪去做（挣钱的交易）
+    gives: str = ""  # 交易：她交出去的那件（卖的东西）
 
     def amount(self, price: float) -> float:
         return (price * self.scale) if self.item else self.fixed
@@ -45,14 +49,22 @@ class MoneyAction:
 
 def money_actions(content: Any) -> Tuple[Dict[str, MoneyAction], Dict[str, MoneyAction]]:
     """(花钱的, 挣钱的)：效果里有 pay、本人（第一个参数）付出 / 收到钞票的动作。"""
+    from contract_types import DEAL
+
     spend: Dict[str, MoneyAction] = {}
     earn: Dict[str, MoneyAction] = {}
     for spec in (getattr(content, "actions", None) or {}).values():
         params = [str(p.get("name")) for p in spec.get("params") or []]
         if not params:
             continue
+        if spec.get("name") == DEAL and "cash" in params:
+            # 规划出来的交易（contract_types.planning_deals）：这一步她净付多少写在 cash 参数里
+            spend[DEAL] = MoneyAction(DEAL, params, cash_arg=params.index("cash"))
+            continue
         actor = f"@{params[0]}"
-        for e in spec.get("effects") or []:
+        # 合约（买、卖、点菜）不在这里认：规划用规则翻译的交易，钱数在计划那一步的 cash 参数里
+        effects = [e for e in spec.get("effects") or [] if e.get("op") != "contract"]
+        for e in effects:
             if e.get("op") != "pay" or actor not in (e.get("from"), e.get("to")):
                 continue
             delta = e.get("amount")
@@ -144,27 +156,68 @@ class Budget:
         return max(0.0, self.spend - self.have)
 
 
+def earning_deals(deals: Iterable[Dict[str, Any]]) -> Dict[str, MoneyAction]:
+    """规划动作里她收钱的交易（contract_types.deal_spec，"deal" 的 net < 0）→ 挣钱的办法（按动作名）。"""
+    out: Dict[str, MoneyAction] = {}
+    for spec in deals:
+        d = spec.get("deal") if isinstance(spec, dict) else None
+        if isinstance(d, dict) and float(d.get("net") or 0) < 0:
+            out[str(spec["name"])] = MoneyAction(str(spec["name"]), ["c"], fixed=-float(d["net"]),
+                                                 at=str(d.get("at") or ""), gives=str(d.get("gives") or ""))
+    return out
+
+
+def _cash_arg(act: MoneyAction, args: List[str]) -> float:
+    try:
+        return float(args[act.cash_arg])
+    except (IndexError, TypeError, ValueError):
+        return 0.0
+
+
+def _amount(act: MoneyAction, args: List[str], snap: Any) -> float:
+    if act.cash_arg >= 0:
+        return abs(_cash_arg(act, args))
+    if act.item:
+        i = act.params.index(act.item)
+        item = args[i] if i < len(args) else ""
+        return abs(act.amount(price_of((snap.objects.get(item) or ("", {}))[1])))
+    return abs(act.fixed)
+
+
+def cash_flow(plan: List[Tuple[str, List[str]]], snap: Any, spend: Dict[str, MoneyAction],
+              earn: Optional[Dict[str, MoneyAction]] = None) -> Tuple[float, float]:
+    """计划里本人付出去、收进来的钱（按那件东西的价格；交易按那一步写的净付）：(出, 进)。"""
+    out = got = 0.0
+    for n, args in plan:
+        act = spend.get(n)
+        if act is not None and act.cash_arg >= 0:
+            v = _cash_arg(act, list(args))
+            out, got = out + max(v, 0.0), got + max(-v, 0.0)
+        elif act is not None:
+            out += _amount(act, list(args), snap)
+        if n in (earn or {}):
+            got += _amount(earn[n], list(args), snap)
+    return out, got
+
+
 def budget(plan: List[Tuple[str, List[str]]], snap: Any, who: str, spend: Dict[str, MoneyAction]) -> Budget:
     """计划里要花的钱（按那件东西的价格）和手上的钱。"""
-    total = 0.0
-    for name, args in plan:
-        act = spend.get(name)
-        if act is None:
-            continue
-        if act.item:
-            i = act.params.index(act.item)
-            item = args[i] if i < len(args) else ""
-            total += abs(act.amount(price_of((snap.objects.get(item) or ("", {}))[1])))
-        else:
-            total += abs(act.fixed)
-    return Budget(total, coins_of(snap, who))
+    return Budget(cash_flow(plan, snap, spend)[0], coins_of(snap, who))
+
+
+def settle_ledger(led: Any, plan: List[Tuple[str, List[str]]], snap: Any,
+                  spend: Dict[str, MoneyAction], earn: Optional[Dict[str, MoneyAction]] = None) -> Any:
+    """规划器给的得失（planner/ledger.py，只有东西）补上计划里的钱：付出去的、卖东西收进来的。"""
+    if led is not None:
+        led.cash_out, led.cash_in = cash_flow(plan, snap, spend, earn)
+    return led
 
 
 @dataclass
 class Option:
     action: str
     amount: float  # 一次挣多少
-    cost: float  # 估计要花的力气（走过去的跳数 + 1）
+    cost: float  # 估计的代价：走过去的跳数 + 1，卖东西再加那件东西本身的价值 × coin_weight
     item: str = ""  # 卖哪件（固定数目的为空）
     repeat: bool = False  # 能不能做好几次
 
@@ -190,14 +243,24 @@ def _hops(snap: Any, start: Optional[str]) -> Dict[str, int]:
 
 
 def earning_options(snap: Any, who: str, earn: Dict[str, MoneyAction],
-                    reserved: Iterable[str] = ()) -> List[Option]:
-    """她知道的挣钱办法：手上不用留着的东西卖给知道的人，或者固定挣钱的动作。按她的快照（信念）。"""
+                    reserved: Iterable[str] = (), coin_weight: float = 1.0) -> List[Option]:
+    """她知道的挣钱办法：手上不用留着的东西卖给知道的人，或者固定挣钱的动作。按她的快照（信念）。
+    代价跟规划的一样算（planner/ledger.py）：路程，加上交出去的自己的东西值多少（卖了就没了）。"""
     reserved = set(reserved)
     hops = _hops(snap, snap.location.get(who))
     held = sorted(i for i, h in snap.holder.items() if h == who and i not in reserved
                   and ((snap.objects.get(i) or ("", {}))[1] or {}).get("item_kind") != KIND)  # 钱不拿去卖
     out: List[Option] = []
     for act in earn.values():
+        if act.gives or act.at:  # 交易（卖东西给商人）：到那里去，交出那一件
+            if act.gives and act.gives not in held:
+                continue
+            reach = hops.get(act.at, -1) if act.at else 0
+            if reach < 0:
+                continue
+            worth = price_of((snap.objects.get(act.gives) or ("", {}))[1]) if act.gives else 0.0
+            out.append(Option(act.name, act.fixed, reach + 1 + worth * coin_weight, item=act.gives))
+            continue
         reach = 0
         for need in act.others.values():
             near = [hops[snap.location[p]] for p, (label, props) in snap.objects.items()
@@ -211,9 +274,10 @@ def earning_options(snap: Any, who: str, earn: Dict[str, MoneyAction],
             continue  # 没有她知道、又走得到的买家 / 雇主
         if act.item:
             for i in held:
-                amount = act.amount(price_of(snap.objects[i][1]))
+                worth = price_of(snap.objects[i][1])
+                amount = act.amount(worth)
                 if amount > 0:
-                    out.append(Option(act.name, amount, reach + 1, item=i))
+                    out.append(Option(act.name, amount, reach + 1 + worth * coin_weight, item=i))
         elif act.fixed > 0:
             out.append(Option(act.name, act.fixed, reach + 1, repeat=True))
     return out
@@ -235,8 +299,10 @@ def choose(options: List[Option], need: float) -> Optional[List[Option]]:
 
 
 def paid_jobs(world: Any, who: str) -> List[Dict[str, Any]]:
-    """委托板上别人挂的、给钱的委托，报酬高的在前：做完拿钱也是挣钱的门路。
-    带着去做它的目标（goal，原因里写着给多少），缺口的 next 就是这些，游戏循环可以直接接下来。"""
+    """委托板上别人挂的、给钱的委托，实付高的在前：做完拿钱也是挣钱的门路。
+    报酬是挂的时候说好的，付的时候只能付他手上有的：pay = min(说好的, 他现在有的)，付不出的不列。
+    带着去做它的目标（goal，原因里写着给多少；reward = pay，game_loop 拿去跟计划的得失比），
+    缺口的 next 就是这些，游戏循环可以直接接下来。"""
     try:
         from job_board import open_requests
 
@@ -244,14 +310,20 @@ def paid_jobs(world: Any, who: str) -> List[Dict[str, Any]]:
     except Exception:  # noqa: BLE001
         return []
     out = []
-    for r in sorted(reqs, key=lambda r: -int(r.get("reward") or 0)):
-        pay = int(r.get("reward") or 0)
+    for r in reqs:
+        promised = int(r.get("reward") or 0)
+        try:
+            pay = min(promised, have(world, r["poster"]))
+        except Exception:  # noqa: BLE001
+            pay = promised
         if pay <= 0:
             continue
-        out.append({"poster": r["poster"], "kind": r["kind"], "reward": pay,
-                    "text": f"{r['poster']} pays {pay} for {r['kind']}",
+        short = f" (promised {promised}, has only {pay})" if pay < promised else ""
+        out.append({"poster": r["poster"], "kind": r["kind"], "reward": pay, "promised": promised,
+                    "text": f"{r['poster']} pays {pay} for {r['kind']}{short}",
                     "goal": {"goal": "Fulfil request", "target_entity": r["poster"], "args": [f"kind:{r['kind']}"],
-                             "reason": f"{r['poster']} pays {pay} cash for it"}})
+                             "reward": pay, "reason": f"{r['poster']} pays {pay} cash for it"}})
+    out.sort(key=lambda j: -j["reward"])
     return out
 
 
@@ -304,6 +376,7 @@ def pay(world: Any, frm: str, to: str, n: Any) -> int:
     if n <= 0 or not frm or not to or frm == to:
         return 0
     return stacks.move_units(world, frm, to, KIND, n, base=BASE_NAME)
+
 
 
 def _cash_props() -> Dict[str, Any]:
