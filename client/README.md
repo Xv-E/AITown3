@@ -36,6 +36,12 @@ the game-side loop can still be developed.
 - `I`: bag. `B`: build. `H`: an NPC's history. `P`: start/stop NPCs (`Shift+P`: LLM).
 - `T`: skip an hour (`Shift+T`: six). `R`: force a state refresh. `~`: debug.
 
+The toolbar keeps what a player uses: Bag, Craft, Requests, Build, Map, **Relations** (what
+everyone who has dealt with you makes of you: their feeling, the dossier summary, the key
+events; `GET /api/relations`), Factions and Save. Everything for looking under the hood sits
+in the **Debug** menu one level down: NPC minds (People), the director, run / pause the NPCs,
++1 hour, switch world, the debug overlay and refresh. The keyboard shortcuts above still work.
+
 The important boundary is intentional: AITown3 returns world state and high-level
 actions, while Bevy owns the real-time layer.
 

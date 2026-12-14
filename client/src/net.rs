@@ -214,6 +214,11 @@ impl NetBridge {
         self.send(NetRequestKind::FetchFactions);
     }
 
+    /// What everyone who has dealt with the player makes of them (their dossiers).
+    pub fn fetch_relations(&self) {
+        self.send(NetRequestKind::FetchRelations);
+    }
+
     /// Ask to join (join = true) or leave a faction as the player.
     pub fn faction_op(&self, name: &str, join: bool) {
         self.send(NetRequestKind::FactionOp { name: name.to_string(), join });
@@ -307,6 +312,7 @@ enum NetRequestKind {
         id: String,
     },
     FetchFactions,
+    FetchRelations,
     FactionOp {
         name: String,
         join: bool,
@@ -377,6 +383,7 @@ enum NetResponse {
     Loaded(Result<String, String>),
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
+    Relations(Result<RelationsData, String>),
     FactionDone(Result<String, String>),
     Draft(Result<DraftSummary, String>),
     Applied(Result<String, String>),
@@ -514,6 +521,10 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::FetchFactions => NetResponse::Factions(
             http_json(server, "GET", "/api/factions", None)
                 .and_then(|v| serde_json::from_value::<FactionsData>(v).map_err(|err| format!("Bad factions JSON: {err}"))),
+        ),
+        NetRequestKind::FetchRelations => NetResponse::Relations(
+            http_json(server, "GET", "/api/relations", None)
+                .and_then(|v| serde_json::from_value::<RelationsData>(v).map_err(|err| format!("Bad relations JSON: {err}"))),
         ),
         NetRequestKind::FactionOp { name, join } => {
             let path = format!("/api/factions/{}/{}", url_encode(&name), if join { "join" } else { "leave" });
@@ -868,6 +879,8 @@ pub fn receive_network_messages(
             NetResponse::Worlds(Ok(list)) => ui.open_worlds_menu(list),
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
+            NetResponse::Relations(Ok(data)) => ui.open_relations_menu(data),
+            NetResponse::Relations(Err(err)) => ui.toast(format!("Can't load relations: {err}")),
             NetResponse::FactionDone(result) => {
                 net.refresh_now();
                 match result {
@@ -2373,6 +2386,13 @@ pub struct SaveInfo {
     pub clock: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub player: String,
+}
+
+/// GET /api/relations (the Relations menu): each card is what `who` makes of the player.
+#[derive(Deserialize, Clone, Default)]
+pub struct RelationsData {
+    #[serde(default)]
+    pub people: Vec<DossierCard>,
 }
 
 /// GET /api/factions (the Factions menu).
