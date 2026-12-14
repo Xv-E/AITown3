@@ -1155,7 +1155,7 @@ class GameLoop:
                 break
             if state.agent.name in self._inflight:
                 continue
-            if state.pending_action or self._engaged(state) or self._leader(state):
+            if state.pending_action or self._engaged(state):
                 continue
             if self.__dict__.get("_react_until", {}).get(state.agent.name, -1.0) > self.sim_time:
                 continue  # 正在做规则给的反应（打 / 逃……）：反应说了算
