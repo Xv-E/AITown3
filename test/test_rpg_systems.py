@@ -98,10 +98,11 @@ class Recorder:
 
 
 def test_who_joins_your_party(monkeypatch):
+    import dossier
     import relations
 
     feel = {("Sage", "Ash"): 3, ("Reed", "Ash"): 0}
-    monkeypatch.setattr(relations, "feeling", lambda w, a, b: feel.get((a, b), 0))
+    monkeypatch.setattr(dossier, "warmth", lambda w, a, b: feel.get((a, b), 0))
     monkeypatch.setattr(relations, "are_allies", lambda w, a, b: False)
     monkeypatch.setattr(relations, "leader_of", lambda w, n: "")
     world = Recorder()
@@ -113,10 +114,11 @@ def test_who_joins_your_party(monkeypatch):
 
 
 def test_feelings_have_words():
-    # 送礼、买卖带来的好感是内容包规则，见 test_social_rules.py
-    import relations
+    # 送礼、买卖记进关系档案是内容包规则，见 test_social_rules.py；好恶从档案现算，见 test_emotions.py
+    import dossier
 
-    assert relations.you_feel(8) == "really like" and relations.you_feel(-4) == "dislike"
+    assert dossier.feeling_word(8) == "really like" and dossier.feeling_word(-4) == "dislike"
+    assert dossier.feeling_word(-4, second_person=False) == "dislikes"
 
 
 def test_party_members_follow_instead_of_deciding():

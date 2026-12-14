@@ -156,7 +156,7 @@ base 包的动作 `put_in`（放进去）/ `take_out`（拿出来）/ `loot`（�
 | `link` / `unlink` | a, b, rel, [a_label], [b_label], [bidirectional], [props] | 建 / 删关系（带 `props` 时每次新建一条带属性的边，用来记一件事） |
 | `set_rel_prop` / `add_rel_prop` | a, b, rel, prop, value / delta, [min], [max], [a_label], [b_label] | 关系上的属性设为 / 加减（设值时关系不存在就建） |
 | `merge_node` | label, name, [props] | 有就沿用、没有就新建节点（props 只在新建时写） |
-| `feel` | a, b, delta, [reason] | a 对 b 的好感加减（范围、对玩家的信任、自动结盟由引擎处理） |
+| `interact` | a, b, kind, [role, amount, text, key, log] | a 的关系档案里记一笔和 b 的来往（role 默认 to_me；key: true 是关键的事，马上重写总结；log: false 只算分量不进最近记录） |
 | `relocate` | entity, to, [label] | 移到某地（解除持有） |
 | `set_state` | entity, state | 设置人物状态（`null` 清除） |
 
@@ -304,12 +304,12 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 用大模型的人：每一段在开始前一个钟头作为一条「班」（shift）放进她的待办清单，写着几点到几点、还有多久开工、
 答应了谁。去不去、什么时候动身由她看着清单定，也可以 `Drop to-do` 说不去（写明为什么）；代码不拽她过去，
 大模型这拍选的事办不成时才照清单兜底。代码只记事实：几点到岗（准时 / 晚了多久，进日志），
-收工时没去的记一笔「Missed」进日志和她的记忆。迟到、缺勤有什么后果（好感、工钱）由内容规则定。
+收工时没去的记一笔「Missed」进日志和她的记忆。迟到、缺勤有什么后果（关系档案、工钱）由内容规则定。
 班和对话里答应的事都是契约（图里的 `:Contract`）：`for` 写的那个人决策时看得到一段「What Others Owe You」——
 谁几点到的、晚了多久、几点离岗几点回来、没来、说了不来（和理由）。怎么反应由他自己定。
 契约了结时引擎把事实报给规则 `after(contract(Outcome, Debtor, Owner, Kind, LateH, AwayH, What), E)`
-（Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：准时 +1、迟到超过 15 分钟 / 离岗超过 1 小时各再 -2（来了但迟到净 -1）、
-没来 -4、说了不来 -1（被欠的人对欠的人的好感），被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
+（Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：被欠的人的档案里记一笔——送到了 `delivered`、守约 `kept_word`、迟到超过 15 分钟 `late`、
+离岗超过 1 小时 `slacked`、没来 `broke_word`（关键的事）、说了不来 `dropped_word`；被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
 数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果（如扣工钱）。
 
 给人弄东西也是契约（`kind: deliver`，节点上 `item` = 要的那类东西）：
@@ -522,12 +522,28 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 - 条件里的 `value` 可以引用另一个实体的属性：`{"op": "money_gte", "person": "@c", "value": "@i.price"}`。
 - `GET /api/trade/{npc}` 列出商人卖什么、你能卖什么。
 
-### 关系（`agent/relations.py`）
+### 关系档案（`agent/dossier.py` + `base/rules/emotions.pl`）
 
-- `(:Person)-[:FEELS {value}]->(:Person)`：好感 -10..10；NPC 对玩家的好感就是 `trust_toward_player`。
-- 送东西 +3、做成买卖 +1、对话语气 -1..+2、东西被抢先拿走 -2；每两个游戏小时朝 0 回落 1 点，矛盾（TENSION）也降 1 级。
-- 互相好感 ≥ 6 自动结盟（`ALLY`），好感跌破 0 盟约破裂；玩家可以提出结盟（对方好感 ≥ 4）：`POST /api/ally/{npc}`。
-- 组队：`Person.follows = <队长>`，队员跟着队长走、不自己做决定；对方好感 ≥ 2 或是盟友才会答应：`POST /api/party/{npc}?join=true|false`。
+每个 NPC 对每个打过交道的人有一份档案，主要是给提示词看的：
+- `(:Person)-[:REGARD]->(:Person)` 边上记**统计**：每种来往（kind）× 角色（role）的次数 `n__<kind>__<role>`、
+  热度 `h__…`（按半衰期淡掉的分量）和上次时间 `t__…`，加上 `attitude`（大模型给的一个词）、`first_at` / `last_at`。
+- `(:Dossier {id: "A→B"})` 节点记**内容**：`summary`（第二人称的一小段总结）、`key_events`（最多 5 件，带时间）、
+  `recent`（还没总结进去的最近几笔）。攒够 5 笔、或者来了一件关键的事（偷窃、挨打、毁约……），
+  大模型在后台重写总结、挑关键事件、给态度词；没有大模型（规则模式、`AITOWN3_DOSSIER_LLM=0`）用模板。
+- 规则里发 `interact` 效果记一笔（见上面的效果表）；亲眼看到的事记成 `seen`。玩家自己不记档案，但 NPC 对玩家记。
+
+**好恶从档案现算**（`emotions.pl`）：每种来往有半衰期（`halflife(Kind, Days)`）和对几种情绪的权重
+（`weight(Kind, Role, Emotion, W)`：fondness / resentment / distrust / trust / attraction…），`emotion(A, B, E, V)` 把热度加权求和，
+`regard = fondness − resentment`（−10..10），`warmth = regard + max(0, trust)/2`。时间不写数值：读的时候才按年龄折算，
+所以小事几天就淡了，偷窃要二十天，开局前的往事（`history`）不淡。大模型给的态度词再偏一点（close +2、hostile −2…）。
+别的内容包加 `halflife/2`、`weight/4`、`say/3`（统计里怎么说）就能加新的来往种类（如 homestead 的 `feelings.pl`）。
+
+- 仇恨：`regard ≤ −6`（对玩家也一样）。互相 `regard ≥ 6` 自动结盟（`ALLY`），跌破 0 盟约破裂；
+  玩家可以提出结盟：`POST /api/ally/{npc}`。
+- 组队：`Person.follows = <队长>`，队员跟着队长走、不自己做决定；对方 `warmth ≥ 2` 或是盟友才会答应：`POST /api/party/{npc}?join=true|false`。
+- 对话：NPC 的提示词里有她对对方的档案（总结、关键事件、最近、统计），回话的 `trust_delta` 作为一次 `talk` 的分量记进她的档案。
+- 世界文件里的 `bonds`、`FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` 和 `trust_toward_player` 是开局前的往事：建世界时写成双方档案的总结和一笔 `history`。
+- 旧存档里的 `FEELS` / `TENSION` / `FOND`、朋友 / 对头边和 `trust_toward_player` 读档时直接丢掉。
 
 ### 守恒（`planning.json` 里 `"conservation": true`）
 
@@ -545,8 +561,8 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 
 ### 一伙人
 
-- 结盟的人聚成一伙：一个 `kind: band` 的群体（群体见第 7 节），两伙之间的立场 = 两边成员互相好感的平均，每两个游戏小时重算：≥4 friendly，≤-2 rival，≤-5 hostile（敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`）。
-- NPC 可以自己去结盟：目标 `Form alliance`（target = 人），规划器让他走过去 `propose_alliance`；对方好感够高才答应（条件 `holds` 问规则 `would_ally/2`，当面才知道）。
+- 结盟的人聚成一伙：一个 `kind: band` 的群体（群体见第 7 节），两伙之间的立场 = 两边成员互相 regard 的平均，每两个游戏小时重算：≥4 friendly，≤-2 rival，≤-5 hostile（敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`）。
+- NPC 可以自己去结盟：目标 `Form alliance`（target = 人），规划器让他走过去 `propose_alliance`；对方 regard 够高才答应（条件 `holds` 问规则 `would_ally/2`，当面才知道）。
 
 ---
 
@@ -612,10 +628,10 @@ after(take(A, I, _), _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person
 
 | 文件 | 内容 |
 |---|---|
-| `social.pl` | 词汇（person / alive / owner / feeling…）、敌对的原因与优先级、偷窃、偷后的后果、拿之前的提示 |
-| `ownership.pl` | 手上没主的东西归谁、送礼（转手、好感、还给失主）、买卖（转手、双方好感） |
-| `combat.pl` | 打人之后：挨打的人、盟友、旁观者的好感，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
-| `time.pl` | 时间过去：好感朝 0 回落（盟友有下限）、矛盾消退、没在打架的人回血 |
+| `social.pl` | 词汇（person / alive / owner…）、敌对的原因与优先级、偷窃、偷后的后果、拿之前的提示 |
+| `ownership.pl` | 手上没主的东西归谁、送礼（转手、记 gift / returned）、买卖（转手、双方记 trade） |
+| `combat.pl` | 打人之后：挨打的人、盟友、旁观者记一笔 assault，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
+| `time.pl` | 时间过去：没在打架的人回血（好恶不用写回落：`emotions.pl` 读的时候按半衰期折算） |
 | `react.pl` | NPC 看到敌人：打得过就打（不在一处就先走过去），快不行又打不过就逃，只是讨厌又不占上风就不招惹 |
 | `groups.pl` | 群体：成员（沿 PART_OF 继承）、种类的默认特性、亲疏、提示词、对人做的事传到他的群体、入会 / 退出 / 转正、界面卡片 |
 | `group_life.pl` | 群体随时间变化：结盟成伙、散伙；地盘、控制者、张力 → 立场、忠诚、分裂 / 另立门户 / 外来者、招募、升格、解散；编年史 |
@@ -691,7 +707,7 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 - 要能干活：自己有一张**屋檐下的床**、家里有**储物处**（`item_kind: stockpile`）、不能饿坏累垮。缺了什么料、什么设施，规划时自然会发现。
 - 爱好是她喜欢怎么消磨晚上：17–21 点去设施那儿 `pastime`，一小时手艺涨 `0.05 × 效率`，奏乐让在场的人高兴。
   爱好不凭空出东西：木雕要用配方 `whittle_figure`（一块柴在木工凳上刻）。
-  效率 = `(1 + 技能/10) × (0.7 + 0.1 × 床的品质) × (0.9 + 0.04 × 对当家人的好感)` × 士气。
+  效率 = `(1 + 技能/10) × (0.7 + 0.1 × 床的品质) × (0.9 + 0.04 × 对当家人的 regard)` × 士气。
 - 面板：`panel(_, home, Card)`，居民的职业、爱好、能不能干、为什么、效率、饥饿、疲劳、床，以及储物处的存货。
 
 示例世界：`worlds/homestead.json`（Hollowbrook：农夫、樵夫、厨子和一个刚来、还没有床的学徒；六块地、种子、一点存粮和柴、玩家手上 5 个铜板）。
@@ -704,11 +720,11 @@ hobby(music, _{skill: music, cheer: true, text: "play music for whoever is aroun
 | `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事（声明效果：`needs_care` 变 false，规划器靠它知道去照料）；每小时更新地块的 `needs_care`；以种地为业的人用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
 | `crafting.pl` | 配方是数据（`recipes/*.json`，见上文 RPG 一节），展开成 `craft_<id>` 动作，规划器看得见；这里只管做完练手艺，和配方面板 | 引擎从配方数据生成的 `recipe(Id, _{at, needs, makes, skill})` |
 | `promises.pl`（base 包） | 说到做到：对话里答应给对方弄一样东西（回话 JSON 的 `promise`），或接下了委托板上的委托，引擎记一份契约（`:Contract {kind: deliver, to: 她}`）；她就想去办（`Fulfil request`），怎么弄到——拿、采、做、买——交给规划器；交到对方手上就送到了 | 读 `Contract` 节点 |
-| `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：好感 +3、忠诚 +1、领功的人 `renown` +1；过期：对当家人好感 −2、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |
+| `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：档案记 `answered_request`、忠诚 +1、领功的人 `renown` +1；过期：对当家人记 `ignored_request`、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |
 | `policies.pl` | 政令：家里立着的告示（`item_kind: edict`，`policy` = 名字，建造菜单放、`revoke` 动作撤）；同时生效 2 + renown / 5 条；休息日、配给、集市日（多出来的卖成铜板）、守夜（烧火把）、节庆、劳动号子；士气（政令系数 × 心情）乘进效率；秋天最后一天总有丰收宴 | `policy/2`、`mood_morale/2` |
 | `events.pl` | 夜里害虫糟蹋庄稼（稻草人、守夜挡得住）、冬夜狼叼走存粮、风暴打坏庄稼；晴天可能来货郎车，待一天、按顺序卖三样，`barter` 动作用手上的铜板买 | `pest/2`、`peddler_offer/2` |
-| `romance.pl` | 亲近（`FOND`，不像好感那样很快回落）：合得来、不讨厌的居民待在一起就涨；够了就在晚上表白成恋人（`PARTNER`），有人吃醋；再够了、在一起够久就成家（新的 `family` 群体，`PART_OF` 据点）；好感太差就分手；恋人隔天晚上想待在一起 | 常量；`props.compat` 覆盖合不合得来 |
-| `ambitions.pl` | 志向：每个居民心里一件长远的事（成为行家、睡上好床、找到心上人、成家、人缘好、粮仓满、有个位置、攒点钱）；达成：新闻、自豪、忠诚、对当家人好感；十天达不成就不安分、忠诚往下掉，掉光了就离开据点；想要好床的会在委托板上求 `bed_slats`，收到就装到床上 | `ambition/2` + `ambition_fits/2` + `ambition_done/2` |
+| `romance.pl` | 心动（`attraction`，档案里 `time_together` / 礼物算出来的，`feelings.pl`）：合得来、不讨厌的居民待在一起就涨；够了就在晚上表白成恋人（`PARTNER`），有人吃醋；再够了、在一起够久就成家（新的 `family` 群体，`PART_OF` 据点）；regard 太差就分手；恋人隔天晚上想待在一起 | 常量；`props.compat` 覆盖合不合得来 |
+| `ambitions.pl` | 志向：每个居民心里一件长远的事（成为行家、睡上好床、找到心上人、成家、人缘好、粮仓满、有个位置、攒点钱）；达成：新闻、自豪、忠诚、对当家人记 `good_life`；十天达不成就不安分、忠诚往下掉，掉光了就离开据点；想要好床的会在委托板上求 `bed_slats`，收到就装到床上 | `ambition/2` + `ambition_fits/2` + `ambition_done/2` |
 
 `jobs.pl` 留了两个钩子给别的规则：`day_off(P)`（今天放假）和 `morale(P, M)`（士气系数）。
 界面：玩家状态里的 `panels` 是规则给的全部面板（名字 → 内容），客户端原样列出。

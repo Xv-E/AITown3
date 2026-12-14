@@ -24,8 +24,8 @@ request_kind(medicine, [potion],             _{}).
 request_kind(trinket,  [trinket],            _{}).
 
 const(request_days, 3).
-const(request_gratitude, 3).
-const(request_snub, -2).
+const(request_gratitude, 3).     % 关系档案里 answered_request 的分量
+const(request_snub, 2).          % 关系档案里 ignored_request 的分量
 
 tick_phase(80, requests).
 
@@ -95,8 +95,8 @@ tick(requests, E) :-                                   % 过期
     new_day, today(D), open_request(R, Who, Kind), rnum(R, due, Due), D > Due,
     format(atom(T), "~w's request for ~w went unanswered.", [Who, Kind]),
     (   E = _{op: set_prop, entity: R, label: 'Request', prop: state, value: failed}
-    ;   keeper(Who, K), const(request_snub, X), now(Now),
-        E = _{op: feel, a: Who, b: K, delta: X, reason: 'ignored my request', at: Now}
+    ;   keeper(Who, K), const(request_snub, X), now(Now), format(atom(Why), "nobody answered my request for ~w", [Kind]),
+        E = _{op: interact, a: Who, b: K, kind: ignored_request, role: to_me, text: Why, amount: X, at: Now}
     ;   household(Who, G), E = _{op: add_rel_prop, a: Who, a_label: 'Person', b: G, b_label: 'Faction',
                                   rel: 'MEMBER_OF', prop: loyalty, delta: -0.5, min: 0, max: 10}
     ;   E = _{op: remember, who: Who, text: T, type: request}
@@ -144,7 +144,7 @@ fulfilled(R, Who, Kind, G, E) :-
     (   E = _{op: set_prop, entity: R, label: 'Request', prop: got, value: N}
     ;   E = _{op: set_prop, entity: R, label: 'Request', prop: state, value: done}
     ;   E = _{op: set_prop, entity: R, label: 'Request', prop: helper, value: G}
-    ;   G \== Who, E = _{op: feel, a: Who, b: G, delta: X, reason: 'answered my request', at: Now}
+    ;   G \== Who, E = _{op: interact, a: Who, b: G, kind: answered_request, role: to_me, text: M, amount: X, at: Now}
     ;   household(Who, H), E = _{op: add_rel_prop, a: Who, a_label: 'Person', b: H, b_label: 'Faction',
                                   rel: 'MEMBER_OF', prop: loyalty, delta: 1, min: 0, max: 10}
     ;   E = _{op: add_prop, entity: G, label: 'Person', prop: renown, delta: 1}

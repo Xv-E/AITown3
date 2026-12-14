@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("pyswip")
 
-from test_social_rules import answers, node, rel, person  # noqa: E402
+from test_social_rules import answers, node, rel, person, regard  # noqa: E402
 
 
 def at(p, loc):
@@ -146,7 +146,8 @@ def test_residents_work_once_they_have_a_bed_and_a_stockpile():
 
 def test_efficiency_comes_from_skill_bed_and_how_they_feel_about_the_keeper():
     assert answers(home(), "E", "efficiency('Wren', work, E)") == [1.17], "(1 + 3/10) × (0.7 + 0.3) × (0.9 + 0)"
-    assert answers(home(trust_toward_player=5), "E", "efficiency('Wren', work, E)") == [1.43], "× (0.9 + 0.04 × 5)"
+    assert answers(home() + regard("Wren", "Keeper", 5), "E", "efficiency('Wren', work, E)") == [1.43], \
+        "× (0.9 + 0.04 × 5)"
 
 
 def chores(facts, now=30.0):

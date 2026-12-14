@@ -62,7 +62,7 @@ stockpile(P, S, L) :-
 facility_at(P, Kind, F, L) :-
     node('Item', F), prop(F, item_kind, Kind), rel('LOCATED_AT', F, L), home_place(P, L).
 
-leader_feeling(P, F) :- household(P, G), leader_of(G, L), L \== P, !, feeling(P, L, F).
+leader_feeling(P, F) :- household(P, G), leader_of(G, L), L \== P, !, regard(P, L, F).
 leader_feeling(_, 0).
 
 % 为什么还干不了（没有就是能干）

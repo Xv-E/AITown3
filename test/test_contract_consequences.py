@@ -1,4 +1,4 @@
-"""契约了结的后果：引擎把事实报给规则（after(contract(...))），好感、记忆、群体声望由 content/base/rules/contracts.pl 定。
+"""契约了结的后果：引擎把事实报给规则（after(contract(...))），关系档案、记忆、群体声望由 content/base/rules/contracts.pl 定。
 不连 Neo4j（规则用 pure 直接问；引擎那头用假的 happen 看报了什么）。"""
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ def _ask(out, kind, late, away, owner="Mara"):
     return pure("E", f"after(contract({out}, 'Ada', '{owner}', {kind}, {late}, {away}, 'be at Orchard'), E)")
 
 
-def _feel(effects):
-    return [e["delta"] for e in effects if e.get("op") == "feel"]
+def _kinds(effects):
+    return sorted(e["kind"] for e in effects if e.get("op") == "interact" and e.get("a") == "Mara" and e.get("b") == "Ada")
 
 
 def _memory(effects):
@@ -21,19 +21,20 @@ def _memory(effects):
 
 
 def test_on_time_is_liked_late_or_wandering_off_is_not():
-    assert _feel(_ask("kept", "shift", 0.0, 0.0)) == [1]
+    assert _kinds(_ask("kept", "shift", 0.0, 0.0)) == ["kept_word"]
     assert _memory(_ask("kept", "shift", 0.0, 0.0)) == ["Ada came for the shift (be at Orchard) on time"]
-    assert _feel(_ask("kept", "shift", 0.5, 0.0)) == [-1]  # 晚了半小时：来了也倒扣
+    assert _kinds(_ask("kept", "shift", 0.5, 0.0)) == ["kept_word", "late"]  # 晚了半小时：来了，也迟到了
     assert _memory(_ask("kept", "shift", 0.5, 0.0)) == ["Ada came for the shift (be at Orchard), 30 min late"]
-    assert _feel(_ask("kept", "shift", 0.2, 0.0)) == [1]  # 晚了不到一刻钟：不算
-    assert _feel(_ask("kept", "shift", 0.5, 2.0)) == [-3]
+    assert _kinds(_ask("kept", "shift", 0.2, 0.0)) == ["kept_word"]  # 晚了不到一刻钟：不算
+    assert _kinds(_ask("kept", "shift", 0.5, 2.0)) == ["kept_word", "late", "slacked"]
 
 
 def test_not_coming_is_worse_than_saying_so():
-    assert _feel(_ask("broken", "shift", 0, 0)) == [-4]
+    assert _kinds(_ask("broken", "shift", 0, 0)) == ["broke_word"]
+    assert [e["key"] for e in _ask("broken", "shift", 0, 0) if e.get("op") == "interact"] == [True]  # 失约是关键的事
     assert _memory(_ask("broken", "shift", 0, 0)) == ["Ada never came for the shift (be at Orchard)"]
-    assert _feel(_ask("dropped", "shift", 0, 0)) == [-1]
-    assert _feel(_ask("kept", "task", 0, 0)) == [1]
+    assert _kinds(_ask("dropped", "shift", 0, 0)) == ["dropped_word"]
+    assert _kinds(_ask("kept", "task", 0, 0)) == ["kept_word"]
     assert _memory(_ask("kept", "task", 0, 0)) == ["Ada did what they promised (be at Orchard)"]
 
 
@@ -65,11 +66,11 @@ def _ended(by):
 
 def test_being_let_go_and_quitting():
     fired = _ended("Mara")
-    assert [(e["a"], e["b"], e["delta"]) for e in fired if e["op"] == "feel"] == [("Ada", "Mara", -2)]
+    assert [(e["a"], e["b"], e["kind"]) for e in fired if e["op"] == "interact"] == [("Ada", "Mara", "dismissed")]
     assert sorted(e["who"] for e in fired if e["op"] == "remember") == ["Ada", "Mara"]
     assert "Mara let me go from the work (pick apples at Orchard) (always late)" in [e.get("text") for e in fired]
     quit_ = _ended("Ada")
-    assert [(e["a"], e["b"], e["delta"]) for e in quit_ if e["op"] == "feel"] == [("Mara", "Ada", -1)]
+    assert [(e["a"], e["b"], e["kind"]) for e in quit_ if e["op"] == "interact"] == [("Mara", "Ada", "quit")]
     assert "Ada quit working for me (pick apples at Orchard) (always late)" in [e.get("text") for e in quit_]
 
 
@@ -107,10 +108,10 @@ def test_bringing_what_was_asked_for_counts_more():
     def ask(out):
         return pure("E", f"after(contract({out}, 'Ada', 'Mara', deliver, 0, 0, stew), E)")
 
-    assert _feel(ask("kept")) == [2]  # 委托板原来就是 +2：照旧
+    assert _kinds(ask("kept")) == ["delivered"]
     assert _memory(ask("kept")) == ["Ada brought me the stew I asked for"]
     assert _memory(ask("dropped")) == ["Ada said they would not get me the stew after all"]
-    assert _feel(ask("broken")) == [-4]
+    assert _kinds(ask("broken")) == ["broke_word"]
 
 
 def test_the_promise_rule_reads_open_deliveries():

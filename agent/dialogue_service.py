@@ -28,7 +28,6 @@ from inner_life import (
 )
 from local_subgraph import exists_named, local_subgraph
 from npc_knowledge import (
-    adjust_trust,
     knowledge_prompt_block,
     load_npc_knowledge,
 )
@@ -554,11 +553,9 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
     try:
         inner = load_inner_life(world, me)
         rels = graph_relations(world, me, other)
-        # 亲近度 = 个人信任（仅对玩家）+ 群体倾向
-        trust = view["score"] if view is not None and view["reasons"] else None
-        if knowledge is not None and _is_player(world, other):
-            trust = int(getattr(knowledge, "trust_toward_player", 0) or 0) + (trust or 0)
-        heart = inner_life_block(inner, listener=other, rels=rels, trust=trust)
+        # 亲近度 = 个人交情（关系档案现算）+ 群体倾向
+        warmth = _warmth(world, me, other) + (view["score"] if view is not None and view["reasons"] else 0)
+        heart = inner_life_block(inner, listener=other, rels=rels, warmth=warmth, world=world)
     except Exception as e:
         logger.debug("inner life block failed: %s", e)
         heart = ""
@@ -706,6 +703,7 @@ def _llm_speaker_utterance(
         speaker_a,
         memory=memory,
         player_message=f"talk to {speaker_b}",
+        listener=speaker_b,
     )
     facts_block = _speaker_facts_block(knowledge_a)
     mem_hints = [m[:160] for m in (knowledge_a.memory_snippets or [])[:3] if m]
@@ -907,10 +905,7 @@ def _leaks_secret(world, speaker: str, listener: str, text: str, knowledge=None)
         inner = load_inner_life(world, speaker)
         if not inner.secret:
             return False
-        trust = None
-        if knowledge is not None and _is_player(world, listener):
-            trust = int(getattr(knowledge, "trust_toward_player", 0) or 0)
-        if is_close(graph_relations(world, speaker, listener), trust):
+        if is_close(graph_relations(world, speaker, listener), _warmth(world, speaker, listener)):
             return False
     except Exception:  # noqa: BLE001
         return False
@@ -2113,7 +2108,7 @@ def generate_talk_dialogue(
         return early
 
     knowledge = load_npc_knowledge(
-        world, speaker_b, memory=memory, player_message=msg
+        world, speaker_b, memory=memory, player_message=msg, listener=speaker_a
     )
 
     # Call 2: 被谈话方回复
@@ -2167,37 +2162,49 @@ def generate_talk_dialogue(
         if utterance_meta.get(key):
             result[f"speaker_{key}"] = utterance_meta[key]
     if not apply_trust:
-        result["trust_base"] = knowledge.trust_toward_player
+        result["trust_base"] = 0  # 还没记：apply_talk_dialogue 记（_settle_trust）
         return result
-    return _settle_trust(world, speaker_a, speaker_b, result, knowledge.trust_toward_player)
+    return _settle_trust(world, speaker_a, speaker_b, result, 0)
 
 
-def _settle_trust(world, speaker_a: str, speaker_b: str, result: Dict[str, Any], base: int) -> Dict[str, Any]:
-    """按这段话记好感：NPC 之间改 FEELS，对玩家改 trust_toward_player。"""
-    delta = int(result.get("trust_delta") or 0)
-    raw_delta = delta
-    if not _is_player_name(world, speaker_a):
-        # NPC 之间：回话的人对发起的人的好感随这段话变（trust_toward_player 只记对玩家的）
-        if world is not None and delta and result.get("source") == "llm":
-            try:
-                from relations import adjust as _adjust_feeling
+def _warmth(world, a: str, b: str) -> float:
+    try:
+        import dossier
 
-                _adjust_feeling(world, speaker_b, speaker_a, delta, reason="how our talk went")
-            except Exception:  # noqa: BLE001
-                pass
-        delta = 0
-    if world is not None and delta and result.get("source") == "llm":
-        new_trust = adjust_trust(world, speaker_b, delta)
-    else:
-        new_trust = base + (delta if result.get("source") == "llm" else 0)
-    result["trust"] = new_trust
-    result["trust_delta"] = delta if result.get("source") == "llm" else 0
-    if world is not None and raw_delta and result.get("source") == "llm":
+        return dossier.warmth(world, a, b)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _talk_text(lines: List[Dict[str, str]], limit: int = 160) -> str:
+    said = [f"{ln.get('speaker')}: {ln.get('text')}" for ln in lines or [] if ln.get("text")]
+    text = " / ".join(said[:2])
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
+def _settle_trust(world, speaker_a: str, speaker_b: str, result: Dict[str, Any], base: int = 0) -> Dict[str, Any]:
+    """按这段话记关系档案：双方各记一笔 talk；回话的人（speaker_b）那笔的分量是大模型给的语气（trust_delta，-1..2）。
+    result["trust"] 是之后 speaker_b 对 speaker_a 有多亲近（关系档案现算，-10..10）。"""
+    llm = result.get("source") == "llm"
+    delta = int(result.get("trust_delta") or 0) if llm else 0
+    lines = result.get("lines") or []
+    if world is not None and lines:
+        try:
+            import dossier
+
+            text = _talk_text(lines)
+            dossier.record(world, speaker_b, speaker_a, "talk", "with", text=text, amount=delta)
+            dossier.record(world, speaker_a, speaker_b, "talk", "with", text=text, amount=0)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("dossier talk record failed: %s", e)
+    result["trust"] = round(_warmth(world, speaker_b, speaker_a)) if world is not None else 0
+    result["trust_delta"] = delta
+    if world is not None and delta:
         # 谈话结果同时传到 speaker_b 所在群体对 speaker_a 的声望（规则 after(deed(...))）
         try:
             from rulebook import happen
 
-            notes = happen(world, "deed", speaker_a, speaker_b, raw_delta * 0.5, f"talk with {speaker_b}").get("notes")
+            notes = happen(world, "deed", speaker_a, speaker_b, delta * 0.5, f"talk with {speaker_b}").get("notes")
             if notes:
                 result["faction_changes"] = notes
         except Exception as e:

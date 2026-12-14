@@ -93,10 +93,10 @@ tick(needs, _{op: add_prop, entity: P, label: 'Person', prop: hunger, delta: -1,
 tick(needs, _{op: add_prop, entity: P, label: 'Person', prop: fatigue, delta: 1, max: 100}) :-
     every_hour, has_needs(P), in_state(P, working), home_policy(P, work_songs).
 
-tick(homestead, _{op: feel, a: P, b: K, delta: D, reason: Why, at: T}) :-          % 配给的怨气、休息日的感激
+tick(homestead, _{op: interact, a: P, b: K, kind: Kind, role: to_me, text: Why, at: T, log: false}) :-  % 配给的怨气、休息日的感激
     crossed_hour(20), now(T), has_needs(P), keeper(P, K),
-    (   home_policy(P, rations) -> D = -1, Why = 'rationing'
-    ;   day_off(P) -> D = 1, Why = 'a day of rest'
+    (   home_policy(P, rations) -> Kind = rationing, Why = 'rationing'
+    ;   day_off(P) -> Kind = rest_day, Why = 'a day of rest'
     ).
 
 % 守夜：22 点烧火把（没有就烧柴）
@@ -151,13 +151,13 @@ tick(homestead, E) :-
         (   member(I, Eaten), E = _{op: delete_entity, entity: I, label: 'Item'}
         ;   member(P, Rs), E = _{op: set_prop, entity: P, label: 'Person', prop: mood, value: cheerful}
         ;   member(P, Rs), E = _{op: set_prop, entity: P, label: 'Person', prop: hunger, value: 0}
-        ;   member(A, Rs), member(B, Rs), A \== B, E = _{op: feel, a: A, b: B, delta: 1, reason: 'the feast', at: T}
+        ;   member(A, Rs), member(B, Rs), A \== B, E = _{op: interact, a: A, b: B, kind: feast, role: with, text: 'the feast', at: T}
         ;   member(P, Rs), E = _{op: add_rel_prop, a: P, a_label: 'Person', b: G, b_label: 'Faction',
                                   rel: 'MEMBER_OF', prop: loyalty, delta: 0.5, min: 0, max: 10}
         ;   E = _{op: announce, text: Txt, source: homestead}
         )
     ;   format(atom(Txt), "The feast at ~w is a meagre one: not enough food to go round.", [G]),
-        (   member(P, Rs), keeper(P, K), E = _{op: feel, a: P, b: K, delta: -1, reason: 'a meagre feast', at: T}
+        (   member(P, Rs), keeper(P, K), E = _{op: interact, a: P, b: K, kind: meagre_feast, role: to_me, text: 'a meagre feast', at: T}
         ;   E = _{op: announce, text: Txt, source: homestead}
         )
     ).

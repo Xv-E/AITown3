@@ -115,12 +115,12 @@ Rules:
   different directions so conversations carry tension and warmth.
 - Optional: works_at, accepts_from (tool names that may be used ON this person).
 - secret_policy: share_gossip | guarded | lie | open
-- trust_toward_player: integer -5..10 (antagonist usually <= 1; helpful npc >= 2)
+- trust_toward_player: integer -5..10, how they already feel about the player (antagonist usually <= 1; helpful npc >= 2); it seeds their relationship dossier
 - Player goal should match the quest objective; NPC goals should be local motives.
 - 1-3 facts with known_by listing who already knows them (plot-critical info on the right NPC).
   Facts are links in the backstory's chain of cause and effect, not game instructions.
 - 0-2 rumors with believed_by.
-- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF to mirror bonds.
+- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF to mirror bonds (friends and rivals become shared history in both dossiers).
 - factions: 2-5 factions of DIFFERENT sizes that every NPC belongs to at least one of:
   small ones (a family, a gang, a crew) and larger ones (a guild, the town watch, the whole town).
   Small factions may set parent to a larger one. Each faction has a goal that can clash with others.

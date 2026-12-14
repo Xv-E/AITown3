@@ -107,14 +107,6 @@ class PromptBuilder:
                 "If someone is already getting it for you, wait for them.",
                 "",
             ]
-        tensions = self._get_tensions_text(agent)
-        if tensions:
-            parts += [
-                "=== Grudges / Friction ===",
-                tensions,
-                "You may confront, avoid, make up with, or compete with these people.",
-                "",
-            ]
         heart = self._get_heart_text(agent)
         if heart:
             parts += ["=== Your Heart, Factions & Promises ===", heart, ""]
@@ -305,55 +297,58 @@ Respond with a JSON object:
         except Exception:
             return ""
 
+    def _player_name(self, agent: "AgentProfile") -> str:
+        """世界里的玩家（agent 自己是玩家时返回 ""）。"""
+        rows = self.world.run_query(
+            """
+            MATCH (p:Person) WHERE coalesce(p.is_player, false) OR p.role = 'player'
+            MATCH (me:Person {name: $me})
+            RETURN p.name AS player, coalesce(me.is_player, false) OR me.role = 'player' AS me_player
+            LIMIT 1
+            """,
+            me=agent.name,
+        ) or []
+        if not rows or rows[0].get("me_player"):
+            return ""
+        return str(rows[0]["player"] or "")
+
     def _get_relations_text(self, agent: "AgentProfile") -> str:
+        """最近打过交道的人（关系档案）、盟友、同行、一伙人；玩家另有一节。"""
         if self.world is None:
             return ""
         try:
             from relations import describe
 
-            return describe(self.world, agent.name)
+            player = self._player_name(agent)
+            return describe(self.world, agent.name, exclude=(player,) if player else ())
         except Exception:
             return ""
 
     def _get_player_feeling_text(self, agent: "AgentProfile") -> str:
-        """NPC 对玩家的信任（对话里攒下来的），让它也影响「要不要帮玩家」。"""
+        """NPC 对玩家的看法（关系档案：总结、关键的事、统计），让它也影响「要不要帮玩家」。"""
         if self.world is None:
             return ""
         try:
-            rows = self.world.run_query(
-                """
-                MATCH (p:Person) WHERE coalesce(p.is_player, false) OR p.role = 'player'
-                MATCH (me:Person {name: $me})
-                RETURN p.name AS player, coalesce(me.trust_toward_player, 0) AS trust,
-                       coalesce(me.is_player, false) OR me.role = 'player' AS me_player
-                LIMIT 1
-                """,
-                me=agent.name,
-            ) or []
+            import dossier
+
+            player = self._player_name(agent)
+            if not player:
+                return ""
+            text = dossier.describe(self.world, agent.name, player)
+            warmth = dossier.warmth(self.world, agent.name, player)
         except Exception:
             return ""
-        if not rows or rows[0].get("me_player"):
-            return ""
-        player, trust = rows[0]["player"], int(rows[0].get("trust") or 0)
-        if trust >= 5:
-            feel = f"You trust {player} a lot and are glad to help them."
-        elif trust >= 2:
-            feel = f"You like {player}; helping them is reasonable if it doesn't cost you much."
-        elif trust <= -2:
-            feel = f"You distrust {player}; you are reluctant to do what they ask."
+        if warmth >= 5:
+            feel = f"You are glad to help {player}."
+        elif warmth >= 2:
+            feel = f"Helping {player} is reasonable if it doesn't cost you much."
+        elif warmth <= -2:
+            feel = f"You are reluctant to do what {player} asks."
         else:
-            feel = f"You don't know {player} well yet."
-        return f"{feel} (trust {trust})"
-
-    def _get_tensions_text(self, agent: "AgentProfile") -> str:
-        if self.world is None:
-            return ""
-        try:
-            from conflicts import describe_tensions
-
-            return describe_tensions(self.world, agent.name)
-        except Exception:
-            return ""
+            feel = ""
+        if not text:
+            return f"You don't know {player} well yet."
+        return f"{text}\n{feel}".strip()
 
     def _get_heart_text(self, agent: "AgentProfile") -> str:
         """深层渴望 / 恐惧 + 势力与在场者立场 + 未了的人情：让选择有个人动机。"""

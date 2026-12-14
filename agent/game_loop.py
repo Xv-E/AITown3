@@ -1027,6 +1027,12 @@ class GameLoop:
         include_player: bool,
         max_decisions_per_tick: Optional[int],
     ) -> Dict[str, Any]:
+        try:  # 关系档案的总结：规则模式不调大模型
+            import dossier
+
+            dossier.configure(use_llm=not self.force_mock)
+        except Exception:  # noqa: BLE001
+            pass
         # 时间停住：玩家正在和人聊天，或钩子要停（比如一局里的对决：等玩家做选择）
         held = self.time_held()
         if held:
@@ -2478,7 +2484,7 @@ class GameLoop:
         return any(item in (args or []) for _, args in steps)
 
     def _record_conflict(self, loser: AgentState, culprit: str, item: str, how: str) -> None:
-        from conflicts import CONFLICT_PRIORITY, RIVAL_PRIORITY, add_tension
+        from conflicts import CONFLICT_PRIORITY, RIVAL_PRIORITY
         from routine import format_clock
         from triggers import Trigger
 
@@ -2500,20 +2506,19 @@ class GameLoop:
         }
         self.conflicts.append(entry)
         del self.conflicts[:-HISTORY_LIMIT]
-        level = add_tension(self.world, name, culprit, reason=f"took {item}", at=self.sim_time)
-        try:
-            from relations import TAKEN, adjust
+        try:  # 记进他的关系档案（怎么算进怨气见 content/base/rules/emotions.pl 的 took_needed）
+            import dossier
 
-            adjust(self.world, name, culprit, TAKEN, reason=f"took {item} I needed", at=self.sim_time)
+            dossier.record(self.world, name, culprit, "took_needed", "to_me",
+                           text=f"{culprit} took the {item} I needed", at=self.sim_time)
         except Exception:  # noqa: BLE001
             pass
-        entry["tension"] = level
         self._push_triggers(loser, [Trigger(
             "event", "conflict",
-            f"{culprit} took {item}, which you needed ({how}). Your grudge against {culprit} is now {level}.",
+            f"{culprit} took {item}, which you needed ({how}).",
             CONFLICT_PRIORITY, self.sim_time, {"with": culprit, "item": item},
         )])
-        self._log(loser, "conflict", f"Lost {item} to {culprit}", reason=how, tension=level)
+        self._log(loser, "conflict", f"Lost {item} to {culprit}", reason=how)
         rival = self.get_agent_state(culprit)
         if rival is not None:
             self._push_triggers(rival, [Trigger(
@@ -2522,7 +2527,7 @@ class GameLoop:
             )])
             self._log(rival, "conflict", f"Took {item} that {name} wanted")
         if self.verbose:
-            print(f"[CONFLICT] {culprit} took {item} from {name} (tension {level})")
+            print(f"[CONFLICT] {culprit} took {item} from {name}")
 
     # ----- 剧情 -----
 
@@ -2809,6 +2814,12 @@ class GameLoop:
         state = self.get_agent_state(name)
         if state is not None and state.engaged_by == by:
             state.engaged_by, state.engaged_until, state.chat_wall = None, 0.0, 0.0
+        try:  # 这段话说完了：双方的关系档案各总结一次
+            import dossier
+
+            dossier.flush(self.world, name, by)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _name_is_player(self, name: str) -> bool:
         try:

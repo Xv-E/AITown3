@@ -502,8 +502,8 @@ join_check(P, G, Via, Policy, Threshold, Standing, Blockers, Sponsors, Item, Tex
 willing(M, P, sponsor) :- !, attitude(M, P, S, _), personal_trust(M, P, T), S + T >= 3.0.
 willing(_, _, _).
 
-personal_trust(M, P, T) :- player(P), \+ player(M), !, ( prop(M, trust_toward_player, T) -> true ; T = 0 ).
-personal_trust(_, _, 0).
+% 个人交情：M 对 P 有多亲近（emotions.pl 的 warmth/3，玩家和 NPC 一样）
+personal_trust(M, P, T) :- warmth(M, P, T).
 
 blocker(P, G, _, _, _, _, _, _, "already a member") :- direct(P, G).
 blocker(_, G, _, closed, _, _, _, _, B) :- kind(G, K), format(atom(B), "~w is a ~w; outsiders cannot simply join", [G, K]).

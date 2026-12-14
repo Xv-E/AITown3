@@ -179,7 +179,7 @@ def test_bringing_what_was_asked_for_wins_gratitude_and_renown():
     facts = home() + request(got=1) + node("Item", "T1", item_kind="food") + rel("HAS_ITEM", "Wren", "T1")
     effs = answers(facts, "E", "after(give('Keeper', 'T1', 'Wren', 'Fields'), E)")
     assert {"op": "set_prop", "entity": "Req1", "label": "Request", "prop": "state", "value": "done"} in effs
-    assert find(effs, op="feel", a="Wren", b="Keeper", delta=3)
+    assert find(effs, op="interact", a="Wren", b="Keeper", kind="answered_request", amount=3)
     assert find(effs, op="add_prop", entity="Keeper", prop="renown", delta=1)
     assert {"op": "relocate", "entity": "T1", "label": "Item", "to": "Yard"} in effs, "food goes into the stockpile"
     first = home() + request() + node("Item", "T1", item_kind="food") + at("T1", "Yard")
@@ -190,7 +190,7 @@ def test_bringing_what_was_asked_for_wins_gratitude_and_renown():
 def test_unanswered_requests_sour_the_asker():
     effs = phase(home() + request(due=2), "requests", t(3, 5.5), t(3, 6.5))
     assert {"op": "set_prop", "entity": "Req1", "label": "Request", "prop": "state", "value": "failed"} in effs
-    assert find(effs, op="feel", a="Wren", b="Keeper", delta=-2)
+    assert find(effs, op="interact", a="Wren", b="Keeper", kind="ignored_request", amount=2)
     (row,) = answers(home() + request(), "R", "panel(_, board, R)")
     assert row[0]["who"] == "Wren" and row[0]["wants"] == "food"
 
@@ -243,7 +243,7 @@ def test_a_feast_at_the_end_of_autumn():
     assert find(effs, op="set_prop", entity="Wren", prop="mood", value="cheerful")
     assert len(find(effs, op="delete_entity")) == 1, "one resident, one meal"
     meagre = phase(home(), "homestead", t(20, 17.5), t(20, 18.5))
-    assert find(meagre, op="feel", a="Wren", b="Keeper", delta=-1)
+    assert find(meagre, op="interact", a="Wren", b="Keeper", kind="meagre_feast")
 
 
 # ---------------------------------------------------------------------
@@ -290,14 +290,14 @@ def couple(fond=None):
     facts = (home() + person("Tobin", hunger=10, fatigue=10, compat='{"Wren": 0.9}', **{"work": ""})
              + rel("MEMBER_OF", "Tobin", "Hollowbrook") + at("Tobin", "Fields")
              + node("Person", "Wren", compat='{"Tobin": 0.9}'))
-    for (a, b), v in (fond or {}).items():
-        facts += rel("FOND", a, b, value=v)
+    for (a, b), v in (fond or {}).items():  # 心动 v：关系档案里刚记下的相处时间（t 在将来 = 还没开始淡）
+        facts += rel("REGARD", a, b, h__time_together__with=v, t__time_together__with=1e9)
     return facts
 
 
 def test_time_together_grows_fondness_and_sweethearts_come_of_it():
     effs = phase(couple(), "hearts", t(1, 18.5), t(1, 19.1))
-    assert find(effs, op="add_rel_prop", rel="FOND", a="Tobin", b="Wren", delta=1)
+    assert find(effs, op="interact", kind="time_together", a="Tobin", b="Wren", amount=1)
     effs = phase(couple(), "hearts", t(1, 18.5), t(1, 19.1))
     lovers = couple({("Wren", "Tobin"): 25, ("Tobin", "Wren"): 25})
     got = [phase(lovers, "hearts", t(d, 18.5), t(d, 19.1)) for d in range(1, 7)]
@@ -326,7 +326,7 @@ def test_residents_take_up_an_ambition_and_rejoice_when_it_comes_true():
     master = home(ambition="master_trade", ambition_since=0, skills='{"farming": 6.2}')
     effs = phase(master, "ambitions", t(2, 5.5), t(2, 6.5))
     assert find(effs, op="set_prop", entity="Wren", prop="mood", value="proud")
-    assert find(effs, op="feel", a="Wren", b="Keeper", delta=2)
+    assert find(effs, op="interact", a="Wren", b="Keeper", kind="good_life")
 
 
 def test_a_long_frustrated_ambition_ends_in_leaving():

@@ -1219,6 +1219,12 @@ def _resume_last_session() -> None:
             job_board.migrate(world)
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] request migration failed: {e}")
+        try:  # 旧世界里的好感 / 信任 / 矛盾 / 心动：丢掉，看法改由关系档案记（agent/dossier.py）
+            import dossier
+
+            dossier.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] relationship migration failed: {e}")
         body = matching_save(world)
         if body is None:
             return

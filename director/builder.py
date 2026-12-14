@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from .blueprint import EventBlueprint
 
@@ -217,7 +217,6 @@ def build_from_blueprint(
             "is_player": person.role == "player",
             "speech_style": person.speech_style or "",
             "secret_policy": person.secret_policy or "share_gossip",
-            "trust_toward_player": int(person.trust_toward_player or 0),
             "brain": getattr(person, "brain", "llm") or "llm",
             "trader": bool(getattr(person, "trader", False)),
             "sells": list(getattr(person, "sells", []) or []),
@@ -237,10 +236,8 @@ def build_from_blueprint(
         for key in ("desire", "fear", "secret"):
             if getattr(person, key, ""):
                 props[key] = getattr(person, key)
-        if getattr(person, "bonds", None):
-            props["bonds"] = json.dumps(dict(person.bonds), ensure_ascii=False)
         for key, value in (getattr(person, "props", None) or {}).items():
-            if key in props or key == "name" or value is None:
+            if key in props or key in _NOT_PROPS or value is None:
                 continue  # 内置字段优先
             props[key] = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
         world.add_entity(person.name, entity_type="Person", **props)
@@ -376,15 +373,17 @@ def build_from_blueprint(
             if world.get_entity_by_name(person, label="Person"):
                 world.link_entities(person, "Person", rumor.name, "Rumor", "BELIEVES")
 
-    # Social
+    # Social：认识、一家人是图上的边；朋友 / 对头和人物的 bonds、trust_toward_player 是开局前的往事，
+    # 写进双方的关系档案（agent/dossier.py：一段总结 + 一笔不会淡的 history）
     item_names = {i.name for i in bp.items}
     for a, rel, b in bp.social:
         if b in item_names:
             world.link_entities(a, "Person", b, "Item", rel)
-        else:
+        elif rel in ("KNOWS", "FAMILY_OF"):
             world.link_entities(a, "Person", b, "Person", rel)
-            if rel in ("FRIENDS_WITH", "FAMILY_OF", "RIVALS_WITH"):
+            if rel == "FAMILY_OF":
                 world.link_entities(b, "Person", a, "Person", rel)
+    seed_dossiers(world, bp)
 
     try:
         import sys
@@ -524,3 +523,46 @@ def plan_and_build(
             world=world,
         )
     return build_from_blueprint(world, blueprint, clear=clear)
+
+
+# 世界文件里这些是开局的往事，不是 Person 的属性（写进关系档案）
+_NOT_PROPS = {"name", "bonds", "trust_toward_player"}
+_HISTORY = {"FRIENDS_WITH": (5.0, "An old friend."), "LIKES": (3.0, "Someone you like."),
+            "RIVALS_WITH": (-4.0, "An old rival.")}
+
+
+def seed_dossiers(world, bp) -> None:
+    """开局前的往事进关系档案：朋友 / 对头（social）、人物的 bonds（一段话）、对玩家的初始好感（trust_toward_player）。"""
+    import dossier
+
+    persons = {p.name: p for p in bp.persons}
+    player = next((p.name for p in bp.persons if p.role == "player"), "")
+    amount: Dict[Tuple[str, str], float] = {}
+    summary: Dict[Tuple[str, str], str] = {}
+    for a, rel, b in bp.social:
+        if rel in _HISTORY and a in persons and b in persons and a != b:
+            value, text = _HISTORY[rel]
+            for pair in ((a, b), (b, a)):
+                amount[pair] = value
+                summary.setdefault(pair, text)
+    for p in bp.persons:
+        props = getattr(p, "props", None) or {}
+        bonds = dict(getattr(p, "bonds", None) or {})
+        if isinstance(props.get("bonds"), dict):
+            bonds.update({str(k): str(v) for k, v in props["bonds"].items()})
+        for other, text in bonds.items():
+            if other in persons and other != p.name and text:
+                summary[(p.name, other)] = str(text)
+                amount.setdefault((p.name, other), 0.0)
+        start = props.get("trust_toward_player", getattr(p, "trust_toward_player", 0))
+        try:
+            start = float(start or 0)
+        except (TypeError, ValueError):
+            start = 0.0
+        if player and p.name != player and start:
+            amount[(p.name, player)] = start
+    for (a, b) in sorted(set(amount) | set(summary)):
+        try:
+            dossier.seed(world, a, b, summary=summary.get((a, b), ""), amount=amount.get((a, b), 0.0))
+        except Exception as e:  # noqa: BLE001
+            print(f"[build] dossier {a} -> {b} failed: {e}")

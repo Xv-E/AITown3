@@ -36,7 +36,7 @@ ambition_fits(wedding, P) :- partner(P, _), \+ married(P).
 ambition_done(wedding, P) :- married(P).
 ambition_fits(well_liked, _).
 ambition_done(well_liked, P) :-
-    household(P, G), forall(( direct(Q, G), villager(Q), Q \== P ), ( feeling(Q, P, V), V >= 3 )).
+    household(P, G), forall(( direct(Q, G), villager(Q), Q \== P ), ( regard(Q, P, V), V >= 3 )).
 ambition_fits(full_larder, P) :- task(P, work, Id, _), memberchk(Id, [cook, farmer]).
 ambition_done(full_larder, P) :- household(P, G), store_count(G, food, N), N >= 12.
 ambition_fits(belong, P) :- household(P, G), loyalty(P, G, L), L < 9.
@@ -83,7 +83,7 @@ tick(ambitions, E) :-                                   % 达成
     ;   E = _{op: set_prop, entity: P, label: 'Person', prop: mood, value: proud}
     ;   E = _{op: add_rel_prop, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF',
               prop: loyalty, delta: 1, min: 0, max: 10}
-    ;   keeper(P, K), E = _{op: feel, a: P, b: K, delta: 2, reason: 'a good life here', at: T}
+    ;   keeper(P, K), E = _{op: interact, a: P, b: K, kind: good_life, role: to_me, text: 'a good life here', at: T}
     ;   E = _{op: remember, who: P, text: M, type: ambition}
     ;   E = _{op: announce, text: Txt, source: ambitions}
     ).
