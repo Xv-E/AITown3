@@ -26,7 +26,6 @@ reads(rel('ENTRUSTED')).
 % ---------------------------------------------------------------------
 
 const(combat_memory, 25.0).     % 模拟秒（两个游戏小时）：这么久之内打过你的人还是敌人
-hatred_threshold(-6).            % 好恶（emotions.pl 的 regard/3）到这以下就是仇人
 
 % ---------------------------------------------------------------------
 % 词汇
@@ -57,7 +56,6 @@ reason(A, B, faction(G)) :- direct(B, G), has(G, attacks_on_sight), \+ in_group(
 reason(A, B, criminal(Crime, Victim, Item)) :-
     guard(A), rel('WITNESSED', A, B, Ps),
     pv(Ps, crime, Crime), pv(Ps, victim, Victim), pv(Ps, item, Item).
-reason(A, B, hatred(V)) :- regard(A, B, V0), hatred_threshold(H), V0 =< H, V is round(V0).
 % A 的群体记仇（feud：一家人、朋友结的伙），又和 B 的群体敌对
 reason(A, B, war(GA, GB)) :-
     direct(A, GA), has(GA, feud), direct(B, GB), GA \== GB, stance(GA, GB, hostile).
@@ -68,7 +66,6 @@ label(attacked_me(_), 'attacked me').
 label(fighting(_), fighting).
 label(faction(_), faction).
 label(criminal(_, _, _), criminal).
-label(hatred(_), hatred).
 label(war(_, _), war).
 
 explain(attacked_me(_), A, B, T) :- format(atom(T), "~w attacked ~w recently", [B, A]).
@@ -82,15 +79,14 @@ explain(criminal(Crime, Victim, Item), A, B, T) :-
     ;   W = Crime
     ),
     format(atom(T), "~w is a guard and saw ~w commit ~w", [A, B, W]).
-explain(hatred(V), A, B, T) :- format(atom(T), "~w hates ~w (regard ~w)", [A, B, V]).
 explain(war(GA, GB), A, B, T) :- format(atom(T), "~w's ~w is hostile to ~w's ~w", [A, GA, B, GB]).
 
 % ---------------------------------------------------------------------
-% 偷窃：拿走一件还活着的别人的东西，而且主人对你没好到不在乎（cares）、也没在约定里准你拿
+% 偷窃：拿走一件还活着的别人的东西，主人也没在约定里准你拿
 % ---------------------------------------------------------------------
 
 theft(Taker, Item, Owner) :-
-    owner(Item, Owner), Owner \== Taker, alive(Owner), \+ cares(Owner, Taker), \+ entrusted(Item, Taker).
+    owner(Item, Owner), Owner \== Taker, alive(Owner), \+ entrusted(Item, Taker).
 
 % 「拿走」的几种做法：从地上捡（take 能力）、从箱子里取（take_out）、从尸体上搜（loot）。
 % 东西归谁不看它放在哪：箱子里别人的东西照样是别人的，拿了就是偷。

@@ -8,8 +8,7 @@
 %     Kind     task | deliver（给他弄一样东西：对话里答应的，或委托板上接下的）
 %     What     那件事的说法（"go Ford"；deliver 是那样东西："stew"）
 %
-% 被欠的人的关系档案里记一笔（interact，emotions.pl 定分量）、他记住这件事（remember）。
-% 群体怎么看欠的人，从成员的档案现算（groups.pl 的 standing/3）。
+% 被欠的人的关系档案里记一笔（interact，dossier.pl）、他记住这件事（remember）。
 % =====================================================================
 
 % 记进档案的是哪种来往

@@ -203,7 +203,8 @@ def render_digest(d: WorldDigest) -> str:
         for i in d.items
     )
     tensions = "\n".join(
-        f"- {t['who']} resents {t['toward']} ({t['value']:+}): {t.get('reason') or ''}" for t in d.tensions
+        f"- to {t['who']}, {t['toward']} is {t.get('label') or 'someone they know'}: {t.get('reason') or ''}"
+        for t in d.tensions
     ) or "- none yet"
     quests = "\n".join(f"- {q['name']}: {q.get('objective')} [{q.get('state')}]" for q in d.quests) or "- none"
     archetypes = "\n".join(
@@ -220,7 +221,7 @@ def render_digest(d: WorldDigest) -> str:
 === Things ===
 {items}
 
-=== Grudges ===
+=== Relationships ===
 {tensions}
 
 === Existing quests ===

@@ -133,8 +133,8 @@ Rules:
   gangs and families one or two; rivals may share a contested place).
   traits: 1-3 {id, why} picked from: expansionist, insular, welcoming, militant, pacifist, vengeful,
   mercantile, zealous, secretive — each "why" ties the trait to the faction's story.
-  Optional join rules: join_policy open|sponsor|trial|closed (families are closed), join_standing
-  (standing an outsider needs), trial {item, text} — an existing portable item the leader wants handed over.
+  Optional join rules: join_policy open|sponsor|trial|closed (families are closed),
+  trial {item, text} — an existing portable item the leader wants handed over.
 - For talk_info: at least one fact known_by an NPC but NOT the player.
 - For use_on_person: target person.accepts_from must list the tool item name.
 - background/desire/fear/secret/bond history/fact text <= 35 words; other strings <= 12 words.
@@ -159,7 +159,7 @@ JSON shape:
     "scale":"small|medium|large","description","goal","parent",
     "members":[{"name","role"}],
     "relations":[{"with","stance","reason"}],
-    "join_policy","join_standing","trial":{"item","text"},
+    "join_policy","trial":{"item","text"},
     "territory":{"Place":5},"traits":[{"id","why"}]
   }]
 }

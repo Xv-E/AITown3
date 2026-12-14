@@ -357,7 +357,7 @@ impl UiState {
     pub fn open_factions_menu(&mut self, data: FactionsData) {
         let news: Vec<String> = data.chronicle.iter().take(2).map(|e| trim_line(&e.text, 90)).collect();
         let subtitle = if news.is_empty() {
-            "Who runs these streets, and where you stand with each".to_string()
+            "Who runs these streets".to_string()
         } else {
             format!("Lately: {}", news.join(" / "))
         };
@@ -366,7 +366,7 @@ impl UiState {
             let you = if f.member {
                 format!("you: {}", if f.role.is_empty() { "member" } else { f.role.as_str() })
             } else {
-                format!("{} {:+.0}", f.label, f.standing.unwrap_or(0.0))
+                "outsider".to_string()
             };
             menu.add(
                 trim_line(&format!("{}  ({}) - {you}", f.name, f.kind), 44),
@@ -388,11 +388,11 @@ impl UiState {
             if data.people.is_empty() {
                 "Nobody has had any dealings with you yet."
             } else {
-                "What people here make of you, most recent first"
+                "Who you are to each of them, in their own words"
             },
         );
         for d in &data.people {
-            let label = format!("{} {} you ({:+.0})", d.who, d.feeling, d.regard);
+            let label = format!("{}: {}", d.who, d.label);
             menu.add(trim_line(&label, 40), Command::Submenu(Box::new(relation_detail(d))));
         }
         menu.add("Close", Command::Close);
@@ -1409,14 +1409,10 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
     }
 }
 
-/// One person's dossier on you: the feeling, the summary, the key events, the counts.
+/// One person's dossier on you: who you are to them, the summary, the key events, the counts.
 fn relation_detail(d: &crate::net::DossierCard) -> Menu {
     let mut lines: Vec<String> = Vec::new();
-    let mut head = format!("{} {} you ({:+.1})", d.who, d.feeling, d.regard);
-    if !d.attitude.is_empty() {
-        head.push_str(&format!(", {}", d.attitude));
-    }
-    lines.push(head);
+    lines.push(format!("To {}, you are \"{}\"", d.who, d.label));
     // The dossier is written to its owner ("you" is them, not the player), so show it as their thoughts.
     if !d.summary.is_empty() {
         lines.push(String::new());
@@ -1485,7 +1481,6 @@ fn faction_detail(f: &FactionInfo) -> Menu {
     if f.member {
         lines.push(format!("You are {} here.", if f.role.is_empty() { "a member" } else { f.role.as_str() }));
     } else {
-        lines.push(format!("Your standing: {:+.1} ({})", f.standing.unwrap_or(0.0), f.label));
         if let Some(j) = &f.join {
             if j.can_join && !j.trial_text.is_empty() {
                 lines.push(format!("Trial: {}", trim_line(&j.trial_text, 110)));
@@ -3075,8 +3070,7 @@ fn director_signature(view: &DirectorView) -> String {
     format!(
         "{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}",
         d.market.iter().map(|m| format!("{}{}{}", m.kind, m.price, m.supply)).collect::<String>()
-            + &d.requests.iter().map(|r| r.line.clone()).collect::<String>()
-            + &d.alliances.iter().map(|a| format!("{}{}{:?}", a.name, a.members.join(","), a.stances.iter().map(|s| s.value).collect::<Vec<_>>())).collect::<String>(),
+            + &d.requests.iter().map(|r| r.line.clone()).collect::<String>(),
         d.mode,
         d.thinking,
         d.arc,
@@ -3279,23 +3273,6 @@ fn director_body(p: &mut ChildSpawnerCommands, view: &DirectorView) {
         }
     }
 
-    section(p, "Alliances");
-    if d.alliances.is_empty() {
-        line(p, "  (none yet - people who grow close band together)".into(), MUTED, 14.0);
-    }
-    for a in &d.alliances {
-        line(p, format!("  {}: {}", a.name, a.members.join(", ")), SAID, 15.0);
-        for s in &a.stances {
-            let color = match s.word.as_str() {
-                "hostile" => Color::srgb(0.95, 0.5, 0.45),
-                "rivals" => Color::srgb(0.95, 0.75, 0.45),
-                "friendly" => Color::srgb(0.6, 0.9, 0.6),
-                _ => MUTED,
-            };
-            line(p, format!("    with {}: {} ({})", s.other, s.word, s.value), color, 13.0);
-        }
-    }
-
     section(p, "Requests");
     if d.requests.is_empty() {
         line(p, "  (nobody has asked for help)".into(), MUTED, 14.0);
@@ -3472,7 +3449,7 @@ fn mind_signature(view: &HistoryView) -> String {
         );
         let stuck: Vec<String> = k.stuck.iter().map(|s| format!("{}{}", s.goal, s.missing)).collect();
         format!(
-            "{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}",
             stuck.join(";"),
             profile.join(";"),
             routine.join(";"),
@@ -3484,8 +3461,7 @@ fn mind_signature(view: &HistoryView) -> String {
             format!("{}{}", k.relations.join(";"), k.facts.iter().map(|f| f.text.as_str()).collect::<Vec<_>>().join(";")),
             k.places.join(","),
             k.seen.join(";"),
-            k.grudges.join(";"),
-            k.trust,
+            k.toward_player,
         )
     });
     format!(
@@ -3549,12 +3525,9 @@ fn memories_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
 }
 
-/// One person's relationship notes: feeling, summary, key moments, tallies.
+/// One person's relationship notes: who they are to them, summary, key moments, tallies.
 fn dossier_card(p: &mut ChildSpawnerCommands, d: &crate::net::DossierCard) {
-    let mut head = format!("  {} {} ({:+.1})", capitalize(&d.feeling), d.who, d.regard);
-    if !d.attitude.is_empty() {
-        head.push_str(&format!("  ·  {}", d.attitude));
-    }
+    let head = format!("  {}  ·  {}", d.who, d.label);
     p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(3)), ..default() })
         .with_children(|b| {
             line(b, head, TEXT, 15.0);
@@ -3577,14 +3550,6 @@ fn dossier_card(p: &mut ChildSpawnerCommands, d: &crate::net::DossierCard) {
         });
 }
 
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
 fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
@@ -3592,16 +3557,14 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
         return;
     };
     let k = &data.knows;
-    if let Some(trust) = k.trust {
-        section(p, "Feelings about the player");
-        let feel = match trust {
-            t if t >= 5 => "feels close to",
-            t if t >= 2 => "is warming to",
-            t if t <= -2 => "is wary of",
-            _ => "doesn't know well yet",
+    if !k.player.is_empty() {
+        section(p, "The player");
+        let text = if k.toward_player.is_empty() {
+            format!("  {} is a stranger to them", k.player)
+        } else {
+            format!("  {} is, to them, {}", k.player, k.toward_player)
         };
-        let who = if k.player.is_empty() { "the player" } else { k.player.as_str() };
-        line(p, format!("  {feel} {who} (warmth {trust})"), TEXT, 15.0);
+        line(p, text, TEXT, 15.0);
     }
     if !k.stuck.is_empty() {
         section(p, "Meant to do, but can't yet");
@@ -3628,13 +3591,6 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     for f in &k.facts {
         let (tag, color) = if f.kind == "rumor" { ("rumour", MUTED) } else { ("fact", TEXT) };
         line(p, format!("  [{tag}] {}", f.text), color, 14.0);
-    }
-    section(p, "Grudges");
-    if k.grudges.is_empty() {
-        line(p, "  (none)".into(), MUTED, 14.0);
-    }
-    for g in &k.grudges {
-        line(p, format!("  {g}"), TEXT, 14.0);
     }
     section(p, "Places they know");
     if k.omniscient {

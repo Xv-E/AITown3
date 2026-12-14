@@ -79,9 +79,9 @@ def read_digest(world, *, story_arc: str = "") -> WorldDigest:
     )
     others = [r["n"] for r in q("MATCH (n) WHERE n:Fact OR n:Rumor OR n:Quest RETURN n.name AS n") if r.get("n")]
     try:
-        from dossier import strongest  # 最深的怨（关系档案现算）
+        from dossier import notable  # 最挂在心上的关系（档案的称呼 + 总结）
 
-        tensions = strongest(world, 6)
+        tensions = notable(world, 6)
     except Exception:
         tensions = []
     return WorldDigest(

@@ -27,7 +27,7 @@ class NpcKnowledge:
     role: str = "npc"
     speech_style: str = ""
     secret_policy: str = "share_gossip"
-    warmth: float = 0.0          # 对 listener 有多亲近（dossier.warmth，-10..10）；没给 listener 是 0
+    relationship: str = ""       # listener 对他来说是谁（关系档案的称呼，如 "an old friend"）；没给 listener 是 ""
     facts: List[Clue] = field(default_factory=list)
     rumors: List[Clue] = field(default_factory=list)
     memory_snippets: List[str] = field(default_factory=list)
@@ -70,9 +70,9 @@ def load_npc_knowledge(
         try:
             import dossier
 
-            kb.warmth = dossier.warmth(world, name, listener)
+            kb.relationship = (dossier.read(world, name, listener) or {}).get("label") or "a stranger"
         except Exception:  # noqa: BLE001
-            kb.warmth = 0.0
+            kb.relationship = ""
 
     try:
         frows = world.run_query(
@@ -156,7 +156,7 @@ def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
     """把图数据序列化进 LLM 提示；不含任何预设台词。"""
     parts = [
         f"secret_policy: {knowledge.secret_policy or 'share_gossip'}",
-        f"warmth toward the listener (-10..10, from your history together): {round(knowledge.warmth)}",
+        f"the listener is, to you: {knowledge.relationship or 'a stranger'}",
         f"role: {knowledge.role or 'npc'}",
     ]
     if knowledge.rumors:
@@ -167,7 +167,8 @@ def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
         parts.append("Known rumors: (none)")
     if knowledge.facts:
         parts.append(
-            "Known facts (respect secret_level vs warmth/policy; high secret_level = harder to reveal):"
+            "Known facts (secret_level > 0 is private: whether to tell is your call, from your policy and "
+            "who the listener is to you; the higher the level, the more it takes):"
         )
         for c in knowledge.facts:
             parts.append(f"  - [{c.name}] (secret_level={c.secret_level}) {c.text}")
@@ -176,36 +177,19 @@ def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
     return "\n".join(parts)
 
 
-def can_reveal_clue(
-    clue: Clue,
-    *,
-    trust: float,
-    secret_policy: str = "share_gossip",
-) -> bool:
-    """根据亲近度（trust = dossier.warmth）与 secret_policy 判断 NPC 是否会透露该线索（仅作 prompt 提示，不作学事实门槛）。"""
+def can_reveal_clue(clue: Clue, *, secret_policy: str = "share_gossip") -> bool:
+    """不用多想就能说的线索：不是秘密（secret_level 0），或这人对什么都直说（open 一类）。
+    其余的说不说由 NPC 自己看关系决定（提示词里给称呼和秘密等级），这里不设门槛。"""
     level = int(clue.secret_level or 0)
     policy = (secret_policy or "share_gossip").strip().lower()
-    if level <= 0:
-        return True
-    if policy in ("open", "share_all", "helpful"):
-        return trust >= max(0, level - 1)
-    if policy in ("share_gossip", "gossip"):
-        # secret_level=1 在轻度信任下可分享；更高需更高信任
-        return trust >= level
-    if policy in ("guarded", "secretive"):
-        return trust >= level + 2
-    return trust >= level
+    return level <= 0 or policy in ("open", "share_all", "helpful")
 
 
 def shareable_facts_for_player(knowledge: NpcKnowledge) -> List[Clue]:
     return [
         c
         for c in (knowledge.facts or [])
-        if can_reveal_clue(
-            c,
-            trust=knowledge.warmth,
-            secret_policy=knowledge.secret_policy,
-        )
+        if can_reveal_clue(c, secret_policy=knowledge.secret_policy)
     ]
 
 

@@ -15,7 +15,6 @@ from inner_life import (  # noqa: E402
     InnerLife,
     favor_quest_name,
     inner_life_block,
-    is_close,
     parse_favor,
     register_favor,
 )
@@ -53,21 +52,13 @@ class TestInnerLifeBlock(unittest.TestCase):
             secret="burns tomorrow's wood",
         )
 
-    def test_secret_hidden_from_stranger(self):
-        text = inner_life_block(self.inner, listener="Traveler", warmth=2)
-        self.assertIn("NEVER tell Traveler", text)
+    def test_whether_to_tell_the_secret_is_the_npcs_call(self):
+        text = inner_life_block(self.inner, listener="Traveler")
+        self.assertIn("burns tomorrow's wood", text)
+        self.assertIn("someone you truly trust", text)
+        self.assertIn("who Traveler is to you", text)
         self.assertIn("the dark", text)
         self.assertIn("You and Traveler have no history yet", text)
-
-    def test_secret_may_be_confided_to_someone_close(self):
-        text = inner_life_block(self.inner, listener="Sage", warmth=inner_life.CONFIDE_WARMTH)
-        self.assertIn("may confide", text)
-        self.assertNotIn("family", text, "no family label: closeness is only how they feel")
-
-    def test_warmth_from_the_dossier_counts_as_close(self):
-        self.assertTrue(is_close(warmth=inner_life.CONFIDE_WARMTH))
-        self.assertFalse(is_close(warmth=1))
-        self.assertFalse(is_close())
 
     def test_the_relationship_comes_from_the_dossier(self):
         import dossier
@@ -75,7 +66,7 @@ class TestInnerLifeBlock(unittest.TestCase):
         old = dossier.describe
         dossier.describe = lambda world, me, other: f"About {other}: saved my life once."
         try:
-            text = inner_life_block(self.inner, listener="Rowan", warmth=0, world=FakeWorld())
+            text = inner_life_block(self.inner, listener="Rowan", world=FakeWorld())
         finally:
             dossier.describe = old
         self.assertIn("About Rowan: saved my life once.", text)

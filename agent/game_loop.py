@@ -2630,7 +2630,7 @@ class GameLoop:
         }
         self.conflicts.append(entry)
         del self.conflicts[:-HISTORY_LIMIT]
-        try:  # 记进他的关系档案（怎么算进怨气见 content/base/rules/emotions.pl 的 took_needed）
+        try:  # 记进他的关系档案（took_needed，见 content/base/rules/dossier.pl）
             import dossier
 
             dossier.record(self.world, name, culprit, "took_needed", "to_me",

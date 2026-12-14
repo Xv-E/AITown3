@@ -1,32 +1,22 @@
 """
-人际关系里不是「看法」的那部分：动作之后的后果、朋友结的伙。人对人的看法全在关系档案（agent/dossier.py，
-情感规则 content/base/rules/emotions.pl 现算好恶；「盟友」= 互相的好恶都够高，规则 ally/2，不存边）。
+人际关系里不是「看法」的那部分：动作之后的后果。人对人的看法全在关系档案（agent/dossier.py：
+大模型总结时给的称呼 + 总结 + 关键的事，没有好感分）。
 
-  (:Person)-[:MEMBER_OF]->(:Faction {kind: band})     盟友自然聚成一伙（群体，见 content/base/rules/groups.pl）
-  (:Faction)-[:FACTION_REL {stance, value}]-(:Faction) 两伙之间的立场 = 两边成员互相好恶的平均（每两小时重算）
-
-动作之后的后果（送礼、买卖、偷窃、打人……记进档案、结伙散伙）都是内容包规则（content/*/rules/），这里只问规则。
+动作之后的后果（送礼、买卖、偷窃、打人……记进档案）都是内容包规则（content/*/rules/），这里只问规则。
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Tuple
 
 
 # ----- 决策 prompt -----
 
 def describe(world, name: str, limit: int = 4, *, exclude: Tuple[str, ...] = ()) -> str:
-    """决策 prompt 用：最近打过交道的几个人（关系档案）、你那一伙。"""
+    """决策 prompt 用：还挂在心上的几个人（关系档案）。"""
     import dossier
 
-    lines = []
-    group = alliance_text(world, name)
-    if group:
-        lines.append(group)
-    people = dossier.describe_all(world, name, limit, exclude=exclude)
-    if people:
-        lines.append(people)
-    return "\n".join(lines)
+    return dossier.describe_all(world, name, limit, exclude=exclude)
 
 
 # ----- 发生了什么 → 后果（玩家和 NPC 共用） -----
@@ -35,7 +25,7 @@ def after_action(world, actor: str, action: str, params: Dict[str, str], *, at: 
     from content import get_content
 
     cap = get_content().capability_of(action) or action
-    if cap == "give":  # 送礼、买卖带来的好感见 content/base/rules/ownership.pl
+    if cap == "give":  # 送礼、买卖记进档案见 content/base/rules/ownership.pl
         receiver = params.get("receiver") or ""
         from job_board import on_give
 
@@ -61,56 +51,3 @@ def consequences(world, actor: str, action: str, params: Dict[str, str], *, at: 
     from rulebook import after as rule_after
 
     return dict(rule_after(world, action, params, at=at) or {})
-
-
-# ----- 一伙人（mood_bound 的群体，如朋友结的伙）-----
-
-def alliance_of(world, name: str) -> str:
-    from prolog_engine import atom
-    from rulebook import ask
-
-    rows = ask(world, "G", f"band_of({atom(name)}, G)")
-    return str(rows[0]) if rows else ""
-
-
-def members(world, alliance: str) -> List[str]:
-    from prolog_engine import atom
-    from rulebook import ask
-
-    return sorted(str(p) for p in ask(world, "P", f"direct(P, {atom(alliance)})"))
-
-
-def stance_word(value: int) -> str:
-    """两伙人之间的立场说成词（阈值是规则 stance_word/2，见 content/base/rules/group_life.pl）。"""
-    from prolog_engine import atom
-    from rulebook import pure
-
-    words = pure("W", f"stance_word({atom(int(value))}, W)")
-    return str(words[0]) if words else "neutral"
-
-
-def alliances_view(world) -> List[Dict[str, Any]]:
-    """导演选项卡：每一伙人、成员、和别的伙的关系。"""
-    from rulebook import ask
-
-    rows = ask(world, "[G, Ms, Ss]",
-               "group(G), has(G, mood_bound), findall(P, direct(P, G), Ms), "
-               "findall([O, V, W], (group(O), O \\== G, has(O, mood_bound), group_rel(G, O, Ps), "
-               "kv(Ps, value, 0, V), kv(Ps, stance, neutral, W)), Ss)")
-    return [{"name": g, "members": sorted(ms),
-             "stances": [{"other": o, "value": int(v), "word": w} for o, v, w in ss]}
-            for g, ms, ss in sorted(rows)]
-
-
-def alliance_text(world, name: str) -> str:
-    g = alliance_of(world, name)
-    if not g:
-        return ""
-    mates = [m for m in members(world, g) if m != name]
-    lines = [f"- You belong to {g} with {', '.join(mates) or 'nobody else yet'}: stand by them."]
-    for s in alliances_view(world):
-        if s["name"] != g:
-            continue
-        for st in s["stances"]:
-            lines.append(f"- {g} and {st['other']} are {st['word']} ({st['value']}).")
-    return "\n".join(lines)

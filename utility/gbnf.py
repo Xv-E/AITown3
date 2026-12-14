@@ -306,8 +306,7 @@ def dialogue_limits_prompt_block() -> str:
         f"- lines: only NPC replies, {L['npc_lines_min']}..{L['npc_lines_max']} objects\n"
         f"- lines[].text: 1..{L['npc_text']} chars each (aim for under 160 and end the sentence; "
         "text past the limit is cut off)\n"
-        "- Do NOT echo the player's utterance in lines\n"
-        "- trust_delta: -1 | 0 | 1 | 2"
+        "- Do NOT echo the player's utterance in lines"
     )
 
 
@@ -319,8 +318,7 @@ def generate_dialogue_grammar(
     """
     Talk 响应 JSON 的严格 GBNF（仅 NPC 台词，不回显玩家）:
     {
-      "lines":[npc_line, optional npc_line],
-      "trust_delta": -1|0|1|2
+      "lines":[npc_line, optional npc_line]
     }
     speaker_a / player_message 保留参数以兼容旧调用，语法中不再使用。
     """
@@ -330,7 +328,7 @@ def generate_dialogue_grammar(
 
     return f"""
 root ::= object
-object ::= "{{" ws lines-field "," ws trust-field ws "}}"
+object ::= "{{" ws lines-field ws "}}"
 
 lines-field ::= "\\"lines\\":" ws lines-array
 lines-array ::= "[" ws npc-line ws "]" | "[" ws npc-line "," ws npc-line ws "]"
@@ -338,9 +336,6 @@ lines-array ::= "[" ws npc-line ws "]" | "[" ws npc-line "," ws npc-line ws "]"
 npc-line ::= "{{" ws "\\"speaker\\":" ws "\\"{b}\\"" "," ws "\\"text\\":" ws npc-text ws "}}"
 
 npc-text ::= "\\"" char{{1,{L["npc_text"]}}} "\\""
-
-trust-field ::= "\\"trust_delta\\":" ws trust-delta
-trust-delta ::= "-1" | "0" | "1" | "2"
 
 char ::= [^"\\\\] | "\\\\" (["\\\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])
 ws ::= [ \\t\\n\\r]*

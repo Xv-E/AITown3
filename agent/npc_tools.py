@@ -508,8 +508,9 @@ class NpcToolbox:
             return {"person": person, "notes": dossier.describe(self.world, self.me, person)
                     or f"You have had no dealings with {person} yet."}
         return {"people": [
-            {"name": other, "notes": dossier.read(self.world, self.me, other).get("summary") or ""}
+            {"name": other, "is": d.get("label") or "", "notes": d.get("summary") or ""}
             for other in dossier.known(self.world, self.me, 8)
+            for d in [dossier.read(self.world, self.me, other)]
         ]}
 
     def faction_standing(self, person: str = "") -> Dict[str, Any]:
