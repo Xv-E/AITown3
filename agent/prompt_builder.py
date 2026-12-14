@@ -80,17 +80,16 @@ class PromptBuilder:
                 "won't keep a promise any more (too long ago, it no longer matters, it can't be done), choose "
                 "\"Drop to-do\" with args [its number] and say why in reason. Your work can't be dropped. "
                 "A shift (where your day says to be, and when) leaves the list once you are there; "
-                "it is up to you whether you go, and late or not at all is remembered. "
-                "To quit working for someone altogether, choose \"End arrangement\" with args [their name].",
+                "it is up to you whether you go.",
                 "",
             ]
         owed = self._get_owed_text(agent, sim_time=sim_time)
         if owed:
             parts += [
-                "=== What Others Owe You (promises made to you, shifts owed to you) ===",
+                "=== What Others Owe You (promises made to you) ===",
                 owed,
                 "These are facts: who came when, who left, who gave up and why. How you take it is up to you "
-                "(say something, let it go, stop counting on them)." + self._get_workers_hint(agent),
+                "(say something, let it go, stop counting on them).",
                 "",
             ]
         stuck = self._get_intents_text(agent)
@@ -207,15 +206,16 @@ Respond with a JSON object:
             return ""
         try:
             import money
+            from sales import ON_SALE_CYPHER
 
             me = self.world.run_query(
                 "MATCH (p:Person {name: $n}) RETURN coalesce(p.trader, false) AS t", n=agent.name,
             ) or []
             cash = money.have(self.world, agent.name)
             shops = self.world.run_query(
-                """
+                f"""
                 MATCH (t:Person)-[:HAS_ITEM]->(i:Item)
-                WHERE coalesce(t.trader, false) AND coalesce(i.for_sale, false) AND t.name <> $n
+                WHERE coalesce(t.trader, false) AND {ON_SALE_CYPHER} AND t.name <> $n
                 RETURN t.name AS trader, collect(i.name + ' (' + toString(coalesce(i.price, i.value, 0)) + ' cash)') AS goods
                 """,
                 n=agent.name,
@@ -256,21 +256,8 @@ Respond with a JSON object:
         except Exception:
             return ""
 
-    def _get_workers_hint(self, agent: "AgentProfile") -> str:
-        """还雇着人的时候才提怎么辞人（辞过了就不提，免得一再去辞）。"""
-        try:
-            from todos import workers_of
-
-            names = workers_of(self.world, agent.name)
-        except Exception:
-            return ""
-        if not names:
-            return ""
-        return (f" Working for you now: {', '.join(names)}. To let one of them go, choose \"End arrangement\" "
-                "with args [their name] and say why in reason.")
-
     def _get_owed_text(self, agent: "AgentProfile", *, sim_time: Optional[float] = None) -> str:
-        """别人欠她的（契约，contracts.py）：答应了她什么、该来上班的来没来。"""
+        """别人欠她的（契约，contracts.py）：答应了她什么、办得怎么样。"""
         if self.world is None:
             return ""
         try:

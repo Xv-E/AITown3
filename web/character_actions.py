@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from data_action import DataAction
 from registry import get_registry
+from sales import ON_SALE_CYPHER
 
 
 def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
@@ -279,13 +280,13 @@ def _items_at_location(world, loc: str) -> List[Dict[str, Any]]:
 
 
 
-_ITEM_DETAIL = """
+_ITEM_DETAIL = f"""
                i.name AS name,
                coalesce(i.item_kind, '') AS item_kind,
                coalesce(i.archetype, '') AS archetype,
                coalesce(i.description, '') AS description,
                coalesce(i.value, 0) AS value,
-               coalesce(i.for_sale, false) AS for_sale,
+               {ON_SALE_CYPHER} AS for_sale,
                i.price AS price, coalesce(i.count, 1) AS count,
                [(o:Person)-[:OWNS]->(i) | o.name][0] AS owner,
                i.satiety AS satiety, i.hydration AS hydration, i.risk AS risk,
@@ -337,7 +338,7 @@ def containers_at_location(world, loc: str) -> List[Dict[str, Any]]:
                collect(CASE WHEN i IS NULL THEN NULL ELSE {
                    name: i.name, item_kind: coalesce(i.item_kind, ''),
                    description: coalesce(i.description, ''), value: coalesce(i.value, 0),
-                   for_sale: coalesce(i.for_sale, false), price: i.price, count: coalesce(i.count, 1),
+                   for_sale: """ + ON_SALE_CYPHER + """, price: i.price, count: coalesce(i.count, 1),
                    owner: [(o:Person)-[:OWNS]->(i) | o.name][0]
                } END) AS items
         ORDER BY box
@@ -526,6 +527,10 @@ def _build_action_entries(world, person: str, state: Dict[str, Any]) -> List[Dic
         "people_here": alive_here,
         "containers_here": [b["name"] for b in boxes if not b["locked"]],
         "contained_here": [x["name"] for b in boxes if not b["locked"] for x in b["items"]],
+        # 这里的店面容器（diner 柜台）的主人：不在场也算（钱付给他）
+        "shop_owners": [str(r["o"]) for r in world.run_query(
+            "MATCH (o:Person)-[:OWNS]->(b:Item)-[:LOCATED_AT]->(:Location {name: $l}) "
+            "WHERE coalesce(b.shop, false) RETURN DISTINCT o.name AS o ORDER BY o", l=loc) or []] if loc else [],
         "dead_here": dead_here,
         "corpse_items": corpse_items,
     }
@@ -643,6 +648,7 @@ _SOURCE_MISSING = {
     "people_here": "No other living characters at this location",
     "containers_here": "No open container here",
     "contained_here": "Nothing in the containers here",
+    "shop_owners": "No shop counter here",
     "dead_here": "No bodies here",
     "corpse_items": "Nothing to take from the bodies here",
 }
@@ -1024,7 +1030,7 @@ def get_play_state(world) -> Dict[str, Any]:
         from prolog_engine import atom
         from rulebook import ask
 
-        # 内容包规则给的面板（streets 的 economy、homestead 的 home / fields / board……），名字 → 内容。
+        # 内容包规则给的面板（规则 panel/3 给的），名字 → 内容。
         # 一张一张问：某张面板的规则出错只丢那一张（错误打到服务器终端），不会让整行面板消失
         panels = {}
         names = ask(world, "Ns", "findall(N, clause(panel(_, N, _), _), Ns0), sort(Ns0, Ns)")

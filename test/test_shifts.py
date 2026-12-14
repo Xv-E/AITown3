@@ -51,8 +51,7 @@ class World:
         return []
 
 
-TAVERN = RoutineSlot(start=8, end=17, location="Tavern", activity="run the tavern", action="work", for_whom="Mara")
-PAID = RoutineSlot(start=8, end=17, location="Tavern", activity="run the tavern", action="work", for_whom="Mara", pay=5)
+TAVERN = RoutineSlot(start=8, end=17, location="Tavern", activity="run the tavern", action="work")
 HOME = RoutineSlot(start=21, end=6, location="Home", action="sleep")
 
 
@@ -77,7 +76,7 @@ def test_a_shift_goes_on_the_list_an_hour_before_it_starts(world):
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.25), here="Home")
     assert [t["location"] for t in got["new"]] == ["Tavern"]
     lines = todos.lines(world, "Ada", now=at(7.25))
-    assert lines == ["1. Be at Tavern (run the tavern) (08:00–17:00, starts in 45 min; you told Mara you'd be there)"]
+    assert lines == ["1. Be at Tavern (run the tavern) (08:00–17:00, starts in 45 min)"]
     # 再过一遍不重复记
     assert todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5), here="Home")["new"] == []
     assert len(_items(world)) == 1
@@ -121,7 +120,7 @@ def test_a_shift_she_never_went_to_is_missed(world):
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.2), here="Home")
     assert len(got["missed"]) == 1 and _statuses(world) == ["broken"]
     note = todos.memory_note(got["missed"][0], done=False)
-    assert note == "I didn't go to Tavern to run the tavern as I told Mara I would."
+    assert note == "I didn't go to Tavern to run the tavern."
     # 第二天照样记上新的一班
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5, day=1), here="Home")
     assert len(got["new"]) == 1
@@ -134,7 +133,7 @@ def test_she_can_say_she_is_not_going_and_it_does_not_come_back(world):
     t, why_not = todos.drop(world, "Ada", ["1"])
     assert t is not None and why_not == ""
     assert todos.memory_note(t, done=False, why="my mother is ill") == (
-        "I didn't go to Tavern to run the tavern as I told Mara I would, because my mother is ill.")
+        "I didn't go to Tavern to run the tavern, because my mother is ill.")
     assert todos.sync_shifts(world, "Ada", [TAVERN], now=at(8), here="Home")["new"] == []
     assert todos.lines(world, "Ada", now=at(8)) == [] and todos.candidates(world, "Ada") == []
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.1), here="Home")
@@ -159,37 +158,16 @@ def test_shifts_across_midnight_and_numbering_skips_hidden_ones(world):
 
 # ---------- 契约：请她的人看得到 ----------
 
-def test_leaving_the_post_is_recorded_for_whoever_she_owes(world):
+def test_her_own_shifts_are_owed_to_nobody(world):
     import todos
 
     todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5), here="Home")
-    assert todos.owed_lines(world, "Mara", now=at(7.5)) == [
-        "- Ada: be at Tavern (run the tavern) (08:00–17:00) — not due yet"]
     todos.sync_shifts(world, "Ada", [TAVERN], now=at(8.5), here="Tavern")
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(10.5), here="Field")
     assert len(got["left"]) == 1
-    assert todos.owed_lines(world, "Mara", now=at(10.5)) == [
-        "- Ada: be at Tavern (run the tavern) (08:00–17:00) — came 08:30 (30 min late), left 10:30"
-        " — away from the post right now"]
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(11.5), here="Tavern")
     assert len(got["back"]) == 1
-    todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.1), here="Tavern")
-    assert todos.owed_lines(world, "Mara", now=at(17.1)) == [
-        "- Ada: be at Tavern (run the tavern) (08:00–17:00) — came 08:30 (30 min late), left 10:30, back 11:30"
-        " — away 1 h in all; shift over"]
-    assert todos.owed_lines(world, "Ada", now=at(17.1)) == []  # 她自己不欠自己
-
-
-def test_a_missed_or_refused_shift_shows_on_the_other_side(world):
-    import todos
-
-    todos.sync_shifts(world, "Ada", [TAVERN], now=at(9), here="Home")
-    assert todos.owed_lines(world, "Mara", now=at(9))[0].endswith("— not there yet")
-    todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.2), here="Home")
-    assert todos.owed_lines(world, "Mara", now=at(17.2))[0].endswith("— never came")
-    todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5, day=1), here="Home")
-    todos.drop(world, "Ada", ["1"], why="my mother is ill")
-    assert todos.owed_lines(world, "Mara", now=at(8, day=1))[-1].endswith("— said they would not come (my mother is ill)")
+    assert todos.owed_lines(world, "Mara", now=at(11.5)) == [] and todos.owed_lines(world, "Ada", now=at(11.5)) == []
 
 
 def test_a_promise_shows_on_the_side_of_whoever_was_promised(world):
@@ -214,82 +192,3 @@ def test_old_saves_move_their_promises_into_contracts(world):
     todos.save(world, "Ada", todos.load(world, "Ada"))
     assert json.loads(world.props["Ada"]) == [] and _statuses(world) == ["open"]
     assert [t["text"] for t in todos.load(world, "Ada")] == ["go Ford"]  # 搬过去了，不会读出两份
-
-
-# ---------- 工钱 ----------
-
-def _keep_shift(world, slot, monkeypatch):
-    import rulebook
-    import todos
-
-    monkeypatch.setattr(rulebook, "happen", lambda *a, **k: {})
-    todos.sync_shifts(world, "Ada", [slot], now=at(7.5), here="Tavern")
-    got = todos.sync_shifts(world, "Ada", [slot], now=at(17.1), here="Tavern")
-    return todos.settle(world, "Ada", got["kept"][0], "kept")
-
-
-def test_a_kept_shift_is_paid_and_both_sides_see_it(world, monkeypatch):
-    import todos
-
-    world.coins = {"Mara": 20}
-    todos.sync_shifts(world, "Ada", [PAID], now=at(7.5), here="Home")
-    assert todos.lines(world, "Ada", now=at(7.5))[0].endswith("; pays 5 cash)")
-    assert _keep_shift(world, PAID, monkeypatch) == ["Mara paid Ada 5 cash"]
-    assert world.coins == {"Mara": 15, "Ada": 5}
-    assert todos.owed_lines(world, "Mara", now=at(17.1)) == [
-        "- Ada: be at Tavern (run the tavern) (08:00–17:00, pays 5) — came 07:30 (on time), paid 5; shift over"]
-
-
-def test_the_employer_pays_only_what_they_have(world, monkeypatch):
-    world.coins = {"Mara": 2}
-    assert _keep_shift(world, PAID, monkeypatch) == ["Mara paid Ada 2 of the 5 cash agreed (that is all Mara had)"]
-    assert world.coins == {"Mara": 0, "Ada": 2}
-
-
-def test_no_pay_for_a_missed_shift(world, monkeypatch):
-    import rulebook
-    import todos
-
-    monkeypatch.setattr(rulebook, "happen", lambda *a, **k: {})
-    world.coins = {"Mara": 20}
-    todos.sync_shifts(world, "Ada", [PAID], now=at(9), here="Home")
-    got = todos.sync_shifts(world, "Ada", [PAID], now=at(17.1), here="Home")
-    assert todos.settle(world, "Ada", got["missed"][0], "broken") == []
-    assert world.coins == {"Mara": 20}
-
-
-# ---------- 辞人 / 不干了 ----------
-
-def _hire(world):
-    world.routines["Ada"] = json.dumps([
-        {"start": 8, "end": 17, "location": "Tavern", "activity": "run the tavern", "action": "work", "for": "Mara"},
-        {"start": 21, "end": 6, "location": "Home", "action": "sleep"}])
-
-
-def test_the_employer_lets_her_go(world):
-    import todos
-    from routine import parse_routine
-
-    _hire(world)
-    todos.sync_shifts(world, "Ada", parse_routine(world.routines["Ada"]), now=at(7.5), here="Home")
-    assert todos.workers_of(world, "Mara") == ["Ada"] and todos.workers_of(world, "Ada") == []
-    info, why_not = todos.end_arrangement(world, "Mara", "Ada", now=at(7.6))
-    assert why_not == "" and info == {"debtor": "Ada", "owner": "Mara", "by": "Mara", "fired": True,
-                                      "work": "run the tavern at Tavern"}
-    assert [s["location"] for s in json.loads(world.routines["Ada"])] == ["Home"]  # 睡觉那段留着
-    assert todos.workers_of(world, "Mara") == []  # 辞过了：提示词里不再提怎么辞
-    assert todos.lines(world, "Ada", now=at(7.6)) == [] and _statuses(world) == ["ended"]
-    assert todos.owed_lines(world, "Mara", now=at(8))[0].endswith("— you let them go at 07:35: they no longer work for you")
-    # 日程里没有了：第二天不再记上
-    from routine import parse_routine as pr
-    assert todos.sync_shifts(world, "Ada", pr(world.routines["Ada"]), now=at(7.5, day=1), here="Home")["new"] == []
-
-
-def test_she_quits_and_strangers_have_nothing_to_end(world):
-    import todos
-
-    _hire(world)
-    info, _ = todos.end_arrangement(world, "Ada", "Mara")
-    assert info["fired"] is False and info["debtor"] == "Ada" and info["by"] == "Ada"
-    assert todos.end_arrangement(world, "Ada", "Mara") == (None, "you have no work arrangement with Mara")
-    assert todos.end_arrangement(world, "Keeper", "Ada")[0] is None

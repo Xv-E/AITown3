@@ -28,7 +28,9 @@ DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
 LEAD_PLACES_TRIED = 2  # 卡住时顺着线索最多试走几个没看过的地方
 STUCK_TRIGGER_PRIORITY = 0.6  # 新卡住的打算：下次决策时先想想（低于打断线，不打断手上的事）
-EARN_JOBS_TRIED = 2  # 钱不够时最多试几件有偿委托
+EARN_JOBS_TRIED = 3  # 钱不够时最多试几件有偿委托（每件规划一次、算账，挑每步赚得最多的）
+ENCOUNTER_REMIND_HOURS = 6.0  # 同一样东西 / 同一个人对同一件事：碰见一次后隔多久再算（她没接，别每拍都提）
+ENCOUNTER_PRIORITY = 0.85  # 路过委托板上有人出钱求的东西：叫她想一想（打断手上的事）
 # LLM 模式下闲置多久（游戏小时）没有任何触发，就主动想一次
 IDLE_REDECIDE_HOURS = 2.0
 # 决策阶段并行规划的 NPC 数（LLM 选目标 + PDDL 求解）；1 = 串行
@@ -214,6 +216,9 @@ class AgentState:
     escalated_until: float = 0.0
     # 上次观察（knowledge.observe）时所在地点；换地点时才更新「知道的地点」
     seen_loc: Optional[str] = None
+    # 碰见（encounter.py）：上次对照时眼前有什么（没变就不再对）；碰见过的 -> 仿真时刻
+    enc_here: Optional[tuple] = None
+    enc_seen: Dict[str, float] = field(default_factory=dict)
     # 下次检查饥渴 / 生病的时刻（规则模式打断用）
     survival_check_at: float = 0.0
     # 规划失败的吃喝目标 -> 到这个仿真时刻之前不再试（PDDL 一次要一两秒，别每拍重算）
@@ -647,41 +652,6 @@ class GameLoop:
         self._remember_todo(name, t, todos.memory_note(t, done=False, why=why))
         self._settle(state, t, "dropped")
 
-    def _end_arrangement(self, state: AgentState, cand: Dict[str, Any]) -> None:
-        """大模型选了 "End arrangement"（args=[对方]）：辞掉雇的人 / 自己不干了。
-        日程里写给对方的那几段拿掉、没上完的班作废；后果（好感、双方记住）由规则定；对方马上知道。"""
-        import todos
-        from routine import format_clock
-        from triggers import Trigger
-
-        name = state.agent.name
-        args = [str(a).strip() for a in cand.get("args") or [] if str(a).strip()]
-        other = args[0] if args else str(cand.get("target_entity") or "")
-        why = str(cand.get("reason") or "").strip()
-        try:
-            info, why_not = todos.end_arrangement(self.world, name, other, now=self.sim_time)
-        except Exception as e:  # noqa: BLE001
-            info, why_not = None, str(e)
-        if info is None:
-            self._log(state, "decision", f"Can't end that arrangement: {why_not}")
-            return
-        other = info["debtor"] if info["fired"] else info["owner"]
-        what = f"Let {other} go" if info["fired"] else f"Quit working for {other}"
-        self._log(state, "todo", f"{what} ({info['work']})", reason=why or None)
-        try:
-            for n in todos.announce_end(self.world, info, why):
-                self._log(state, "todo", n)
-        except Exception as e:  # noqa: BLE001
-            if self.verbose:
-                print(f"[WARN] end arrangement {name}: {e}")
-        them = self.get_agent_state(other)
-        if them is not None:
-            text = (f"{name} let you go: no more work ({info['work']})" if info["fired"]
-                    else f"{name} quit working for you ({info['work']})")
-            self._push_triggers(them, [Trigger("event", "arrangement_ended",
-                                               f"{format_clock(self.sim_time)}: {text}" + (f" — {why}" if why else ""),
-                                               0.85, self.sim_time)])
-
     def _ask_for_help(self, state: AgentState, cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """大模型选了 "Ask for help"（args=[那类东西]，target=人或不写）：托人给她弄来（intents.ask）。
         当面问：返回去找他聊的目标；挂委托板：当场挂上，返回 None。"""
@@ -694,6 +664,22 @@ class GameLoop:
         self._log(state, "todo" if goal is not None or said.startswith("Posted") else "decision", said,
                   reason=str(cand.get("reason") or "").strip() or None)
         return goal
+
+    def _order(self, state: AgentState, cand: Dict[str, Any]) -> None:
+        """大模型选了 "Order"（args=[菜名]）：照店里的规则成交一笔点菜合约（contract_types.place）。"""
+        import contract_types
+
+        args = list(cand.get("args") or []) or [cand.get("target_entity")]
+        dish = contract_types.dish_name(args[0])
+        try:
+            if not dish:
+                raise ValueError("Order needs args naming a dish from the menu")
+            deal, said = contract_types.place(self.world, "order", state.agent.name, {"dish": dish},
+                                              now=self.sim_time, memory=self.memory)
+            contract_types.left_open(state.agent.name)
+        except Exception as e:  # noqa: BLE001
+            deal, said = None, f"Can't order: {e}"
+        self._log(state, "todo" if deal else "decision", said, reason=str(cand.get("reason") or "").strip() or None)
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
@@ -735,13 +721,13 @@ class GameLoop:
             if term == todos.DROP_TODO:
                 self._drop_todo(state, c, shown)  # 放下一件不是这拍要做的事：拿掉就完，不进候选
                 continue
-            if term == todos.END_WORK:
-                self._end_arrangement(state, c)  # 辞人 / 不干了：当场办完，不进候选
-                continue
             if term == "Ask for help":
                 asked = self._ask_for_help(state, c)  # 托人：去找他聊（候选），或挂上委托板（当场办完）
                 if asked is not None:
                     out.append(asked)
+                continue
+            if term == "Order":
+                self._order(state, c)  # 点菜：跟店里成交一笔约定，当场办完；之后等着上菜（规则的 want 让她待着）
                 continue
             if term != todos.DO_TODO:
                 out.append(c)
@@ -856,13 +842,18 @@ class GameLoop:
 
     def _earn_first(self, state: AgentState, parked: Any) -> Any:
         """做不成是因为钱不够、委托板上又有她做得了的有偿委托：先接下来挣钱（原来的事记在打算里，
-        钱够了 resume 会接着做）。返回那件委托的评估；没有就 None。"""
+        钱够了 resume 会接着做）。返回那件委托的评估；没有就 None。
+
+        算账再接：净得 = 报酬（他现在付得出的）+ 计划本身的得失（planner/ledger.py：花的钱、交出 / 用掉的
+        自己的东西）。不赚的不接；几件都赚就挑每步赚得最多的。"""
         from goal_feasibility import assess_goal
 
         name = state.agent.name
+        best: Optional[Tuple[float, float, Any, Dict[str, Any], str]] = None
         for gap in getattr(parked, "gaps", None) or []:
             if gap.get("kind") != "money":
                 continue
+            short = float(gap.get("what") or 0)
             for goal in (gap.get("next") or [])[:EARN_JOBS_TRIED]:
                 goal = dict(goal or {})
                 if not goal:
@@ -871,11 +862,30 @@ class GameLoop:
                     res = assess_goal(self.world, name, goal, engines=self.plan_engines)
                 except Exception:  # noqa: BLE001
                     continue
-                if res.ok and res.plan and not res.already_satisfied:
-                    self._log(state, "intent", f"Earning first: {_goal_text(goal)}",
-                              reason=f"{float(gap.get('what') or 0):g} cash short; {goal.get('reason') or ''}")
-                    return res
-        return None
+                if not (res.ok and res.plan and not res.already_satisfied):
+                    continue
+                led = getattr(res, "ledger", None)
+                steps = max(1, led.steps if led is not None else len(res.plan))
+                if goal.get("reward") is None:
+                    # 旧存档里记下的缺口没写报酬：只知道是有偿的（缺口里只列给钱的），那就只看计划本身亏不亏
+                    net = led.net if led is not None else 0.0
+                    why = f"{short:g} cash short; pays something" + (f", {led.text()}" if led is not None else "")
+                    if net >= 0:
+                        net = max(net, 1.0)
+                else:
+                    net = float(goal["reward"]) + (led.net if led is not None else 0.0)
+                    why = f"{short:g} cash short; pays {float(goal['reward']):g}" + \
+                        (f", {led.text()}" if led is not None else "")
+                if net <= 0:
+                    self._log(state, "intent", f"Not worth it: {_goal_text(goal)}", reason=f"{why} → {net:+g}")
+                    continue
+                if best is None or net / steps > best[0]:
+                    best = (net / steps, net, res, goal, why)
+        if best is None:
+            return None
+        _, net, res, goal, why = best
+        self._log(state, "intent", f"Earning first: {_goal_text(goal)}", reason=f"{why} → {net:+g}")
+        return res
 
     def _follow_lead(self, state: AgentState, parked: Any) -> Any:
         """卡住的事的缺口里有现在就能做的一步：读一样没读过的东西、去看一个只听说过的地方。
@@ -1812,6 +1822,16 @@ class GameLoop:
             icon = "OK" if action_result.success else "FAIL"
             print(f"   {icon} {action_result.message}")
 
+        from content import get_content
+
+        spec = get_content().actions.get(action_name) or {}
+        import contract_types
+
+        if (action_result.success and contract_types.contract_ops(spec) and contract_types.left_open(agent.name)
+                and state.current_plan):
+            # 成交了一笔还要人办的合约（点了菜）：她这件事就办完了，后面的步骤（拿到以后的事）不管——
+            # 东西由约定送来，饿了自然会吃。当场办完的（买卖）照常往下做
+            state.plan_index = len(state.current_plan)
         if action_result.success and state.current_plan and state.plan_index >= len(state.current_plan):
             if self.verbose:
                 print(f"[DONE] [{agent.name}] plan complete")
@@ -1840,6 +1860,9 @@ class GameLoop:
         else:
             state.status = "failed"
             state.is_interrupted = True
+        if action_result.success:
+            # 走到一站 / 做完一步：看看眼前有没有她正在找的（多段路的中间站也算）
+            self._encounter(state)
 
         return entry
 
@@ -2077,6 +2100,7 @@ class GameLoop:
         agent = state.agent
         agent.refresh_from_world()
         self._observe(state, agent.location)
+        self._encounter(state, agent.location)  # 有人走过来 / 东西放到了她跟前
         clock = format_clock(self.sim_time)
         obs, mine, slot = observe(
             self.world,
@@ -2142,8 +2166,9 @@ class GameLoop:
         name = state.agent.name
         try:
             loc = location or current_location(self.world, name)
+            doors: List[str] = []  # 门跟她以为的不一样（走到跟前才发现锁着）
             new, gone, kinds = observe(
-                self.world, name, loc, t=self.sim_time, places=places or loc != state.seen_loc
+                self.world, name, loc, t=self.sim_time, places=places or loc != state.seen_loc, doors=doors
             )
             state.seen_loc = loc
         except Exception as e:
@@ -2157,6 +2182,120 @@ class GameLoop:
                 type="observation",
                 location=loc or "",
             )
+        for note in doors:
+            self._log(state, "event", note, reason="saw it")
+            if self.memory:
+                self.memory.add(name, note, type="observation", location=loc or "")
+
+    def _encounter(self, state: AgentState, location: Optional[str] = None) -> None:
+        """碰见（encounter.py）：眼前有她正在找的东西 / 人。
+        自己的待办、卡着的打算：做得成就当场接手（手上原来的事记成打算，回头接着做）；
+        委托板上别人出钱求的：算过账划算，叫她想一想要不要接（只给用大模型的人；背景 NPC 不接外活）。"""
+        if self._is_player(state) or state.pending_action is not None or self._is_dead(state):
+            return
+        name = state.agent.name
+        if self.__dict__.get("_react_until", {}).get(name, -1.0) > self.sim_time:
+            return  # 正在打 / 逃：先顾这个
+        import encounter
+
+        loc = location or state.agent.location
+        try:
+            items, people = encounter.here(self.world, name, loc)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] encounter {name}: {e}")
+            return
+        seen = (loc, frozenset(items), frozenset(people))
+        if seen == state.enc_here:
+            return  # 跟上次一样：已经对过了
+        state.enc_here = seen
+        if not items and not people:
+            return
+        row = self._person_flags(state) or {}
+        board = (self.trigger_driven and not self._rule_based(state)
+                 and normalize_brain(row.get("brain")) != "routine")
+        try:
+            hits = encounter.meet(encounter.wanted(self.world, name, board=board), items, people)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] encounter {name}: {e}")
+            return
+        from routine import DAY_LENGTH_SECONDS
+
+        in_plan = bool(state.current_plan and state.plan_index < len(state.current_plan))
+        now_doing = _goal_key(state.last_goal) if in_plan else ""
+        for hit in hits:
+            k = hit.key()
+            if self.sim_time - state.enc_seen.get(k, -1e18) < ENCOUNTER_REMIND_HOURS * DAY_LENGTH_SECONDS / 24.0:
+                continue
+            if now_doing and _goal_key(hit.want.goal) == now_doing:
+                continue  # 正在办的就是这件
+            state.enc_seen[k] = self.sim_time
+            if hit.want.source in encounter.OWN:
+                if self._take_encounter(state, hit, in_plan=in_plan):
+                    return
+            elif self._offer_encounter(state, hit):
+                return
+
+    def _take_encounter(self, state: AgentState, hit: Any, *, in_plan: bool) -> bool:
+        """自己的事碰见了线索：现在做得成就接手。返回接没接。"""
+        import intents
+
+        name = state.agent.name
+        goal = dict(hit.want.goal)
+        try:
+            res = assess_goal(self.world, name, goal, engines=self.plan_engines)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] encounter assess {name}: {e}")
+            return False
+        if getattr(res, "already_satisfied", False) or not (res.ok and res.plan):
+            return False
+        old = state.last_goal if in_plan else None
+        try:
+            if old and str(old.get("source") or "") in ("llm", "intent") and not old.get("reactive"):
+                # 手上的事先放一放：记成打算，这件办完下次做决定时接着做
+                from knowledge import mark
+
+                intents.park(self.world, name, old, missing=f"set aside: {hit.text()}", now=self.sim_time,
+                             mark=mark(self.world, name))
+            if hit.want.source == "intent":
+                intents.drop(self.world, name, hit.want.goal)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] encounter intents {name}: {e}")
+        self._log(state, "event", hit.text(), reason="came across it")
+        if self.memory:
+            self.memory.add(name, f"{hit.text()} ({state.agent.location or ''})", type="observation",
+                            location=state.agent.location or "")
+        self._adopt_planned_goal(state, res, reason=hit.text())
+        return True
+
+    def _offer_encounter(self, state: AgentState, hit: Any) -> bool:
+        """路过委托板上有人出钱求的东西：规划一下、算账（酬劳 + 计划本身的得失），赚就叫她想一想。"""
+        from triggers import Trigger
+
+        name = state.agent.name
+        try:
+            res = assess_goal(self.world, name, dict(hit.want.goal), engines=self.plan_engines)
+        except Exception:  # noqa: BLE001
+            return False
+        if getattr(res, "already_satisfied", False) or not (res.ok and res.plan):
+            return False
+        led = getattr(res, "ledger", None)
+        net = hit.want.reward + (float(led.net) if led is not None else 0.0)
+        if net <= 0:
+            self._log(state, "event", f"Not worth it: {hit.want.why}", reason=f"net {net:+g}")
+            return False
+        poster = str(hit.want.goal.get("target_entity") or "")
+        cost = f"; {led.text()}" if led is not None and led.text() else ""
+        self._log(state, "event", hit.text(), reason=f"net {net:+g}")
+        self._push_triggers(state, [Trigger(
+            "event", "encounter",
+            f"You came across {hit.thing} here, and {hit.want.why} (about +{net:g} for you{cost}). "
+            f"Take it on? (goal Fulfil request, target {poster})",
+            ENCOUNTER_PRIORITY, self.sim_time, {"item": hit.thing, "poster": poster})])
+        return True
 
     def _absorb_own_changes(self, state: AgentState, before: Optional[frozenset]) -> None:
         """自己动作造成的背包变化不算「收到」事件；别人给的仍会被下次扫描发现。"""

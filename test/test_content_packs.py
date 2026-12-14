@@ -11,8 +11,8 @@ def no_env(monkeypatch):
 
 
 def test_resolve_adds_requirements_in_order():
-    assert content.resolve_packs(["homestead"]) == ["base", "village", "homestead"]
-    assert content.resolve_packs(["rpg", "streets"]) == ["base", "village", "rpg", "streets"]
+    assert content.resolve_packs(["diner"]) == ["base", "village", "rpg", "diner"]
+    assert content.resolve_packs(["rpg"]) == ["base", "village", "rpg"]
     assert content.resolve_packs([]) == ["base"]
     # 依赖总在依赖它的包之前
     order = content.active_packs() if not __import__("os").environ.get("AITOWN_CONTENT_PACKS") else []
@@ -22,12 +22,12 @@ def test_resolve_adds_requirements_in_order():
 
 
 def test_use_packs_switches_and_keeps(no_env):
-    reg = content.use_packs(["streets"])
-    assert reg.packs == ["base", "streets"]
-    assert "collect_dues" in reg.actions and "tend" not in reg.actions
-    assert content.use_packs(["streets"]) is reg  # 一样就不重载
+    reg = content.use_packs(["rpg"])
+    assert reg.packs == ["base", "village", "rpg"]
+    assert "buy" in reg.actions and "order_bowl_of_stew" not in reg.actions
+    assert content.use_packs(["rpg"]) is reg  # 一样就不重载
     full = content.use_packs(None)
-    assert full.packs == content.active_packs() and "tend" in full.actions
+    assert full.packs == content.active_packs() and "order_bowl_of_stew" in full.actions
 
 
 def test_env_var_wins(monkeypatch):
@@ -97,10 +97,10 @@ def test_a_person_can_live_in_their_own_file(tmp_path):
     assert out["title"] == "x" and data["persons"][1] == "npcs/ada.json", "the original is left alone"
 
 
-def test_the_lab_world_reads_its_npc_file():
+def test_the_diner_world_reads_its_npc_files():
     from director import load_world
 
-    bp = load_world("lab")
-    ada = next(p for p in bp.persons if p.name == "Ada")
-    assert ada.props.get("work") == "farmer" and ada.desire
-    assert bp.packs == ["homestead"]
+    bp = load_world("diner")
+    marta = next(p for p in bp.persons if p.name == "Marta")
+    assert marta.props.get("work") == "diner owner"
+    assert bp.packs == ["rpg", "diner"]

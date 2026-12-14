@@ -1,6 +1,7 @@
 """
 规则的扩展（效果 {"op": "extend", "name": ...}）：规则做不了、只能交给引擎的事。
 
+  make_deal         规则成交一笔约定（contract_types.make → deals.make）：如餐馆里店里的人问过客人、客人点了菜
   new_group_story   新群体出现（分裂 / 结盟另立门户 / 外来者）：LLM 按世界里的人和事写名字、目标、来历、特性。
                     规则先给一版模板故事（story/2），LLM 写得合格就逐项替换；
                     写好后交回规则 founding/3，由规则把新群体写进世界。
@@ -155,3 +156,20 @@ def _parse_json(text: str) -> Optional[Dict[str, Any]]:
     except ValueError:
         return None
     return data if isinstance(data, dict) else None
+
+
+
+@extension("make_deal")
+def make_deal(world, effect: Dict[str, Any]) -> List[Any]:
+    """规则成交一笔约定（{"deal": {parties, terms, location}, "at": 时刻}），如店里的人问过客人、客人点了菜。
+    记成约定（contract_types.make → deals.make）：要人办的条款进各人待办，付钱的轮到时由代码转手。
+    type：哪种合约（不写就是 order）。"""
+    import rulebook
+    from contract_types import make
+
+    spec = effect.get("deal")
+    if not isinstance(spec, dict):
+        return []
+    deal, said = make(world, spec, now=float(effect.get("at") or 0.0), memory=rulebook._memory[0],
+                      type_=str(effect.get("type") or spec.get("type") or "order"))
+    return [{"op": "note", "text": said}] if said else []

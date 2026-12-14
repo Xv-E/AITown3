@@ -1,0 +1,18 @@
+{
+  "name": "deal",
+  "category": "trade",
+  "description": "Make a trade the rules work out (who gives what, who pays): planned trades come out as this step",
+  "duration": 1.0,
+  "planning": false,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "type", "type": "Text", "source": "" },
+    { "name": "args", "type": "Text", "source": "" },
+    { "name": "cash", "type": "Text", "source": "" }
+  ],
+  "requires": [],
+  "effects": [
+    { "op": "contract", "type": "@type", "args": "@args" }
+  ],
+  "narrative": "@c makes a deal (@type)."
+}

@@ -300,9 +300,13 @@ def build_pathfinding_pddl(
     goal_location: str,
     domain_name: str = "aitown3-pathfinding",
     problem_name: Optional[str] = None,
+    doors: Optional[Tuple[Iterable[Tuple[str, str]], Iterable[Tuple[str, str]]]] = None,
 ) -> Tuple[str, str]:
     """
     生成寻路 (move-only) 的 domain + problem。
+
+    doors：(她以为通的, 她以为不通的) 两组地点对（agent/knowledge.door_pairs）：门按她的信念，
+    而不是门现在真锁没锁——没见过的锁门她会走过去，到了才发现。
 
     Returns:
         (domain_str, problem_str)
@@ -318,4 +322,17 @@ def build_pathfinding_pddl(
         goal_facts=[f"(at {_norm(character)} {_norm(goal_location)})"],
         include_predicates=ACTION_PREDICATES["move"],
     )
+    if doors:
+        problem_str = _with_adjacency(problem_str, *doors)
     return domain_str, problem_str
+
+
+def _with_adjacency(problem: str, extra: Iterable[Tuple[str, str]], shut: Iterable[Tuple[str, str]]) -> str:
+    """problem 里的 (adjacent a b)：加上 extra、去掉 shut。"""
+    for a, b in shut:
+        problem = problem.replace(f"(adjacent {_norm(a)} {_norm(b)})", "")
+    add = [f"(adjacent {_norm(a)} {_norm(b)})" for a, b in sorted(extra)
+           if f"(adjacent {_norm(a)} {_norm(b)})" not in problem]
+    if add:
+        problem = problem.replace("  (:init\n    ", "  (:init\n    " + "\n    ".join(add) + "\n    ", 1)
+    return problem

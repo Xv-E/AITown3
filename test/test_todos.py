@@ -69,7 +69,7 @@ def test_a_todo_is_kept_once_and_shown_as_the_goal_to_choose(town):
     t = todos.add(town, "Ada", "Keeper", "beans", now=0, why="Keeper asked at the Yard")
     assert t["kind"] == "canned" and t["what"] == "beans" and t["had"] == 0
     assert todos.add(town, "Ada", "Keeper", "kind:canned", now=5) is None  # 同一件不重复
-    assert todos.add(town, "Ada", "Keeper", "pot", now=5) is None  # 世界里没有锅：答应不了
+    assert todos.add(town, "Ada", "Keeper", "anvil", now=5) is None  # 世界里没有铁砧：答应不了
     assert todos.add(town, "Ada", "Ada", "beans", now=5) is None  # 不给自己记
     assert todos.lines(town, "Ada") == ["1. Get beans for Keeper (you promised Keeper)"]
     [c] = todos.candidates(town, "Ada")

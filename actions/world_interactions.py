@@ -28,6 +28,11 @@ class WorldInteraction:
         return f"{self.tool}|{self.target}"
 
     @property
+    def planned_ops(self) -> List[Dict[str, Any]]:
+        """看结果用的效果：合约不算（成交什么由规则定，见 agent/contract_types.py）。"""
+        return [op for op in self.ops or [] if not (isinstance(op, dict) and op.get("op") == "contract")]
+
+    @property
     def consumes_tool(self) -> bool:
         if self.consume is not None:
             return bool(self.consume)
@@ -323,7 +328,7 @@ def _a(noun: str) -> str:
 
 def spawned_archetype(inter: WorldInteraction) -> str:
     """这样用一下递到手上的新东西（spawn_item held_by @actor）是哪种；没有就空。"""
-    return next((str(o.get("archetype") or "") for o in inter.ops or [] if isinstance(o, dict)
+    return next((str(o.get("archetype") or "") for o in inter.planned_ops if isinstance(o, dict)
                  and o.get("op") == "spawn_item" and o.get("held_by") == "@actor" and o.get("archetype")), "")
 
 
@@ -332,7 +337,7 @@ def use_label(inter: WorldInteraction) -> str:
     手上的东西出手、换回一件新东西 = 买 / 换；东西用掉、把目标的数量加上去 = 放上去。看不出就空着。"""
     if inter.label:
         return inter.label
-    ops = [o for o in inter.ops or [] if isinstance(o, dict)]
+    ops = [o for o in inter.planned_ops if isinstance(o, dict)]
     spawned = spawned_archetype(inter)
     gone = inter.consumes_tool or any(
         o.get("op") == "unlink" and o.get("a") == "@actor" and o.get("b") == "@tool" for o in ops)

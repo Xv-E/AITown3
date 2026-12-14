@@ -14,23 +14,22 @@ content/
     rules/*.pl           规则（Prolog）：推导、动作之后的后果、做之前的提示（见第 7 节）
 ```
 
-默认加载 `base`，再按名字顺序加载 `content/` 下其它带 `pack.json` 的包（如 `streets`、`village`）。
+默认加载 `base`，再按名字顺序加载 `content/` 下其它带 `pack.json` 的包（如 `rpg`、`village`）。
 
 - `village`：边境村落的建设（工地、作坊、面包房……）
-- `streets`：街头经济 — `cash` 付给摊档时进摊主口袋（不销毁），摊档卖完向码头 `wholesale` 进 `supplies`，
-  `rent_book` 记房租，`collect_dues` 收保护费（全是规则：`streets/rules/street.pl`）
-- `homestead`：据点里过日子的居民 — 饿了吃、困了睡、各有职业和爱好、产出进储物处（规则 `homestead/rules/`，见第 8 节）
-- `diner`：一家餐厅的打工经济（世界 `worlds/diner.json`）— 顾客在 `diner_counter` 付一张 `cash` 换一碗 `bowl_of_stew`，钱进老板口袋；
-  厨师从储藏柜拿两筐 `produce`，在 `stove` 上做 `stew_pot`（配方 `stew_pot`），放上柜台补四碗；菜贩从菜园采 `produce`（`pick_produce`）卖给老板。
-  工钱走日程里的 `for` / `pay`（安排契约），钱只转手，全世界的钱数不变。全是数据，没有新规则
+- `rpg`：商人买卖（`buy` / `sell`）、供需定价、结盟
+- `diner`：一家餐厅（世界 `worlds/diner.json`）— 老板的柜台（`diner_counter`，店面容器）里摆着一碗碗 `bowl_of_stew`，顾客买一碗（`buy_from`）钱进老板口袋，白拿就是偷；
+  也可以坐下来点菜（`diner/rules/diner.pl`：跟店主成交一笔点菜合约，店主自己做、自己端，送到再付钱）。
+  厨师从储藏柜拿两筐 `produce`，在 `stove` 上做 `stew_pot`（配方 `stew_pot`），放上柜台就是柜台里多四碗（柜台里不到两碗时告警 `contains_lt`）；菜贩从菜园采 `produce`（`pick_produce`）卖给老板。
+  没有雇佣：各人的职业（`work`）只是说法，日程是各自的习惯；钱只转手，全世界的钱数不变
 **按世界加载。** 每个世界文件写明自己用哪些包，建世界时只加载这些包和它们依赖的包：
 
 ```json
-// worlds/homestead.json
-{ "id": "homestead", "packs": ["homestead"], ... }
+// worlds/diner.json
+{ "id": "diner", "packs": ["rpg", "diner"], ... }
 
-// content/homestead/pack.json
-{ "name": "homestead", "requires": ["base", "village"], ... }
+// content/diner/pack.json
+{ "name": "diner", "requires": ["base", "village", "rpg"], ... }
 ```
 
 - `base` 总是加载；`requires` 递归补齐，依赖排在依赖它的包之前。
@@ -111,6 +110,7 @@ base 包的动作 `put_in`（放进去）/ `take_out`（拿出来）/ `loot`（�
 | `params` | 第一个必须是 `Person`（执行者，也可用 `@actor` 引用） |
 | `params[].source` | 玩家菜单如何列出候选：`self` / `here`（当前位置）/ `adjacent`（相邻位置）/ `held`（手上物品）/ `ground`（地上物品）/ `people_here`（同处的人） |
 | `requires` | 条件列表，全部成立才能执行；失败时返回第一个失败条件的 `message` |
+| `plan_requires` | 可选：只在规划时加的条件（执行时不查），比如拿东西的动作不拿归别人的（`theirs`），规划器不替人计划去偷 |
 | `effects` | 操作列表，按顺序执行 |
 | `duration` | 游戏内耗时（分钟单位与引擎时钟一致） |
 | `enter_state` | 执行后让执行者进入该状态（只能用于单参数动作） |
@@ -299,18 +299,19 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 不能写"用什么、做什么"（`goal`、`item_kind`、`craft`……）：那是替 NPC 写脚本。饿了吃什么、要不要自己做，
 由需求（饥饿等）和规划器根据现有的动作决定。
 
-可选 `for`：这一段是答应谁的（雇主等），如 `"for": "Mara"`。
+没有雇佣：日程是她自己的安排，不写给谁干、不写工钱（旧世界文件里的 `for` / `pay` 读的时候丢掉）。
 
-用大模型的人：每一段在开始前一个钟头作为一条「班」（shift）放进她的待办清单，写着几点到几点、还有多久开工、
-答应了谁。去不去、什么时候动身由她看着清单定，也可以 `Drop to-do` 说不去（写明为什么）；代码不拽她过去，
-大模型这拍选的事办不成时才照清单兜底。代码只记事实：几点到岗（准时 / 晚了多久，进日志），
-收工时没去的记一笔「Missed」进日志和她的记忆。迟到、缺勤有什么后果（好感、工钱）由内容规则定。
-班和对话里答应的事都是契约（图里的 `:Contract`）：`for` 写的那个人决策时看得到一段「What Others Owe You」——
-谁几点到的、晚了多久、几点离岗几点回来、没来、说了不来（和理由）。怎么反应由他自己定。
-契约了结时引擎把事实报给规则 `after(contract(Outcome, Debtor, Owner, Kind, LateH, AwayH, What), E)`
-（Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：准时 +1、迟到超过 15 分钟 / 离岗超过 1 小时各再 -2（来了但迟到净 -1）、
-没来 -4、说了不来 -1（被欠的人对欠的人的好感），被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
-数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果（如扣工钱）。
+用大模型的人：每一段在开始前一个钟头作为一条「班」（shift）放进她的待办清单，写着几点到几点、还有多久开工。
+去不去、什么时候动身由她看着清单定，也可以 `Drop to-do` 说不去（写明为什么）；代码不拽她过去，
+大模型这拍选的事办不成时才照清单兜底。代码只记事实：几点到（进日志），收工时没去的记一笔「Missed」进日志和她的记忆。
+班是她自己的事，不欠谁，没有契约后果。
+
+对话里答应的事是契约（图里的 `:Contract`）：被答应的人决策时看得到一段「What Others Owe You」——
+谁答应了什么、办没办、说了不办（和理由）。怎么反应由他自己定。
+契约了结时引擎把事实报给规则 `after(contract(Outcome, Debtor, Owner, Kind, What), E)`
+（Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：办成 +1、没办 -4、说了不办 -1
+（被欠的人对欠的人的好感），被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
+数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果。
 
 给人弄东西也是契约（`kind: deliver`，节点上 `item` = 要的那类东西）：
 - 对话里答应给对方弄一样东西（回话的 `promise`）：她欠对方一份，没有酬劳。
@@ -320,19 +321,57 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
   接下了的不撤，放不放弃由办的人定（`Drop to-do`）。
 - 东西交到对方手上（`give`）就送到了，收尾时付酬劳（她亲手交的才付），后果走同一条规则：送到 +2，没送 / 说了不送同上。
 - 挂委托的人在「What Others Owe You」里看得到：还没人接、谁接了、送到了没有、付了多少、撤下了（为什么）。
-- 旧存档里的 `:Request {poster, kind, ...}` 节点启动时换成契约；homestead 包自己的委托板（`:Request {who, wants, state}`）不动。
+- 旧存档里的 `:Request {poster, kind, ...}` 节点启动时换成契约。
 
-工钱：日程那一段写 `"pay": N`（要有 `for`），这一班到过岗、收工时 `for` 的人付 N 张钞票（最多付他手上有的），
-双方都看得到（她的清单上写 pays N，对方那边写 paid N）。没去的不付。
+### 合约类型（`agent/contract_types.py`）：所有交易都是一笔约定
 
-不干了 / 辞人：决策目标 `End arrangement`（args = [对方名字]，reason 写为什么）。雇主选就是辞掉她，她选就是不干了：
-她日程里写给对方的那几段拿掉、没上完的班作废（契约 `ended`），对方马上收到消息。后果由规则
-`after(arrangement_ended(By, Debtor, Owner, Work, Why), E)` 定（base：被辞的人对雇主 -2，雇主对不干了的人 -1，双方都记住）。
+人和人之间的每一种交易都是一种合约，成交时一律记成约定（`agent/deals.py`，`:Contract {kind: deal}`，带 `contract` = 类型）。
+加一种合约只要写规则和一个动作，引擎不用改：
+
+- 规则（`content/<包>/rules/*.pl`）：
+  - `contract(Type, 我, Args, 约定)`：这一笔是什么样，`_{parties, terms, location}`，条款同 `deals.py`（pay / give / do / lend / let_take，各带 step）；
+  - `cannot_contract(Type, 我, Args, 为什么)`：成不了的原因；
+  - `plan_contract(Type, 我, Args)`：规划器能考虑的几笔（跟挂着卖货委托的人按类买、手上的东西卖给商人、点菜单上的菜）；
+  - `contract_would_be(Type, 我, Args, 约定)`：不管她在哪、钱够不够，这一笔会是什么样（`location` = 要到哪去成交）。
+- 动作效果：`{"op": "contract", "type": ..., "args": {...}}`，玩家、大模型点名做的那一笔：
+  - `args` 交给规则，可以用动作参数（`@seller`）；
+  - 点菜动作另写 `price`：菜单只写在这里（规则的 `menu/2` 从这里来）。
+  钱够不够、在不在卖、有没有价这些由规则查，动作里不再写一遍；成不了，规则说的原因就是失败的原因。
+- **规划不另写一份**（`contract_types.planning_deals`）：规划器不看合约动作，问规则 `plan_contract` + `contract_would_be`，
+  当这一笔一定办得成，把条款翻译成规划效果：
+  - `pay`：谁付谁多少；
+  - 给她的东西：她手上多一件那一类的（不管是哪一件、现在有没有）；
+  - 她交出去的：规则点名的那一件，按规则给的 `ops` 交过去；
+  - `location`：她得先到那里；要等别人办的每一条加一点等待代价。
+  要人替她做事（`do`）、还没定跟谁（委托板）的翻译不了，另有办法（`hire` / `post_request`）。
+  计划里这一步还原成 `deal` 动作（`c`、`type`、`args` JSON、`cash` = 她净付多少）：执行时按同样的 Args 跟规则成交，
+  规则按当时的世界挑那一件、算价钱；成不了（卖光了、人不在）这一步失败，带着原因重新规划。
+  钱：`deal` 的 `cash` 就是这一步的钱；她收钱的交易（卖东西）是挣钱的办法，钱不够时才挑（`agent/money.py`）。
+- 条款写 `now: true` 的成交时由代码当场办掉（`give` 用规则给的 `ops`，或把 `item` 那件转过去），全是当场办的约定一成交就了结（买卖），不记进记忆；办不成整笔不成、钱退回去。
+  钱只在人之间转手：没有付给设施、没人收的钱。
+- 还有要人去办的条款（点菜、请人代做），她的计划到这一步就算办完：东西由约定送来，事由对方去做。
+
+现有的类型：
+
+| type | 谁跟谁 | 条款 | 写在 |
+|---|---|---|---|
+| `order` | 客人 ↔ 店主 | 店主给一碗（待办）→ 客人付菜价 | `diner/rules/diner.pl`，动作 `order_<菜>` |
+| `buy` / `sell` | 人 ↔ 商人 / 店主 | 付价钱 / 半价，东西当场转手；买要卖家挂着这一类的卖货委托 | `base/rules/trade.pl`，rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的） |
+| `request` | 人 ↔ 还不知道是谁（`''`） | 谁送来那类东西，她付酬劳 | `base/rules/trade.pl`，动作 `post_request`；存成委托板上的一张 |
+| `help` | 人 ↔ 在场的帮手 | 帮手做一件事（他的待办）→ 她付钱 | `base/rules/trade.pl`，动作 `hire` |
+| 对话谈成的 | 说话的两个人 | 大模型列出的条款 | `agent/agreements.py` |
+
+规划器认得的（`contract_types.planning_actions`，每次规划时临时加进去，`decode_as` 还原成游戏动作）：
+- **接委托**：委托板上别人的有偿委托 = 把那类东西交给他（`give`）、拿到酬劳——挣钱和花钱可以排进同一个计划；
+- **挂委托**：目标里她要的东西，她付得起像样的酬劳（市价 × 1.2）时，可以挂委托求（代价 = 酬劳 × `coin_weight` + 4 步，要等人接）；
+- **请人代做**：动作里写 `"delegable": {"price": N}` 的（现在的内容包里还没有标的），可以付钱请在场的人代做
+  （代价 = 价钱 × `coin_weight` + 2 步；帮手怎么走过去他自己规划）。
+平面规划按"步数 + 另加的代价"比一比用不用这些（`_cheaper_without`）。
+
 `brain: routine` 的背景 NPC 和规则模式照旧直接照日程走。
 
-日程本身也是契约（`agent/arrangements.py`）：每一段是一份**长期约定**（`:Contract {kind: 'arrangement'}`，`to` = 照它过日子的人，
-`from` = 这段是给谁的，空 = 她自己的安排），每天照它生成一班 shift。`from` 不为空的是硬约定（答应别人的，失约有后果），
-自己的安排是软约定（只是习惯）。约定只有 `open` / `ended`：辞人 / 不干了就是把给对方的那几份结束（`ended_by`、`ended_t` 记着）。
+日程本身也是契约（`agent/arrangements.py`）：每一段是一份**长期约定**（`:Contract {kind: 'arrangement'}`，`to` = 照它过日子的人），
+每天照它生成一班 shift。都是她自己的安排（只是习惯）。约定只有 `open` / `ended`（日程改了，`ended_by`、`ended_t` 记着）。
 世界文件里照旧写 `routine`：建世界时照蓝图对齐（加事件重写了某人的日程：没了的结束、新的记上），读旧存档时、
 第一次用到某人的约定时，没有约定的人照 `Person.routine` 记上。之后 **`Person.routine` 是只读镜像**：
 约定一变就照还有效的几段重写，给旧的读取方用（`routine.load_person_routine`、规则里的 `prop(P, routine, _)`、网页、存档）。
@@ -414,10 +453,10 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 
 ### 钱（`agent/money.py`）
 
-钱只有一种：一张张的钞票（`item_kind = cash`，原型 `cash`，base 包里有，streets 包换成它自己的）。
+钱只有一种：一张张的钞票（`item_kind = cash`，原型 `cash`，base 包里有，diner 包换成它自己的）。
 谁手上有几张就是有多少钱；付钱就是钞票转手，钱不会凭空多出来或消失（建世界时的起始钱除外）。
 引擎里付钱、查钱、发钱只走 `agent/money.py`：`have(world, 谁)`、`pay(world, 谁, 给谁, 几张)`、`mint(world, 谁, 几张)`。
-工钱、委托板的酬劳、内容动作的买卖都走它。
+委托板的酬劳、约定里的付钱、内容动作的买卖都走它。
 
 - **动作里**：条件 `{"op": "money_gte", "person": "@c", "value": "@i.price"}`（手上够不够），
   效果 `{"op": "pay", "from": "@c", "to": "@seller", "amount": "@i.price", "scale": 0.5}`（向下取整，手上不够就给有的那些）。
@@ -445,7 +484,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 - **托人帮忙**：卡在一样东西上（目标就是要它：`Collect item` / `Accumulate items` / `Use item`，或缺口是 `find` / `learn` 一样东西），
   提示词里那一条后面写 "someone could get you X (Ask for help)"。决策目标 `Ask for help`（args = [那类东西]）：
   - `target_entity` 写一个人：去找他聊（换成 `Gain information`，reason 写明来托他什么）；他在回话里 `promise` 了，就是他欠她的一份 deliver 契约（她在委托板上正好挂着这个，就是接下那张，酬劳照旧）。
-  - 不写人：挂上委托板（`job_board.post`，酬劳照常从她手上的钱出）。
+  - 不写人：挂上委托板（一笔 `request` 合约，见上面「合约类型」；酬劳照常从她手上的钱出）。
   - 已经有人答应了这样东西、或委托已经挂着：不再托，日志里说为什么。
   打算本身不记托了谁，每次从契约里查（`intents.waiting_on`）：有人答应 / 委托挂着，提示词和对话里写在等谁（"waiting: Bea promised to get you water"），等着的时候不过期；
   东西交到她手上，下次重新规划就做得成了；对方放弃、委托撤下，就又是单纯卡着，可以再托别人。
@@ -511,14 +550,25 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 
 展开成 `craft_<id>(c, in1, in2, …, [station], l)`：手上有这些类别的材料（同类的是不同的物品），（站在 `station` 类别的设施旁）→ 材料用掉，产物到手上。最多 6 件材料。
 「类别」对得上物品的 `item_kind`（大类，如 `food`）或 `archetype`（具体是什么，如 `kale`）；`kind:<x>` 目标、委托也一样。
-可选 `skill`（练哪门手艺，homestead 的规则读它）。规则那边能读到引擎从这些数据生成的 `recipe(Id, _{at, needs: [原型-件数], makes, skill})`，配方只写这一处。
+可选 `skill`（练哪门手艺，内容规则可以读它）。规则那边能读到引擎从这些数据生成的 `recipe(Id, _{at, needs: [原型-件数], makes, skill})`，配方只写这一处。
 
 两种都是普通数据动作：PDDL 自动编译，NPC 会自己「采石头 → 做斧头 → 砍原木」。玩家那边由服务端挑材料 / 工具：`GET /api/crafting`、`POST /api/do {"action", "target"}`。
 
 ### 钱和交易
 
 - 人物的 `coins`（起始几张钞票）、`trader: true`（商人）写在世界文件里。
-- 商人手上 `for_sale: true` 的东西可以买（`buy`：按物品价格付钞票）；任何东西都能卖给商人（`sell`：拿价格的一半，向下取整）。
+- **在卖就是挂着卖货委托**（`agent/sales.py`，`:Contract {kind: 'sale', to: 卖家, item: 那一类}`）：按类挂（"Mara 卖鱼"），
+  没有 `for_sale` 这样的属性。挂和撤都由规则做（图操作 `offer` / `withdraw_offer`）：
+  - 商人（`trader`）手上有他 `sells` 的那一类、又没挂着 → 挂上（`rpg/rules/market.pl`）；
+  - 店面容器（`shop: true`，归谁看 OWNS 边，如 diner 柜台、base 的摊子 `shop_stall`——一箱货 `crate` 放上去是三个面包）里摆着的 → 主人按 archetype 挂上；放进去的没主的东西归容器的主人（`base/rules/trade.pl`）；
+  - 卖光了（这一类一件都没了）→ 撤下。
+- 卖家的货：手上拿着的，或他的店面容器里的。买：`buy`（跟在场的商人买他手上的）、`buy_from`（店面容器里的，主人不在也行，钱付给主人），
+  或者只说哪一类（`args: {kind, seller}`，规划出来的 `deal` 就是这样）：卖家的货里挑一件。
+  价钱是物品的 `price`（市场规则定），还没有就按 `value`。任何东西都能卖给商人（`sell`：拿价格的一半，向下取整）。
+  都是当场办完的合约（`base/rules/trade.pl`）：没挂委托买不成，商人手上的钱不够半价就卖不成。
+- 东西归谁看 OWNS 边：从别人的店面容器、箱子里拿走不付钱就是偷（`social.pl`）。规划器不替她计划去偷：快照里归别人（活着的人）的东西记 `theirs`，
+  拿东西的动作（`take_out` / `pick_up` / `loot`）写着只在规划时生效的 `plan_requires`（不拿 `theirs` 的）；大模型自己点名要拿照样能拿，后果走偷窃规则。
+- 客户端把容器里在卖的东西拖进包里是买（`buy_from`），按住 Shift 是直接拿（偷）。
 - 条件里的 `value` 可以引用另一个实体的属性：`{"op": "money_gte", "person": "@c", "value": "@i.price"}`。
 - `GET /api/trade/{npc}` 列出商人卖什么、你能卖什么。
 
@@ -620,8 +670,7 @@ after(take(A, I, _), _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person
 | `groups.pl` | 群体：成员（沿 PART_OF 继承）、种类的默认特性、亲疏、提示词、对人做的事传到他的群体、入会 / 退出 / 转正、界面卡片 |
 | `group_life.pl` | 群体随时间变化：结盟成伙、散伙；地盘、控制者、张力 → 立场、忠诚、分裂 / 另立门户 / 外来者、招募、升格、解散；编年史 |
 
-别的包：`streets/rules/street.pl`（保护费、收数、过界、差人、砸场、工钱、房租、钱的面板）、
-`rpg/rules/market.pl`（供需定价、商店缺货、上架）、`rpg/rules/alliance.pl`（提出结盟之后）。
+别的包：`rpg/rules/market.pl`（供需定价、商店缺货、上架）、`rpg/rules/alliance.pl`（提出结盟之后）。
 
 ### 群体
 
@@ -649,84 +698,3 @@ tick_period(12.5).
 tick(_{op: add_prop, entity: F, label: 'Item', prop: fuel, delta: -5, min: 0}) :-
     every(12.5), prop(F, archetype, campfire), prop(F, fuel, N), N > 0.
 ```
-
-
----
-
-## 8. 据点和居民（`content/homestead/`）
-
-据点就是一个群体（`kind: homestead`，特性 `household`、`landed`：名下的地没人看着也不流失）。它控制的地点，
-以及这些地点里的室内房间，就是「家」。居民是它的直接成员，身上的属性写在世界文件的 `props` 里：
-
-```json
-{ "name": "Wren", "located_at": "Fields",
-  "props": { "work": "farmer", "hobby": "gardening", "skills": { "farming": 3 }, "hunger": 20, "fatigue": 10 } }
-```
-
-人物的 `props` 会原样写到人物身上（字典 / 列表存成 JSON），任何内容包的规则都能读。
-
-**需求**（`rules/needs.pl`，只管有 `hunger` 属性的人）：
-- `hunger` 醒着每小时 +3、睡着 +1；吃东西减掉食物 `value × 3`（base 的 `use_item`）。≥ 50 想去吃：先吃手上的，再吃同一处或家里的（顶饱的先吃，别人的不碰）。≥ 85 手上有吃的就马上吃；到 100 掉血。
-- `fatigue` 醒着每小时 +5；睡在自己的床上每小时恢复 `6 + 3 × 品质`（床在室内再 +2），别处只恢复 4。≥ 70（夜里 ≥ 30）想回自己的床睡；≥ 95 就地睡下。睡够了而且天亮了就醒，饿坏了也会醒。
-- 床：`item_kind: bed` 的物品，`owner` 是谁的床、`quality` 1..5；没床的居民会自己认领家里没主的床。
-
-**职业和爱好**（`rules/jobs.pl`）是数据。职业只写**她在乎什么**（`cares`），不写怎么做：
-
-```prolog
-job(farmer, _{skill: farming, cares: [plots],       text: "keep the plots tended"}).          % 地都照料好了
-job(cook,   _{skill: cooking, cares: [stock(meal)], text: "keep a meal ready in the stockpile"}). % 储物处有饭
-hobby(music, _{skill: music, cheer: true, text: "play music for whoever is around"}).
-```
-
-- `stock(Kind)`：家里储物处那块地上有一件这类东西；`plots`：家里的地块都没有活（地块的 `needs_care`）。
-- 哪样没做到，就是她**待办清单**上的一条杂务（规则 `chore/2`，见 `agent/todos.py`），和答应别人的事排在一起
-  （清单不排轻重）。上工时间（8–17 点，没写日程的居民）里能办，
-  下了工还挂着、只是现在不办；做到了（规则不再列出）就从清单上拿掉。
-  办的时候交给规划器（`Achieve`）：做饭用 `recipes/` 的配方，柴用劈木头的配方（`split_log`），地用 `tend`。
-  规则不凭空产出东西，技能也是做事时涨的（配方、`tend`）。
-- 先办哪件、要不要先顾自己（渴了、累了），由大模型决策时看着清单自己定：选 `Do to-do`（args = 清单上的序号）
-  就办那件。这拍选了别的又办不成时，代码兜底接着办清单上的事。
-- 答应别人的事不会自己过期：清单上写着每件答应了多久，不想办了由大模型选 `Drop to-do`（args = 序号，reason 写为什么），
-  记进她的记忆。杂务不能放下，做到了自己会下来。
-- 要能干活：自己有一张**屋檐下的床**、家里有**储物处**（`item_kind: stockpile`）、不能饿坏累垮。缺了什么料、什么设施，规划时自然会发现。
-- 爱好是她喜欢怎么消磨晚上：17–21 点去设施那儿 `pastime`，一小时手艺涨 `0.05 × 效率`，奏乐让在场的人高兴。
-  爱好不凭空出东西：木雕要用配方 `whittle_figure`（一块柴在木工凳上刻）。
-  效率 = `(1 + 技能/10) × (0.7 + 0.1 × 床的品质) × (0.9 + 0.04 × 对当家人的好感)` × 士气。
-- 面板：`panel(_, home, Card)`，居民的职业、爱好、能不能干、为什么、效率、饥饿、疲劳、床，以及储物处的存货。
-
-示例世界：`worlds/homestead.json`（Hollowbrook：农夫、樵夫、厨子和一个刚来、还没有床的学徒；六块地、种子、一点存粮和柴、玩家手上 5 个铜板）。
-
-### 玩法规则（都只是规则和数据，一个文件一套）
-
-| 文件 | 内容 | 数据（加一种写一行） |
-|---|---|---|
-| `seasons.pl` | 一年四季，每季 7 天；每天的天气按季节的概率表（可复现）；天气特性：`waters` 地自己湿、`storm` 户外的活停下、`harsh` / `heat` 户外更累、`cold` 夜里要烧柴（没柴睡不好）、`frost` 庄稼不长；每天早上进新闻；`panel(_, calendar, …)` 含后三天的天气 | `weather_odds/2`、`weather_trait/2` |
-| `farming.pl` | 地块（`item_kind: plot`）：荒着 → 翻地 → 播种 → 浇水 / 除草 → 熟了 → 收割；每天早上浇过水或昨天下雨的长一天，连着两天没水（酷暑一天）就枯，不在季节里就枯，熟了三天没收就烂；`tend` 动作一次做最要紧的一件事（声明效果：`needs_care` 变 false，规划器靠它知道去照料）；每小时更新地块的 `needs_care`；以种地为业的人用储物处的种子、收成放回储物处；收成 = 产量 + 播种人技能 / 4，有机会留下种子 | `crop/2`（种子、季节、天数、产量、产物、耐寒） |
-| `crafting.pl` | 配方是数据（`recipes/*.json`，见上文 RPG 一节），展开成 `craft_<id>` 动作，规划器看得见；这里只管做完练手艺，和配方面板 | 引擎从配方数据生成的 `recipe(Id, _{at, needs, makes, skill})` |
-| `promises.pl`（base 包） | 说到做到：对话里答应给对方弄一样东西（回话 JSON 的 `promise`），或接下了委托板上的委托，引擎记一份契约（`:Contract {kind: deliver, to: 她}`）；她就想去办（`Fulfil request`），怎么弄到——拿、采、做、买——交给规划器；交到对方手上就送到了 | 读 `Contract` 节点 |
-| `requests.pl` | 委托板：居民每天早上看家里缺什么、自己缺什么，贴 `:Request`（每人一条、每类一条，三天期限）；交给他（`give`）或放进储物处（`drop`）就算；完成：好感 +3、忠诚 +1、领功的人 `renown` +1；过期：对当家人好感 −2、忠诚 −0.5；`panel(_, board, …)`、`plea/1` | `need/4`、`request_kind/3` |
-| `policies.pl` | 政令：家里立着的告示（`item_kind: edict`，`policy` = 名字，建造菜单放、`revoke` 动作撤）；同时生效 2 + renown / 5 条；休息日、配给、集市日（多出来的卖成铜板）、守夜（烧火把）、节庆、劳动号子；士气（政令系数 × 心情）乘进效率；秋天最后一天总有丰收宴 | `policy/2`、`mood_morale/2` |
-| `events.pl` | 夜里害虫糟蹋庄稼（稻草人、守夜挡得住）、冬夜狼叼走存粮、风暴打坏庄稼；晴天可能来货郎车，待一天、按顺序卖三样，`barter` 动作用手上的铜板买 | `pest/2`、`peddler_offer/2` |
-| `romance.pl` | 亲近（`FOND`，不像好感那样很快回落）：合得来、不讨厌的居民待在一起就涨；够了就在晚上表白成恋人（`PARTNER`），有人吃醋；再够了、在一起够久就成家（新的 `family` 群体，`PART_OF` 据点）；好感太差就分手；恋人隔天晚上想待在一起 | 常量；`props.compat` 覆盖合不合得来 |
-| `ambitions.pl` | 志向：每个居民心里一件长远的事（成为行家、睡上好床、找到心上人、成家、人缘好、粮仓满、有个位置、攒点钱）；达成：新闻、自豪、忠诚、对当家人好感；十天达不成就不安分、忠诚往下掉，掉光了就离开据点；想要好床的会在委托板上求 `bed_slats`，收到就装到床上 | `ambition/2` + `ambition_fits/2` + `ambition_done/2` |
-
-`jobs.pl` 留了两个钩子给别的规则：`day_off(P)`（今天放假）和 `morale(P, M)`（士气系数）。
-界面：玩家状态里的 `panels` 是规则给的全部面板（名字 → 内容），客户端原样列出。
-
-例：加一种作物只要一行规则加两个原型（种子带 `script.initial_state.crop`）：
-
-```prolog
-crop(carrot, _{seed: carrot_seed, seasons: [spring, autumn], days: 3, yield: 4, product: carrot}).
-```
-
-### `want` 指定动作参数（`args`）
-
-`want/2` 给的目标 `'Perform action'` 除了动作名（`target`）和先走去哪（`at_location`），还可以带 `args`：
-执行者之外的参数，按动作声明的顺序。规则因此能一步一步点名要做什么，不需要规划器去猜：
-
-```prolog
-want(P, _{goal: 'Perform action', target: craft,   args: ['KitchenHearth'],            at_location: 'Cottage', ...}).
-want(P, _{goal: 'Perform action', target: give,    args: ['CabbageSoup', 'Keeper', 'Yard'], at_location: 'Yard', ...}).
-want(P, _{goal: 'Perform action', target: pick_up, args: ['Cabbage1', 'Yard'],          at_location: 'Yard', ...}).
-```
-

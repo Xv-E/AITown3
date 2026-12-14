@@ -527,6 +527,50 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
             _money_amount(op_spec.get("amount"), op_spec.get("scale"), ctx))
         return
 
+    if op in ("offer", "withdraw_offer"):
+        # 卖货委托（agent/sales.py）：挂上 / 撤下「seller 卖 kind 这一类」
+        import sales
+        from combat import now
+
+        seller = str(resolve_token(op_spec["seller"], ctx))
+        kind = str(resolve_token(op_spec["kind"], ctx))
+        if op == "offer":
+            sales.offer(world, seller, kind, at=now(world))
+        else:
+            sales.withdraw(world, seller, kind, str(op_spec.get("why") or ""))
+        return
+
+    if op == "contract":
+        # 合约（agent/contract_types.py）：做这个动作的人跟人成交一笔约定（规则 contract/4 定条款）；
+        # 当场办的当场办掉，要人办的进各人待办；成不了就算这一步失败。
+        # type / args 也可以是动作参数（deal 动作：规划出来的一笔，args 是 JSON 文本）
+        import json
+
+        import contract_types
+        from combat import now
+
+        def _args(v: Any) -> Any:
+            if isinstance(v, dict):
+                return {k: _args(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [_args(x) for x in v]
+            return resolve_token(v, ctx) if isinstance(v, str) and v.startswith("@") else v
+
+        who = str(resolve_token(op_spec.get("by") or "@actor", ctx))
+        type_ = _args(op_spec.get("type") or "")
+        args = _args(op_spec.get("args") or {})
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                raise ValueError(f"Bad deal args: {args}") from None
+        if not isinstance(args, dict):
+            raise ValueError("Deal args must name what is traded")
+        deal, said = contract_types.place(world, str(type_), who, args, now=now(world))
+        if deal is None:
+            raise ValueError(said)
+        return
+
     if op == "transfer":
         # from 身上至多 count 件 kind 类物品交给 to（如付钱：一张钞票一件）；成叠的（钞票）按数量挪（agent/stacks.py）
         frm = resolve_token(op_spec["from"], ctx)
@@ -623,7 +667,10 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         world.add_entity(name, entity_type="Item", **props)
         held_by = op_spec.get("held_by")
         located_at = op_spec.get("located_at")
-        if held_by:
+        inside = op_spec.get("in")
+        if inside:  # 放进一个容器（柜台里多一碗）
+            world.link_entities(resolve_token(inside, ctx), "Item", name, "Item", "CONTAINS")
+        elif held_by:
             holder = resolve_token(held_by, ctx)
             world.link_entities(holder, "Person", name, "Item", "HAS_ITEM")
         elif located_at:

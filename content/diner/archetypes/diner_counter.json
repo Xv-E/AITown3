@@ -2,25 +2,21 @@
   "archetype": "diner_counter",
   "item_kind": "diner_counter",
   "portable": false,
+  "container": true,
+  "shop": true,
   "value": 0,
-  "description": "The diner's counter with a big pot of stew. One note a bowl.",
+  "description": "The diner's counter. Bowls of stew sit on it, ready to buy.",
   "accepts_from": [
-    "kind:cash",
     "kind:dish"
   ],
   "script": {
-    "lore": "Pay a note here for a bowl of stew; the note goes to the owner. Each pot of stew the cook puts on the counter serves four bowls.",
-    "initial_state": {
-      "stock": 4,
-      "takings": 0,
-      "owner": ""
-    },
+    "lore": "Bowls of stew on the counter are the owner's, for sale: buy one (buy_from) and the money goes to her. Taking one without paying is stealing. A pot of stew the cook puts on the counter makes four bowls.",
     "alerts": [
       {
         "when": {
-          "prop_lte": [
-            "stock",
-            1
+          "contains_lt": [
+            "bowl_of_stew",
+            2
           ]
         },
         "signal": "urgent",

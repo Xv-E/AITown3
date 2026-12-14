@@ -39,6 +39,8 @@ gift_delta(G, D) :- ( player(G) -> const(player_gift_trust, D) ; const(gift, D) 
 % 买卖：东西归买的人；双方好感各升一点
 after(buy(C, I, S, _), E) :- now(T), traded(C, S, I, C, T, E).
 after(sell(C, I, B, _), E) :- now(T), traded(C, B, I, B, T, E).
+% 在店面容器（diner 柜台）里买：卖家是容器的主人
+after(buy_from(C, I, Box, _), E) :- rel('OWNS', S, Box), now(T), traded(C, S, I, C, T, E).
 
 traded(_, _, I, Buyer, _, _{op: unlink, a: O, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
     owner(I, O), O \== Buyer.

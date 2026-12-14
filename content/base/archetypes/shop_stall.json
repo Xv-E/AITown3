@@ -3,16 +3,24 @@
   "item_kind": "stall",
   "portable": false,
   "value": 0,
-  "description": "A goods stall. Pay a coin to get bread.",
-  "accepts_from": ["kind:cash", "kind:crate"],
+  "container": true,
+  "shop": true,
+  "description": "A goods stall. Loaves of bread sit on it for sale; the owner restocks it from crates.",
+  "accepts_from": [
+    "kind:crate"
+  ],
   "script": {
-    "lore": "The stall sells bread for a coin. Each crate of goods restocks three loaves.",
-    "initial_state": { "stock": 2 },
+    "lore": "The stall is its owner's shop: the bread on it is theirs and is on sale. Buying a loaf pays the owner; taking one without paying is stealing. Each crate of goods puts three loaves on it.",
     "alerts": [
       {
-        "when": { "prop_lte": ["stock", 0] },
+        "when": {
+          "contains_lt": [
+            "bread",
+            1
+          ]
+        },
         "signal": "urgent",
-        "message": "The stall is sold out.",
+        "message": "The stall is sold out: put a crate of bread on it.",
         "audience": "works_at"
       }
     ]

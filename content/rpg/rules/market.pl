@@ -5,7 +5,8 @@
 % 每个游戏小时（tick 阶段 market）：
 %   商店缺货      商人（Person.trader）的 sells 列出卖哪几类、每类备几件（shop_stock，默认 1）；
 %                 缺的记成需求，也成了他自己想做的事（want：Collect item kind:<类别>，规划器去采集、制造或收购）
-%   上架          商人手上属于他卖的那几类东西 for_sale = true（做完任何事之后也马上上架）
+%   上架          商人手上有他卖的那一类、又没挂着：挂一份卖货委托（agent/sales.py；做完任何事之后也马上挂）。
+%                 卖光了由 base/rules/trade.pl 撤下
 %   价格          price = value × 稀缺 × 需求，夹在 0.5–3 倍之间，至少 1
 %                 稀缺 = (基准数量 + 2) / (现有数量 + 2)    基准 = 第一次看到这类东西时世上有几件
 %                 需求 = 1 + 0.15 × 最近的需求（有人买、商店缺货都会加；每小时衰减 30%）
@@ -16,7 +17,7 @@
 :- discontiguous after/2, context/2, context/3, panel/3, want/2.
 
 reads(label('MarketGood')).
-reads(label('Item', [value, item_kind, price, for_sale])).
+reads(label('Item', [value, item_kind, price])).
 
 const(min_factor, 0.5).
 const(max_factor, 3.0).
@@ -45,7 +46,7 @@ shop_stock(P, N) :- ( prop(P, shop_stock, N0), number(N0) -> N = N0 ; N = 1 ).
 
 held(P, K, N) :- aggregate_all(count, (rel('HAS_ITEM', P, I), kind_of(I, K)), N).
 shortage(P, K) :- sells(P, Ks), shop_stock(P, S), member(K, Ks), held(P, K, N), N < S.
-unlisted(P, I) :- sells(P, Ks), rel('HAS_ITEM', P, I), kind_of(I, K), memberchk(K, Ks), \+ prop(I, for_sale, true).
+unlisted(P, K) :- sells(P, Ks), member(K, Ks), \+ offering(P, K), once(( rel('HAS_ITEM', P, I), kind_of(I, K) )).
 
 good(K, Key, V) :- node('MarketGood', K), prop(K, Key, V).
 
@@ -59,9 +60,9 @@ factor(Base, Supply, Demand, F) :-
 
 market_due :- market_period(P), every(P).
 
-tick(market, E) :- market_due, ( unlisted(_, I), listed(I, E) ; market_effects(Es), member(E, Es) ).
+tick(market, E) :- market_due, ( unlisted(P, K), listed(P, K, E) ; market_effects(Es), member(E, Es) ).
 
-listed(I, _{op: set_prop, entity: I, label: 'Item', prop: for_sale, value: true}).
+listed(P, K, _{op: offer, seller: P, kind: K}).
 
 market_effects(Es) :-
     findall(K, ( node('Item', I), kind_of(I, K), prop(I, value, V), number(V), V > 0 ), Ks0), sort(Ks0, Present),
@@ -94,9 +95,9 @@ after(buy(_, I, _, _), E) :-
     ( E = _{op: merge_node, label: 'MarketGood', name: K, props: _{}}
     ; E = _{op: add_prop, entity: K, label: 'MarketGood', prop: demand, delta: 1} ).
 after(Event, E) :-
-    compound(Event), arg(1, Event, Who), atom(Who), unlisted(Who, I),
-    (   listed(I, E)
-    ;   format(atom(T), "Put ~w up for sale", [I]), E = _{op: note, text: T}
+    compound(Event), arg(1, Event, Who), atom(Who), unlisted(Who, K),
+    (   listed(Who, K, E)
+    ;   format(atom(T), "Put ~w up for sale", [K]), E = _{op: note, text: T}
     ).
 
 % ---------------------------------------------------------------------

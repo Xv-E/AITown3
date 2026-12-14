@@ -64,8 +64,16 @@ class Recipe:
     ops: List[Dict[str, Any]] = field(default_factory=list)
 
     def moves(self, prop: str, direction: str) -> bool:
-        """这样用法会不会把目标的 prop 往 direction（up / down / set）推。"""
+        """这样用法会不会把目标的 prop 往 direction（up / down / set）推。
+        prop = "contents"、up：往目标（容器）里放东西（spawn_item in @target，或 link @target CONTAINS ...）。"""
         for op in self.ops:
+            if prop == CONTENTS:
+                if direction == "up" and (
+                        (op.get("op") == "spawn_item" and str(op.get("in") or "") == "@target")
+                        or (op.get("op") == "link" and str(op.get("a") or "") == "@target"
+                            and str(op.get("rel") or "").upper() == "CONTAINS")):
+                    return True
+                continue
             if str(op.get("entity") or "") != "@target" or str(op.get("prop") or "") != prop:
                 continue
             if op.get("op") == "add_prop":
@@ -78,6 +86,9 @@ class Recipe:
             elif op.get("op") == "set_prop":
                 return True
         return False
+
+
+CONTENTS = "contents"  # 告警 contains_lt 想要的：容器里的东西多起来（agent/item_scripts.py 的 wanted_change）
 
 
 @dataclass
@@ -110,7 +121,7 @@ class WorldView:
 
 def recipe_from_interaction(inter: Any) -> Recipe:
     produces: List[str] = []
-    for op in getattr(inter, "ops", None) or []:
+    for op in getattr(inter, "planned_ops", None) or getattr(inter, "ops", None) or []:
         if op.get("op") != "spawn_item":
             continue
         if str(op.get("held_by") or "") != "@actor":
