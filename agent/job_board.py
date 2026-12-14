@@ -101,18 +101,31 @@ def helping_with(world, who: str, kind: str) -> str:
     return next((r["poster"] for r in others if not r["taker"] and r["poster"] in aiming), "")
 
 
-def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "") -> Optional[Dict[str, Any]]:
+def fair_reward(world, kind: str) -> int:
+    """像样的酬劳：市价 × 1.2（不看谁出）。"""
+    return max(1, round(_price(world, kind) * REWARD_MARKUP))
+
+
+def reward_for(world, poster: str, kind: str) -> int:
+    """挂委托给多少酬劳：市价 × 1.2，不超过他手上的钱（守恒）；没钱也能求人，只是没酬劳。"""
+    have = _coins(world, poster)
+    return max(1, min(have, fair_reward(world, kind))) if have > 0 else 0
+
+
+def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "",
+         reward: Optional[int] = None, contract: str = "request") -> Optional[Dict[str, Any]]:
     """挂一张委托（同一人同一类已经有就不再挂）：一份还没人接的 deliver 契约。返回新挂的（或 None）。
-    正在替别人弄这类东西的不挂：那只是把别人的委托原样再挂一遍。"""
+    这是一种合约（agent/contract_types.py 的 request：谁送来、他付酬劳），由 contract_types.make 调来；
+    reward 不给就按 reward_for 算。正在替别人弄这类东西的不挂：那只是把别人的委托原样再挂一遍。"""
     import contracts
 
     kind = (kind or "").strip().lower()
     if not kind or open_request(world, poster, kind) or helping_with(world, poster, kind):
         return None
-    have = _coins(world, poster)
-    reward = max(1, min(have, round(_price(world, kind) * REWARD_MARKUP))) if have > 0 else 0  # 没钱也能求人，只是没酬劳
+    reward = reward_for(world, poster, kind) if reward is None else max(0, min(int(reward), _coins(world, poster)))
     todo = {"type": "deliver", "for": poster, "kind": kind, "what": kind, "why": str(reason or "")[:200],
-            "since": float(at), "source": "board", "pay": int(reward), "had": _held(world, poster, kind)}
+            "since": float(at), "source": "board", "pay": int(reward), "had": _held(world, poster, kind),
+            "contract": contract}
     contracts.put(world, contracts.OFFER, todo, key=f"{poster}|{kind}")
     return {"id": todo["cid"], "poster": poster, "kind": kind, "reward": reward, "reason": reason}
 
@@ -225,19 +238,28 @@ def requests_view(world, viewer: str = "") -> List[Dict[str, Any]]:
 
 
 def prompt_text(world, me: str) -> str:
-    """决策 prompt：别人在求什么、还没人接的（自己接下的在待办清单上，不重复）。"""
+    """决策 prompt：别人在求什么、还没人接的（自己接下的在待办清单上，不重复）。
+    带上算账要的数：那类东西市价多少、他现在付不付得出说好的报酬、她手上有没有现成的（交出去就没了）。"""
     lines = []
     for r in open_requests(world, exclude=me):
         if r.get("taker"):
             continue
-        pay = f"pays {r.get('reward')} cash" if r.get("reward") else "no pay"
-        lines.append(f"- {r['poster']} needs {r['kind']} ({pay}). Help with goal Fulfil request, target {r['poster']}.")
+        promised = int(r.get("reward") or 0)
+        if promised:
+            can = min(promised, _coins(world, r["poster"]))
+            pay = f"pays {promised} cash" + (f", but has only {can}" if can < promised else "")
+        else:
+            pay = "no pay"
+        worth = f"; one is worth about {_price(world, r['kind'])}"
+        mine = f"; you have {_held(world, me, r['kind'])}" if _held(world, me, r["kind"]) else ""
+        lines.append(f"- {r['poster']} needs {r['kind']} ({pay}{worth}{mine}). "
+                     f"Help with goal Fulfil request, target {r['poster']}.")
     return "\n".join(lines[:6])
 
 
 def migrate(world) -> int:
     """旧存档：(:Request {poster, kind, ...}) 节点换成 deliver 契约，然后删掉。
-    只认引擎委托板的那种（有 poster）；homestead 包自己的委托板（:Request {who, wants, state}）不动。"""
+    只认引擎委托板的那种（有 poster）。"""
     import contracts
 
     rows = world.run_query("MATCH (r:Request) WHERE r.poster IS NOT NULL RETURN properties(r) AS r") or []

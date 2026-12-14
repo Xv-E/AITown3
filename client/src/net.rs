@@ -2520,18 +2520,14 @@ pub struct MindData {
     pub agenda: AgendaView,
 }
 
-/// What they have to do and who owes whom: the to-do list (chores, promises, shifts), what
-/// others owe them, who they work for and who works for them.
+/// What they have to do and who owes whom: the to-do list (chores, promises, shifts) and what
+/// others owe them.
 #[derive(Deserialize, Clone, Default)]
 pub struct AgendaView {
     #[serde(default)]
     pub todos: Vec<TodoView>,
     #[serde(default)]
     pub owed: Vec<String>,
-    #[serde(default)]
-    pub works_for: Vec<String>,
-    #[serde(default)]
-    pub employs: Vec<String>,
     #[serde(default, deserialize_with = "lenient_string")]
     pub error: String,
 }
@@ -2592,11 +2588,6 @@ pub struct RoutineSlotView {
     pub notes: String,
     #[serde(default)]
     pub now: bool,
-    /// Who this part of the day is promised to (an employer); "" = their own habit.
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub r#for: String,
-    #[serde(default)]
-    pub pay: f64,
 }
 
 #[derive(Deserialize, Clone, Default)]

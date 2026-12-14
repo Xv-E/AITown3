@@ -335,8 +335,11 @@ def validate_action_spec(spec: Dict[str, Any]) -> Optional[str]:
             "Person",
             "Item",
             "Location",
+            "Text",  # 一个词（要哪类东西……）：只给不进规划器的动作用（planning: false），见 post_request
         ):
-            return f"{name}: each param needs name and type Person/Item/Location"
+            return f"{name}: each param needs name and type Person/Item/Location/Text"
+        if p.get("type") == "Text" and spec.get("planning") is not False:
+            return f"{name}: a Text param only works in an action with \"planning\": false"
     if params[0].get("type") != "Person":
         return f"{name}: first param must be the acting Person"
     cap = spec.get("capability")

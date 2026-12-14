@@ -1,6 +1,6 @@
 {
   "name": "diner",
-  "description": "A small-town diner economy: customers pay one note a bowl at the counter (the note goes to the owner), the cook turns produce into pots of stew that refill the counter, the grocer picks produce in the garden and sells it. Money only changes hands.",
+  "description": "A small-town diner economy: bowls of stew sit on the owner's counter for sale (buying one pays her; taking one is stealing), pots of stew cooked from produce refill the counter, the grocer picks produce in the garden and sells it. Money only changes hands.",
   "requires": [
     "base",
     "village",

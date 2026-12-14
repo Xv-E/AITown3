@@ -21,6 +21,7 @@ reads(rel('ALLY')).
 reads(rel('MEMBER_OF')).
 reads(rel('WITNESSED')).
 reads(rel('OWNS')).
+reads(rel('ENTRUSTED')).
 
 % ---------------------------------------------------------------------
 % 常量
@@ -45,6 +46,8 @@ player(P) :- once(( prop(P, is_player, true) ; prop(P, role, player) )).
 guard(P) :- prop(P, guard, true).
 ally(A, B) :- rel('ALLY', A, B).
 owner(Item, O) :- rel('OWNS', O, Item).
+% 主人在一笔约定里借给他 / 准他拿（deals.py 写的 (:Item)-[:ENTRUSTED]->(:Person)）：拿着不算偷
+entrusted(Item, P) :- rel('ENTRUSTED', Item, P).
 recent(T) :- now(Now), const(combat_memory, M), Now - T =< M.
 
 % NPC 对玩家的好感就是信任值；其余看 FEELS 边，没有就是 0。推演里的 feel 效果叠加上去。
@@ -104,11 +107,11 @@ explain(hatred(V), A, B, T) :- format(atom(T), "~w hates ~w (feeling ~w)", [A, B
 explain(war(GA, GB), A, B, T) :- format(atom(T), "~w's ~w is hostile to ~w's ~w", [A, GA, B, GB]).
 
 % ---------------------------------------------------------------------
-% 偷窃：拿走一件还活着的别人的东西，而且主人不当你是盟友
+% 偷窃：拿走一件还活着的别人的东西，而且主人不当你是盟友、也没在约定里准你拿
 % ---------------------------------------------------------------------
 
 theft(Taker, Item, Owner) :-
-    owner(Item, Owner), Owner \== Taker, alive(Owner), \+ ally(Owner, Taker).
+    owner(Item, Owner), Owner \== Taker, alive(Owner), \+ ally(Owner, Taker), \+ entrusted(Item, Taker).
 
 % 「拿走」的几种做法：从地上捡（take 能力）、从箱子里取（take_out）、从尸体上搜（loot）。
 % 东西归谁不看它放在哪：箱子里别人的东西照样是别人的，拿了就是偷。

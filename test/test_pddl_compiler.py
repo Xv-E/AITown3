@@ -356,17 +356,26 @@ def test_a_log_needs_an_axe_first():
 
 
 def test_with_coins_buying_is_a_way_to_get_things():
+    """买是规则说的一笔（Reed 挂着卖斧子）：规划动作 = 到河边、付 8、手上多一把斧子；带钱规划时钱够才行。"""
+    from rule_facts import deals_for
+
     snap = _camp()
     del snap.objects["Rock"], snap.objects["Stick"]
     snap.location.pop("Rock"), snap.location.pop("Stick")
     snap.objects["Kai"] = ("Person", {"hp": 100, "coins": 20})
-    snap.objects["Axe1"] = _item("axe", for_sale=True, price=8)
+    snap.objects["Axe1"] = _item("axe", price=8)
     snap.holder["Axe1"] = "Reed"
-    c = compile_pddl(snap, "Kai", [{"op": "has_item", "person": "@self", "item": "kind:axe"}],
-                     config=PlanningConfig())
+    deals = deals_for(snap, "Kai", offers=[("Reed", "axe")])
+    assert [d["name"] for d in deals] == ["deal--buy--axe--Reed"]
+    want = [{"op": "has_item", "person": "@self", "item": "kind:axe"}]
+    c = compile_pddl(snap, "Kai", want, config=PlanningConfig(extra_actions=deals))
     _, plan = _solve(c)
-    assert plan[-1][0] == "buy" and plan[-1][1][1] == "Axe1", plan
-    assert "(>= (coins" in c.domain and "(price ?" in c.domain
+    assert plan == [("move", ["Kai", "Forest", "River"]),
+                    ("deal", ["Kai", "buy", '{"kind":"axe","seller":"Reed"}', "8"])], plan
+    assert "(>= (coins kai) 8)" in c.domain.lower()
+    snap.objects["Kai"] = ("Person", {"hp": 100, "coins": 5})
+    c = compile_pddl(snap, "Kai", want, config=PlanningConfig(extra_actions=deals))
+    assert not solve_pddl(c.domain, c.problem, engines=["unified_planning"])["success"], "5 coins don't buy it"
 
 
 def test_an_npc_walks_over_to_propose_an_alliance():

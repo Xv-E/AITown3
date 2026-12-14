@@ -1,0 +1,17 @@
+{
+  "id": "bowl_of_stew",
+  "label": "Bowl of stew",
+  "inputs": [
+    {
+      "kind": "produce",
+      "count": 1
+    }
+  ],
+  "station": "stove",
+  "output": {
+    "archetype": "bowl_of_stew"
+  },
+  "duration": 1,
+  "skill": "cooking",
+  "description": "Cook a single bowl of stew on the stove from a basket of produce (for an order)."
+}

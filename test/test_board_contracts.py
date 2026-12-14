@@ -64,13 +64,13 @@ def test_a_posted_request_is_an_offer_nobody_has_taken(board):
     assert job_board.post(board, "Oren", "water", at=1) is None  # 同一人同一类只挂一张
     assert _status(board) == [("Oren", "", "open")]
     assert job_board.open_requests(board)[0]["taker"] == ""
-    assert "Oren needs water (pays 4 cash)" in job_board.prompt_text(board, "Ada")
+    assert "Oren needs water (pays 4 cash; one is worth about 3)" in job_board.prompt_text(board, "Ada")
     assert job_board.prompt_text(board, "Oren") == ""  # 自己挂的不给自己看
 
 
 def test_someone_getting_it_for_another_does_not_post_it_again(board):
     """Lin 打算去办 Bo 的委托（还没接下），自己弄不到：不能把同一类东西再挂一张——那只是原样转发。"""
-    import intents
+    import contract_types
     import job_board
     import todos
 
@@ -80,8 +80,9 @@ def test_someone_getting_it_for_another_does_not_post_it_again(board):
                               "missing": "Compiled PDDL: no plan found"}]}
     assert job_board.helping_with(board, "Lin", "water") == "Oren"
     assert job_board.post(board, "Lin", "water", at=5) is None
-    cand, said = intents.ask(board, "Lin", {"goal": "Ask for help", "args": ["water"]}, now=5)
-    assert cand is None and "Oren asked for" in said
+    deal, said = contract_types._post(board, {"terms": [{"kind": "give", "for": "Lin", "what": "water"}]},
+                                      now=5, type_="request")
+    assert deal is None and "Oren asked for" in said
     assert job_board.helping_with(board, "Lin", "bread") == ""  # 别的东西照样能求人
 
     board.intents = {}

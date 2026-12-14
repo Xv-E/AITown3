@@ -26,8 +26,8 @@ class GoalTerm(Enum):
     FULFIL_REQUEST = "Fulfil request"
     DO_TODO = "Do to-do"
     DROP_TODO = "Drop to-do"
-    END_WORK = "End arrangement"
     ASK_HELP = "Ask for help"
+    ORDER = "Order"
 
 
 @dataclass
@@ -155,17 +155,17 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
         pddl_predicates=[],
         example="Drop to-do 1",
     ),
-    GoalTerm.END_WORK: GoalDefinition(
-        term=GoalTerm.END_WORK,
-        description="结束和某人的雇佣（args=[对方名字]，reason 写为什么）：你雇的人，就是辞掉他；你给他干活的，就是不干了。以后的班都不再有",
-        pddl_predicates=[],
-        example="End arrangement Ada",
-    ),
     GoalTerm.ASK_HELP: GoalDefinition(
         term=GoalTerm.ASK_HELP,
         description="托别人给你弄一样你卡住的东西（args=[那类东西]，如 [\"stew\"]）：target_entity 写一个人就去当面问他（他答应了算他欠你的）；不写就挂上委托板，谁送来你付酬劳",
         pddl_predicates=[],
         example="Ask for help Reed (stew)",
+    ),
+    GoalTerm.ORDER: GoalDefinition(
+        term=GoalTerm.ORDER,
+        description="在店里点菜单上的一样（args=[菜名]，如 [\"bowl_of_stew\"]）：和店里成交一笔，做好送到你手上再付钱（菜单和价钱见处境里的 Menu）",
+        pddl_predicates=[],
+        example="Order (bowl_of_stew)",
     ),
 }
 
@@ -185,7 +185,7 @@ def goal_term_exists(term: str) -> bool:
     return get_goal_definition(term) is not None
 
 
-ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do", "Drop to-do", "End arrangement", "Ask for help")  # 决策里可以带 args 的目标
+ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do", "Drop to-do", "Ask for help", "Order")  # 决策里可以带 args 的目标
 # 没有 target_entity 就没法办的目标（Use item 写了 item_kind 也行）
 NEEDS_TARGET = ("Use item", "Collect item", "Go to location", "Fulfil request", "Defeat enemy", "Form alliance")
 

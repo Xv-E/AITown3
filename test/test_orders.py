@@ -1,4 +1,4 @@
-"""跟店员点菜：对话里答应 + 价钱 → 一份带价钱的交货委托，交到手上时买的人付钱（不依赖 Neo4j）。
+"""买东西：回话里答应 + 价钱 → 一笔约定（先付钱、再交货，见 test_deals.py）（不依赖 Neo4j）。
 还有交互菜单的说法：「Buy a bowl of stew (1 cash)」，不是「Use Cash on Counter」。"""
 
 from __future__ import annotations
@@ -39,110 +39,26 @@ def test_price_only_counts_with_something_promised():
     assert "price" not in ds._parse_heart_extras({"promise": "bowl of stew", "price": 0})
 
 
-def test_the_prompt_asks_for_the_price_and_payment_on_handover():
-    assert '"price"' in ds.PROMISE_NOTE and "hand it over" in ds.PROMISE_NOTE
+def test_the_prompt_asks_for_the_price_paid_up_front():
+    assert '"price"' in ds.PROMISE_NOTE and "pay you right away" in ds.PROMISE_NOTE
 
 
-# ---------- 记成一份带价钱的委托 ----------
+# ---------- 回话里填的 → 约定的条款（怎么记、先付、退钱见 test_deals.py） ----------
 
-def _keep(monkeypatch, dialogue, *, handed=False, paid=None):
-    import combat
-    import job_board
-    import money
-    import todos
-
-    added = []
-
-    def _add(world, who, for_whom, what, *, now, why="", source="asked", pay=0):
-        todo = {"type": "deliver", "for": for_whom, "kind": "food", "what": what}
-        if pay:
-            todo["pay"] = pay
-        added.append(todo)
-        return todo
-
-    monkeypatch.setattr(todos, "add", _add)
-    monkeypatch.setattr(combat, "now", lambda world: 10.0)
-    monkeypatch.setattr(job_board, "known_kind", lambda world, kind: True)
-    monkeypatch.setattr(ds, "_handed_over_already", lambda world, d, to, kind: handed)
-    payments = []
-
-    def _pay(world, frm, to, n):
-        payments.append((frm, to, n))
-        return n if paid is None else paid
-
-    monkeypatch.setattr(money, "pay", _pay)
-    memory = _Memory()
-    ds._keep_promise(_World(), memory, dialogue, "Traveller", "Ren", "Diner")
-    return added, payments, memory
+def test_an_order_is_pay_first_then_give():
+    terms = ds.reply_terms(None, {"promise": "bowl_of_stew", "price": 1}, "Traveller", "Ren")
+    assert [(t["kind"], t["by"], t["for"], t["step"]) for t in terms] == [
+        ("pay", "Traveller", "Ren", 1), ("give", "Ren", "Traveller", 2)]
+    assert terms[0]["cash"] == 1 and terms[1]["what"] == "bowl_of_stew"
 
 
-def test_an_order_becomes_a_delivery_the_buyer_pays_for_on_handover(monkeypatch):
-    dialogue = {"promise": "bowl_of_stew", "price": 1}
-    added, payments, memory = _keep(monkeypatch, dialogue)
-    assert added == [{"type": "deliver", "for": "Traveller", "kind": "food", "what": "bowl_of_stew", "pay": 1}]
-    assert payments == []  # 还没交货：不先收钱
-    assert dialogue["order"] == {"what": "bowl_of_stew", "price": 1, "from": "Ren"}
-    assert "Order placed: Ren will bring Traveller the bowl of stew, 1 cash on handover" in dialogue["aside"]
-    said = dict(memory.notes)
-    assert "for 1 cash" in said["Ren"] and "I pay when I get it" in said["Traveller"]
+def test_a_free_promise_and_a_deed_are_one_step():
+    terms = ds.reply_terms(None, {"promise": "water", "will_do": [{"do": "go", "what": "market"}]}, "Traveller", "Ren")
+    assert [(t["kind"], t["step"]) for t in terms] == [("give", 1), ("do", 1)]
 
 
-def test_one_price_for_the_whole_order(monkeypatch):
-    added, _, _ = _keep(monkeypatch, {"promise": "bowl_of_stew, water", "price": 2})
-    assert [t.get("pay") for t in added] == [2, None]
-
-
-def test_a_free_promise_stays_a_plain_promise(monkeypatch):
-    dialogue = {"promise": "water"}
-    added, payments, memory = _keep(monkeypatch, dialogue)
-    assert "pay" not in added[0] and "order" not in dialogue and "aside" not in dialogue
-    assert all("cash" not in text for _, text in memory.notes)
-
-
-def test_handed_over_in_the_same_reply_is_paid_on_the_spot(monkeypatch):
-    dialogue = {"promise": "bowl_of_stew", "price": 1, "aside": "Ren handed BowlOfStew to Traveller"}
-    added, payments, memory = _keep(monkeypatch, dialogue, handed=True)
-    assert added == [] and payments == [("Traveller", "Ren", 1)]
-    assert dialogue["order"]["paid"] == 1
-    assert dialogue["aside"] == "Ren handed BowlOfStew to Traveller; Traveller paid Ren 1 cash for the bowl of stew"
-    assert ("Traveller", "I paid Ren 1 cash for bowl_of_stew at Diner.") in memory.notes
-
-
-def test_short_of_cash_pays_what_they_have(monkeypatch):
-    dialogue = {"promise": "bowl_of_stew", "price": 2}
-    _, _, memory = _keep(monkeypatch, dialogue, handed=True, paid=1)
-    assert ("Ren", "Traveller paid me 1 cash of the 2 agreed for bowl_of_stew at Diner.") in memory.notes
-
-
-# ---------- 待办 / 契约上的价钱 ----------
-
-def test_todo_carries_the_price(monkeypatch):
-    import job_board
-    import todos
-
-    saved = {}
-    monkeypatch.setattr(todos, "_kind", lambda world, word: "food")
-    monkeypatch.setattr(todos, "_held", lambda world, who, kind: 0)
-    monkeypatch.setattr(todos, "load", lambda world, who: [])
-    monkeypatch.setattr(todos, "save", lambda world, who, items: saved.setdefault(who, items))
-    monkeypatch.setattr(job_board, "known_kind", lambda world, kind: True)
-    monkeypatch.setattr(job_board, "offer_for", lambda world, who, kind: None)
-    todo = todos.add(None, "Ren", "Traveller", "bowl_of_stew", now=1.0, source="promise", pay=1)
-    assert todo["pay"] == 1 and saved["Ren"] == [todo]
-    free = todos.add(None, "Ren", "Traveller", "water", now=1.0)
-    assert "pay" not in free
-
-
-def test_the_buyer_sees_they_pay_on_handover(monkeypatch):
-    import contracts
-    import todos
-
-    monkeypatch.setattr(contracts, "owed_to", lambda world, me: [
-        {"type": "deliver", "owed_by": "Ren", "for": "Traveller", "what": "bowl_of_stew", "pay": 1, "status": "open"},
-    ])
-    monkeypatch.setattr(todos, "_deliver_progress", lambda t: "not yet")
-    line = todos.owed_lines(None, "Traveller")[0]
-    assert "Ren promised to get you bowl_of_stew, you pay 1 cash when you get it" in line
+def test_a_price_alone_is_no_deal():
+    assert ds.reply_terms(None, {"price": 2}, "Traveller", "Ren") == []
 
 
 # ---------- 说法对到东西 ----------
@@ -216,10 +132,9 @@ def test_the_catalog_sends_the_labels_to_the_client():
 def test_diner_content_names_its_uses():
     import json
 
-    cash = json.loads((ROOT / "content/diner/archetypes/cash.json").read_text(encoding="utf-8"))
+    cash = json.loads((ROOT / "content/base/archetypes/cash.json").read_text(encoding="utf-8"))
     pot = json.loads((ROOT / "content/diner/archetypes/stew_pot.json").read_text(encoding="utf-8"))
-    labels = {e["target"]: e.get("label") for e in cash["effects_on"]}
-    assert labels["kind:diner_counter"] == "Buy a bowl of stew (1 cash)"
+    assert "effects_on" not in cash, "nothing is bought by using a note on something: buying is a contract"
     assert pot["effects_on"][0]["label"] == "Put the pot of stew on the counter"
 
 
@@ -290,8 +205,7 @@ def test_the_seller_is_told_what_can_be_bought_where_they_stand(monkeypatch):
     ])
     monkeypatch.setattr(wi, "target_location", lambda world, t: {"Counter": "Diner", "Stall": "Market"}.get(t))
     lines = ds.on_sale_here(_Here(), "Ren")
-    assert lines == ["Here at Diner: buy a bowl of stew (1 cash) at the Counter. If someone orders that from you, "
-                     "you can buy one yourself and hand it over; they pay you when they get it."]
+    assert lines == ["Here at Diner: buy a bowl of stew (1 cash) at the Counter."]
 
 
 def test_nothing_on_sale_says_nothing(monkeypatch):
@@ -299,3 +213,5 @@ def test_nothing_on_sale_says_nothing(monkeypatch):
 
     monkeypatch.setattr(wi, "list_interactions", lambda: [])
     assert ds.on_sale_here(_World(), "Ren") == []
+
+

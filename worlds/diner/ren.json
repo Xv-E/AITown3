@@ -3,7 +3,7 @@
   "located_at": "Lodgings",
   "coins": 4,
   "personality": "quiet, proud of his stew, a little lazy before noon",
-  "background": "Cooks at the Copper Pot for Marta. Takes produce from the pantry, cooks it on the stove into pots of stew and puts them on the counter. Paid at the end of each shift.",
+  "background": "A cook by trade who spends his days at the Copper Pot's stove. Takes produce from the pantry, cooks it into pots of stew and puts them on the counter.",
   "goal": "Keep the counter stocked and save up enough to stop sharing a room",
   "values": "good food, being left alone to work",
   "mood": "sleepy",
@@ -13,9 +13,7 @@
       "start": 9,
       "end": 20,
       "location": "Diner",
-      "activity": "cook",
-      "for": "Marta",
-      "pay": 3
+      "activity": "cook"
     },
     {
       "start": 21,

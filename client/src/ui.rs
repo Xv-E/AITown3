@@ -3395,14 +3395,12 @@ fn mind_signature(view: &HistoryView) -> String {
             .chain(d.profile.status.clone())
             .chain([d.profile.brain.clone()])
             .collect();
-        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}{}{}", s.hours, s.what, s.now, s.r#for, s.pay)).collect();
+        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}", s.hours, s.what, s.now)).collect();
         let a = &d.agenda;
         let agenda = format!(
-            "{}|{}|{}|{}|{}",
+            "{}|{}|{}",
             a.todos.iter().map(|t| format!("{}{}{}", t.kind, t.text, t.detail)).collect::<Vec<_>>().join(";"),
             a.owed.join(";"),
-            a.works_for.join(","),
-            a.employs.join(","),
             a.error
         );
         let stuck: Vec<String> = k.stuck.iter().map(|s| format!("{}{}", s.goal, s.missing)).collect();
@@ -3659,17 +3657,7 @@ fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
     for s in &data.routine.slots {
         let mark = if s.now { ">" } else { " " };
-        let mut notes: Vec<String> = Vec::new();
-        if !s.r#for.is_empty() {
-            notes.push(format!("works for {}", s.r#for));
-        }
-        if s.pay > 0.0 {
-            notes.push(format!("pays {}", s.pay));
-        }
-        if !s.notes.is_empty() {
-            notes.push(s.notes.clone());
-        }
-        let notes = if notes.is_empty() { String::new() } else { format!("  ({})", notes.join(", ")) };
+        let notes = if s.notes.is_empty() { String::new() } else { format!("  ({})", s.notes) };
         let color = if s.now { SAID } else { TEXT };
         line(p, format!(" {mark} {}   {} - {}{notes}", s.hours, s.r#where, s.what), color, 14.0);
     }
@@ -3704,21 +3692,15 @@ fn todo_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
 }
 
-/// Contracts tab: who they work for / employ, what they owe, what is owed to them.
+/// Contracts tab: what they owe, what is owed to them.
 fn contracts_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = mind_or_wait(p, view) else { return };
     let agenda = &data.agenda;
     section(p, "Contracts");
     let promised: Vec<&crate::net::TodoView> = agenda.todos.iter().filter(|t| !t.r#for.is_empty()).collect();
-    let nothing = agenda.works_for.is_empty() && agenda.employs.is_empty() && agenda.owed.is_empty() && promised.is_empty();
+    let nothing = agenda.owed.is_empty() && promised.is_empty();
     if nothing {
         line(p, "  (no contracts with anyone)".into(), MUTED, 14.0);
-    }
-    if !agenda.works_for.is_empty() {
-        line(p, format!("  Works for: {}", agenda.works_for.join(", ")), TEXT, 14.0);
-    }
-    if !agenda.employs.is_empty() {
-        line(p, format!("  Employs: {}", agenda.employs.join(", ")), TEXT, 14.0);
     }
     if !promised.is_empty() {
         line(p, "  They owe:".into(), MUTED, 12.0);

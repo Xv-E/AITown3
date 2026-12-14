@@ -42,6 +42,23 @@ def town():
     return Town()
 
 
+# 一个"读"动作（现在的内容包里没有，写在这里试机制）：点名一样东西
+READ = {"name": "read", "description": "Read something written lying here or in your hands",
+        "params": [{"name": "c", "type": "Person", "source": "self"}, {"name": "b", "type": "Item", "source": ""},
+                   {"name": "l", "type": "Location", "source": "here"}],
+        "effects": [{"op": "set_prop", "entity": "@b", "label": "Item", "prop": "read", "value": True}]}
+
+
+@pytest.fixture(autouse=True)
+def can_read(monkeypatch):
+    import content
+    from data_action import DataAction
+    from registry import get_registry
+
+    monkeypatch.setitem(content.use_packs(["diner"]).actions, "read", READ)
+    monkeypatch.setitem(get_registry()._actions, "read", DataAction(READ))
+
+
 # ---------- 回话里怎么写 ----------
 
 def test_will_do_list_reads_objects_and_short_phrases():
@@ -157,34 +174,3 @@ def test_keep_will_do_records_tasks_and_memories(town):
     assert [t["goal"]["args"] for t in todos.load(town, "Ada")] == [["TornLetter"]]
     assert ("Ada", "I told Keeper at Cabin I would read TornLetter.") in mem.notes
     assert ("Keeper", "Ada told me at Cabin they would read TornLetter.") in mem.notes
-
-
-# ---------- 真的库：远征 lab 里答应读信、去废墟，做到了就核销 ----------
-
-@pytest.fixture
-def expedition(world, monkeypatch):
-    pytest.importorskip("pyswip")
-    from director import build_from_blueprint, load_world
-
-    monkeypatch.delenv("AITOWN_CONTENT_PACKS", raising=False)
-    build_from_blueprint(world, load_world("lab_expedition"), clear=True)
-    return world
-
-
-def test_promise_to_read_the_letter_is_kept_when_she_reads_it(expedition):
-    import todos
-    from npc_tools import perform_action
-
-    goal, said = todos.task_goal(expedition, "Ada", "read", "the letter")
-    assert goal and goal["target_entity"] == "read" and goal["args"][0].startswith("TornLetter")
-    assert todos.add_task(expedition, "Ada", "Keeper", goal, now=0, text_=said)
-
-    from goal_planner import plan_for_goal
-
-    plan = plan_for_goal(expedition, "Ada", dict(goal))
-    assert plan.success, plan.error
-    for action, args in plan.plan:
-        ok, why, _ = perform_action(expedition, "Ada", action, args)
-        assert ok, why
-    done = todos.review(expedition, "Ada")
-    assert [t["text"] for t in done] == [said]

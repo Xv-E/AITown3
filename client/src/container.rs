@@ -3,7 +3,8 @@
 //! and out of the bag onto the ground.
 //!
 //! Every move is a server action, so ownership and theft follow the server rules:
-//!   bag -> chest      put_in          chest -> bag     take_out (someone else's = stealing)
+//!   bag -> chest      put_in          chest -> bag     take_out (someone else's = stealing);
+//!                                                        on sale (a shop counter): buy_from, Shift = just take it
 //!   bag -> person     give / sell     person -> bag    buy (trader's goods) / loot (a body)
 //!   bag -> ground     drop
 //! Dragging a slot moves the whole stack (Ctrl: just one). Right-click a slot for its menu:
@@ -91,6 +92,14 @@ pub fn plan_move(world: &WorldSnapshot, other: &Other, from: Side, to: Side, ite
             Ok(Move::Act { action: "put_in", params: vec![("c", me), ("i", i), ("box", bx.clone()), ("l", here)] })
         }
         (Other::Container(bx), Side::Other) => {
+            if item.for_sale && !item.owner.is_empty() && item.owner != me && !shift {
+                // A shop counter's goods: pay the owner (Shift takes it anyway, which is stealing)
+                let seller = item.owner.clone();
+                return Ok(Move::Act {
+                    action: "buy_from",
+                    params: vec![("c", me), ("i", i), ("box", bx.clone()), ("seller", seller), ("l", here)],
+                });
+            }
             Ok(Move::Act { action: "take_out", params: vec![("c", me), ("i", i), ("box", bx.clone()), ("l", here)] })
         }
         (Other::Person(who), Side::Bag) => {
@@ -161,7 +170,7 @@ fn transfer_verb(mv: &Move, other: &str) -> String {
         Move::Act { action: "put_in", .. } => format!("Put in {other}"),
         Move::Act { action: "give", .. } => format!("Give to {other}"),
         Move::Do { action: "sell", .. } => format!("Sell to {other}"),
-        Move::Do { action: "buy", .. } => "Buy".into(),
+        Move::Do { action: "buy", .. } | Move::Act { action: "buy_from", .. } => "Buy".into(),
         _ => "Take".into(),
     }
 }
@@ -1385,6 +1394,20 @@ mod tests {
         assert_eq!(p, vec![("c", "Hero".into()), ("i", "Knife".into()), ("box", "Chest1".into()), ("l", "Inn".into())]);
         let (a, _) = act(plan_move(&w, &chest, Side::Other, Side::Bag, &item("Bread1", "Tom"), false));
         assert_eq!(a, "take_out", "someone else's goes to the server too: it decides it is theft");
+    }
+
+    #[test]
+    fn a_counter_sells_its_goods_and_shift_just_takes_them() {
+        let w = world();
+        let counter = Other::Container("Counter".into());
+        let bowl = ItemInfo { for_sale: true, price: 1, ..item("Bowl1", "Marta") };
+        let (a, p) = act(plan_move(&w, &counter, Side::Other, Side::Bag, &bowl, false));
+        assert_eq!(a, "buy_from");
+        assert_eq!(p, vec![("c", "Hero".into()), ("i", "Bowl1".into()), ("box", "Counter".into()),
+                           ("seller", "Marta".into()), ("l", "Inn".into())]);
+        assert_eq!(act(plan_move(&w, &counter, Side::Other, Side::Bag, &bowl, true)).0, "take_out", "Shift: steal it");
+        let mine = ItemInfo { for_sale: true, price: 1, ..item("Bowl2", "Hero") };
+        assert_eq!(act(plan_move(&w, &counter, Side::Other, Side::Bag, &mine, false)).0, "take_out");
     }
 
     #[test]

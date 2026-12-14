@@ -82,6 +82,24 @@ def test_theft_needs_a_living_owner_who_is_not_your_ally():
     assert answers(facts, "O", "theft('Sage', 'Knife', O)") == [], "your own things"
 
 
+def test_taking_what_the_owner_entrusted_to_you_is_not_theft():
+    # 约定里主人借给 / 准他拿（deals.py 写的 (:Item)-[:ENTRUSTED]->(:Person)）
+    facts = person("Sage") + person("Ash") + person("Bram") + rel("OWNS", "Sage", "Knife")
+    lent = facts + rel("ENTRUSTED", "Knife", "Ash", deal="d1")
+    assert answers(lent, "O", "theft('Ash', 'Knife', O)") == []
+    assert answers(lent, "O", "theft('Bram', 'Knife', O)") == ["Sage"], "only the one it was entrusted to"
+    assert answers(lent, "T", "forecast(take('Ash', 'Knife', 'Grove'), T)")[0] == "you may take it (not stealing)"
+
+
+def test_handing_over_a_lent_thing_keeps_it_the_owners():
+    facts = person("Sage") + person("Ash") + rel("OWNS", "Sage", "Letter")
+    goal = "after(give('Sage', 'Letter', 'Ash', 'Grove'), E)"
+    gift = [(e["op"], e.get("rel") or e.get("reason")) for e in answers(facts, "E", goal)]
+    assert gift == [("unlink", "OWNS"), ("link", "OWNS"), ("feel", "gave me Letter")], "a plain gift changes hands"
+    assert answers(facts + rel("ENTRUSTED", "Letter", "Ash", deal="d1"), "E", goal) == [], \
+        "a loan stays the owner's and is not a gift"
+
+
 def test_forecast_names_who_would_turn_hostile_and_leaves_no_trace():
     from prolog_engine import fact
 

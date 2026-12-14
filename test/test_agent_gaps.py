@@ -8,12 +8,11 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from test_cookbook import COOKBOOK, AdaInYard, homestead, lab_planner  # noqa: F401  (fixtures)
 from test_intents import STEW, People
 
 AXE = {"goal": "Collect item", "target_entity": "kind:axe", "reason": "to fell the oak"}
 MONEY_GAP = {"kind": "money", "what": 6,
-             "next": [{"goal": "Fulfil request", "target_entity": "Oren", "args": ["kind:fish"],
+             "next": [{"goal": "Fulfil request", "target_entity": "Oren", "args": ["kind:fish"], "reward": 5,
                        "reason": "Oren pays 5 cash for it"}]}
 
 
@@ -45,16 +44,6 @@ def test_gaps_are_kept_with_the_intent_and_said_in_a_few_words():
     assert intents.short(it) == "I don't know how to make stew; I haven't read Cookbook, Letter yet"
     assert intents.short({"gaps": [MONEY_GAP]}) == "I'm 6 cash short"
     assert intents.short({"missing": "no kale (as far as you know)"}) == "no kale (as far as you know)"
-
-
-def test_the_planner_hands_back_structured_gaps(lab_planner):  # noqa: F811
-    import goal_planner
-
-    res = goal_planner._plan_compiled(AdaInYard(), "Ada", [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}],
-                                      {})
-    assert not res.success
-    assert res.gaps == [{"kind": "learn", "what": "stew"}, {"kind": "unread", "what": "Cookbook"}]
-    assert all(set(g) <= {"kind", "what", "next"} for g in res.gaps)
 
 
 # ---------- 游戏循环 ----------
@@ -107,38 +96,6 @@ def test_the_decider_can_name_a_method():
     r = d._parse_synthesis_result({"final_goal": "Collect item", "target_entity": "kind:axe", "method": "buy"})
     assert r.method == "buy"
     assert d._parse_synthesis_result({"final_goal": "Collect item", "method": "null"}).method == ""
-
-
-def _stew_nearby(snap):
-    from content import apply_archetype
-
-    spec = apply_archetype({"archetype": "stew"})
-    snap.objects["Stew9"] = ("Item", {k: v for k, v in spec.items() if k not in ("script", "teaches")})
-    snap.location["Stew9"] = "Yard"
-    return snap
-
-
-def test_a_named_method_must_be_used(lab_planner, monkeypatch):  # noqa: F811
-    import compiler
-    import goal_planner
-    import knowledge
-    from test_cookbook import _lab_snapshot
-
-    monkeypatch.setattr(compiler, "load_snapshot", lambda world: _stew_nearby(_lab_snapshot(json.dumps(COOKBOOK))))
-    monkeypatch.setattr(knowledge, "load_knowledge", lambda world, me: knowledge.Knowledge(
-        places={"Yard", "Cottage"},
-        items={"Kale1": ("Yard", None), "Kale2": ("Yard", None), "Cookbook": ("Cottage", None),
-               "Stew9": ("Yard", None)}))  # 她看见院子里有一份炖菜
-    want = [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}]
-    easy = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {}, {"goal": "Fulfil request"})
-    assert easy.success and "craft_kale_stew" not in [a for a, _ in easy.plan]  # 地上就有一份：捡了给
-    made = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {}, {"goal": "Fulfil request",
-                                                                       "method": "craft_kale_stew"})
-    assert made.success and "craft_kale_stew" in [a for a, _ in made.plan], made.error
-    nope = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {}, {"goal": "Fulfil request", "method": "sleep"})
-    assert not nope.success and nope.error.startswith("Can't do it by sleep: ")
-    # 认不出的办法当没点名
-    assert goal_planner._method_action({"method": "teleport"}) == ""
 
 
 # ---------- 对话 ----------

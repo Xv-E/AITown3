@@ -6,7 +6,7 @@
   ],
   "survival": true,
   "title": "The Copper Pot",
-  "premise": "A small town that lives on one diner. Money only changes hands, it is never made or destroyed. Customers pay Marta one note a bowl at the counter. Marta pays her cook Ren a wage for each shift and buys produce from Bo's stall for the pantry. Ren cooks the produce into pots of stew that refill the counter. Bo pays Lin to pick produce in the garden, and sells it. Everyone gets hungry, so the wages come back to the counter. Oskar has a little savings and no work: he can pick produce and sell it to Bo, or find someone who will hire him. Water is free at the tap in the square. Watch who is short of money, whether the counter runs dry, and who turns up late for work.",
+  "premise": "A small town that lives on one diner. Money only changes hands, it is never made or destroyed. Bowls of stew sit on Marta's counter: customers buy one for a note, and taking one without paying is stealing. Marta buys produce from Bo's stall for the pantry. Ren, a cook, turns the produce into pots of stew that refill the counter. Lin picks produce in the garden and sells it to Bo. Nobody employs anybody: everyone earns by selling what they have or make. Oskar has a little savings and no work: he can pick produce and sell it to Bo. Water is free at the tap in the square. Watch who is short of money and whether the counter runs dry.",
   "locations": [
     {
       "name": "Square",
@@ -77,13 +77,31 @@
       "name": "Counter",
       "archetype": "diner_counter",
       "located_at": "Diner",
-      "script": {
-        "initial_state": {
-          "owner": "Marta",
-          "stock": 4,
-          "takings": 0
-        }
-      }
+      "owned_by": "Marta"
+    },
+    {
+      "name": "Bowl1",
+      "archetype": "bowl_of_stew",
+      "in": "Counter",
+      "owned_by": "Marta"
+    },
+    {
+      "name": "Bowl2",
+      "archetype": "bowl_of_stew",
+      "in": "Counter",
+      "owned_by": "Marta"
+    },
+    {
+      "name": "Bowl3",
+      "archetype": "bowl_of_stew",
+      "in": "Counter",
+      "owned_by": "Marta"
+    },
+    {
+      "name": "Bowl4",
+      "archetype": "bowl_of_stew",
+      "in": "Counter",
+      "owned_by": "Marta"
     },
     {
       "name": "Stove",
