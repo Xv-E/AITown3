@@ -73,10 +73,10 @@ def test_taking_your_own_or_ownerless_things_out_is_not_theft():
     loose = person("Ash") + rel("HAS_ITEM", "Ash", "Bread")
     effects = answers(loose, "E", "after(take_out('Ash', 'Bread', 'Chest', 'Inn'), E)")
     assert effects == [{"op": "link", "a": "Ash", "a_label": "Person", "b": "Bread", "b_label": "Item", "rel": "OWNS"}]
-    # 盟友（互相的好恶都够高）的东西可以拿
-    ally = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Knife") + rel("HAS_ITEM", "Ash", "Knife")
-            + regard("Sage", "Ash", 6) + regard("Ash", "Sage", 6))
-    assert answers(ally, "E", "after(take_out('Ash', 'Knife', 'Chest', 'Inn'), E)") == []
+    # 主人很喜欢你（regard ≥ 5）：拿他的东西不算偷
+    fond = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Knife") + rel("HAS_ITEM", "Ash", "Knife")
+            + regard("Sage", "Ash", 6))
+    assert answers(fond, "E", "after(take_out('Ash', 'Knife', 'Chest', 'Inn'), E)") == []
 
 
 def test_putting_something_in_keeps_its_owner():
@@ -141,12 +141,12 @@ def test_world_items_can_start_inside_a_container():
 
 
 def test_forecast_before_taking_out_follows_the_rules_not_the_owner_field():
-    """容器面板的提示来自这里（web/character_actions.taking_forecasts）：盟友的东西不算偷。"""
-    ally = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope")
-            + regard("Sage", "Ash", 6) + regard("Ash", "Sage", 6))
-    lines = answers(ally, "T", "forecast(take_out('Ash', 'Rope', 'Chest', 'Inn'), T)")
+    """容器面板的提示来自这里（web/character_actions.taking_forecasts）：主人很喜欢的人拿他的东西不算偷。"""
+    fond = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope")
+            + regard("Sage", "Ash", 6))
+    lines = answers(fond, "T", "forecast(take_out('Ash', 'Rope', 'Chest', 'Inn'), T)")
     assert lines == ["you may take it (not stealing)"]
-    assert answers(ally, "I", "member(I, ['Rope']), theft('Ash', I, _)") == []
+    assert answers(fond, "I", "member(I, ['Rope']), theft('Ash', I, _)") == []
     stranger = person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope")
     assert answers(stranger, "I", "member(I, ['Rope']), theft('Ash', I, _)") == ["Rope"]
 

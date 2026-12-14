@@ -322,11 +322,6 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         import dossier
 
         lines = [dossier.describe(world, me, who) or f"You have had no dealings with {who} yet."]
-        tags = dossier.ties(world, me, who)
-        if "ally" in tags:
-            lines.append(f"You and {who} would stand by each other.")
-        if "family" in tags:
-            lines.append(f"{who} is family.")
         try:
             from prolog_engine import atom
             from rulebook import ask

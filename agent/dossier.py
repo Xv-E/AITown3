@@ -325,21 +325,6 @@ def warmth(world, a: str, b: str) -> float:
     return _rule_number(world, f"warmth({atom(a)}, {atom(b)}, V)")
 
 
-def ties(world, a: str, b: str) -> List[str]:
-    """a 和 b 之间从档案现算的关系：family（档案里有一家人这笔往事）、ally（互相的好恶都够高）。"""
-    from prolog_engine import atom
-    from rulebook import ask
-
-    out = []
-    for tag, goal in (("family", f"kin({atom(a)}, {atom(b)})"), ("ally", f"ally({atom(a)}, {atom(b)})")):
-        try:
-            if ask(world, "x", f"once({goal})"):
-                out.append(tag)
-        except Exception:  # noqa: BLE001
-            pass
-    return out
-
-
 def feeling_word(value: float, *, second_person: bool = True) -> str:
     """好恶说成词（第二人称：you ...）。"""
     v = float(value)
@@ -395,7 +380,6 @@ def card(world, owner: str, about: str) -> Dict[str, Any]:
         "warmth": round(warmth(world, owner, about), 1),
         "feeling": feeling_word(v, second_person=False),
         "attitude": d["attitude"],
-        "ties": ties(world, owner, about),
         "summary": d["summary"] or _template_summary(world, owner, about, d),
         "key_events": [{"when": when(e.get("at")), "text": str(e.get("text") or "")} for e in d["key_events"]],
         "counts": counts_text(d["counts"], 8),
@@ -609,22 +593,31 @@ def wait_idle(timeout: float = 30.0) -> None:
 
 
 OLD_RELS = ("FEELS", "TENSION", "FOND", "FRIENDS_WITH", "LIKES", "DISLIKES", "RIVALS_WITH", "ALLY")
-FAMILY_WARMTH = 4.0   # 一家人：一笔不淡的 family（同 director/builder.py）
+FAMILY_WARMTH = 4.0   # 世界文件 / 旧存档里的一家人：一笔这么多的往事（history），没有别的特殊待遇
 
 
 def migrate(world) -> int:
     """旧存档 / 旧世界：
-    - 一家人（FAMILY_OF）、认识（KNOWS）换成双方档案里不淡的 family / met；
+    - 一家人（FAMILY_OF）换成双方档案里一笔不淡的往事（history），认识（KNOWS）换成 met；
+      档案里旧的 family 来往也并进往事；
     - 好感、信任、矛盾、心动、朋友 / 对头 / 盟约边、bonds、组队（follows）直接丢掉；
     - 群体的声望（STANDING）和成员的忠诚（MEMBER_OF.loyalty）丢掉（规则从档案现算）。
     返回删了几条边。"""
-    for rel, kind, amount in (("FAMILY_OF", "family", FAMILY_WARMTH), ("KNOWS", "met", 0.0)):
+    for rel, kind, amount in (("FAMILY_OF", "history", FAMILY_WARMTH), ("KNOWS", "met", 0.0)):
         pairs = world.run_query(
             f"MATCH (a:Person)-[:{rel}]-(b:Person) WHERE a <> b RETURN DISTINCT a.name AS a, b.name AS b"
         ) or []
         for r in pairs:
-            record(world, str(r["a"]), str(r["b"]), kind, "with", text=kind, amount=amount, at=0.0,
-                   log=False, stamp=False)
+            record(world, str(r["a"]), str(r["b"]), kind, "with", text="family" if rel == "FAMILY_OF" else kind,
+                   amount=amount, at=0.0, log=False, stamp=False)
+    world.run_query(
+        """
+        MATCH (:Person)-[r:REGARD]->(:Person) WHERE r.h__family__with IS NOT NULL
+        SET r.h__history__with = coalesce(r.h__history__with, 0.0) + r.h__family__with,
+            r.t__history__with = coalesce(r.t__history__with, 0.0)
+        REMOVE r.h__family__with, r.n__family__with, r.t__family__with
+        """
+    )
     rows = world.run_query(
         "MATCH (:Person)-[r]->(:Person) WHERE type(r) IN $t DELETE r RETURN count(r) AS n",
         t=list(OLD_RELS) + ["FAMILY_OF", "KNOWS"],

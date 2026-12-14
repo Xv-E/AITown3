@@ -30,7 +30,7 @@ OPTIONS_LIMIT = 16
 CACHE_SECONDS = 3.0
 
 # 路线 → 距离分（越小越近）
-_ROUTE_SCORE = {"held": 0.0, "here": 0.5, "quest": 1.0, "saw": 1.5, "near": 2.0, "ally": 2.5, "mentioned": 3.0}
+_ROUTE_SCORE = {"held": 0.0, "here": 0.5, "quest": 1.0, "saw": 1.5, "near": 2.0, "liked": 2.5, "mentioned": 3.0}
 
 
 def norm(text: Any) -> str:
@@ -181,7 +181,7 @@ def _build(world, me: str, other: str, location: str, text: str) -> Subgraph:
     for r in _rows(world, "MATCH (:Person {name: $me})-[r:REGARD]->(:Person)-[:HAS_ITEM]->(i:Item) "
                    "WHERE r.attitude IN ['close', 'friendly'] OR coalesce(r.h__history__with, 0) >= 5" + _ret(),
                    me=me, lim=lim):
-        sg.add(r, "ally")
+        sg.add(r, "liked")
 
     # 对方话里点名的东西：按词点查（走名字索引），不扫全表
     words = _candidate_words(text)

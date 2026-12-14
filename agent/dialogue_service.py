@@ -20,7 +20,6 @@ from inner_life import (
     DIALOGUE_CRAFT,
     apply_mood,
     favor_prompt_block,
-    ties,
     inner_life_block,
     is_close,
     load_inner_life,
@@ -552,10 +551,9 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
         logger.debug("group attitude failed: %s", e)
     try:
         inner = load_inner_life(world, me)
-        rels = ties(world, me, other)
         # 亲近度 = 个人交情（关系档案现算）+ 群体倾向
         warmth = _warmth(world, me, other) + (view["score"] if view is not None and view["reasons"] else 0)
-        heart = inner_life_block(inner, listener=other, rels=rels, warmth=warmth, world=world)
+        heart = inner_life_block(inner, listener=other, warmth=warmth, world=world)
     except Exception as e:
         logger.debug("inner life block failed: %s", e)
         heart = ""
@@ -905,7 +903,7 @@ def _leaks_secret(world, speaker: str, listener: str, text: str, knowledge=None)
         inner = load_inner_life(world, speaker)
         if not inner.secret:
             return False
-        if is_close(ties(world, speaker, listener), _warmth(world, speaker, listener)):
+        if is_close(_warmth(world, speaker, listener)):
             return False
     except Exception:  # noqa: BLE001
         return False

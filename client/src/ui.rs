@@ -392,12 +392,7 @@ impl UiState {
             },
         );
         for d in &data.people {
-            let mut label = format!("{} {} you ({:+.0})", d.who, d.feeling, d.regard);
-            if d.ties.iter().any(|t| t == "family") {
-                label.push_str(" · family");
-            } else if d.ties.iter().any(|t| t == "ally") {
-                label.push_str(" · ally");
-            }
+            let label = format!("{} {} you ({:+.0})", d.who, d.feeling, d.regard);
             menu.add(trim_line(&label, 40), Command::Submenu(Box::new(relation_detail(d))));
         }
         menu.add("Close", Command::Close);
@@ -1422,9 +1417,6 @@ fn relation_detail(d: &crate::net::DossierCard) -> Menu {
         head.push_str(&format!(", {}", d.attitude));
     }
     lines.push(head);
-    if !d.ties.is_empty() {
-        lines.push(format!("Ties: {}", d.ties.join(", ")));
-    }
     // The dossier is written to its owner ("you" is them, not the player), so show it as their thoughts.
     if !d.summary.is_empty() {
         lines.push(String::new());
@@ -3562,9 +3554,6 @@ fn dossier_card(p: &mut ChildSpawnerCommands, d: &crate::net::DossierCard) {
     let mut head = format!("  {} {} ({:+.1})", capitalize(&d.feeling), d.who, d.regard);
     if !d.attitude.is_empty() {
         head.push_str(&format!("  ·  {}", d.attitude));
-    }
-    for t in &d.ties {
-        head.push_str(&format!("  [{t}]"));
     }
     p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(3)), ..default() })
         .with_children(|b| {

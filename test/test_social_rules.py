@@ -78,13 +78,13 @@ def test_feuding_groups_at_war():
     assert why(facts, "Bram", "Ash") == "", "a guild does not"
 
 
-def test_theft_needs_a_living_owner_who_is_not_your_ally():
+def test_theft_needs_a_living_owner_who_does_not_care_for_you():
     facts = person("Sage") + person("Ash") + rel("OWNS", "Sage", "Knife")
     goal = "theft('Ash', 'Knife', O)"
     assert answers(facts, "O", goal) == ["Sage"]
-    allies = regard("Sage", "Ash", 6) + regard("Ash", "Sage", 6)  # 盟友 = 互相的好恶都够高
-    assert answers(facts + allies, "O", goal) == []
-    assert answers(facts + regard("Sage", "Ash", 6), "O", goal) == ["Sage"], "liking has to go both ways"
+    assert answers(facts + regard("Sage", "Ash", 6), "O", goal) == [], "the owner is fond of you: no theft"
+    assert answers(facts + regard("Ash", "Sage", 6), "O", goal) == ["Sage"], "your liking them doesn't count"
+    assert answers(facts + regard("Sage", "Ash", 4), "O", goal) == ["Sage"], "a bit of liking isn't enough"
     assert answers(person("Sage", dead=True) + person("Ash") + rel("OWNS", "Sage", "Knife"), "O", goal) == []
     assert answers(facts, "O", "theft('Sage', 'Knife', O)") == [], "your own things"
 
@@ -195,7 +195,7 @@ def test_an_unprovoked_attack_is_seen_and_remembered():
     facts = (person("Ash") + person("Bram", hp=30) + person("Cole") + person("Dana")
              + regard("Bram", "Cole", 6) + regard("Cole", "Bram", 6) + [fact("g_sees", "Dana", "Ash")])
     eff = _effects(facts, "attack('Ash', 'Bram', 'Camp')")
-    assert _feels(eff) == [("Bram", "Ash", "assault", "to_me"), ("Cole", "Ash", "assault", "ally"),
+    assert _feels(eff) == [("Bram", "Ash", "assault", "to_me"), ("Cole", "Ash", "assault", "friend"),
                            ("Dana", "Ash", "assault", "seen")]
     assert sorted(e["a"] for e in eff if e["op"] == "link") == ["Bram", "Dana"]
     report = next(e for e in eff if e["op"] == "report")
@@ -252,9 +252,10 @@ def band(name):
     return node("Faction", name, kind="band")
 
 
-def test_mutual_liking_makes_allies_and_a_band():
+def test_mutual_liking_makes_a_band():
     facts = person("Ash") + person("Bram") + regard("Ash", "Bram", 7) + regard("Bram", "Ash", 6)
-    assert answers(facts, "x", "ally('Ash', 'Bram')") == ["x"], "allies are computed, there is no ALLY edge"
+    assert _phase(person("Ash") + person("Bram") + regard("Ash", "Bram", 7) + regard("Bram", "Ash", 4), "bonds") == [], \
+        "both have to like each other enough"
     assert _ops(_phase(facts, "bonds")) == [
         ("merge_node", "Ash's Band", None, None), ("set_prop", "Ash's Band", None, "active"),
         ("link", "Ash", "Ash's Band", None), ("link", "Bram", "Ash's Band", None)]
@@ -279,7 +280,6 @@ def test_falling_out_breaks_the_bond_and_empties_the_band():
     facts = (person("Ash") + person("Bram") + person("Cole") + band("Reds")
              + regard("Ash", "Bram", -1)
              + rel("MEMBER_OF", "Ash", "Reds") + rel("MEMBER_OF", "Bram", "Reds") + regard("Bram", "Ash", 2))
-    assert answers(facts, "x", "ally('Ash', 'Bram')") == [], "no longer allies once the liking is gone"
     assert _phase(facts, "bonds") == []
     assert _ops(_phase(facts, "leave")) == [("unlink", "Ash", "Reds", None)], "Ash no longer likes the band"
     lonely = person("Ash") + band("Reds") + rel("MEMBER_OF", "Ash", "Reds")

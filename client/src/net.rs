@@ -2619,8 +2619,6 @@ pub struct DossierCard {
     pub feeling: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub attitude: String,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub ties: Vec<String>,
     #[serde(default, deserialize_with = "lenient_string")]
     pub summary: String,
     #[serde(default)]

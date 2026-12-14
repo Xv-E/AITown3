@@ -149,11 +149,11 @@ Persons may carry optional fields that drive emotional dialogue and motivated re
 }
 ```
 
-- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written summary, up to five key events, recent dealings and counts; see `content/README.md`). The secret is only confided to family or someone the NPC feels warmly about (warmth ≥ 6).
+- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written summary, up to five key events, recent dealings and counts; see `content/README.md`). The secret is only confided to someone the NPC feels warmly about (warmth ≥ 6).
 - `bonds` and `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers.
 - When an NPC genuinely asks for help, the reply may carry a `favor` → a `Quest` (`kind=favor`) whose description is the personal reason. It completes when the asker holds the item; helping as the player is remembered in their dossier.
 - Dialogue may also update the speaker's `mood`.
-- Social relations also accept `RIVALS_WITH`, `FAMILY_OF` and `KNOWS`; they become dossier history too (family is a `family` entry that never fades, `KNOWS` a bare `met`). There are no person-to-person edges besides `REGARD`: allies (mutual regard ≥ 5) and family are read from the dossiers by the rules.
+- Social relations also accept `RIVALS_WITH`, `FAMILY_OF` and `KNOWS`; they become dossier history too (`FAMILY_OF` is a warm memory of +4 that never fades, `KNOWS` a bare `met`). There are no person-to-person edges besides `REGARD`, and no labels such as ally or family: who sticks up for whom is read straight from how much they like each other.
 
 ### Factions
 
@@ -293,11 +293,11 @@ Coordinates: `Person.x/y` are world cells; `Item.x/y` stay local to the item's r
 
 ## Ownership, hostility and combat
 
-**Ownership** (`agent/ownership.py`, `(:Person)-[:OWNS]->(:Item)`): what you start out holding, pick up when it's nobody's, gather or make is yours. Giving, buying and selling hand it over; stolen goods still belong to the owner when they change hands. Taking a living person's thing (not an ally's) is **theft**: everyone who can see you (`VIEW_RADIUS`, not through walls) records it (`WITNESSED`), the owner likes you less (−5), onlookers too (−2). Give it back to win some of that back. The dead own nothing, so their things are lootable. The client shows whose things are whose and offers "Steal (Mira's)" instead of "Pick up".
+**Ownership** (`agent/ownership.py`, `(:Person)-[:OWNS]->(:Item)`): what you start out holding, pick up when it's nobody's, gather or make is yours. Giving, buying and selling hand it over; stolen goods still belong to the owner when they change hands. Taking a living person's thing is **theft**, unless the owner is fond of you (regard ≥ 5): everyone who can see you (`VIEW_RADIUS`, not through walls) records it (`WITNESSED`), the owner likes you less (−5), onlookers too (−2). Give it back to win some of that back. The dead own nothing, so their things are lootable. The client shows whose things are whose and offers "Steal (Mira's)" instead of "Pick up".
 
 **Hostility** (`combat.hostility(a, b)`, the reason `a` treats `b` as an enemy): `attacked me` / `fighting` (within two game hours), `faction` (different factions where one is `monster` / `bandit` / …: set `"faction"` on a person), `criminal` (a person with `"guard": true` saw them steal or assault), `hatred` (feeling ≤ −6), `war` (alliances at war). The first four make NPCs attack; the last two only when they are clearly stronger. The client shows hostile people's names in red.
 
-**Combat**: `attack` does one `strike`: damage = power + best held weapon (`Item.damage`) − target's armour (`Item.armor`), at least 1. At 0 HP a person dies, drops everything on the ground and owns nothing. The victim (−4), their allies (−3) and onlookers (−2) think worse of the attacker; an unprovoked attack is a crime the witnesses remember. NPCs react by rule before anything else (`GameLoop._combat_step`): hit back or chase, flee to a neighbouring place without enemies when losing at low HP, and drop what they were doing if they get hit. HP regenerates for people who aren't fighting. The LLM sees enemies and owners in its prompt.
+**Combat**: `attack` does one `strike`: damage = power + best held weapon (`Item.damage`) − target's armour (`Item.armor`), at least 1. At 0 HP a person dies, drops everything on the ground and owns nothing. The victim (−4), anyone fond of the victim (regard ≥ 5, −3) and onlookers (−2) think worse of the attacker; an unprovoked attack is a crime the witnesses remember. NPCs react by rule before anything else (`GameLoop._combat_step`): hit back or chase, flee to a neighbouring place without enemies when losing at low HP, and drop what they were doing if they get hit. HP regenerates for people who aren't fighting. The LLM sees enemies and owners in its prompt.
 
 ## Object actions
 

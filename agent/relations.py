@@ -13,27 +13,13 @@ from __future__ import annotations
 from typing import Any, Dict, List, Tuple
 
 
-def allies_of(world, name: str) -> List[str]:
-    """互相的好恶都够高的人（规则 ally/2，从关系档案现算）。"""
-    from prolog_engine import atom
-    from rulebook import ask
-
-    try:
-        return sorted({str(o) for o in ask(world, "O", f"ally({atom(name)}, O)")})
-    except Exception:  # noqa: BLE001
-        return []
-
-
 # ----- 决策 prompt -----
 
 def describe(world, name: str, limit: int = 4, *, exclude: Tuple[str, ...] = ()) -> str:
-    """决策 prompt 用：最近打过交道的几个人（关系档案）、谁和你最亲（盟友）、你那一伙。"""
+    """决策 prompt 用：最近打过交道的几个人（关系档案）、你那一伙。"""
     import dossier
 
     lines = []
-    allies = allies_of(world, name)
-    if allies:
-        lines.append(f"- Closest to you (you would stand by each other): {', '.join(allies)}.")
     group = alliance_text(world, name)
     if group:
         lines.append(group)

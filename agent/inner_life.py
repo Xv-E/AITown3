@@ -64,18 +64,6 @@ def load_inner_life(world, name: str) -> InnerLife:
     return inner
 
 
-def ties(world, a: str, b: str) -> List[str]:
-    """a 对 b 的关系标签，从关系档案现算：family（一家人）、ally（互相的好恶都够高）。"""
-    if world is None or not a or not b:
-        return []
-    try:
-        import dossier
-
-        return dossier.ties(world, a, b)
-    except Exception:  # noqa: BLE001
-        return []
-
-
 def is_player_name(world, name: str) -> bool:
     if world is None or not name:
         return False
@@ -102,14 +90,11 @@ def knows_player(world, npc: str, player: str) -> bool:
     """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。"""
     if world is None or not npc or not player:
         return False
-    if ties(world, npc, player):
-        return True
     return _warmth(world, npc, player) >= FAMILIAR_WARMTH
 
 
-def is_close(rels: List[str], warmth: Optional[float] = None) -> bool:
-    if "family" in rels:
-        return True
+def is_close(warmth: Optional[float] = None) -> bool:
+    """亲近到能吐露秘密：只看对他的感觉（关系档案现算）。"""
     return warmth is not None and warmth >= CONFIDE_WARMTH
 
 
@@ -147,7 +132,6 @@ def inner_life_block(
     inner: InnerLife,
     *,
     listener: str,
-    rels: List[str],
     warmth: Optional[float] = None,
     world=None,
 ) -> str:
@@ -158,7 +142,7 @@ def inner_life_block(
     if inner.fear:
         lines.append(f"What you fear: {inner.fear}")
     if inner.secret:
-        if is_close(rels, warmth):
+        if is_close(warmth):
             lines.append(
                 f"Your secret: {inner.secret} (you are close to {listener}; "
                 "you may confide it if the moment feels right)"
@@ -168,8 +152,6 @@ def inner_life_block(
                 f"Your secret (NEVER tell {listener}: don't state it, don't hint at what it is about, don't admit "
                 f"to hiding anything; at most hesitate or change the subject): {inner.secret}"
             )
-    if "family" in rels:
-        lines.append(f"{listener} is family.")
     lines.append(relationship_block(world, inner.name, listener) if world is not None
                  else f"You and {listener} have no history yet; first impressions matter.")
     others = others_in_heart(world, inner.name, exclude=listener) if world is not None else ""

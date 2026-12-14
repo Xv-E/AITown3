@@ -590,16 +590,18 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 
 - 人和人之间除了 `REGARD` 没有别的边，关系都从档案现算：
   - 仇恨：`regard ≤ −6`（对玩家也一样）；
-  - 盟友 `ally(A, B)`：互相 `regard ≥ 5`（`const(ally_regard, 5)`），好感掉下去就不是了，不用谁来提议、也没有盟约要破；
-  - 一家人 `kin(A, B)`：档案里有 `family`（不会淡）；
+  - 没有「盟友」「一家人」这种标签。谁帮谁直接看好恶：`cares(A, B)` = A 对 B 的 `regard ≥ 5`（`const(care_regard, 5)`）——
+    有人打 B 时 A 也记仇（role `friend`），A 的东西让 B 拿不算偷；互相 `regard ≥ 5` 的两个人会聚成一伙（下面）；
+  - 世界文件里的 `FAMILY_OF` 只是开局前一笔 +4 的往事（`history`），没有别的特殊待遇；
   - 认识：有档案就算认识。`talk` 动作给双方各记一笔 `met`（分量 0），规划器的 `knows`、任务条件
     `{"op": "has_rel", "a": "<NPC>", "b": "@player", "rel": "REGARD"}`（NPC 对玩家有档案）都读这条边。
 - 群体对一个人的看法（standing）= 成员对他的 regard 之和 ÷（认识他的人数 + 1）；成员的忠诚 = 6 + 他对其他成员 regard 平均的一半。
   都不存，读的时候算（见第 7 节）。
-- 界面：人物面板列出 NPC 对每个人的档案卡（总结、关键事件、统计、是不是一家人 / 盟友），人物列表里有「对你的看法」。
+- 界面：人物面板列出 NPC 对每个人的档案卡（总结、关键事件、统计），人物列表里有「对你的看法」；
+  玩家的 Relations 菜单列出每个人对你的档案（`GET /api/relations`）。
 - 对话：NPC 的提示词里有她对对方的档案（总结、关键事件、最近、统计），回话的 `trust_delta` 作为一次 `talk` 的分量记进她的档案。
 - 世界文件里的 `bonds`、`FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` 和 `trust_toward_player` 是开局前的往事：建世界时写成双方档案的总结和一笔 `history`。
-- 旧存档：`FAMILY_OF` / `KNOWS` 读档时转成档案里的 `family` / `met`；`FEELS` / `TENSION` / `FOND`、`ALLY`、朋友 / 对头边、群体的 `STANDING` 边、
+- 旧存档：`FAMILY_OF` 读档时转成一笔 +4 的 `history`，`KNOWS` 转成 `met`，档案里旧的 `family` 来往并进 `history`；`FEELS` / `TENSION` / `FOND`、`ALLY`、朋友 / 对头边、群体的 `STANDING` 边、
   `MEMBER_OF.loyalty`、`bonds` / `follows` / `trust_toward_player` 直接丢掉。
 
 ### 守恒（`planning.json` 里 `"conservation": true`）
@@ -618,7 +620,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 
 ### 一伙人
 
-- 互为盟友的人聚成一伙：一个 `kind: band` 的群体（群体见第 7 节），两伙之间的立场 = 两边成员互相 regard 的平均，每两个游戏小时重算：≥4 friendly，≤-2 rival，≤-5 hostile（敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`）。
+- 互相 `regard ≥ 5`（`const(band_regard, 5)`）的人聚成一伙：一个 `kind: band` 的群体（群体见第 7 节），两伙之间的立场 = 两边成员互相 regard 的平均，每两个游戏小时重算：≥4 friendly，≤-2 rival，≤-5 hostile（敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`）。
 
 ---
 
@@ -686,11 +688,11 @@ after(take(A, I, _), _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person
 |---|---|
 | `social.pl` | 词汇（person / alive / owner…）、敌对的原因与优先级、偷窃、偷后的后果、拿之前的提示 |
 | `ownership.pl` | 手上没主的东西归谁、送礼（转手、记 gift / returned）、买卖（转手、双方记 trade） |
-| `combat.pl` | 打人之后：挨打的人、盟友、旁观者记一笔 assault，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
+| `combat.pl` | 打人之后：挨打的人、很在乎他的人、旁观者记一笔 assault，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
 | `time.pl` | 时间过去：没在打架的人回血（好恶不用写回落：`emotions.pl` 读的时候按半衰期折算） |
 | `react.pl` | NPC 看到敌人：打得过就打（不在一处就先走过去），快不行又打不过就逃，只是讨厌又不占上风就不招惹 |
 | `groups.pl` | 群体：成员（沿 PART_OF 继承）、种类的默认特性、群体的看法和忠诚（从成员的档案算）、亲疏、提示词、入会 / 退出、界面卡片 |
-| `group_life.pl` | 群体随时间变化：盟友聚成一伙、散伙；地盘、控制者、张力 → 立场、分裂 / 另立门户 / 外来者、招募、转正、升格、解散；编年史 |
+| `group_life.pl` | 群体随时间变化：互相喜欢的人聚成一伙、散伙；地盘、控制者、张力 → 立场、分裂 / 另立门户 / 外来者、招募、转正、升格、解散；编年史 |
 
 别的包：`rpg/rules/market.pl`（供需定价、商店缺货、上架）。
 

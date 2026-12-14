@@ -523,7 +523,7 @@ def plan_and_build(
 # 世界文件里这些是开局的往事，不是 Person 的属性（写进关系档案）
 _NOT_PROPS = {"name", "bonds", "trust_toward_player"}
 _HISTORY = {"FRIENDS_WITH": (5.0, "An old friend."), "LIKES": (3.0, "Someone you like."),
-            "RIVALS_WITH": (-4.0, "An old rival.")}
+            "RIVALS_WITH": (-4.0, "An old rival."), "FAMILY_OF": (4.0, "Family.")}
 
 
 def seed_dossiers(world, bp) -> None:
@@ -536,7 +536,6 @@ def seed_dossiers(world, bp) -> None:
     amount: Dict[Tuple[str, str], float] = {}
     summary: Dict[Tuple[str, str], str] = {}
     met: set = set()
-    family: set = set()
     for a, rel, b in bp.social:
         if a not in persons or b not in persons or a == b:
             continue
@@ -545,8 +544,6 @@ def seed_dossiers(world, bp) -> None:
             for pair in ((a, b), (b, a)):
                 amount[pair] = value
                 summary.setdefault(pair, text)
-        elif rel == "FAMILY_OF":
-            family |= {(a, b), (b, a)}
         elif rel == "KNOWS":
             met |= {(a, b), (b, a)}
     for f in getattr(bp, "factions", None) or []:  # 群体对某人的看法 = 每个成员对他的一笔往事
@@ -570,12 +567,9 @@ def seed_dossiers(world, bp) -> None:
             start = 0.0
         if player and p.name != player and start:
             amount[(p.name, player)] = start
-    for (a, b) in sorted(set(amount) | set(summary) | met | family):
+    for (a, b) in sorted(set(amount) | set(summary) | met):
         try:
-            if (a, b) in family:
-                dossier.record(world, a, b, "family", "with", text="family", amount=dossier.FAMILY_WARMTH, at=0.0,
-                               log=False, stamp=False)
-            elif (a, b) in met and (a, b) not in amount and (a, b) not in summary:
+            if (a, b) in met and (a, b) not in amount and (a, b) not in summary:
                 dossier.record(world, a, b, "met", "with", amount=0.0, at=0.0, log=False, stamp=False)
             dossier.seed(world, a, b, summary=summary.get((a, b), ""), amount=amount.get((a, b), 0.0))
         except Exception as e:  # noqa: BLE001

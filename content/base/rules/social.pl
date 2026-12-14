@@ -86,11 +86,11 @@ explain(hatred(V), A, B, T) :- format(atom(T), "~w hates ~w (regard ~w)", [A, B,
 explain(war(GA, GB), A, B, T) :- format(atom(T), "~w's ~w is hostile to ~w's ~w", [A, GA, B, GB]).
 
 % ---------------------------------------------------------------------
-% 偷窃：拿走一件还活着的别人的东西，而且主人不当你是盟友、也没在约定里准你拿
+% 偷窃：拿走一件还活着的别人的东西，而且主人对你没好到不在乎（cares）、也没在约定里准你拿
 % ---------------------------------------------------------------------
 
 theft(Taker, Item, Owner) :-
-    owner(Item, Owner), Owner \== Taker, alive(Owner), \+ ally(Owner, Taker), \+ entrusted(Item, Taker).
+    owner(Item, Owner), Owner \== Taker, alive(Owner), \+ cares(Owner, Taker), \+ entrusted(Item, Taker).
 
 % 「拿走」的几种做法：从地上捡（take 能力）、从箱子里取（take_out）、从尸体上搜（loot）。
 % 东西归谁不看它放在哪：箱子里别人的东西照样是别人的，拿了就是偷。
