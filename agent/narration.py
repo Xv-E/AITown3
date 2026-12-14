@@ -40,7 +40,6 @@ def goal_phrase(goal: Optional[Dict[str, Any]], world: Any = None) -> str:
         "Defeat enemy": f"fight {target}",
         "Perform action": target.lower(),
         "Achieve": "make something happen",
-        "Form alliance": f"become allies with {target}",
         "Fulfil request": f"help {target} with their request",
         "Ask for help": f"ask {target} for help" if target else "ask for help",
     }

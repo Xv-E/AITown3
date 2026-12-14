@@ -123,12 +123,12 @@ def test_happy_path(world: Neo4jWorld) -> bool:
     ok, _ = run_action(world, "move", c="Alice", **{"from": "TownSquare", "to": "Tavern"})
     all_ok &= ok
 
-    # 在 Tavern 与 Bob 对话（确认 KNOWS 双向）
+    # 在 Tavern 与 Bob 对话（双方的关系档案里都有了对方）
     ok, _ = run_action(world, "talk", a="Alice", b="Bob", l="Tavern")
     all_ok &= ok
     all_ok &= _expect(
-        world.has_relationship("Bob", "Person", "Alice", "Person", "KNOWS"),
-        "Bob 也认识 Alice（KNOWS 双向）",
+        world.has_relationship("Bob", "Person", "Alice", "Person", "REGARD"),
+        "Bob 也认识 Alice（关系档案 REGARD）",
     )
 
     # 把 Apple 给 Bob

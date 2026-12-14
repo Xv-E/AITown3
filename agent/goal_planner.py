@@ -386,7 +386,7 @@ def _plan_defeat_enemy(
 
 def _already_knows(world: "Neo4jWorld", a: str, b: str) -> bool:
     rows = world.run_query(
-        "MATCH (x:Person {name: $a})-[:KNOWS]->(y:Person {name: $b}) RETURN y.name AS n LIMIT 1",
+        "MATCH (x:Person {name: $a})-[:REGARD]->(y:Person {name: $b}) RETURN y.name AS n LIMIT 1",  # 有档案 = 认识
         a=a,
         b=b,
     )
@@ -436,7 +436,7 @@ def _plan_gain_information(
     if target not in persons:
         return PlanResult(success=False, error=f"Unknown conversation target: {target}", used_rule_based=True)
 
-    # 相识(KNOWS)≠已问到线索；仍可再次 talk
+    # 相识（有关系档案）≠已问到线索；仍可再次 talk
     target_loc = _get_entity_location(world, "Person", target)
     if target_loc is None:
         return PlanResult(success=False, error=f"Cannot find location of {target}", used_rule_based=True)
@@ -1437,14 +1437,6 @@ def _plan_for_goal_impl(
         poster, kind = (reqs[0]["poster"], reqs[0]["kind"]) if reqs else (str(target), asked)
         # 弄一件他要的那类东西，交到他手上（采集 / 制造 / 购买都行，交给规划器）
         want = [{"op": "has_item", "person": poster, "item": f"kind:{kind}"}]
-        return _finalize(_plan_compiled(world, character, want, buf, goal_data))
-
-    if goal_term == "Form alliance":
-        if not target:
-            return PlanResult(success=False, error="Form alliance requires a person as target_entity")
-        # 走过去、提出结盟（propose_alliance）；对方答不答应要到当面才知道
-        want = [{"op": "has_rel", "a": "@self", "b": str(target), "rel": "ALLY",
-                 "a_label": "Person", "b_label": "Person", "directed": True}]
         return _finalize(_plan_compiled(world, character, want, buf, goal_data))
 
     if goal_term == "Achieve":

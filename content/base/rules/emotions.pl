@@ -56,8 +56,9 @@ halflife(broke_word, 20).   weight(broke_word, to_me, distrust, 3).   % 没去�
                             weight(broke_word, to_me, resentment, 2).
 halflife(dropped_word, 8).  weight(dropped_word, to_me, distrust, 1). % 说了不办
 halflife(took_needed, 3).   weight(took_needed, to_me, resentment, 2).% 抢走了我正要用的东西
-halflife(became_allies, 15). weight(became_allies, with, fondness, 1).
-                            weight(became_allies, with, trust, 1).
+halflife(family, 0).        weight(family, with, fondness, 1).        % 一家人（建世界时写的，不淡）
+                            weight(family, with, trust, 1).
+halflife(left_us, 10).      weight(left_us, seen, resentment, 1).     % 退出了我所在的群体
 halflife(history, 0).       weight(history, with, fondness, 1).       % 开局前的往事（世界文件写的）；amount 可正可负
                             weight(history, with, trust, 0.5).
 
@@ -81,7 +82,9 @@ say(delivered, to_me, "brought you what they promised").
 say(broke_word, to_me, "broke their word to you").
 say(dropped_word, to_me, "backed out of a promise to you").
 say(took_needed, to_me, "took something you needed").
-say(became_allies, with, "became your ally").
+say(met, with, "").                    % 见过面说过话（talk 动作）：只算认识
+say(family, with, "").                 % 一家人：写在总结里，不进统计
+say(left_us, seen, "walked out on your group").
 say(history, with, "").                % 开局前的往事：不进统计（总结里已经写着）
 
 % 态度词也算一点（总结时大模型对这个人的整体看法）
@@ -143,3 +146,12 @@ warmth(A, B, V) :-
 
 % 认识的人（有档案的）
 acquainted(A, B) :- regard_props(A, B, _).
+
+% 一家人：档案里有 family 这笔往事
+kin(A, B) :- heat(A, B, family, with, H), H > 0, !.
+
+% 盟友：互相的好恶都够高（没有盟约这条边；好恶淡了、坏了就不再是）
+const(ally_regard, 5).
+ally(A, B) :-
+    regard_props(A, B, _), A \== B, regard_props(B, A, _),
+    const(ally_regard, M), regard(A, B, V1), V1 >= M, regard(B, A, V2), V2 >= M.

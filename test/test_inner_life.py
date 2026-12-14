@@ -54,19 +54,19 @@ class TestInnerLifeBlock(unittest.TestCase):
         )
 
     def test_secret_hidden_from_stranger(self):
-        text = inner_life_block(self.inner, listener="Traveler", rels=["KNOWS"], warmth=2)
+        text = inner_life_block(self.inner, listener="Traveler", rels=[], warmth=2)
         self.assertIn("NEVER tell Traveler", text)
         self.assertIn("the dark", text)
         self.assertIn("You and Traveler have no history yet", text)
 
     def test_secret_may_be_confided_to_family(self):
-        text = inner_life_block(self.inner, listener="Sage", rels=["FAMILY_OF"])
+        text = inner_life_block(self.inner, listener="Sage", rels=["family"])
         self.assertIn("may confide", text)
         self.assertIn("Sage is family.", text)
 
     def test_warmth_from_the_dossier_counts_as_close(self):
         self.assertTrue(is_close([], warmth=inner_life.CONFIDE_WARMTH))
-        self.assertFalse(is_close(["KNOWS"], warmth=1))
+        self.assertFalse(is_close(["ally"], warmth=1))
 
     def test_the_relationship_comes_from_the_dossier(self):
         import dossier

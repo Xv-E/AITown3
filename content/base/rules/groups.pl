@@ -4,11 +4,15 @@
 %
 % 图：
 %   (:Faction {name, kind, scale, traits, status, goal, description, join_policy, join_standing, trial})
-%   (:Person)-[:MEMBER_OF {role, loyalty, leader}]->(:Faction)       成员（忠诚 0..10，默认 6）
+%   (:Person)-[:MEMBER_OF {role, leader}]->(:Faction)                成员
 %   (:Faction)-[:PART_OF]->(:Faction)                                上级群体（一家人 ⊂ 镇）
 %   (:Faction)-[:FACTION_REL {stance, tension, reason}]-(:Faction)   群体之间的立场（无向，只存一条）
-%   (:Person)-[:STANDING {value}]->(:Faction)                        在某群体眼里的声望 -10..10
 %   (:Faction)-[:CONTROLS {strength}]->(:Location)                   地盘（见 group_life.pl）
+%
+% 声望和忠诚不存数：都从关系档案（emotions.pl 的 regard/3）现算——
+%   standing(P, G, V)   G 的成员对 P 的好恶（认识 P 的人越多越作数），-10..10
+%   loyalty(P, G, L)    P 对同伙们的好恶，0..10（不认识同伙时 6）
+% 对某个成员做的事只记在他（和看见的人）的档案里，群体对你的看法跟着变。
 %
 % 种类（kind）只是一组默认特性：kind_traits(family, [kin, closed, ...])。
 % 规则只问特性 —— has/2、mult/3、sum/3、entry/3 —— 不认种类名；
@@ -16,7 +20,6 @@
 %
 % 给引擎的出口：
 %   context(Me, Text) / context(Me, Other, Text)     提示词里的处境和关系
-%   after(give / attack / deed(...), E)              对人做的事传到他所在群体的声望上
 %   after(ask_to_join(P, G, Via), E) / after(leave_group(P, G), E)   入会、退出（界面发起）
 %   group_card(Viewer, G, Card)                      界面上的一张群体卡片
 % =====================================================================
@@ -31,7 +34,6 @@ reads(label('Quest', [kind, faction, helper, item, state])).
 reads(label('Item', [archetype, item_kind])).
 reads(rel('PART_OF')).
 reads(rel('FACTION_REL')).
-reads(rel('STANDING')).
 reads(rel('CONTROLS')).
 reads(rel('KNOWS_FACT')).
 reads(rel('GIVES_QUEST')).
@@ -60,10 +62,7 @@ kind_traits(K, [attacks_on_sight, roving, closed, informal]) :-
 %   escalate      摩擦变成敌意的快慢
 %   join          入会门槛的加减
 %   recruit       吸收外人的门槛加减
-%   loyalty       成员忠诚每轮的涨落
-%   pos_ripple / neg_ripple   别人对成员的好意 / 恶意传到声望上的放大
-%   attack_penalty            谴责任何动手的人
-% 没有键的特性是开关：closed（外人进不来）homebound（忠诚不看地盘）enduring（不解散、不升格）
+% 没有键的特性是开关：closed（外人进不来）homebound（成员不另立门户）enduring（不解散、不升格）
 % broad（不分裂）mood_bound（立场跟着成员好感走）feud（对敌对群体的人见面就打）informal（不进编年史）
 % attacks_on_sight（见人就打）extorts（收保护费）polices（管治安）trade_guild（护着成员的生意）
 trait(kin, bond, 4).
@@ -73,17 +72,12 @@ trait(expansionist, claim, 1.5).
 trait(insular, claim, 0.7).
 trait(insular, join, 2.0).
 trait(welcoming, join, -2.0).
-trait(welcoming, pos_ripple, 1.25).
 trait(welcoming, recruit, 2.0).
 trait(militant, contest, 1.5).
 trait(militant, escalate, 1.25).
 trait(pacifist, escalate, 0.5).
-trait(pacifist, attack_penalty, 1.0).
-trait(vengeful, neg_ripple, 1.5).
 trait(vengeful, escalate, 1.5).
-trait(mercantile, pos_ripple, 1.5).
 trait(mercantile, escalate, 0.75).
-trait(zealous, loyalty, 0.2).
 trait(zealous, escalate, 1.25).
 trait(secretive, join, 1.0).
 
@@ -103,17 +97,12 @@ trait_text(secretive, "guards its business closely").
 % ---------------------------------------------------------------------
 
 const(inherited_loyalty, 0.5).   % 上级群体的忠诚 = 直接群体的忠诚 × 0.5^层数
+const(base_loyalty, 6.0).        % 不认识同伙时的忠诚
 const(standing_weight, 0.3).
 const(turf_penalty, 1.0).
-const(turf_here_bonus, 1.25).    % 在某群体自己的地盘上发生的事，它看得更清楚
-const(betrayal, 1.5).            % 自己人对自己人下手
 const(sponsor_min, 3.0).         % 担保人对你的倾向至少这么多
 const(rival_join_penalty, 2.0).
-const(recruit_loyalty, 5.0).
-const(promote_standing, 7.0).
-const(leave_penalty, -3.0).
-const(deed(give), 2.0).
-const(deed(attack), -6.0).
+const(promote_standing, 5.0).    % 新人在群体眼里到这么高就转正（group_life.pl 的 promote）
 
 stance_score(allied, 3.0).
 stance_score(friendly, 1.0).
@@ -121,21 +110,10 @@ stance_score(neutral, 0.0).
 stance_score(rival, -2.0).
 stance_score(hostile, -4.0).
 
-% 对某成员做的事，多少传到其群体的声望上（规模越小，越当成自己的事）
-ripple_share(small, 0.5).
-ripple_share(medium, 0.3).
-ripple_share(large, 0.15).
+% 规模：群体之间的立场有多当回事
 scale_weight(small, 1.0).
 scale_weight(medium, 0.8).
 scale_weight(large, 0.6).
-stance_ripple(allied, 0.5).
-stance_ripple(friendly, 0.25).
-stance_ripple(rival, -0.25).
-stance_ripple(hostile, -0.5).
-join_shift(allied, 0.5).
-join_shift(friendly, 0.25).
-join_shift(rival, -1.0).
-join_shift(hostile, -2.0).
 
 leader_word(W) :- member(W, [boss, leader, head, elder, sergeant, captain, master, chief, keeper, owner, founder, mayor, lord, lady]).
 
@@ -145,7 +123,7 @@ leader_word(W) :- member(W, [boss, leader, head, elder, sergeant, captain, maste
 
 group(G) :- node('Faction', G), ( prop(G, status, S) -> S == active ; true ).
 kind(G, K) :- ( prop(G, kind, K0), K0 \== '' -> K = K0 ; K = other ).
-scale(G, S) :- ( prop(G, scale, S0), ripple_share(S0, _) -> S = S0 ; S = medium ).
+scale(G, S) :- ( prop(G, scale, S0), scale_weight(S0, _) -> S = S0 ; S = medium ).
 
 living(P) :- node('Person', P), \+ prop(P, dead, true), ( prop(P, hp, H) -> H > 0 ; true ).
 location(P, L) :- once(rel('LOCATED_AT', P, L)).
@@ -155,7 +133,16 @@ kv(Ps, K, D, V) :- ( memberchk(K-V0, Ps), V0 \== '' -> V = V0 ; V = D ).
 % 直接成员
 direct(P, G, Role, Loyalty) :-
     rel('MEMBER_OF', P, G, Ps), group(G),
-    kv(Ps, role, member, Role), kv(Ps, loyalty, 6.0, Loyalty).
+    kv(Ps, role, member, Role), loyalty(P, G, Loyalty).
+
+% 忠诚：P 对同伙们（有档案的）的好恶平均，折到 0..10；一个都不认识就是 base_loyalty
+loyalty(P, G, L) :- memo(loyalty(P, G), L, loyalty_(P, G, L)).
+loyalty_(P, G, L) :-
+    const(base_loyalty, B),
+    findall(V, ( rel('MEMBER_OF', O, G), O \== P, regard_props(P, O, _), regard(P, O, V) ), Vs),
+    (   Vs == [] -> L = B
+    ;   sum_list(Vs, S), length(Vs, N), L0 is B + S / N / 2, L1 is max(0.0, min(10.0, L0)), round1(L1, L)
+    ).
 direct(P, G) :- direct(P, G, _, _).
 
 above(G, Up, 1) :- rel('PART_OF', G, Up).
@@ -233,7 +220,11 @@ stances_of(G, O, S) :-
     member(O, Os), O \== G, group(O), stance(G, O, S).
 foe(S) :- memberchk(S, [rival, hostile]).
 
-standing(P, G, V) :- ( rel_prop('STANDING', P, G, value, V0) -> V = V0 ; V = 0.0 ).
+% 声望：G 里认识 P 的成员对他的好恶之和 / (人数 + 1)——一个人说好不算数，大家都说好才高
+standing(P, G, V) :- memo(standing(P, G), V, standing_(P, G, V)).
+standing_(P, G, V) :-
+    findall(X, ( rel('MEMBER_OF', M, G), M \== P, living(M), regard_props(M, P, _), regard(M, P, X) ), Xs),
+    sum_list(Xs, S), length(Xs, N), V0 is S / (N + 1), V1 is max(-10.0, min(10.0, V0)), round1(V1, V).
 
 standing_label(V, trusted) :- V >= 6, !.
 standing_label(V, welcome) :- V >= 3, !.
@@ -374,7 +365,7 @@ facing(Me, Other, T) :-
     (   T = "Faction matters you know:"
     ;   top(4, Ls, L4), member(X, L4), format(atom(T), "- ~w", [X])
     ).
-facing(_, _, "Faction loyalty shapes this talk: protect your own people, never hand rivals your side's secrets, and remember that what is done to one member, their whole faction hears about. Family and gang ties are personal; town-wide ties are looser.").
+facing(_, _, "Faction loyalty shapes this talk: protect your own people, never hand rivals your side's secrets, and remember that how a faction sees someone is how its members feel about them. Family and gang ties are personal; town-wide ties are looser.").
 
 direct_or_up(P, G) :- member(P, G, _, _).
 
@@ -406,77 +397,6 @@ membership_summary(P, Text) :-
     findall(X, (member(m(G, _, Via), Ms), kind(G, K), role(P, G, R),
                 ( Via == '' -> format(atom(X), "~w (~w, ~w)", [G, K, R]) ; format(atom(X), "~w (~w, ~w, via ~w)", [G, K, R, Via]) )), Xs),
     atomic_list_concat(Xs, '; ', Text).
-
-% ---------------------------------------------------------------------
-% 对人做的事传到他的群体：送东西（+2）、打人（-6）、别的好意恶意（deed：谈话、兑现人情……）
-% ---------------------------------------------------------------------
-
-after(give(A, I, B, L), E) :-
-    const(deed(give), W), format(atom(Why), "gave ~w to ~w", [I, B]), deed_effects(A, B, W, Why, L, Es), member(E, Es).
-after(attack(A, B, L), E) :-
-    const(deed(attack), W), format(atom(Why), "attacked ~w", [B]), condemned(A, B, Cs),
-    deed_effects(A, B, W, Why, L, Cs, Es), member(E, Es).
-after(attack(A, B, _), E) :- condemnations(A, B, Es), member(E, Es).
-after(deed(A, B, W, Why), E) :- deed_effects(A, B, W, Why, '', Es), member(E, Es).
-
-% 和平主义的群体谴责任何动手的人，不管打的是谁
-condemned(A, B, Cs) :-
-    findall(G-D, (group(G), sum(G, attack_penalty, Pen), Pen > 0, D is -Pen, G \== B, A \== B), Cs).
-condemnations(A, B, Es) :-
-    condemned(A, B, Cs),
-    findall(E, ( member(G-D, Cs), standing(A, G, V0), V1 is max(-10.0, min(10.0, V0 + D)),
-                 (   E = _{op: add_rel_prop, a: A, a_label: 'Person', b: G, b_label: 'Faction', rel: 'STANDING',
-                           prop: value, delta: D, min: -10.0, max: 10.0}
-                 ;   signed(V0, S0), signed(V1, S1),
-                     format(atom(T), "~w condemns the violence against ~w: ~w ~w→~w", [G, B, A, S0, S1]),
-                     E = _{op: note, text: T}
-                 ) ), Es).
-
-deed_effects(A, B, W, Why, Where, Es) :- deed_effects(A, B, W, Why, Where, [], Es).
-
-% 先已有的变动（Pre：同一件事里别的规则已经改了的声望），再算这次的
-deed_effects(A, B, W, Why, Where, Pre, Es) :-
-    A \== B, W =\= 0, findall(G, member(B, G, _, _), Targets), Targets \== [], !,
-    findall(F-D, ripple(A, B, W, Targets, F, D), Raw),
-    sum_by_key(Raw, Changes0),
-    findall(F-D, ( member(F-D0, Changes0),
-                   ( D0 > 0 -> mult(F, pos_ripple, M) ; mult(F, neg_ripple, M) ),
-                   ( Where \== '', controller(Where, F) -> const(turf_here_bonus, H) ; H = 1.0 ),
-                   D is D0 * M * H, abs(D) >= 0.05 ), Changes),
-    findall(E, deed_effect(A, Why, Pre, Changes, E), Es).
-deed_effects(_, _, _, _, _, _, []).
-
-ripple(A, B, W, _, F, D) :-                       % 对方自己的群体
-    member(B, F, _, Via), scale(F, S), ripple_share(S, Sh0),
-    ( Via == '' -> Sh1 = Sh0 ; const(inherited_loyalty, K), Sh1 is Sh0 * K ),
-    ( W < 0, in_group(A, F) -> const(betrayal, Bt), Sh is Sh1 * Bt ; Sh = Sh1 ),
-    D is W * Sh.
-ripple(_, B, W, Targets, O, D) :-                 % 和对方群体结盟 / 交恶的群体
-    direct(B, F), scale(F, S), ripple_share(S, Sh),
-    stances_of(F, O, St), stance_ripple(St, K), \+ memberchk(O, Targets),
-    D is W * Sh * K.
-
-sum_by_key(Pairs, Sums) :-
-    findall(K, member(K-_, Pairs), Ks0), sort(Ks0, Ks),
-    findall(K-S, (member(K, Ks), aggregate_all(sum(V), member(K-V, Pairs), S)), Sums).
-
-deed_effect(A, _, _, Changes, _{op: add_rel_prop, a: A, a_label: 'Person', b: F, b_label: 'Faction', rel: 'STANDING',
-                                prop: value, delta: D, min: -10.0, max: 10.0}) :-
-    member(F-D, Changes).
-deed_effect(A, Why, Pre, Changes, _{op: note, text: T}) :-
-    member(F-D, Changes),
-    standing(A, F, V00), ( memberchk(F-P, Pre) -> V0 is max(-10.0, min(10.0, V00 + P)) ; V0 = V00 ),
-    V1 is max(-10.0, min(10.0, V0 + D)), abs(V1 - V0) >= 0.5,
-    signed(V0, S0), signed(V1, S1), format(atom(T), "~w: ~w ~w→~w (~w)", [F, A, S0, S1, Why]).
-deed_effect(A, _, Pre, Changes, E) :-                   % 新人声望够了：升为正式成员
-    Changes \== [], direct(A, F, recruit, _),
-    standing(A, F, V0),
-    ( memberchk(F-D1, Changes) -> true ; D1 = 0 ), ( memberchk(F-D2, Pre) -> true ; D2 = 0 ),
-    V is min(10.0, V0 + D1 + D2), const(promote_standing, Min), V >= Min,
-    (   E = _{op: set_rel_prop, a: A, a_label: 'Person', b: F, b_label: 'Faction', rel: 'MEMBER_OF', prop: role, value: member}
-    ;   E = _{op: set_rel_prop, a: A, a_label: 'Person', b: F, b_label: 'Faction', rel: 'MEMBER_OF', prop: loyalty, value: 7.0}
-    ;   format(atom(T), "~w is now a full member of ~w", [A, F]), E = _{op: note, text: T}
-    ).
 
 % ---------------------------------------------------------------------
 % 入会、退出
@@ -561,38 +481,33 @@ join_effects(P, G, C, Es) :-
     admit(P, G, Via, Admit),
     append(Admit, [_{op: report, ok: true, outcome: joined, faction: G, check: C}], Es).
 
-% 收为新人：声望 +1，盟友更喜欢你、对头更讨厌你，知道该群体的内情
+% 收为新人，知道该群体的内情
 admit(P, G, Via, Es) :-
-    const(recruit_loyalty, L),
     ( Via == '' -> format(atom(N0), "~w joined ~w as a recruit", [P, G])
     ; format(atom(N0), "~w joined ~w as a recruit (sponsored by ~w)", [P, G, Via]) ),
     findall(F-Txt, (rel('KNOWS_FACT', _, F), prop(F, faction, G), \+ rel('KNOWS_FACT', P, F),
                     ( prop(F, text, Txt) -> true ; Txt = F )), Fs0), sort(Fs0, Fs),
-    findall(E, admit_effect(P, G, Via, L, N0, Fs, E), Es).
+    findall(E, admit_effect(P, G, Via, N0, Fs, E), Es).
 
-admit_effect(P, G, Via, L, _, _, _{op: link, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF',
-                                   props: _{role: recruit, loyalty: L, sponsor: Via}}).
-admit_effect(_, _, _, _, N0, _, _{op: note, text: N0}).
-admit_effect(P, G, _, _, _, _, _{op: add_rel_prop, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'STANDING',
-                                 prop: value, delta: 1.0, min: -10.0, max: 10.0}).
-admit_effect(P, G, _, _, _, _, E) :-
-    stances_of(G, O, S), join_shift(S, D), standing(P, O, V0), V1 is max(-10.0, min(10.0, V0 + D)),
-    (   E = _{op: add_rel_prop, a: P, a_label: 'Person', b: O, b_label: 'Faction', rel: 'STANDING',
-              prop: value, delta: D, min: -10.0, max: 10.0}
-    ;   signed(V0, S0), signed(V1, S1), format(atom(T), "~w (~w of ~w): ~w→~w", [O, S, G, S0, S1]),
-        E = _{op: note, text: T}
-    ).
-admit_effect(P, _, _, _, _, Fs, _{op: link, a: P, a_label: 'Person', b: F, b_label: 'Fact', rel: 'KNOWS_FACT'}) :-
+admit_effect(P, G, Via, _, _, _{op: link, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF',
+                                props: _{role: recruit, sponsor: Via}}).
+admit_effect(_, _, _, N0, _, _{op: note, text: N0}).
+admit_effect(P, _, _, _, Fs, _{op: link, a: P, a_label: 'Person', b: F, b_label: 'Fact', rel: 'KNOWS_FACT'}) :-
     member(F-_, Fs).
-admit_effect(_, G, _, _, _, Fs, _{op: note, text: T}) :-
+admit_effect(_, G, _, _, Fs, _{op: note, text: T}) :-
     Fs \== [], findall(F, member(F-_, Fs), Ns), atomic_list_concat(Ns, ', ', J),
     format(atom(T), "learned ~w's business: ~w", [G, J]).
-admit_effect(P, G, Via, _, _, Fs, _{op: remember, who: P, text: T, type: faction, faction: G}) :-
+admit_effect(P, G, Via, _, Fs, _{op: remember, who: P, text: T, type: faction, faction: G}) :-
     ( Via == '' -> format(atom(T0), "You joined ~w.", [G]) ; format(atom(T0), "You joined ~w; ~w vouched for you.", [G, Via]) ),
     findall(X, (member(_-Txt, Fs), format(atom(X), " They told you: ~w", [Txt])), Xs),
     atomic_list_concat([T0|Xs], T).
-admit_effect(P, G, Via, _, _, _, _{op: remember, who: Via, text: T, type: faction, faction: G}) :-
+admit_effect(P, G, Via, _, _, _{op: remember, who: Via, text: T, type: faction, faction: G}) :-
     Via \== '', format(atom(T), "~w joined ~w, and you vouched for them.", [P, G]).
+
+% 留下的人的档案里记一笔：他走了
+left_us(P, G, _{op: interact, a: M, b: P, kind: left_us, role: seen, text: T, at: Now}) :-
+    now(Now), format(atom(T), "~w walked out on ~w", [P, G]),
+    rel('MEMBER_OF', M, G), M \== P, living(M), \+ player(M).
 
 % 亲手把考验要的东西交给出题人 → 入会
 after(give(A, I, B, _), E) :-
@@ -611,15 +526,13 @@ item_matches(I, Want) :-
 
 after(leave_group(P, G), E) :-
     (   direct(P, G)
-    ->  const(leave_penalty, D), standing(P, G, V0), V1 is max(-10.0, min(10.0, V0 + D)),
-        signed(V0, S0), signed(V1, S1),
-        format(atom(N1), "~w left ~w", [P, G]), format(atom(N2), "~w: ~w→~w", [G, S0, S1]),
+    ->  format(atom(N1), "~w left ~w", [P, G]),
         format(atom(M), "You walked away from ~w. They will not forget it.", [G]),
-        member(E, [ _{op: unlink, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF'},
-                    _{op: add_rel_prop, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'STANDING',
-                      prop: value, delta: D, min: -10.0, max: 10.0},
-                    _{op: remember, who: P, text: M, type: faction, faction: G},
-                    _{op: report, ok: true, faction: G, notes: [N1, N2]} ])
+        (   member(E, [ _{op: unlink, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF'},
+                        _{op: remember, who: P, text: M, type: faction, faction: G},
+                        _{op: report, ok: true, faction: G, notes: [N1]} ])
+        ;   left_us(P, G, E)
+        )
     ;   format(atom(N), "~w is not a member of ~w", [P, G]),
         E = _{op: report, ok: false, faction: G, notes: [N]}
     ).

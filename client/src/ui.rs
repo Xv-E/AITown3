@@ -522,7 +522,7 @@ enum Command {
         title: String,
         text: String,
     },
-    // History / Trade / Party / Ally: the person menu no longer offers them (it is Talk / Items /
+    // History / Trade: the person menu no longer offers them (it is Talk / Items /
     // Attack only); kept wired so another entry point can bring them back.
     #[allow(dead_code)]
     History {
@@ -538,15 +538,6 @@ enum Command {
     /// Open a trader's shop.
     #[allow(dead_code)]
     Trade {
-        person: String,
-    },
-    #[allow(dead_code)]
-    Party {
-        person: String,
-        join: bool,
-    },
-    #[allow(dead_code)]
-    Ally {
         person: String,
     },
     Deliver {
@@ -620,16 +611,10 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
                 None => String::new(),
             };
             if let Some(a) = actor {
-                if a.allies.iter().any(|x| x == me) {
-                    subtitle.push_str("  ·  your ally");
-                }
                 let status = a.status_line();
                 if a.alive && !status.is_empty() {
                     subtitle.push_str(&format!("
 {status}"));
-                }
-                if a.follows == me {
-                    subtitle.push_str("  ·  in your party");
                 }
                 if a.trader {
                     subtitle.push_str("  ·  trader");
@@ -1294,22 +1279,10 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
                 net.fetch_trade(&person);
             }
         }
-        Command::Party { person, join } => {
-            ui.menu = None;
-            if ensure_online(world, ui) {
-                net.party(&person, join);
-            }
-        }
         Command::Deliver { id } => {
             ui.menu = None;
             if ensure_online(world, ui) {
                 net.deliver(&id);
-            }
-        }
-        Command::Ally { person } => {
-            ui.menu = None;
-            if ensure_online(world, ui) {
-                net.propose_alliance(&person);
             }
         }
         Command::SaveGame(slot) => {
@@ -1781,12 +1754,11 @@ pub fn update_status(
         trim_line(&net.last_message, 140)
     } else {
         format!(
-            "{}  ·  {}  ·  HP {}  ·  {} coins{}   ·   NPCs {}",
+            "{}  ·  {}  ·  HP {}  ·  {} coins   ·   NPCs {}",
             world.player.name,
             world.current_location.name,
             world.player.hp,
             world.player.coins,
-            party_text(&world),
             if ui.sim_running { "running" } else { "paused" },
         )
     };
@@ -3482,6 +3454,45 @@ fn memories_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
 }
 
+/// One person's relationship notes: feeling, summary, key moments, tallies.
+fn dossier_card(p: &mut ChildSpawnerCommands, d: &crate::net::DossierCard) {
+    let mut head = format!("  {} {} ({:+.1})", capitalize(&d.feeling), d.who, d.regard);
+    if !d.attitude.is_empty() {
+        head.push_str(&format!("  ·  {}", d.attitude));
+    }
+    for t in &d.ties {
+        head.push_str(&format!("  [{t}]"));
+    }
+    p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(3)), ..default() })
+        .with_children(|b| {
+            line(b, head, TEXT, 15.0);
+            if !d.summary.is_empty() {
+                line(b, format!("      {}", d.summary), TEXT, 13.0);
+            }
+            for e in &d.key_events {
+                line(b, format!("      • {} ({})", e.text, e.when), MUTED, 12.0);
+            }
+            let mut tail = d.counts.clone();
+            if !d.last.is_empty() {
+                if !tail.is_empty() {
+                    tail.push_str("  ·  ");
+                }
+                tail.push_str(&format!("last {}", d.last));
+            }
+            if !tail.is_empty() {
+                line(b, format!("      {tail}"), MUTED, 12.0);
+            }
+        });
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
 fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
@@ -3507,11 +3518,16 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
         }
     }
     section(p, "People");
-    if k.relations.is_empty() {
-        line(p, "  (no strong feelings about anyone yet)".into(), MUTED, 14.0);
+    if k.dossiers.is_empty() && k.relations.is_empty() {
+        line(p, "  (hasn't dealt with anyone yet)".into(), MUTED, 14.0);
     }
-    for r in &k.relations {
-        line(p, format!("  {r}"), TEXT, 14.0);
+    if k.dossiers.is_empty() {
+        for r in &k.relations {
+            line(p, format!("  {r}"), TEXT, 14.0);
+        }
+    }
+    for d in &k.dossiers {
+        dossier_card(p, d);
     }
     section(p, "Facts and rumours");
     if k.facts.is_empty() {
@@ -3717,23 +3733,6 @@ fn contracts_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
     if !agenda.error.is_empty() {
         line(p, format!("(could not read all of it: {})", agenda.error), MUTED, 12.0);
-    }
-}
-
-/// "  ·  party: Sage, Reed" (people travelling with the player).
-fn party_text(world: &WorldSnapshot) -> String {
-    let me = &world.player.name;
-    let mut party: Vec<&str> = world
-        .characters
-        .iter()
-        .filter(|c| c.follows == *me && c.name != *me)
-        .map(|c| c.name.as_str())
-        .collect();
-    party.sort();
-    if party.is_empty() {
-        String::new()
-    } else {
-        format!("  ·  party: {}", party.join(", "))
     }
 }
 

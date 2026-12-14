@@ -63,8 +63,8 @@ VOCAB = """Conditions (complete_when; @player is the player):
   {"op": "has_item", "person": "Hollis", "item": "OldLedger"}           an NPC holds it (deliver it)
   {"op": "person_at", "person": "@player", "location": "OldMine"}       player went there
   {"op": "item_at", "entity": "OldLedger", "location": "CampfireClearing"}
-  {"op": "has_rel", "a": "@player", "b": "Hollis", "rel": "KNOWS"}      player talked to them (only if they
-                                                                        have never met before)
+  {"op": "has_rel", "a": "Hollis", "b": "@player", "rel": "REGARD"}     they have dealt with the player (talked
+                                                                        etc.; only if they have never met before)
   {"op": "prop_eq" | "prop_gte" | "prop_lte", "entity": "Campfire", "prop": "fuel", "value": 60}
   {"op": "any", "of": [ ... ]}
 Effects (reward; and object action effects):
@@ -148,7 +148,7 @@ places are relations, never a "location" property; new regions sit next to an ex
 "archetype" is optional and must be one of the listed archetype names (otherwise leave it out and
 use "item_kind"); "giver" is just a person's name; every stage needs the player to DO something;
 stages can't check the time of day (there is no clock in the world) - timing ("at night") belongs to
-listeners; "talked to someone" is {"op": "has_rel", "a": "@player", "b": "<NPC>", "rel": "KNOWS"};
+listeners; "talked to someone" is {"op": "has_rel", "a": "<NPC>", "b": "@player", "rel": "REGARD"};
 3-5 stages."""
 
 

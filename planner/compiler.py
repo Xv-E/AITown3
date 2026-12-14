@@ -940,6 +940,13 @@ class Compiler:
                 raise Unsupported("property 'state' is in drop_props")
             self._set_sym(w, "state", op.get("state"), self._term(op["entity"], env))
             return w
+        if kind == "interact":
+            # 记进 a 的关系档案：规划只关心「a 有一份关于 b 的档案」（REGARD 边；如 talk 之后认识了）
+            if "REGARD" in self.cfg.drop_relations:
+                raise Unsupported("relation REGARD is in drop_relations")
+            lit = self._rel("REGARD", self._term(op["a"], env), self._term(op["b"], env))
+            w.eff.append(Eff(lit.text, lit.sym))
+            return w
         if kind in ("link", "unlink"):
             rel = str(op.get("rel") or "ADJACENT_TO").upper()
             if rel in self.cfg.drop_relations:

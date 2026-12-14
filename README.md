@@ -153,7 +153,7 @@ Persons may carry optional fields that drive emotional dialogue and motivated re
 - `bonds` and `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers.
 - When an NPC genuinely asks for help, the reply may carry a `favor` → a `Quest` (`kind=favor`) whose description is the personal reason. It completes when the asker holds the item; helping as the player is remembered in their dossier.
 - Dialogue may also update the speaker's `mood`.
-- Social relations also accept `RIVALS_WITH` and `FAMILY_OF` (`FAMILY_OF` and `KNOWS` stay graph edges).
+- Social relations also accept `RIVALS_WITH`, `FAMILY_OF` and `KNOWS`; they become dossier history too (family is a `family` entry that never fades, `KNOWS` a bare `met`). There are no person-to-person edges besides `REGARD`: allies (mutual regard ≥ 5) and family are read from the dossiers by the rules.
 
 ### Factions
 
@@ -163,7 +163,7 @@ Worlds may declare factions of any size — a family, a gang, a guild, the town 
 "factions": [
   { "name": "Axemen", "kind": "gang", "scale": "small", "parent": "EmberCamp",
     "goal": "Wood comes first — whoever hauls the logs eats first",
-    "members": [{ "name": "Rowan", "role": "boss", "loyalty": 9 }],
+    "members": [{ "name": "Rowan", "role": "boss" }],
     "relations": [{ "with": "BerryCircle", "stance": "rival", "reason": "who eats first" }],
     "standing": { "Traveler": 0 } }
 ]
@@ -172,8 +172,9 @@ Worlds may declare factions of any size — a family, a gang, a guild, the town 
 - `kind` is any word; content rules give each kind its default traits (`content/base/rules/groups.pl`: family, town, guild, crew, gang, order, authority, band, beast, …), so a new kind of group is one line of data. `scale`: small | medium | large; `stance`: allied | friendly | neutral | rival | hostile.
 - Families, towns, gangs, friends who banded together and monster packs are all the same kind of thing (a group); a person's `"faction": "beast"` that names no group becomes a group of that kind.
 - Membership is inherited up `parent` (at half loyalty), so a town's feud reaches every family in it.
+- **Nothing about people and groups is stored as a score.** A faction's **standing** toward someone is how its members feel about them: the sum of their `regard` from their dossiers, divided by (how many know them + 1), so one friend inside is not the whole group's favour. A member's **loyalty** is 6 + half the average regard they hold for the fellow members they have dealt with (0..10). Starting `standing` in a world file is written into the members' dossiers.
 - **Attitude**: when two people meet, shared factions, the stances between their factions, and the other person's standing with your factions give a score (loyal / friendly / neutral / wary / hostile). It goes into dialogue and NPC decision prompts, and counts toward whether a secret is confided.
-- **Standing ripples**: giving (+2), attacking (−6), talk outcomes and kept favors change the actor's standing with every faction of the target, and with that faction's allies (same way) and rivals / enemies (opposite way). Small factions react hardest; hurting your own faction counts 1.5×.
+- **Deeds reach a faction through its members**: giving, attacking, kept or broken promises go into the dossiers of the people involved and the people who saw it, so the faction's standing moves with them. There is no separate ripple.
 - Facts may set `"faction"`: that faction's private business, shared with members, maybe with allies, never with rivals.
 - The play UI shows your standing with each faction; dossiers list memberships.
 
@@ -186,15 +187,15 @@ Worlds may declare factions of any size — a family, a gang, a guild, the town 
 |-------|--------|
 | expansionist | claims ground 1.5× faster |
 | insular | claims 0.7×, join threshold +2 |
-| welcoming | join threshold −2, good deeds ripple 1.25×, recruits less loyal people |
+| welcoming | join threshold −2, recruits less loyal people |
 | militant | wears rivals down 1.5× in contested places, escalates faster |
-| pacifist | escalates at half speed, condemns any attack (−1 standing for the attacker) |
-| vengeful | wrongs ripple 1.5×, escalates 1.5× |
-| mercantile | gifts and favours ripple 1.5×, escalates slower |
-| zealous | members' loyalty +0.2 per round, escalates faster |
+| pacifist | escalates at half speed |
+| vengeful | escalates 1.5× |
+| mercantile | escalates slower |
+| zealous | escalates faster |
 | secretive | join threshold +1 |
 
-- On a faction's own ground it sees everything: standing changes there count 1.25×. Meeting someone from a rival faction on your ground makes you warier of them (−1 attitude); on their ground, −0.5.
+- Meeting someone from a rival faction on your ground makes you warier of them (−1 attitude); on their ground, −0.5.
 
 #### Factions evolve on their own
 
@@ -202,7 +203,7 @@ Every `group_tick_hours` (default 6) game hours, the content rules in `content/b
 
 1. **Territory**: members standing in a place raise their faction's hold (more loyalty, faster). Unwatched ground loses 0.3 per round. Rival or hostile factions in the same place wear each other down.
 2. **Tension**: factions sharing ground build tension (allies ease it). At ±6 (about a game day and a half of friction) the stance moves one step along hostile ↔ rival ↔ neutral ↔ friendly ↔ allied. Parent and child factions never clash.
-3. **Loyalty**: rises on your own ground; falls away from it, on hostile ground, when your faction loses ground, or when you dislike its leader.
+3. **Loyalty** is not ticked: it follows how members get on with each other, so quarrels inside a group are what make people drift.
 4. **New factions**, at most one per game day:
    - **splinter**: a member whose loyalty falls to 3 or below walks out with like-minded members (towns don't split);
    - **coalition**: two people from different sides, both barely loyal and close to each other, found their own;
@@ -227,8 +228,8 @@ Each faction has a joining rule (`join_policy`, `join_standing`, `trial`; defaul
 | `closed` | family | outsiders cannot join |
 
 - Being in a faction it is hostile to blocks joining; being in a rival adds +2 to the threshold.
-- Joining makes you a `recruit`, raises your standing with the faction by 1, shifts allies (+) and rivals / enemies (−1 / −2), and teaches you the faction's facts. At standing ≥ 7 you become a full `member`.
-- Leaving costs −3 standing.
+- Joining makes you a `recruit` and teaches you the faction's facts. Once the faction's standing toward you reaches 5 (its members like you), a group round promotes you to full `member`.
+- Leaving is remembered: every member who stays records that you walked out on them (`left_us`, fades over about ten days).
 - NPCs who are members are told the real rules when they talk to you, so they don't promise what the game won't allow.
 - API: `POST /api/factions/{name}/join` (`{"via": "Rowan"}` optional), `POST /api/factions/{name}/leave`. The play UI shows a join / leave button per faction, with the reason in the tooltip when it is disabled.
 
@@ -357,7 +358,7 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 
 **Plan conflicts** (`agent/conflicts.py`): when an NPC takes or uses up an item that someone else's plan relies on — after that person decided on the plan — the other plan is interrupted and replanned, both get a trigger, and the loser's dossier records `took_needed` against the taker. Grudges show up through dossiers in each NPC's LLM prompt and feed the Storyteller. Recent conflicts are in `simulation.conflicts`.
 
-**NPC tool calls** (`agent/npc_tools.py`, off by default): with `AITOWN3_NPC_TOOLS=on` (or `talk` / `decide`, or a per-NPC `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "on"}`) an LLM NPC can call tools before it decides or replies: `recent_history`, `search_memory`, `check_bag`, `look_around`, `relationships`, `faction_standing` (groups, read from the rules), `open_favors`, and, only while replying in a conversation, `give_item` / `give_cash` plus one `do_<action>` tool per content action marked `"talk": true` (base: `pick_up`, `drop`; rpg: `propose_alliance`; see `content/README.md`). A new in-talk behaviour is usually just that flag on an action plus its rules — no Python. Hand-overs go through the action registry (`give`'s rules) and the same after-effects as a planned give (`relations.after_action`: `job_board.on_give` closes a matching request — including one promised in talk — and the content rules' `after(give(...))` effects fire; then favors settle), so a refused give changes nothing. At most `AITOWN3_NPC_TOOL_CALLS` (4) calls per turn and 2 hand-overs; native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). In the chat box the client shows what the NPC looked up or did as a small grey aside above the reply (`dialogue.aside`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected.
+**NPC tool calls** (`agent/npc_tools.py`, off by default): with `AITOWN3_NPC_TOOLS=on` (or `talk` / `decide`, or a per-NPC `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "on"}`) an LLM NPC can call tools before it decides or replies: `recent_history`, `search_memory`, `check_bag`, `look_around`, `relationships`, `faction_standing` (groups, read from the rules), `open_favors`, and, only while replying in a conversation, `give_item` / `give_cash` plus one `do_<action>` tool per content action marked `"talk": true` (base: `pick_up`, `drop`; see `content/README.md`). A new in-talk behaviour is usually just that flag on an action plus its rules — no Python. Hand-overs go through the action registry (`give`'s rules) and the same after-effects as a planned give (`relations.after_action`: `job_board.on_give` closes a matching request — including one promised in talk — and the content rules' `after(give(...))` effects fire; then favors settle), so a refused give changes nothing. At most `AITOWN3_NPC_TOOL_CALLS` (4) calls per turn and 2 hand-overs; native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). In the chat box the client shows what the NPC looked up or did as a small grey aside above the reply (`dialogue.aside`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected.
 
 ## Performance knobs
 

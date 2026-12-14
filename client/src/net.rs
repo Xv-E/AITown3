@@ -173,15 +173,6 @@ impl NetBridge {
         self.send(NetRequestKind::SetBrain { name: name.to_string(), brain: brain.to_string() });
     }
 
-    /// Invite `npc` to travel with you (join = true) or ask them to go (false).
-    pub fn party(&self, npc: &str, join: bool) {
-        self.send(NetRequestKind::Social { path: format!("/api/party/{}?join={join}", url_encode(npc)) });
-    }
-
-    pub fn propose_alliance(&self, npc: &str) {
-        self.send(NetRequestKind::Social { path: format!("/api/ally/{}", url_encode(npc)) });
-    }
-
     pub fn fetch_requests(&self) {
         self.send(NetRequestKind::FetchRequests);
     }
@@ -1397,11 +1388,6 @@ pub struct Actor {
     /// Buys and sells things (Trade in their menu).
     #[serde(default)]
     pub trader: bool,
-    /// Travelling with this person (party leader), "" = on their own.
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub follows: String,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub allies: Vec<String>,
     /// World cell (seamless world).
     #[serde(default)]
     pub x: Option<i32>,
@@ -2602,6 +2588,37 @@ pub struct MemoryView {
     pub time: String,
 }
 
+/// One relationship dossier: what someone makes of another person.
+#[derive(Deserialize, Clone, Default)]
+pub struct DossierCard {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub who: String,
+    #[serde(default)]
+    pub regard: f32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub feeling: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub attitude: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub ties: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub summary: String,
+    #[serde(default)]
+    pub key_events: Vec<DossierEvent>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub counts: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub last: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct DossierEvent {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub when: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+}
+
 #[derive(Deserialize, Clone, Default)]
 pub struct KnowsView {
     /// What they mean to do but can't yet, and what's missing ("I don't know how to make stew").
@@ -2610,6 +2627,9 @@ pub struct KnowsView {
     /// How they feel about people ("Likes Sage (4) [ally] - gave me berries").
     #[serde(default)]
     pub relations: Vec<String>,
+    /// Their relationship notes, one card per person they have dealt with (most recent first).
+    #[serde(default)]
+    pub dossiers: Vec<DossierCard>,
     #[serde(default)]
     pub facts: Vec<FactView>,
     #[serde(default)]

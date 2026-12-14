@@ -64,23 +64,16 @@ def load_inner_life(world, name: str) -> InnerLife:
     return inner
 
 
-def graph_relations(world, a: str, b: str) -> List[str]:
-    """a 与 b 之间的固定关系（认识、一家人、盟友；两个方向，去重）。好恶看关系档案（dossier）。"""
+def ties(world, a: str, b: str) -> List[str]:
+    """a 对 b 的关系标签，从关系档案现算：family（一家人）、ally（互相的好恶都够高）。"""
     if world is None or not a or not b:
         return []
     try:
-        rows = world.run_query(
-            """
-            MATCH (x:Person {name: $a})-[r]-(y:Person {name: $b})
-            WHERE type(r) IN ['KNOWS', 'FAMILY_OF', 'ALLY']
-            RETURN DISTINCT type(r) AS rel
-            """,
-            a=a,
-            b=b,
-        ) or []
-    except Exception:
+        import dossier
+
+        return dossier.ties(world, a, b)
+    except Exception:  # noqa: BLE001
         return []
-    return sorted({str(r["rel"]) for r in rows if r.get("rel")})
 
 
 def is_player_name(world, name: str) -> bool:
@@ -109,13 +102,13 @@ def knows_player(world, npc: str, player: str) -> bool:
     """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。"""
     if world is None or not npc or not player:
         return False
-    if any(r in ("FAMILY_OF", "ALLY") for r in graph_relations(world, npc, player)):
+    if ties(world, npc, player):
         return True
     return _warmth(world, npc, player) >= FAMILIAR_WARMTH
 
 
 def is_close(rels: List[str], warmth: Optional[float] = None) -> bool:
-    if "FAMILY_OF" in rels:
+    if "family" in rels:
         return True
     return warmth is not None and warmth >= CONFIDE_WARMTH
 
@@ -175,7 +168,7 @@ def inner_life_block(
                 f"Your secret (NEVER tell {listener}: don't state it, don't hint at what it is about, don't admit "
                 f"to hiding anything; at most hesitate or change the subject): {inner.secret}"
             )
-    if "FAMILY_OF" in rels:
+    if "family" in rels:
         lines.append(f"{listener} is family.")
     lines.append(relationship_block(world, inner.name, listener) if world is not None
                  else f"You and {listener} have no history yet; first impressions matter.")
@@ -410,18 +403,18 @@ def apply_mood(world, name: str, mood: Any) -> Optional[str]:
 
 
 def settle_favors(world, memory=None) -> List[str]:
-    """完成已兑现的人情：记入双方记忆；求助者的势力对帮忙者声望上升（交到手上的那一下已经记进关系档案）。"""
+    """完成已兑现的人情：记入双方记忆，求助者的关系档案里记一笔「答应的事办成了」。"""
     notes: List[str] = []
     for f in sync_favor_quests(world):
         giver, helper, item = f.get("giver"), f.get("helper"), f.get("item")
         notes.append(f"{f['name']}: {giver} got {item}")
         if helper:
             try:
-                from rulebook import happen
+                import dossier
 
-                # 兑现人情：求助者的家 / 帮派都会记住（规则 after(deed(...))）
-                notes.extend(happen(world, "deed", helper, giver, 2.0, f"kept a promise to {giver}").get("notes") or [])
-            except Exception:
+                dossier.record(world, giver, helper, "delivered", "to_me",
+                               text=f"{helper} got me the {item} I asked for", key=True)
+            except Exception:  # noqa: BLE001
                 pass
         if memory is not None and giver:
             try:

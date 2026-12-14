@@ -325,6 +325,21 @@ def warmth(world, a: str, b: str) -> float:
     return _rule_number(world, f"warmth({atom(a)}, {atom(b)}, V)")
 
 
+def ties(world, a: str, b: str) -> List[str]:
+    """a 和 b 之间从档案现算的关系：family（档案里有一家人这笔往事）、ally（互相的好恶都够高）。"""
+    from prolog_engine import atom
+    from rulebook import ask
+
+    out = []
+    for tag, goal in (("family", f"kin({atom(a)}, {atom(b)})"), ("ally", f"ally({atom(a)}, {atom(b)})")):
+        try:
+            if ask(world, "x", f"once({goal})"):
+                out.append(tag)
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 def feeling_word(value: float, *, second_person: bool = True) -> str:
     """好恶说成词（第二人称：you ...）。"""
     v = float(value)
@@ -366,6 +381,26 @@ def describe(world, owner: str, about: str, *, data: Optional[Dict[str, Any]] = 
         seen = f" Last dealings {when(d['last_at'])}." if d.get("last_at") else ""
         lines.append(f"Over time: {tail or 'nothing much'}.{seen}")
     return "\n".join(lines)
+
+
+def card(world, owner: str, about: str) -> Dict[str, Any]:
+    """界面上的一张档案卡：好恶、态度词、总结、关键的事、统计、最近一次来往（没打过交道返回 {}）。"""
+    d = read(world, owner, about)
+    if not d:
+        return {}
+    v = round(regard(world, owner, about), 1)
+    return {
+        "who": about,
+        "regard": v,
+        "warmth": round(warmth(world, owner, about), 1),
+        "feeling": feeling_word(v, second_person=False),
+        "attitude": d["attitude"],
+        "ties": ties(world, owner, about),
+        "summary": d["summary"] or _template_summary(world, owner, about, d),
+        "key_events": [{"when": when(e.get("at")), "text": str(e.get("text") or "")} for e in d["key_events"]],
+        "counts": counts_text(d["counts"], 8),
+        "last": when(d["last_at"]) if d.get("last_at") else "",
+    }
 
 
 def describe_all(world, owner: str, limit: int = 5, *, exclude: Tuple[str, ...] = ()) -> str:
@@ -573,17 +608,33 @@ def wait_idle(timeout: float = 30.0) -> None:
         time.sleep(0.05)
 
 
-OLD_RELS = ("FEELS", "TENSION", "FOND", "FRIENDS_WITH", "LIKES", "DISLIKES", "RIVALS_WITH")
+OLD_RELS = ("FEELS", "TENSION", "FOND", "FRIENDS_WITH", "LIKES", "DISLIKES", "RIVALS_WITH", "ALLY")
+FAMILY_WARMTH = 4.0   # 一家人：一笔不淡的 family（同 director/builder.py）
 
 
 def migrate(world) -> int:
-    """旧存档 / 旧世界：以前的好感、信任、矛盾、心动和朋友 / 对头边、bonds 直接丢掉（不换算进档案）。返回删了几条。"""
+    """旧存档 / 旧世界：
+    - 一家人（FAMILY_OF）、认识（KNOWS）换成双方档案里不淡的 family / met；
+    - 好感、信任、矛盾、心动、朋友 / 对头 / 盟约边、bonds、组队（follows）直接丢掉；
+    - 群体的声望（STANDING）和成员的忠诚（MEMBER_OF.loyalty）丢掉（规则从档案现算）。
+    返回删了几条边。"""
+    for rel, kind, amount in (("FAMILY_OF", "family", FAMILY_WARMTH), ("KNOWS", "met", 0.0)):
+        pairs = world.run_query(
+            f"MATCH (a:Person)-[:{rel}]-(b:Person) WHERE a <> b RETURN DISTINCT a.name AS a, b.name AS b"
+        ) or []
+        for r in pairs:
+            record(world, str(r["a"]), str(r["b"]), kind, "with", text=kind, amount=amount, at=0.0,
+                   log=False, stamp=False)
     rows = world.run_query(
-        "MATCH (:Person)-[r]->(:Person) WHERE type(r) IN $t DELETE r RETURN count(r) AS n", t=list(OLD_RELS),
+        "MATCH (:Person)-[r]->(:Person) WHERE type(r) IN $t DELETE r RETURN count(r) AS n",
+        t=list(OLD_RELS) + ["FAMILY_OF", "KNOWS"],
     ) or []
     n = int(rows[0]["n"]) if rows else 0
+    rows = world.run_query("MATCH (:Person)-[r:STANDING]->(:Faction) DELETE r RETURN count(r) AS n") or []
+    n += int(rows[0]["n"]) if rows else 0
+    world.run_query("MATCH (:Person)-[m:MEMBER_OF]->(:Faction) WHERE m.loyalty IS NOT NULL REMOVE m.loyalty")
     world.run_query(
-        "MATCH (p:Person) WHERE p.bonds IS NOT NULL OR p.trust_toward_player IS NOT NULL "
-        "REMOVE p.bonds, p.trust_toward_player"
+        "MATCH (p:Person) WHERE p.bonds IS NOT NULL OR p.trust_toward_player IS NOT NULL OR p.follows IS NOT NULL "
+        "REMOVE p.bonds, p.trust_toward_player, p.follows"
     )
     return n

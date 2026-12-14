@@ -120,13 +120,14 @@ Rules:
 - 1-3 facts with known_by listing who already knows them (plot-critical info on the right NPC).
   Facts are links in the backstory's chain of cause and effect, not game instructions.
 - 0-2 rumors with believed_by.
-- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF to mirror bonds (friends and rivals become shared history in both dossiers).
+- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF to mirror bonds (all of these become shared history in both people's relationship dossiers).
 - factions: 2-5 factions of DIFFERENT sizes that every NPC belongs to at least one of:
   small ones (a family, a gang, a crew) and larger ones (a guild, the town watch, the whole town).
   Small factions may set parent to a larger one. Each faction has a goal that can clash with others.
-  members: {name, role (e.g. mother, boss, apprentice), loyalty 0-10}; a person may belong to several.
+  members: {name, role (e.g. mother, boss, apprentice)}; a person may belong to several. Loyalty is not set:
+  it follows from how members feel about each other (bonds, FRIENDS_WITH, RIVALS_WITH).
   relations: {with, stance: allied|friendly|neutral|rival|hostile, reason} — at least one rival or
-  hostile pair so loyalties pull against each other. The player usually starts in none (standing 0).
+  hostile pair so loyalties pull against each other. The player usually starts in none.
   A fact may set "faction" when it is that faction's private business.
   territory: {Location: strength 1-10} over FIXED MAP places each faction holds (towns hold many,
   gangs and families one or two; rivals may share a contested place).
@@ -156,7 +157,7 @@ JSON shape:
   "factions":[{
     "name","kind":"family|gang|guild|crew|order|authority|town|other",
     "scale":"small|medium|large","description","goal","parent",
-    "members":[{"name","role","loyalty"}],
+    "members":[{"name","role"}],
     "relations":[{"with","stance","reason"}],
     "join_policy","join_standing","trial":{"item","text"},
     "territory":{"Place":5},"traits":[{"id","why"}]

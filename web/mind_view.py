@@ -97,6 +97,7 @@ def knows_view(world, name: str) -> Dict[str, Any]:
     trust: Optional[int] = None
     relations: List[str] = []
     grudges: List[str] = []
+    dossiers: List[Dict[str, Any]] = []  # 人物面板：每个打过交道的人一张档案卡
     try:
         import dossier
         from relations import alliance_of, alliances_view, allies_of, members
@@ -112,6 +113,9 @@ def knows_view(world, name: str) -> Dict[str, Any]:
                     relations += [f"  {group} and {s['other']}: {s['word']} ({s['value']})" for s in g["stances"]]
         allies = set(allies_of(world, name))
         for other in dossier.known(world, name, 10):
+            c = dossier.card(world, name, other)
+            if c:
+                dossiers.append(dict(c, who=pretty(other)))
             v = dossier.regard(world, name, other)
             d = dossier.read(world, name, other)
             tags = "  [ally]" if other in allies else ""
@@ -134,6 +138,7 @@ def knows_view(world, name: str) -> Dict[str, Any]:
     return {
         "stuck": stuck,
         "relations": relations,
+        "dossiers": dossiers,
         "facts": facts,
         "places": places,
         "seen": seen,

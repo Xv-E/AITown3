@@ -16,7 +16,6 @@
 :- discontiguous reason/3.
 
 reads(label('Person')).
-reads(rel('ALLY')).
 reads(rel('MEMBER_OF')).
 reads(rel('WITNESSED')).
 reads(rel('OWNS')).
@@ -37,7 +36,6 @@ person(P) :- node('Person', P).
 alive(P) :- person(P), \+ prop(P, dead, true), prop(P, hp, HP), HP > 0.
 player(P) :- once(( prop(P, is_player, true) ; prop(P, role, player) )).
 guard(P) :- prop(P, guard, true).
-ally(A, B) :- rel('ALLY', A, B).
 owner(Item, O) :- rel('OWNS', O, Item).
 % 主人在一笔约定里借给他 / 准他拿（deals.py 写的 (:Item)-[:ENTRUSTED]->(:Person)）：拿着不算偷
 entrusted(Item, P) :- rel('ENTRUSTED', Item, P).

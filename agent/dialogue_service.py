@@ -20,7 +20,7 @@ from inner_life import (
     DIALOGUE_CRAFT,
     apply_mood,
     favor_prompt_block,
-    graph_relations,
+    ties,
     inner_life_block,
     is_close,
     load_inner_life,
@@ -552,7 +552,7 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
         logger.debug("group attitude failed: %s", e)
     try:
         inner = load_inner_life(world, me)
-        rels = graph_relations(world, me, other)
+        rels = ties(world, me, other)
         # 亲近度 = 个人交情（关系档案现算）+ 群体倾向
         warmth = _warmth(world, me, other) + (view["score"] if view is not None and view["reasons"] else 0)
         heart = inner_life_block(inner, listener=other, rels=rels, warmth=warmth, world=world)
@@ -905,7 +905,7 @@ def _leaks_secret(world, speaker: str, listener: str, text: str, knowledge=None)
         inner = load_inner_life(world, speaker)
         if not inner.secret:
             return False
-        if is_close(graph_relations(world, speaker, listener), _warmth(world, speaker, listener)):
+        if is_close(ties(world, speaker, listener), _warmth(world, speaker, listener)):
             return False
     except Exception:  # noqa: BLE001
         return False
@@ -2198,17 +2198,7 @@ def _settle_trust(world, speaker_a: str, speaker_b: str, result: Dict[str, Any],
         except Exception as e:  # noqa: BLE001
             logger.debug("dossier talk record failed: %s", e)
     result["trust"] = round(_warmth(world, speaker_b, speaker_a)) if world is not None else 0
-    result["trust_delta"] = delta
-    if world is not None and delta:
-        # 谈话结果同时传到 speaker_b 所在群体对 speaker_a 的声望（规则 after(deed(...))）
-        try:
-            from rulebook import happen
-
-            notes = happen(world, "deed", speaker_a, speaker_b, delta * 0.5, f"talk with {speaker_b}").get("notes")
-            if notes:
-                result["faction_changes"] = notes
-        except Exception as e:
-            logger.debug("talk ripple failed: %s", e)
+    result["trust_delta"] = delta  # 群体怎么看 speaker_a 从成员的档案现算（groups.pl 的 standing/3）
     return result
 
 

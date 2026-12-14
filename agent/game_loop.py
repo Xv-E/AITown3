@@ -51,8 +51,7 @@ MATCH (p:Person {name: $n})
 RETURN coalesce(p.is_player, false) AS is_player,
        coalesce(p.role, '') AS role,
        coalesce(p.dead, false) AS dead, coalesce(p.hp, 0) AS hp,
-       coalesce(p.brain, 'llm') AS brain,
-       coalesce(p.follows, '') AS follows
+       coalesce(p.brain, 'llm') AS brain
 LIMIT 1
 """
 # 物品被别人动过多久之内（模拟秒），自己因它失败算作「被抢」；同一冲突在此期间不重复记
@@ -438,7 +437,6 @@ class GameLoop:
                 "dead": _or(props, "dead", False),
                 "hp": _or(props, "hp", 0),
                 "brain": _or(props, "brain", "llm"),
-                "follows": _or(props, "follows", ""),
             }], version=ver[PERSON_FLAGS_QUERY], n=name)
         for row in items:
             if row["name"] is not None:
@@ -931,11 +929,6 @@ class GameLoop:
         # 公告：所有人（包括玩家）都听得到，谁能帮就来
         self._record_announcements({"events": [{"type": "announce", "text": text}]})
 
-    def _leader(self, state: AgentState) -> str:
-        """组队：这个人在跟着谁走（没有 = ""）。"""
-        row = self._person_flags(state)
-        return str(row.get("follows") or "") if row else ""
-
     def _rule_based(self, state: AgentState) -> bool:
         """这个人这一拍不用大模型做决策：规则模式，或者他本来就是只照日程的 NPC。"""
         return self.force_mock or self._routine_only(state)
@@ -1404,14 +1397,6 @@ class GameLoop:
             result["phase"] = "acting"
             result["pending"] = state.pending_action.to_dict()
             result["busy_remaining"] = max(0.0, state.sim_busy_until - self.sim_time)
-            result["status"] = state.status
-            return result
-
-        # 组队：跟着队长走，不自己做决定
-        leader = self._leader(state)
-        if leader and not instant and not self._is_player(state) and self.get_agent_state(leader) is not None:
-            self._follow_step(state, leader)
-            result["phase"] = "following"
             result["status"] = state.status
             return result
 
@@ -2828,57 +2813,6 @@ class GameLoop:
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] feelings after {action_name}: {e}")
-
-    def _follow_step(self, state: AgentState, leader: str) -> None:
-        """组队成员：队长在别的区域就赶过去；同一区域就走到他身边站着。"""
-        from spatial import find_path, person_cell, walkable_cells, WALK_CELLS_PER_SEC, path_length
-
-        if state.pending_action is not None:
-            return
-        name = state.agent.name
-        rows = self.world.run_query(
-            """
-            MATCH (me:Person {name: $me})-[:LOCATED_AT]->(a:Location)
-            MATCH (l:Person {name: $l})-[:LOCATED_AT]->(b:Location)
-            RETURN a.name AS mine, b.name AS theirs
-            """,
-            me=name, l=leader,
-        ) or []
-        if not rows:
-            return
-        mine, theirs = rows[0]["mine"], rows[0]["theirs"]
-        state.status = "following"
-        if mine != theirs:
-            # 另一个区域：规划一条去那里的路（已经在路上就接着走）
-            goal = {"goal": "Go to location", "target_entity": theirs, "reason": f"keeping up with {leader}",
-                    "source": "follow"}
-            if not (state.current_plan and state.plan_index < len(state.current_plan)
-                    and (state.last_goal or {}).get("target_entity") == theirs):
-                from goal_feasibility import assess_goal
-
-                assessed = assess_goal(self.world, name, goal, engines=self.plan_engines)
-                if not (assessed.ok and assessed.plan):
-                    return
-                state.last_goal = dict(goal)
-                state.current_plan, state.plan_index = list(assessed.plan), 0
-            self._start_next_step(state)
-            return
-        state.current_plan, state.plan_index = None, 0
-        here, there = person_cell(self.world, name), person_cell(self.world, leader)
-        if here is None or there is None or max(abs(here[0] - there[0]), abs(here[1] - there[1])) <= 2:
-            return
-        walkable = walkable_cells(self.world) | {here}
-        goals = {(there[0] + dx, there[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy}
-        path = find_path(walkable, here, goals)
-        if not path or len(path) < 2:
-            return
-        secs = max(0.3, path_length(path) / WALK_CELLS_PER_SEC)
-        state.pending_action = PendingAction(
-            name=act("idle"), args=[name], started_at=self.sim_time, duration=secs,
-            completes_at=self.sim_time + secs, path=list(path), hold=True, walk_seconds=secs,
-        )
-        state.sim_busy_until = state.pending_action.completes_at
-        self._walk_started(state)
 
     def heard(self, name: str, other: str, lines: List[Any]) -> bool:
         """name 刚和 other 说完话：推一个「要不要因此改主意」的触发器（带上说了什么）。"""
