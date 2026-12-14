@@ -37,12 +37,18 @@ def rule_files() -> Tuple[str, ...]:
 
 
 def _data_facts_file(content) -> str:
-    """内容数据给规则看的事实（现在是配方：recipe(Id, _{at, needs, makes, skill})），写成一个规则文件。
-    配方只写在 recipes/*.json 一处：规划器从那里展开 craft_<id> 动作，规则从这里读。"""
+    """内容数据给规则看的事实，写成一个规则文件：
+      recipe(Id, _{at, needs, makes, skill})  配方只写在 recipes/*.json 一处：规划器从那里展开 craft_<id> 动作，规则从这里读；
+      menu(Dish, Price)                       菜单由点菜动作生成（效果里有 {"op": "contract", "type": "order", "args": {"dish"}, "price"} 的动作，
+                                              如 content/diner/actions/order_bowl_of_stew.json）：价钱只写在那里。"""
     import hashlib
     import tempfile
 
-    lines = [":- multifile recipe/2."]
+    lines = [":- multifile recipe/2.", ":- multifile menu/2."]
+    from contract_types import menu as menu_of
+
+    menu = menu_of(content)
+    lines += [f"menu({atom(d)}, {p})." for d, p in sorted(menu.items())]
     for name in sorted(content.actions):
         rpg = content.actions[name].get("rpg") or {}
         if rpg.get("system") != "craft":

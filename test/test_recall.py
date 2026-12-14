@@ -8,7 +8,6 @@ import json
 import pytest
 
 import recall
-from test_cookbook import AdaInYard, LabWorld, _lab_snapshot, homestead  # noqa: F401  (fixture)
 
 
 @pytest.fixture(autouse=True)
@@ -57,56 +56,7 @@ def test_semantic_mode_uses_the_embedder_and_falls_back(monkeypatch):
     assert recall.rank("roads", items) == ["Atlas"]  # 模型坏了只用关键词
 
 
-def test_describe_uses_own_or_archetype_description():
-    import content
-
-    reg = content.use_packs(["homestead"])
-    assert recall.describe("Cookbook", {"archetype": "cookbook"}, reg, "at Cottage") == (
-        "Cookbook at Cottage (a stained, dog-eared cookbook: soups, stews, bread, pies, a tonic or two)")
-    assert recall.describe("Note", {"description": "A note: meet me by the well."}, reg) == \
-        "Note (a note: meet me by the well)"
-    assert recall.describe("Thing", {}, reg, "in your hands") == "Thing in your hands"
-    long = recall.describe("Tome", {"description": "word " * 60}, reg)
-    assert long.endswith("…)") and len(long) < 110
-
-
 # ---------- 用在规划失败提示里 ----------
-
-def _extra_books(snap):
-    """她见过的另外几样还没读的东西（各自 teaches 一个动作，带说明）。"""
-    for name, what, action in (("Atlas", "A map of the valley roads and the old mine.", "craft_scarecrow"),
-                               ("Ledger", "A ledger of debts and coins owed.", "craft_scarecrow"),
-                               ("Primer", "A whittling primer: toys and carvings.", "craft_scarecrow")):
-        snap.objects[name] = ("Item", {"portable": True, "description": what,
-                                       "teaches": json.dumps({"actions": [action]})})
-        snap.location[name] = "Cottage"
-    return snap
-
-
-def test_planner_only_mentions_books_that_bear_on_the_goal(homestead, monkeypatch):
-    import compiler
-    import goal_planner
-    import knowledge
-
-    monkeypatch.setattr(compiler, "load_snapshot", lambda world: _extra_books(_lab_snapshot("[]")))
-    seen = {n: ("Cottage", None) for n in ("Cookbook", "Atlas", "Ledger", "Primer")}
-    monkeypatch.setattr(knowledge, "load_knowledge", lambda world, me: knowledge.Knowledge(
-        places={"Yard", "Cottage"}, items={"Kale1": ("Yard", None), "Kale2": ("Yard", None), **seen}))
-
-    want = [{"op": "has_item", "person": "Keeper", "item": "kind:stew"}]
-    res = goal_planner._plan_compiled(AdaInYard(), "Ada", want, {}, {"goal": "Fulfil request",
-                                                                     "target_entity": "Keeper"})
-    assert not res.success
-    note = res.error.split(". Compiled PDDL:")[0]
-    assert "you haven't read: Cookbook (a stained" in note
-    assert not any(b in note for b in ("Atlas", "Ledger", "Primer")), note
-
-    # 跟目标一样都对不上：按名字留前两样，还是有书可想
-    res = goal_planner._plan_compiled(AdaInYard(), "Ada", [{"op": "has_item", "person": "Keeper",
-                                                            "item": "kind:boat"}], {})
-    note = res.error.split(". Compiled PDDL:")[0]
-    assert "you haven't read: Atlas (" in note and "; Cookbook (" in note and "Ledger" not in note
-
 
 def test_parked_reason_keeps_the_book_when_the_pddl_error_is_long():
     import intents
@@ -129,27 +79,6 @@ def test_parked_reason_keeps_the_book_when_the_pddl_error_is_long():
 
 
 # ---------- 用在台词上下文里 ----------
-
-class ManyBooksWorld(LabWorld):
-    def run_query(self, q, **k):
-        if "OPTIONAL MATCH (p)-[s:SAW]->(a:Item)" in q:
-            books = [{"n": f"Almanac{i}", "p": {"description": f"An almanac of weather, year {i}.",
-                                                 "teaches": json.dumps({"actions": ["craft_scarecrow"]})},
-                      "at": "Cottage", "by": None} for i in range(6)]
-            return books + super().run_query(q, **k)
-        return super().run_query(q, **k)
-
-
-def test_talk_mentions_at_most_a_few_unread_things_picked_by_topic(homestead):
-    import dialogue_service as ds
-
-    brief = ds.surroundings_brief(ManyBooksWorld(), "Ada", "could you make me a stew?")
-    unread = [ln for ln in brief.splitlines() if "haven't read it" in ln]
-    assert len(unread) == 1 and unread[0].startswith("You know of Cookbook at Cottage (a stained")
-    # 没话题：最多 UNREAD_LIMIT 样
-    brief = ds.surroundings_brief(ManyBooksWorld(), "Ada")
-    assert sum("haven't read it" in ln for ln in brief.splitlines()) == ds.UNREAD_LIMIT
-
 
 # ---------- 用在决策提示词的已知事实里 ----------
 

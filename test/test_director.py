@@ -165,9 +165,9 @@ class TestWorldTemplates(unittest.TestCase):
         self.assertTrue(bp.locations)
         self.assertTrue(any(p.role == "player" for p in bp.persons))
 
-    def test_the_lab_is_the_default_world(self):
-        self.assertEqual(default_world_id(), "lab")
-        self.assertEqual([w["id"] for w in list_worlds()], ["lab", "diner", "lab_expedition", "lab_survival"])
+    def test_the_diner_is_the_default_world(self):
+        self.assertEqual(default_world_id(), "diner")
+        self.assertEqual([w["id"] for w in list_worlds()], ["diner", "lab_survival"])
 
     def test_unknown_world(self):
         with self.assertRaises(ValueError):

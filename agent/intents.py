@@ -272,7 +272,7 @@ def _is_person(world: Any, name: str) -> bool:
 def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Optional[Dict[str, Any]], str]:
     """决策里的 Ask for help（args=[那类东西]，target_entity=人或不写）。返回 (候选目标, 日志里说的话)：
     - 写了人：换成去找他聊（Gain information，reason 写明来托他什么）；他答应了就是对话里的 promise，一份 deliver 契约。
-    - 没写人：挂上委托板（job_board.post），当场办完，候选为 None。
+    - 没写人：挂上委托板（一笔 request 合约，contract_types.place），当场办完，候选为 None。
     办不了的（东西不认识、已经有人答应了、委托已经挂着）候选为 None，话里说为什么。"""
     args = [str(a).strip() for a in goal.get("args") or [] if str(a).strip()]
     stuck = load(world, who)
@@ -281,7 +281,7 @@ def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Opti
                                       for w in wants(world, it)), "")
     if not word:
         return None, "Ask for help needs args naming the thing you want someone to get you"
-    from job_board import known_kind, post
+    from job_board import known_kind
     from todos import _kind
 
     kind = _kind(world, word)
@@ -298,8 +298,8 @@ def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Opti
                 "priority": goal.get("priority", 0.8),
                 "reason": (f"Ask {to} to get me {kind}" + (f": {why}" if why else ""))[:200]}
         return cand, f"Going to ask {to} to get {kind}"
-    got = post(world, who, kind, at=now, reason=why)
-    if got is None:
-        return None, f"Your request for {kind} is already on the board"
-    pay = f", paying {got['reward']}" if got.get("reward") else ", no pay"
-    return None, f"Posted a request on the board: {kind}{pay}"
+    import contract_types  # 挂委托是一笔合约（type request，谁送来她付酬劳）：规则定条款，委托板记着
+
+    _, said = contract_types.place(world, "request", who, {"kind": kind, "why": why}, now=now)
+    contract_types.left_open(who)
+    return None, said

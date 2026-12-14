@@ -10,8 +10,23 @@
       "target": "kind:stall",
       "consume": true,
       "ops": [
-        { "op": "add_prop", "entity": "@target", "label": "Item", "prop": "stock", "delta": 3 }
-      ]
+        {
+          "op": "spawn_item",
+          "archetype": "bread",
+          "in": "@target"
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "bread",
+          "in": "@target"
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "bread",
+          "in": "@target"
+        }
+      ],
+      "label": "Put three loaves on the stall"
     }
   ]
 }

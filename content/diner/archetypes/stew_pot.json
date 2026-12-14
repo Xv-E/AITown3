@@ -11,11 +11,24 @@
       "consume": true,
       "ops": [
         {
-          "op": "add_prop",
-          "entity": "@target",
-          "label": "Item",
-          "prop": "stock",
-          "delta": 4
+          "op": "spawn_item",
+          "archetype": "bowl_of_stew",
+          "in": "@target"
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "bowl_of_stew",
+          "in": "@target"
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "bowl_of_stew",
+          "in": "@target"
+        },
+        {
+          "op": "spawn_item",
+          "archetype": "bowl_of_stew",
+          "in": "@target"
         }
       ],
       "label": "Put the pot of stew on the counter"

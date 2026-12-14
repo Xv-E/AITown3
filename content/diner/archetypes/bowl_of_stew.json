@@ -7,6 +7,7 @@
   "description": "A hot bowl of the diner's stew.",
   "props": {
     "satiety": 45,
-    "hydration": 8
+    "hydration": 8,
+    "price": 1
   }
 }

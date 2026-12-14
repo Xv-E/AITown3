@@ -40,7 +40,7 @@ def _duty(monkeypatch, slot, *, works_at=(), sim_time=100.0, enters_state=False)
     return item_scripts.alert_applies_to(_World(works_at), "Ren", ALERT, sim_time=sim_time)
 
 
-COOK = RoutineSlot(9, 20, "Diner", activity="cook", for_whom="Marta", pay=3)
+COOK = RoutineSlot(9, 20, "Diner", activity="cook")
 
 
 def test_on_shift_at_the_counters_place_counts_as_working_there(monkeypatch):

@@ -10,6 +10,7 @@
   ],
   "alerts": [
     {"when": {"prop_lt": ["fuel", 18]}, "signal": "urgent", "message": "Fuel is low."}
+    （when 也可以写 {"contains_lt": [类, N]}：容器里这一类不到 N 件；想要的是往里放）
   ],
   （只写什么时候不对；想要的变化从条件反推（fuel 调高），用什么修由规划器从物品效果里找）
   "on_tick_also": [
@@ -169,6 +170,8 @@ def wanted_change(when: Dict[str, Any]) -> Optional[Dict[str, str]]:
         prop = str(spec[0]) if isinstance(spec, (list, tuple)) and spec else str(spec or "")
         if not prop:
             continue
+        if key == "contains_lt":  # 容器里这一类不到几件：想要往里放
+            return {"prop": "contents", "dir": "up"}
         if key in ("prop_lt", "prop_lte", "prop_false"):
             return {"prop": prop, "dir": "up"}
         if key in ("prop_gt", "prop_gte", "prop_true"):
@@ -482,6 +485,15 @@ def _when_true(world: "Neo4jWorld", item: str, when: Dict[str, Any]) -> bool:
     if not when:
         return True
     for key, spec in when.items():
+        if key == "contains_lt" and isinstance(spec, (list, tuple)) and len(spec) >= 2:
+            # 容器里这一类（archetype 或 item_kind）不到 N 件
+            kind = str(spec[0]).lower()
+            rows = world.run_query(
+                "MATCH (:Item {name: $n})-[:CONTAINS]->(i:Item) "
+                "WHERE toLower(coalesce(i.archetype, '')) = $k OR toLower(coalesce(i.item_kind, '')) = $k "
+                "RETURN count(i) AS c", n=item, k=kind,
+            ) or []
+            return int((rows[0] if rows else {}).get("c") or 0) < int(spec[1])
         if key == "prop_lt" and isinstance(spec, (list, tuple)) and len(spec) >= 2:
             cur = get_property(world, item, "Item", str(spec[0]))
             try:

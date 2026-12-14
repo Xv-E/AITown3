@@ -35,7 +35,7 @@ def lab(world, tmp_path, monkeypatch):
     (pack / "rules").mkdir(parents=True)
     (pack / "pack.json").write_text('{"name": "lab"}')
     (pack / "rules" / "lab.pl").write_text(RULES)
-    for src in ("base", "rpg", "streets", "village"):
+    for src in ("base", "rpg", "village"):
         (tmp_path / src).symlink_to(content.CONTENT_ROOT / src)
     monkeypatch.setattr(content, "CONTENT_ROOT", tmp_path)
     content.reload_content(["lab"])

@@ -52,15 +52,9 @@ halflife(kept_word, 10).    weight(kept_word, to_me, trust, 1).       % 答应�
                             weight(kept_word, to_me, fondness, 0.5).
 halflife(delivered, 10).    weight(delivered, to_me, trust, 2).       % 答应给我弄的东西送到了
                             weight(delivered, to_me, fondness, 1).
-halflife(late, 5).          weight(late, to_me, distrust, 1).
-                            weight(late, to_me, resentment, 0.5).
-halflife(slacked, 5).       weight(slacked, to_me, distrust, 1).      % 上班时溜号
-                            weight(slacked, to_me, resentment, 0.5).
 halflife(broke_word, 20).   weight(broke_word, to_me, distrust, 3).   % 没去、没办，也没说一声
                             weight(broke_word, to_me, resentment, 2).
 halflife(dropped_word, 8).  weight(dropped_word, to_me, distrust, 1). % 说了不办
-halflife(dismissed, 10).    weight(dismissed, to_me, resentment, 2).  % 把我辞了
-halflife(quit, 8).          weight(quit, to_me, resentment, 1).       % 不给我干了
 halflife(took_needed, 3).   weight(took_needed, to_me, resentment, 2).% 抢走了我正要用的东西
 halflife(became_allies, 15). weight(became_allies, with, fondness, 1).
                             weight(became_allies, with, trust, 1).
@@ -84,12 +78,8 @@ say(assault, ally, "attacked your ally").
 say(assault, seen, "you saw them attack someone").
 say(kept_word, to_me, "kept their word to you").
 say(delivered, to_me, "brought you what they promised").
-say(late, to_me, "came late to work for you").
-say(slacked, to_me, "slacked off working for you").
 say(broke_word, to_me, "broke their word to you").
 say(dropped_word, to_me, "backed out of a promise to you").
-say(dismissed, to_me, "let you go from work").
-say(quit, to_me, "quit working for you").
 say(took_needed, to_me, "took something you needed").
 say(became_allies, with, "became your ally").
 say(history, with, "").                % 开局前的往事：不进统计（总结里已经写着）

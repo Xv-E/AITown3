@@ -165,7 +165,7 @@ def test_an_empty_shop_becomes_the_traders_own_goal():
     (goal,) = answers(facts, "G", "want('Reed', G)")
     assert goal["goal"] == "Collect item" and goal["target"] == "kind:axe" and goal["source"] == "shop"
     listed = answers(facts, "E", "after(rest('Reed'), E)")
-    assert {"op": "set_prop", "entity": "Rope1", "label": "Item", "prop": "for_sale", "value": True} in listed
+    assert {"op": "offer", "seller": "Reed", "kind": "rope"} in listed  # 挂一份卖绳子的委托（agent/sales.py）
 
 
 def test_alliance_stances_have_words():

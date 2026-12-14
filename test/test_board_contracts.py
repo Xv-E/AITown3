@@ -61,7 +61,7 @@ def test_a_posted_request_is_an_offer_nobody_has_taken(board):
     assert job_board.post(board, "Oren", "water", at=1) is None  # 同一人同一类只挂一张
     assert _status(board) == [("Oren", "", "open")]
     assert job_board.open_requests(board)[0]["taker"] == ""
-    assert "Oren needs water (pays 4 cash)" in job_board.prompt_text(board, "Ada")
+    assert "Oren needs water (pays 4 cash; one is worth about 3)" in job_board.prompt_text(board, "Ada")
     assert job_board.prompt_text(board, "Oren") == ""  # 自己挂的不给自己看
 
 
