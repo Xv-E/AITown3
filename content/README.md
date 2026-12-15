@@ -310,7 +310,7 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 谁答应了什么、办没办、说了不办（和理由）。怎么反应由他自己定。
 契约了结时引擎把事实报给规则 `after(contract(Outcome, Debtor, Owner, Kind, What), E)`
 （Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：被欠的人的档案里记一笔——
-办成 `kept_word`、送到了 `delivered`、没办 `broke_word`（关键的事）、说了不办 `dropped_word`，被欠的人记住这件事；群体对他的看法本来就是成员好恶的合计，跟着变。
+办成 `kept_word`、送到了 `delivered`、没办 `broke_word`（关键的事）、说了不办 `dropped_word`，被欠的人记住这件事。
 数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果。
 
 给人弄东西也是契约（`kind: deliver`，节点上 `item` = 要的那类东西）：
@@ -572,37 +572,41 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 - 条件里的 `value` 可以引用另一个实体的属性：`{"op": "money_gte", "person": "@c", "value": "@i.price"}`。
 - `GET /api/trade/{npc}` 列出商人卖什么、你能卖什么。
 
-### 关系档案（`agent/dossier.py` + `base/rules/emotions.pl`）
+### 关系档案（`agent/dossier.py` + `base/rules/dossier.pl`）
 
-每个 NPC 对每个打过交道的人有一份档案，主要是给提示词看的：
+每个 NPC 对每个打过交道的人有一份档案，是给提示词看的。**没有好感分**：人对人的看法就是大模型给的一个称呼加一段总结，
+规则不按它做任何判断。
 - `(:Person)-[:REGARD]->(:Person)` 边上记**统计**：每种来往（kind）× 角色（role）的次数 `n__<kind>__<role>`、
-  热度 `h__…`（按半衰期淡掉的分量）和上次时间 `t__…`，加上 `attitude`（大模型给的一个词）、`first_at` / `last_at`。
+  热度 `h__…`（这件事有多挂心，按半衰期淡掉）和上次时间 `t__…`，加上 `label`（称呼）、`first_at` / `last_at`。
 - `(:Dossier {id: "A→B"})` 节点记**内容**：`summary`（第二人称的一小段总结）、`key_events`（最多 5 件，带时间）、
   `recent`（还没总结进去的最近几笔）。攒够 5 笔、或者来了一件关键的事（偷窃、挨打、毁约……），
-  大模型在后台重写总结、挑关键事件、给态度词；没有大模型（规则模式、`AITOWN3_DOSSIER_LLM=0`）用模板。
+  大模型在后台重写总结、挑关键事件、给**称呼**：一个不带人称的英文名词短语，可以带定语（"best friend"、"a trusted old customer"、
+  "a stranger"、"a bitter enemy"、"the neighbour who owes money"）。没有大模型（规则模式、`AITOWN3_DOSSIER_LLM=0`）时，
+  称呼按档案里有的来往挑（规则 `plain_label/3`，如偷过他的 → "a thief"；称呼不带人称，玩家在 Relations 里看「Lin: a thief」不会读反），总结用模板。
 - 规则里发 `interact` 效果记一笔（见上面的效果表）；亲眼看到的事记成 `seen`。玩家自己不记档案，但 NPC 对玩家记。
 
-**好恶从档案现算**（`emotions.pl`）：每种来往有半衰期（`halflife(Kind, Days)`）和对几种情绪的权重
-（`weight(Kind, Role, Emotion, W)`：fondness / resentment / distrust / trust / attraction…），`emotion(A, B, E, V)` 把热度加权求和，
-`regard = fondness − resentment`（−10..10），`warmth = regard + max(0, trust)/2`。时间不写数值：读的时候才按年龄折算，
-所以小事几天就淡了，偷窃要二十天，开局前的往事（`history`）不淡。大模型给的态度词再偏一点（close +2、hostile −2…）。
-别的内容包加 `halflife/2`、`weight/4`、`say/3`（统计里怎么说）就能加新的来往种类（如 homestead 的 `feelings.pl`）。
+**遗忘**（`dossier.pl`）：每种来往有半衰期（`halflife(Kind, Days)`），热度读的时候才按年龄折算（`on_mind(A, B, V)` 是各种来往
+淡掉之后的分量之和），所以小事几天就淡了，偷窃要二十天，开局前的往事（`history`）不淡。提示词按 `on_mind` 挑「还挂在心上的人」，
+淡了的就不提了；次数统计不忘。总结时没挑进关键事件的小事也忘了，只在统计里留个数。
+别的内容包加 `halflife/2`、`say/3`（统计里怎么说）、`plain_label/3` 就能加新的来往种类。
 
-- 人和人之间除了 `REGARD` 没有别的边，关系都从档案现算：
-  - 仇恨：`regard ≤ −6`（对玩家也一样）；
-  - 没有「盟友」「一家人」这种标签。谁帮谁直接看好恶：`cares(A, B)` = A 对 B 的 `regard ≥ 5`（`const(care_regard, 5)`）——
-    有人打 B 时 A 也记仇（role `friend`），A 的东西让 B 拿不算偷；互相 `regard ≥ 5` 的两个人会聚成一伙（下面）；
-  - 世界文件里的 `FAMILY_OF` 只是开局前一笔 +4 的往事（`history`），没有别的特殊待遇；
+- 人和人之间除了 `REGARD` 没有别的边，也没有「盟友」「一家人」「仇人」这种规则里的标签：
+  - 档案里的怨恨不会自己变成敌对、挨打的人的朋友不会替他记仇、主人喜欢你也不等于能拿他的东西、
+    互相喜欢不会自动结伙——这些都交给 NPC 自己看档案决定（对话、决策提示词里都有档案）；
+  - 秘密说不说也一样：提示词给出秘密、秘密等级和对方的称呼，由 NPC 自己判断；
+  - 世界文件里的 `FAMILY_OF` 是开局前一笔不淡的往事（`history`），称呼 "family"；
   - 认识：有档案就算认识。`talk` 动作给双方各记一笔 `met`（分量 0），规划器的 `knows`、任务条件
     `{"op": "has_rel", "a": "<NPC>", "b": "@player", "rel": "REGARD"}`（NPC 对玩家有档案）都读这条边。
-- 群体对一个人的看法（standing）= 成员对他的 regard 之和 ÷（认识他的人数 + 1）；成员的忠诚 = 6 + 他对其他成员 regard 平均的一半。
-  都不存，读的时候算（见第 7 节）。
-- 界面：人物面板列出 NPC 对每个人的档案卡（总结、关键事件、统计），人物列表里有「对你的看法」；
-  玩家的 Relations 菜单列出每个人对你的档案（`GET /api/relations`）。
-- 对话：NPC 的提示词里有她对对方的档案（总结、关键事件、最近、统计），回话的 `trust_delta` 作为一次 `talk` 的分量记进她的档案。
-- 世界文件里的 `bonds`、`FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` 和 `trust_toward_player` 是开局前的往事：建世界时写成双方档案的总结和一笔 `history`。
-- 旧存档：`FAMILY_OF` 读档时转成一笔 +4 的 `history`，`KNOWS` 转成 `met`，档案里旧的 `family` 来往并进 `history`；`FEELS` / `TENSION` / `FOND`、`ALLY`、朋友 / 对头边、群体的 `STANDING` 边、
-  `MEMBER_OF.loyalty`、`bonds` / `follows` / `trust_toward_player` 直接丢掉。
+- 群体不给人打分：没有声望、没有忠诚（见第 7 节）。
+- 界面：人物面板列出 NPC 对每个人的档案卡（称呼、总结、关键事件、统计），人物列表里有「你对他来说是谁」；
+  玩家的 Relations 菜单列出每个人怎么称呼你（`GET /api/relations`）。
+- 对话：NPC 的提示词里有她对对方的档案（称呼、总结、关键事件、最近、统计）；一段对话给双方各记一笔 `talk`，不打分。
+- 世界文件里的 `bonds`、`FRIENDS_WITH` / `LIKES` / `RIVALS_WITH`、`trust_toward_player` 和群体的 `standing` 是开局前的往事：
+  建世界时写成双方档案的总结、开局称呼（"an old friend"、"an old rival"、"a friendly face"……）和一笔 `history`；
+  写的数字只用来挑开局称呼，不存。
+- 旧存档：`FAMILY_OF` 读档时转成一笔 `history`（称呼 "family"），`KNOWS` 转成 `met`，档案里旧的 `family` 来往并进 `history`，
+  旧的态度词 `attitude` 换成称呼；`FEELS` / `TENSION` / `FOND`、`ALLY`、朋友 / 对头边、群体的 `STANDING` 边、`join_standing`、
+  `MEMBER_OF.loyalty`、`bonds` / `follows` / `trust_toward_player` 直接丢掉，新人（`recruit`）转成正式成员。
 
 ### 守恒（`planning.json` 里 `"conservation": true`）
 
@@ -620,7 +624,8 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 
 ### 一伙人
 
-- 互相 `regard ≥ 5`（`const(band_regard, 5)`）的人聚成一伙：一个 `kind: band` 的群体（群体见第 7 节），两伙之间的立场 = 两边成员互相 regard 的平均，每两个游戏小时重算：≥4 friendly，≤-2 rival，≤-5 hostile（敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`）。
+- `kind: band` 的群体就是一伙人（群体见第 7 节）：没人会因为互相喜欢自动结伙，世界文件或导演写的才有。
+  敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`。
 
 ---
 
@@ -688,11 +693,12 @@ after(take(A, I, _), _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person
 |---|---|
 | `social.pl` | 词汇（person / alive / owner…）、敌对的原因与优先级、偷窃、偷后的后果、拿之前的提示 |
 | `ownership.pl` | 手上没主的东西归谁、送礼（转手、记 gift / returned）、买卖（转手、双方记 trade） |
-| `combat.pl` | 打人之后：挨打的人、很在乎他的人、旁观者记一笔 assault，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
-| `time.pl` | 时间过去：没在打架的人回血（好恶不用写回落：`emotions.pl` 读的时候按半衰期折算） |
-| `react.pl` | NPC 看到敌人：打得过就打（不在一处就先走过去），快不行又打不过就逃，只是讨厌又不占上风就不招惹 |
-| `groups.pl` | 群体：成员（沿 PART_OF 继承）、种类的默认特性、群体的看法和忠诚（从成员的档案算）、亲疏、提示词、入会 / 退出、界面卡片 |
-| `group_life.pl` | 群体随时间变化：互相喜欢的人聚成一伙、散伙；地盘、控制者、张力 → 立场、分裂 / 另立门户 / 外来者、招募、转正、升格、解散；编年史 |
+| `combat.pl` | 打人之后：挨打的人、旁观者记一笔 assault，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
+| `time.pl` | 时间过去：没在打架的人回血（档案里的来往不用写回落：`dossier.pl` 读的时候按半衰期折算） |
+| `dossier.pl` | 关系档案的词汇：每种来往的半衰期、统计里怎么说、没总结时的称呼、还挂在心上多少（`on_mind`） |
+| `react.pl` | NPC 看到敌人：打得过就打（不在一处就先走过去），快不行又打不过就逃，只是群体有仇又不占上风就不招惹 |
+| `groups.pl` | 群体：成员（沿 PART_OF 继承）、种类的默认特性、亲疏（只看结构：同伙、立场、地盘）、提示词、入会 / 退出、界面卡片 |
+| `group_life.pl` | 群体随时间变化：地盘、控制者、张力 → 立场、外来者进驻、招募没归属的人、升格、解散；编年史 |
 
 别的包：`rpg/rules/market.pl`（供需定价、商店缺货、上架）。
 

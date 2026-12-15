@@ -116,14 +116,14 @@ def _locked_exits(world, loc: str) -> List[Dict[str, str]]:
     return out
 
 
-def _warmth_toward(world, who: str, viewer: str) -> Optional[int]:
-    """who 对看的人（viewer）有多亲近（关系档案现算，-10..10）。"""
+def _label_toward(world, who: str, viewer: str) -> str:
+    """看的人（viewer）对 who 来说是谁（关系档案的称呼；没打过交道是 ""）。"""
     try:
         import dossier
 
-        return int(round(dossier.warmth(world, who, viewer)))
+        return str((dossier.read(world, who, viewer) or {}).get("label") or "")
     except Exception:  # noqa: BLE001
-        return None
+        return ""
 
 
 def _summary_of(world, who: str, viewer: str) -> str:
@@ -176,7 +176,7 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
             "role": "player" if is_player else role,
             "mood": r.get("mood") or "",
             "personality": personality,
-            "warmth": _warmth_toward(world, n, exclude) if exclude and not is_player else None,
+            "you_are": _label_toward(world, n, exclude) if exclude and not is_player else "",
             "about_you": _summary_of(world, n, exclude) if exclude and not is_player else "",
             "speech_style": r.get("speech_style") or "",
             "secret_policy": r.get("secret_policy") or "share_gossip",

@@ -67,8 +67,6 @@ def _join_props(f) -> Dict[str, Any]:
         props["wage"] = int(f.wage)
     if getattr(f, "join_policy", ""):
         props["join_policy"] = f.join_policy
-    if getattr(f, "join_standing", None) is not None:
-        props["join_standing"] = float(f.join_standing)
     if getattr(f, "trial", None):
         props["trial"] = json.dumps(dict(f.trial), ensure_ascii=False)
     return props
@@ -76,7 +74,7 @@ def _join_props(f) -> Dict[str, Any]:
 
 def _build_factions(world: "Neo4jWorld", factions) -> None:
     """Faction 节点 + MEMBER_OF{role} + PART_OF + FACTION_REL{stance,reason}。
-    声望、忠诚不存数（规则从关系档案现算）；写好的 standing 由 seed_dossiers 写进成员的档案。"""
+    没有声望、忠诚；写好的 standing 由 seed_dossiers 变成成员档案里的开局称呼。"""
     for f in factions or []:
         world.add_entity(
             f.name,
@@ -522,35 +520,53 @@ def plan_and_build(
 
 # 世界文件里这些是开局的往事，不是 Person 的属性（写进关系档案）
 _NOT_PROPS = {"name", "bonds", "trust_toward_player"}
-_HISTORY = {"FRIENDS_WITH": (5.0, "An old friend."), "LIKES": (3.0, "Someone you like."),
-            "RIVALS_WITH": (-4.0, "An old rival."), "FAMILY_OF": (4.0, "Family.")}
+# 世界文件里的关系边 → （称呼，有多挂心，一句往事）
+_HISTORY = {"FRIENDS_WITH": ("an old friend", 5.0, "An old friend."),
+            "LIKES": ("a well-liked friend", 3.0, "Someone you like."),
+            "RIVALS_WITH": ("an old rival", 4.0, "An old rival."),
+            "FAMILY_OF": ("family", 4.0, "Family.")}
+
+
+def _start_label(value: float, *, group: str = "") -> str:
+    """世界文件里写的数（初始好感 / 群体的看法）只用来挑开局的称呼；之后看法由档案总结决定。"""
+    if group:
+        return f"someone {group} thinks well of" if value > 0 else f"someone {group} distrusts"
+    if value >= 5:
+        return "a friend"
+    if value > 0:
+        return "a friendly face"
+    return "someone not to be trusted"
 
 
 def seed_dossiers(world, bp) -> None:
     """开局前的往事进关系档案：认识 / 一家人 / 朋友 / 对头（social）、人物的 bonds（一段话）、
-    对玩家的初始好感（trust_toward_player）、群体成员对某人的看法（faction standing）。"""
+    对玩家的初始好感（trust_toward_player）、群体成员对某人的看法（faction standing）。
+    数字不存：只用来挑开局的称呼（label）和有多挂心（history 的分量取绝对值）。"""
     import dossier
 
     persons = {p.name: p for p in bp.persons}
     player = next((p.name for p in bp.persons if p.role == "player"), "")
     amount: Dict[Tuple[str, str], float] = {}
     summary: Dict[Tuple[str, str], str] = {}
+    label: Dict[Tuple[str, str], str] = {}
     met: set = set()
     for a, rel, b in bp.social:
         if a not in persons or b not in persons or a == b:
             continue
         if rel in _HISTORY:
-            value, text = _HISTORY[rel]
+            word, value, text = _HISTORY[rel]
             for pair in ((a, b), (b, a)):
                 amount[pair] = value
+                label[pair] = word
                 summary.setdefault(pair, text)
         elif rel == "KNOWS":
             met |= {(a, b), (b, a)}
-    for f in getattr(bp, "factions", None) or []:  # 群体对某人的看法 = 每个成员对他的一笔往事
+    for f in getattr(bp, "factions", None) or []:  # 群体对某人的看法 = 每个成员档案里的一笔往事
         for who, value in (getattr(f, "standing", None) or {}).items():
             for m in f.members:
-                if who in persons and m["name"] != who:
-                    amount.setdefault((m["name"], who), float(value))
+                if who in persons and m["name"] != who and float(value or 0):
+                    amount.setdefault((m["name"], who), abs(float(value)))
+                    label.setdefault((m["name"], who), _start_label(float(value), group=f.name))
     for p in bp.persons:
         props = getattr(p, "props", None) or {}
         bonds = dict(getattr(p, "bonds", None) or {})
@@ -566,11 +582,13 @@ def seed_dossiers(world, bp) -> None:
         except (TypeError, ValueError):
             start = 0.0
         if player and p.name != player and start:
-            amount[(p.name, player)] = start
+            amount[(p.name, player)] = abs(start)
+            label.setdefault((p.name, player), _start_label(start))
     for (a, b) in sorted(set(amount) | set(summary) | met):
         try:
             if (a, b) in met and (a, b) not in amount and (a, b) not in summary:
                 dossier.record(world, a, b, "met", "with", amount=0.0, at=0.0, log=False, stamp=False)
-            dossier.seed(world, a, b, summary=summary.get((a, b), ""), amount=amount.get((a, b), 0.0))
+            dossier.seed(world, a, b, summary=summary.get((a, b), ""), amount=amount.get((a, b), 0.0),
+                         label=label.get((a, b), ""))
         except Exception as e:  # noqa: BLE001
             print(f"[build] dossier {a} -> {b} failed: {e}")

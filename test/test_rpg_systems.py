@@ -97,12 +97,15 @@ class Recorder:
         return []
 
 
-def test_feelings_have_words():
-    # 送礼、买卖记进关系档案是内容包规则，见 test_social_rules.py；好恶从档案现算，见 test_emotions.py
+def test_a_relationship_is_a_label_not_a_number():
+    # 送礼、买卖记进关系档案是内容包规则，见 test_social_rules.py；称呼和淡忘见 test_dossier_rules.py
     import dossier
 
-    assert dossier.feeling_word(8) == "really like" and dossier.feeling_word(-4) == "dislike"
-    assert dossier.feeling_word(-4, second_person=False) == "dislikes"
+    for gone in ("regard", "warmth", "feeling_word", "strongest"):
+        assert not hasattr(dossier, gone), gone
+    assert dossier.clean_label('  "A  bitter rival." ') == "A bitter rival"
+    assert dossier.plain_label([("trade", "with", 3)]) == "a customer"
+    assert dossier.plain_label([("theft", "to_me", 1), ("trade", "with", 9)]) == "a thief"
 
 
 def test_prices_follow_scarcity_and_demand():
@@ -131,19 +134,11 @@ def test_an_empty_shop_becomes_the_traders_own_goal():
     assert {"op": "offer", "seller": "Reed", "kind": "rope"} in listed  # 挂一份卖绳子的委托（agent/sales.py）
 
 
-def test_alliance_stances_have_words():
-    pytest.importorskip("pyswip")
-    import relations
-
-    assert relations.stance_word(6) == "friendly" and relations.stance_word(-6) == "hostile"
-    assert relations.stance_word(-3) == "rival" and relations.stance_word(0) == "neutral"
-
-
 def test_no_deals_across_hostile_bands():
     from content import get_content
     from goal_terms import get_all_goal_terms
 
-    assert "Form alliance" not in get_all_goal_terms(), "allies are who you like, not a pact you make"
+    assert "Form alliance" not in get_all_goal_terms(), "no pacts between people"
     buy = get_content().actions["buy"]
     assert any(r.get("op") == "holds" and "at_war" in r["goal"] for r in buy["requires"]), \
         "no deals across hostile alliances"

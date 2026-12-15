@@ -302,13 +302,15 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
 
         policy_rows = _rows(world, "MATCH (p:Person {name: $me}) RETURN coalesce(p.secret_policy, 'share_gossip') AS sp", me=me)
         policy = policy_rows[0]["sp"] if policy_rows else "share_gossip"
-        trust = dossier.warmth(world, me, other) if other and _is_player(world, other) else 5
+        who = ((dossier.read(world, me, other) or {}).get("label") or "a stranger") if other else ""
         lines = []
         for f in facts:
             if not relevant(f["text"]):
                 continue
-            ok = can_reveal_clue(Clue("fact", f["name"], f["text"], int(f["lvl"] or 0)), trust=trust, secret_policy=policy)
-            lines.append(f"- {f['text']}" + ("" if ok else f"  [keep this from {other or 'them'} for now]"))
+            ok = can_reveal_clue(Clue("fact", f["name"], f["text"], int(f["lvl"] or 0)), secret_policy=policy)
+            note = f"  [private (level {f['lvl']}): tell {other} only if you trust {who} that far]" if other else \
+                f"  [private (level {f['lvl']})]"
+            lines.append(f"- {f['text']}" + ("" if ok else note))
         lines += [f"- (rumor) {r['text']}" for r in rumors if relevant(r["text"])]
         return "\n".join(lines[:10]) or f"You don't know anything about {topic or 'that'}."
 

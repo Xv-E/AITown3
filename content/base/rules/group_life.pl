@@ -2,19 +2,17 @@
 % =====================================================================
 % base 包：群体随时间的变化。
 %
-% 朋友结的伙（每两个游戏小时，见 time.pl 的 decay_every）：
-%   bonds    互相的好恶（emotions.pl 的 regard/3）都 ≥ band_regard 就聚成一伙（kind: band 的群体）
-%   leave    mood_bound 的群体里，不再喜欢同伴的人退出（对同伴的好恶加起来 < 0）
+% 人和人之间没有好感分，所以不会因为互相喜欢自动结伙、也不会因为不忠而分裂。
+%
+% 每两个游戏小时（见 time.pl 的 decay_every）：
 %   dissolve 人太少又没地盘的群体解散（enduring 的不会）
-%   mood     两个 mood_bound 群体之间的立场 = 两边成员互相好恶的平均
 %
 % 群体演化（每 group_tick_hours 游戏小时）：
-%   territory  有成员在场的地点控制力上升（忠诚越高越快），没人看着的慢慢流失；对头同处一地互相削弱
+%   territory  有成员在场的地点控制力上升，没人看着的慢慢流失；对头同处一地互相削弱
 %   control    每处的控制者 = 控制力最高且 ≥ 1 的群体（写到 Location.controlled_by）
 %   tension    共处一地的群体积累张力，满了立场恶化一级；友好共处张力下降，降到底立场改善一级
-%   emerge     （有冷却）分裂、结盟另立门户、外来者进驻 —— 名字和来历交给扩展 new_group_story（LLM）
-%   recruit    控制某地的群体吸收站在那里、对原群体不再忠诚的人（每轮最多一人）
-%   promote    新人在群体眼里的声望（groups.pl 的 standing/3）够了就转正
+%   emerge     （有冷却）外来者进驻没人占的地方 —— 名字和来历交给扩展 new_group_story（LLM）
+%   recruit    控制某地的群体吸收站在那里、还不属于任何群体的人（每轮最多一人）
 %   rise       成员和地盘多了升格
 % 大事写进编年史（:FactionEvent）、进新闻、记进相关成员的记忆（informal 的群体不记）。
 % =====================================================================
@@ -23,9 +21,6 @@
 
 reads(label('WorldMeta', [group_last_emerge_at])).
 
-const(stance_friendly, 4).    % 好感平均到这么高：友好
-const(stance_rival, -2).      % 到这么低：对立
-const(stance_hostile, -5).    % 到这么低：敌对
 const(group_tick_hours, 6.0).
 const(claim_rate, 0.6).
 const(decay, 0.3).
@@ -36,9 +31,6 @@ const(tension_step, 1.0).
 const(tension_relax, 0.5).
 const(tension_decay, 0.25).
 const(escalate_at, 6.0).
-const(splinter_loyalty, 3.0).
-const(coalition_loyalty, 5.0).
-const(recruit_limit, 4.0).
 const(emerge_cooldown, 4).    % 轮
 const(max_groups, 12).
 const(arrival_chance, 0.15).
@@ -54,31 +46,20 @@ tick_period(P) :- group_period(P).
 band_due :- const(decay_every, P), every(P).
 group_due :- group_period(P), every(P).
 
-tick_phase(10, bonds).
-tick_phase(20, leave).
 tick_phase(30, dissolve).
-tick_phase(40, mood).
 tick_phase(100, territory).
 tick_phase(110, control).
 tick_phase(120, tension).
 tick_phase(140, emerge).
 tick_phase(150, recruit).
-tick_phase(155, promote).
 tick_phase(160, rise).
 
 % ---------------------------------------------------------------------
-% 盟友与朋友结的伙
+% 立场
 % ---------------------------------------------------------------------
 
-band_of(P, G) :- once(( direct(P, G), has(G, mood_bound) )).
-
-% 两人所在的群体彼此敌对，而且群体记仇（买卖、结盟的动作条件用）
+% 两人所在的群体彼此敌对，而且群体记仇（买卖的动作条件用）
 at_war(A, B) :- direct(A, GA), direct(B, GB), GA \== GB, stance(GA, GB, hostile), once(( has(GA, feud) ; has(GB, feud) )).
-
-stance_word(V, friendly) :- const(stance_friendly, F), V >= F, !.
-stance_word(V, hostile) :- const(stance_hostile, H), V =< H, !.
-stance_word(V, rival) :- const(stance_rival, R), V =< R, !.
-stance_word(_, neutral).
 
 % 立场写成一条（已有哪个方向就沿用哪个方向）
 stance_effects(A, B, S, Reason, T, Es) :-
@@ -90,42 +71,6 @@ rel_dir(A, B, X, Y) :- ( rel('FACTION_REL', B, A, _), \+ rel('FACTION_REL', A, B
 rel_prop_effect(A, B, K, V, _{op: set_rel_prop, a: X, a_label: 'Faction', b: Y, b_label: 'Faction', rel: 'FACTION_REL',
                               prop: K, value: V}) :- rel_dir(A, B, X, Y).
 
-% a、b 成了盟友：都没有伙就新成立一个；一方有就把另一方拉进来；两边各有伙就让两伙更亲近
-join_effect(A, B, _, E) :-
-    band_of(A, GA), band_of(B, GB), !, GA \== GB,
-    ( group_rel(GA, GB, Ps), kv(Ps, value, 0, V0) -> true ; V0 = 0 ),
-    const(stance_friendly, F), V is max(V0, F), stance_word(V, W),
-    (   group_rel(GA, GB, _)
-    ->  ( rel_prop_effect(GA, GB, value, V, E) ; rel_prop_effect(GA, GB, stance, W, E) )
-    ;   E = _{op: link, a: GA, a_label: 'Faction', b: GB, b_label: 'Faction', rel: 'FACTION_REL',
-              props: _{stance: W, value: V, reason: "their members are close", tension: 0}}
-    ).
-join_effect(A, B, _, E) :- band_of(A, G), !, member_link(B, G, E).
-join_effect(A, B, _, E) :- band_of(B, G), !, member_link(A, G, E).
-join_effect(A, B, T, E) :-
-    format(atom(G), "~w's Band", [A]),
-    (   E = _{op: merge_node, label: 'Faction', name: G, props: _{kind: band, scale: small, status: active, founded_at: T}}
-    ;   E = _{op: set_prop, entity: G, label: 'Faction', prop: status, value: active}
-    ;   member_link(A, G, E)
-    ;   member_link(B, G, E)
-    ).
-
-member_link(P, G, _{op: link, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF'}).
-
-tick(bonds, E) :- band_due, new_pair(A, B), now(T), join_effect(A, B, T, E).
-
-% 互相都喜欢的两个人还没在一伙里（或两伙还不亲近）
-const(band_regard, 5).
-new_pair(A, B) :-
-    rel('REGARD', A, B), A @< B, rel('REGARD', B, A),
-    const(band_regard, M), regard(A, B, V1), V1 >= M, regard(B, A, V2), V2 >= M,
-    \+ ( band_of(A, GA), band_of(B, GB), ( GA == GB ; stance(GA, GB, S), memberchk(S, [friendly, allied]) ) ).
-
-tick(leave, _{op: unlink, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF'}) :-
-    band_due, group(G), has(G, mood_bound), direct(P, G),
-    findall(V, (direct(O, G), O \== P, regard(P, O, V)), Vs), Vs \== [],
-    sum_list(Vs, S), S < 0.
-
 tick(dissolve, E) :-
     ( band_due ; group_due ), group(G), \+ has(G, enduring),
     traits(G, Ts), ( member(min_members(Min), Ts) -> true ; Min = 1 ),
@@ -134,17 +79,6 @@ tick(dissolve, E) :-
     (   E = _{op: set_prop, entity: G, label: 'Faction', prop: status, value: dissolved}
     ;   E = _{op: set_prop, entity: G, label: 'Faction', prop: dissolved_at, value: T}
     ;   chronicle(dissolved, Txt, [G], '', E)
-    ).
-
-tick(mood, E) :-
-    band_due, group(GA), has(GA, mood_bound), group(GB), GA @< GB, has(GB, mood_bound),
-    findall(V, (direct(X, GA), direct(Y, GB), ( regard(X, Y, V) ; regard(Y, X, V) )), Vs),
-    Vs \== [], sum_list(Vs, S), length(Vs, N),
-    M is max(-10, min(10, round(S / N))), stance_word(M, W),
-    (   group_rel(GA, GB, _)
-    ->  ( rel_prop_effect(GA, GB, value, M, E) ; rel_prop_effect(GA, GB, stance, W, E) )
-    ;   E = _{op: link, a: GA, a_label: 'Faction', b: GB, b_label: 'Faction', rel: 'FACTION_REL',
-              props: _{stance: W, value: M, reason: "how their members feel about each other", tension: 0}}
     ).
 
 % ---------------------------------------------------------------------
@@ -175,10 +109,10 @@ private_home(L) :- prop(L, tags, Tags), atom(Tags), split_string(Tags, ",", " ",
     exclude(==(""), Parts0, Parts), Parts \== [], forall(member(X, Parts), (string_lower(X, "home"))).
 public_place(L, P) :- ( private_home(L), prop(L, parent, P0), P0 \== '' -> P = P0 ; P = L ).
 
-% 群体 G 在 L 的在场力量：每个活着的直接成员按忠诚算（新人减半）；外来者有一群没名字的人守着
+% 群体 G 在 L 的在场力量：每个活着的直接成员算 1（新人算半个）；外来者有一群没名字的人守着
 presence(G, L, P) :-
-    aggregate_all(sum(W), ( direct(M, G, Role, Loy), living(M), location(M, L), \+ private_home(L),
-                            ( Role == recruit -> K = 0.5 ; K = 1.0 ), W is K * Loy / 10 ), P0),
+    aggregate_all(sum(W), ( direct(M, G, Role, _), living(M), location(M, L), \+ private_home(L),
+                            ( Role == recruit -> W = 0.5 ; W = 1.0 ) ), P0),
     ( prop(G, offscreen, Off), number(Off), Off > 0, strength(G, L, S), S > 0 -> P is P0 + Off ; P = P0 ).
 
 present_pair(G, L) :- direct(M, G), group(G), living(M), location(M, L), \+ private_home(L).
@@ -254,7 +188,7 @@ shared_place(A, B, L) :-
 tension_pair(A, B) :-
     setof(X-Y, X0^Y0^P^S1^S2^L^( ( rel('FACTION_REL', X0, Y0, P) ; strength(X0, L, S1), S1 > 0, strength(Y0, L, S2), S2 > 0 ),
                            X0 \== Y0, group(X0), group(Y0), msort([X0, Y0], [X, Y]) ), Pairs),
-    member(A-B, Pairs), \+ nested(A, B), \+ ( has(A, mood_bound), has(B, mood_bound) ).
+    member(A-B, Pairs), \+ nested(A, B).
 
 tick(tension, E) :-
     group_due, tension_pair(A, B),
@@ -283,7 +217,7 @@ tick(tension, E) :-
     ).
 
 % ---------------------------------------------------------------------
-% 新群体：分裂、结盟另立门户、外来者进驻（交给扩展 new_group_story 写名字和来历）
+% 新群体：外来者进驻（交给扩展 new_group_story 写名字和来历）
 % ---------------------------------------------------------------------
 
 tick(emerge, E) :-
@@ -299,26 +233,6 @@ emerge_ready :-
     ( prop('WorldMeta', group_last_emerge_at, Last) -> T - Last >= N * P - 1.0e-6 ; true ),
     aggregate_all(count, group(_), Count), const(max_groups, Max), Count < Max.
 
-emergence(_{type: splinter, parent: G, parent_kind: K, founders: [F|Fs], location: Pub}) :-
-    const(splinter_loyalty, Low),
-    findall(L-F0-G0, ( direct(F0, G0, Role, L), Role \== recruit, L =< Low, living(F0), \+ player(F0),
-                       \+ has(G0, broad), \+ has(G0, informal) ), Cands),
-    msort(Cands, Sorted), member(_-F-G, Sorted),
-    kind(G, K), Lim is Low + 1.5,
-    findall(X, ( direct(X, G, _, LX), X \== F, LX =< Lim, living(X), \+ player(X),
-                 attitude(X, F, S, _), S >= 1.0 ), Xs0), sort(Xs0, Xs), top(2, Xs, Fs),
-    ( location(F, Loc) -> public_place(Loc, Pub) ; Pub = '' ).
-emergence(_{type: coalition, founders: [A, B], location: Pub, from: From}) :-
-    const(coalition_loyalty, Max),
-    findall(P, (direct(P, G), \+ has(G, homebound), living(P), \+ player(P)), Ps0), sort(Ps0, Ps),
-    member(A, Ps), member(B, Ps), A @< B,
-    location(A, Loc), location(B, Loc),
-    \+ ( direct(A, G), direct(B, G) ),
-    best_loyalty(A, LA), LA =< Max, best_loyalty(B, LB), LB =< Max,
-    attitude(A, B, SA, _), SA >= 0, attitude(B, A, SB, _), SB >= 0,
-    personally_close(A, B),
-    findall(G, ((direct(A, G) ; direct(B, G)), \+ has(G, homebound)), F0), sort(F0, From),
-    public_place(Loc, Pub).
 emergence(_{type: arrival, founders: [], location: L}) :-
     findall(L0, (node('Location', L0), \+ controller(L0, _), \+ private_home(L0), \+ within_held(L0)), Free0), sort(Free0, Free),
     Free \== [], const(arrival_chance, C), chance(arrival, C),
@@ -327,45 +241,11 @@ emergence(_{type: arrival, founders: [], location: L}) :-
 % 别人地盘里的室内房间（据点的农舍、帮派楼里的屋子）不算空地
 within_held(L) :- prop(L, parent, Out), Out \== '', controller(Out, _).
 
-best_loyalty(P, L) :- aggregate_all(max(L0), (direct(P, G, _, L0), \+ has(G, homebound)), L).
-
-% 互相都觉得亲近（emotions.pl 的 warmth/3）
-personally_close(A, B) :- const(close_warmth, M), warmth(A, B, WA), WA >= M, warmth(B, A, WB), WB >= M.
-const(close_warmth, 3).
-
 % 没有 LLM 时的故事（扩展先拿这个，LLM 写得好就替换）
 arrival_name(N) :- member(N, ['AshenBand', 'GreyRiders', 'SaltTraders', 'LanternOrder', 'ThornKin',
                               'RiverWardens', 'IronPilgrims', 'DuskCompany']).
 arrival_trait(T) :- member(T, [expansionist, militant, mercantile, zealous, secretive]).
 
-splinter_kind(gang, gang). splinter_kind(crew, gang). splinter_kind(authority, order).
-splinter_kind(family, family). splinter_kind(guild, crew). splinter_kind(town, crew).
-
-story(Ctx, _{name: N, kind: K, goal: Goal, description: D, traits: Ts, relations: Rs, chronicle: C}) :-
-    Ctx.type == splinter, !,
-    Parent = Ctx.parent, [Lead|Rest] = Ctx.founders, Loc0 = Ctx.location,
-    ( Loc0 == '' -> Loc = 'the wilds' ; Loc = Loc0 ),
-    ( splinter_kind(Ctx.parent_kind, K) -> true ; K = crew ),
-    atom_concat('Free', Parent, Free),
-    ( node(_, Free) -> atom_concat(Lead, 'Loyalists', N) ; N = Free ),
-    format(atom(Goal), "Prove that ~w was wrong to cast them aside", [Parent]),
-    ( Rest == [] -> Along = 'nobody but their pride' ; atomic_list_concat(Rest, ', ', Along) ),
-    format(atom(D), "~w walked out of ~w at ~w, sick of how they were treated, and took ~w along.", [Lead, Parent, Loc, Along]),
-    format(atom(W1), "born from ~w's grudge against ~w", [Lead, Parent]),
-    Ts = [_{id: vengeful, why: W1}, _{id: insular, why: "they trust only those who walked out together"}],
-    format(atom(RW), "~w broke away in anger", [Lead]),
-    Rs = [_{with: Parent, stance: rival, reason: RW}],
-    format(atom(C), "~w broke away from ~w and founded a faction of their own.", [Lead, Parent]).
-story(Ctx, _{name: N, kind: crew, goal: "Stand by each other whatever their old sides demand", description: D,
-             traits: Ts, relations: Rs, chronicle: C}) :-
-    Ctx.type == coalition, !,
-    [A, B|_] = Ctx.founders, atomic_list_concat([A, B, 'Pact'], N),
-    ( Ctx.from == [] -> Old = 'their old sides' ; atomic_list_concat(Ctx.from, ', ', Old) ),
-    format(atom(D), "~w and ~w came from different camps but found more loyalty in each other than in ~w.", [A, B, Old]),
-    Ts = [_{id: welcoming, why: "founded by people who know how it feels to be outsiders"},
-          _{id: mercantile, why: "they hold together by trading favours across old lines"}],
-    findall(_{with: F, stance: neutral, reason: "a founder left their ranks"}, member(F, Ctx.from), Rs),
-    format(atom(C), "~w and ~w swore a pact at ~w, beholden to neither of their old sides.", [A, B, Ctx.location]).
 story(Ctx, _{name: N, kind: K, goal: Goal, description: D, traits: Ts, relations: [], chronicle: C}) :-
     Loc = Ctx.location, now(T), term_hash(T-Loc, H),
     findall(X, (arrival_name(X), \+ node(_, X)), Names),
@@ -382,62 +262,47 @@ story(Ctx, _{name: N, kind: K, goal: Goal, description: D, traits: Ts, relations
 % 故事写好了：把新群体写进世界
 founding(Ctx, Story, E) :-
     now(T), day(T, D0), Day is D0 + 1, N = Story.name, K = Story.kind,
-    ( kind_traits(K, KT), member(entry(Po, Th0), KT) -> Th is float(Th0) ; Po = sponsor, Th = 4.0 ),
+    ( kind_traits(K, KT), member(entry(Po), KT) -> true ; Po = sponsor ),
     ( has_closed(K) -> Policy = closed ; Policy = Po ),
     with_output_to(string(TJ), json_write_dict(current_output, Story.traits, [width(0)])),
     ( Ctx.type == arrival -> Off = 0.6, Str = 3.0 ; Off = 0.0, Str = 2.0 ),
-    founding_effect(Ctx, Story, N, K, T, Day, Policy, Th, TJ, Off, Str, E).
+    founding_effect(Ctx, Story, N, K, T, Day, Policy, TJ, Off, Str, E).
 
 has_closed(K) :- kind_traits(K, KT), memberchk(closed, KT).
 
-founding_effect(Ctx, Story, N, K, T, Day, Policy, Th, TJ, Off, _,
+founding_effect(Ctx, Story, N, K, T, Day, Policy, TJ, Off, _,
                 _{op: merge_node, label: 'Faction', name: N,
                   props: _{kind: K, scale: small, goal: Story.goal, description: Story.description, origin: Ctx.type,
                            traits: TJ, status: active, founded_at: T, founded_day: Day,
-                           join_policy: Policy, join_standing: Th, offscreen: Off}}).
-founding_effect(Ctx, _, N, _, _, _, _, _, _, _, _, E) :-
-    nth0(I, Ctx.founders, P), ( I == 0 -> R = founder ; R = member ),
-    (   E = _{op: link, a: P, a_label: 'Person', b: N, b_label: 'Faction', rel: 'MEMBER_OF', props: _{role: R}}
-    ;   Ctx.type == splinter, Parent = Ctx.parent,
-        (   E = _{op: unlink, a: P, a_label: 'Person', b: Parent, b_label: 'Faction', rel: 'MEMBER_OF'}
-        ;   left_us(P, Parent, E), \+ memberchk(E.a, Ctx.founders)
-        )
-    ).
-founding_effect(_, Story, N, _, _, _, _, _, _, _, _, E) :-
+                           join_policy: Policy, offscreen: Off}}).
+founding_effect(Ctx, _, N, _, _, _, _, _, _, _,
+                _{op: link, a: P, a_label: 'Person', b: N, b_label: 'Faction', rel: 'MEMBER_OF', props: _{role: R}}) :-
+    nth0(I, Ctx.founders, P), ( I == 0 -> R = founder ; R = member ).
+founding_effect(_, Story, N, _, _, _, _, _, _, _, E) :-
     member(R, Story.relations), get_dict(with, R, W0), atom_string(W, W0), group(W),
     get_dict(stance, R, S0), atom_string(S, S0), ( get_dict(reason, R, Why) -> true ; Why = "" ),
     stance_effects(N, W, S, Why, 0.0, Es), member(E, Es).
-founding_effect(Ctx, _, N, _, _, _, _, _, _, _, Str,
+founding_effect(Ctx, _, N, _, _, _, _, _, _, Str,
                 _{op: set_rel_prop, a: N, a_label: 'Faction', b: L, b_label: 'Location', rel: 'CONTROLS',
                   prop: strength, value: Str}) :-
     L = Ctx.location, L \== ''.
-founding_effect(Ctx, Story, N, _, _, _, _, _, _, _, _, E) :-
+founding_effect(Ctx, Story, N, _, _, _, _, _, _, _, E) :-
     ( get_dict(parent, Ctx, Parent) -> Gs = [N, Parent] ; Gs = [N] ),
     chronicle(Ctx.type, Story.chronicle, Gs, Ctx.location, E).
-founding_effect(Ctx, Story, N, _, _, _, _, _, _, _, _, _{op: remember, who: P, text: M, type: faction, location: Ctx.location}) :-
+founding_effect(Ctx, Story, N, _, _, _, _, _, _, _, _{op: remember, who: P, text: M, type: faction, location: Ctx.location}) :-
     member(P, Ctx.founders), format(atom(M), "You founded ~w: ~w", [N, Story.description]).
 
 % ---------------------------------------------------------------------
-% 招募、升格
+% 招募、升格（规模）
 % ---------------------------------------------------------------------
 
 tick(recruit, E) :-
     group_due,
     findall(P-L, (location(P, L), living(P), \+ player(P)), PLs0), sort(PLs0, PLs),
-    once(( member(P-L, PLs), controller(L, C), group(C), \+ direct(P, C),
-           const(recruit_limit, R0), sum(C, recruit, R1), Lim is R0 + R1,
-           ( aggregate_all(max(Lo), direct(P, _, _, Lo), Best) -> true ; Best = 0.0 ), Best =< Lim,
-           \+ ( direct(P, G), stance(C, G, hostile) ) )),
+    once(( member(P-L, PLs), controller(L, C), group(C), \+ direct(P, _) )),
     format(atom(T), "~w threw in their lot with ~w at ~w.", [P, C, L]),
     (   E = _{op: link, a: P, a_label: 'Person', b: C, b_label: 'Faction', rel: 'MEMBER_OF', props: _{role: member}}
     ;   chronicle(recruit, T, [C], L, E)
-    ).
-
-tick(promote, E) :-
-    group_due, direct(P, G, recruit, _), living(P),
-    standing(P, G, V), const(promote_standing, Min), V >= Min,
-    (   E = _{op: set_rel_prop, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF', prop: role, value: member}
-    ;   format(atom(T), "~w is now a full member of ~w", [P, G]), E = _{op: note, text: T}
     ).
 
 tick(rise, E) :-

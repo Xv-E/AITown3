@@ -19,10 +19,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-# 亲近到可以吐露秘密：一家人，或亲近（关系档案现算的 warmth，-10..10）达到这个值
-CONFIDE_WARMTH = 6
-# 熟到会主动去找玩家说事：一家人 / 盟友，或亲近达到这个值（聊过几次、帮过忙就有了）
-FAMILIAR_WARMTH = 3
+# 熟到会主动去找玩家说事：关系档案里有开局的往事，或真打过这么多次交道（见面不算）
+FAMILIAR_DEALINGS = 3
 MAX_OPEN_FAVORS_PER_GIVER = 1
 _FAVOR_TEXT_MAX = 240
 
@@ -77,25 +75,26 @@ def is_player_name(world, name: str) -> bool:
     return bool(rows) and (bool(rows[0].get("pl")) or rows[0].get("role") == "player")
 
 
-def _warmth(world, a: str, b: str) -> float:
+def knows_player(world, npc: str, player: str) -> bool:
+    """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。
+    看关系档案：开局就有往事（history），或真打过 FAMILIAR_DEALINGS 次以上交道。不看好坏。"""
+    if world is None or not npc or not player:
+        return False
     try:
         import dossier
 
-        return dossier.warmth(world, a, b)
+        d = dossier.read(world, npc, player)
     except Exception:  # noqa: BLE001
-        return 0.0
-
-
-def knows_player(world, npc: str, player: str) -> bool:
-    """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。"""
-    if world is None or not npc or not player:
         return False
-    return _warmth(world, npc, player) >= FAMILIAR_WARMTH
-
-
-def is_close(warmth: Optional[float] = None) -> bool:
-    """亲近到能吐露秘密：只看对他的感觉（关系档案现算）。"""
-    return warmth is not None and warmth >= CONFIDE_WARMTH
+    if not d:
+        return False
+    rows = world.run_query(
+        "MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) RETURN properties(r) AS r", a=npc, b=player,
+    ) or []
+    counts = dossier.counts_of(rows[0]["r"] or {}) if rows else []
+    if any(k == "history" for k, _, _ in counts) or d.get("summary"):
+        return True
+    return sum(n for k, _, n in counts if k not in ("met", "history")) >= FAMILIAR_DEALINGS
 
 
 def relationship_block(world, me: str, other: str) -> str:
@@ -132,26 +131,20 @@ def inner_life_block(
     inner: InnerLife,
     *,
     listener: str,
-    warmth: Optional[float] = None,
     world=None,
 ) -> str:
-    """对话 prompt 用：渴望 / 恐惧 / 秘密（按亲近度给出处理方式）/ 和对方的交情。"""
+    """对话 prompt 用：渴望 / 恐惧 / 秘密 / 和对方的交情（说不说秘密由 NPC 看交情自己定）。"""
     lines: List[str] = []
     if inner.desire:
         lines.append(f"What you long for: {inner.desire}")
     if inner.fear:
         lines.append(f"What you fear: {inner.fear}")
     if inner.secret:
-        if is_close(warmth):
-            lines.append(
-                f"Your secret: {inner.secret} (you are close to {listener}; "
-                "you may confide it if the moment feels right)"
-            )
-        else:
-            lines.append(
-                f"Your secret (NEVER tell {listener}: don't state it, don't hint at what it is about, don't admit "
-                f"to hiding anything; at most hesitate or change the subject): {inner.secret}"
-            )
+        lines.append(
+            f"Your secret: {inner.secret} (you only ever confide it in someone you truly trust — judge from who "
+            f"{listener} is to you, below. With anyone else: don't state it, don't hint at what it is about, don't "
+            "admit to hiding anything; at most hesitate or change the subject.)"
+        )
     lines.append(relationship_block(world, inner.name, listener) if world is not None
                  else f"You and {listener} have no history yet; first impressions matter.")
     others = others_in_heart(world, inner.name, exclude=listener) if world is not None else ""

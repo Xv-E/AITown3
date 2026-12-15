@@ -176,7 +176,7 @@ Stories emerge from shared work, shortages, favours, and secrets.
 3. If someone is here, talking ("Gain information") can start small personal stories
 4. The goal must be one of the predefined goal terms (see below)
 5. When Temporary Actions are listed, prefer Interact with + that interact_action id over a bare Interact with
-6. Weigh your factions: serve their goals as far as your loyalty goes, help allies, and think twice around rivals — how a faction sees someone is how its members feel about them
+6. Weigh your factions: serve their goals, help friendly groups, and think twice around rivals
 
 === Available Goal Terms ===
 {self._format_goal_terms()}
@@ -322,20 +322,11 @@ Respond with a JSON object:
             if not player:
                 return ""
             text = dossier.describe(self.world, agent.name, player)
-            warmth = dossier.warmth(self.world, agent.name, player)
         except Exception:
             return ""
-        if warmth >= 5:
-            feel = f"You are glad to help {player}."
-        elif warmth >= 2:
-            feel = f"Helping {player} is reasonable if it doesn't cost you much."
-        elif warmth <= -2:
-            feel = f"You are reluctant to do what {player} asks."
-        else:
-            feel = ""
         if not text:
             return f"You don't know {player} well yet."
-        return f"{text}\n{feel}".strip()
+        return f"{text}\nHow far you go for {player} is your call, given who they are to you."
 
     def _get_heart_text(self, agent: "AgentProfile") -> str:
         """深层渴望 / 恐惧 + 势力与在场者立场 + 未了的人情：让选择有个人动机。"""

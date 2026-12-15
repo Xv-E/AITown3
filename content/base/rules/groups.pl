@@ -3,16 +3,14 @@
 % base 包：群体。势力、一家人、城镇、帮派、行会、朋友结的伙、狼群……都是群体。
 %
 % 图：
-%   (:Faction {name, kind, scale, traits, status, goal, description, join_policy, join_standing, trial})
+%   (:Faction {name, kind, scale, traits, status, goal, description, join_policy, trial})
 %   (:Person)-[:MEMBER_OF {role, leader}]->(:Faction)                成员
 %   (:Faction)-[:PART_OF]->(:Faction)                                上级群体（一家人 ⊂ 镇）
 %   (:Faction)-[:FACTION_REL {stance, tension, reason}]-(:Faction)   群体之间的立场（无向，只存一条）
 %   (:Faction)-[:CONTROLS {strength}]->(:Location)                   地盘（见 group_life.pl）
 %
-% 声望和忠诚不存数：都从关系档案（emotions.pl 的 regard/3）现算——
-%   standing(P, G, V)   G 的成员对 P 的好恶（认识 P 的人越多越作数），-10..10
-%   loyalty(P, G, L)    P 对同伙们的好恶，0..10（不认识同伙时 6）
-% 对某个成员做的事只记在他（和看见的人）的档案里，群体对你的看法跟着变。
+% 群体不给人打分：没有声望，也没有忠诚。对某个成员做的事只记在他（和看见的人）的关系档案里。
+% 成员身份的分量（member/4 的第三个参数）只看结构：直接成员 10，经由上级群体继承的每层减半。
 %
 % 种类（kind）只是一组默认特性：kind_traits(family, [kin, closed, ...])。
 % 规则只问特性 —— has/2、mult/3、sum/3、entry/3 —— 不认种类名；
@@ -44,14 +42,14 @@ reads(rel('LOCATED_AT')).
 % ---------------------------------------------------------------------
 
 kind_traits(family,    [kin, closed, homebound, feud]).
-kind_traits(town,      [entry(open, 1), homebound, enduring, broad]).
-kind_traits(guild,     [entry(sponsor, 4), trade_guild]).
-kind_traits(crew,      [close_knit, entry(sponsor, 3), trade_guild]).
-kind_traits(gang,      [close_knit, entry(trial, 4), extorts]).
-kind_traits(order,     [entry(trial, 5)]).
-kind_traits(authority, [entry(trial, 5), polices]).
-kind_traits(other,     [entry(sponsor, 4)]).
-kind_traits(band,      [close_knit, entry(sponsor, 4), roving, mood_bound, feud, informal, min_members(2)]).
+kind_traits(town,      [entry(open), homebound, enduring, broad]).
+kind_traits(guild,     [entry(sponsor), trade_guild]).
+kind_traits(crew,      [close_knit, entry(sponsor), trade_guild]).
+kind_traits(gang,      [close_knit, entry(trial), extorts]).
+kind_traits(order,     [entry(trial)]).
+kind_traits(authority, [entry(trial), polices]).
+kind_traits(other,     [entry(sponsor)]).
+kind_traits(band,      [close_knit, entry(sponsor), roving, feud, informal, min_members(2)]).
 kind_traits(K, [attacks_on_sight, roving, closed, informal]) :-
     memberchk(K, [monster, monsters, bandit, bandits, beast, beasts, undead, raider, raiders]).
 
@@ -60,26 +58,20 @@ kind_traits(K, [attacks_on_sight, roving, closed, informal]) :-
 %   claim         占地盘的快慢（roving 的 0 = 不占地盘）
 %   contest       和对头同处一地时削弱对方的力度
 %   escalate      摩擦变成敌意的快慢
-%   join          入会门槛的加减
-%   recruit       吸收外人的门槛加减
 % 没有键的特性是开关：closed（外人进不来）homebound（成员不另立门户）enduring（不解散、不升格）
-% broad（不分裂）mood_bound（立场跟着成员好感走）feud（对敌对群体的人见面就打）informal（不进编年史）
+% broad（大而松散）feud（对敌对群体的人见面就打）informal（不进编年史）
 % attacks_on_sight（见人就打）extorts（收保护费）polices（管治安）trade_guild（护着成员的生意）
 trait(kin, bond, 4).
 trait(close_knit, bond, 3).
 trait(roving, claim, 0).
 trait(expansionist, claim, 1.5).
 trait(insular, claim, 0.7).
-trait(insular, join, 2.0).
-trait(welcoming, join, -2.0).
-trait(welcoming, recruit, 2.0).
 trait(militant, contest, 1.5).
 trait(militant, escalate, 1.25).
 trait(pacifist, escalate, 0.5).
 trait(vengeful, escalate, 1.5).
 trait(mercantile, escalate, 0.75).
 trait(zealous, escalate, 1.25).
-trait(secretive, join, 1.0).
 
 % 可以由剧情给群体添上的特性（LLM 写新群体时从这里挑）
 trait_text(expansionist, "always reaching for new ground").
@@ -96,13 +88,9 @@ trait_text(secretive, "guards its business closely").
 % 常量
 % ---------------------------------------------------------------------
 
-const(inherited_loyalty, 0.5).   % 上级群体的忠诚 = 直接群体的忠诚 × 0.5^层数
-const(base_loyalty, 6.0).        % 不认识同伙时的忠诚
-const(standing_weight, 0.3).
+const(member_weight, 10.0).      % 直接成员的分量
+const(inherited_weight, 0.5).    % 上级群体的分量 = 直接群体的分量 × 0.5^层数
 const(turf_penalty, 1.0).
-const(sponsor_min, 3.0).         % 担保人对你的倾向至少这么多
-const(rival_join_penalty, 2.0).
-const(promote_standing, 5.0).    % 新人在群体眼里到这么高就转正（group_life.pl 的 promote）
 
 stance_score(allied, 3.0).
 stance_score(friendly, 1.0).
@@ -130,34 +118,26 @@ location(P, L) :- once(rel('LOCATED_AT', P, L)).
 
 kv(Ps, K, D, V) :- ( memberchk(K-V0, Ps), V0 \== '' -> V = V0 ; V = D ).
 
-% 直接成员
-direct(P, G, Role, Loyalty) :-
+% 直接成员（W：成员身份的分量，见 member_weight）
+direct(P, G, Role, W) :-
     rel('MEMBER_OF', P, G, Ps), group(G),
-    kv(Ps, role, member, Role), loyalty(P, G, Loyalty).
+    kv(Ps, role, member, Role), const(member_weight, W).
 
-% 忠诚：P 对同伙们（有档案的）的好恶平均，折到 0..10；一个都不认识就是 base_loyalty
-loyalty(P, G, L) :- memo(loyalty(P, G), L, loyalty_(P, G, L)).
-loyalty_(P, G, L) :-
-    const(base_loyalty, B),
-    findall(V, ( rel('MEMBER_OF', O, G), O \== P, regard_props(P, O, _), regard(P, O, V) ), Vs),
-    (   Vs == [] -> L = B
-    ;   sum_list(Vs, S), length(Vs, N), L0 is B + S / N / 2, L1 is max(0.0, min(10.0, L0)), round1(L1, L)
-    ).
 direct(P, G) :- direct(P, G, _, _).
 
 above(G, Up, 1) :- rel('PART_OF', G, Up).
 above(G, Up, D) :- rel('PART_OF', G, M), above(M, Up, D0), D0 < 3, D is D0 + 1.
 
-% P 属于 G（直接，或经由 Via 继承的上级群体）
-member(P, G, Loyalty, '') :- direct(P, G, _, Loyalty).
-member(P, Up, Loyalty, Via) :-
+% P 属于 G（直接，或经由 Via 继承的上级群体）；W 是分量
+member(P, G, W, '') :- direct(P, G, _, W).
+member(P, Up, W, Via) :-
     setof(U, F^D^(direct(P, F), above(F, U, D), group(U)), Ups),
     member(Up, Ups), \+ direct(P, Up),
-    const(inherited_loyalty, K),
-    aggregate_all(max(L1, F1), (direct(P, F1, _, L0), above(F1, Up, D), L1 is L0 * K ** D), max(Loyalty, Via)).
+    const(inherited_weight, K),
+    aggregate_all(max(L1, F1), (direct(P, F1, _, L0), above(F1, Up, D), L1 is L0 * K ** D), max(W, Via)).
 in_group(P, G) :- member(P, G, _, _).
 
-% 排好序的成员身份：直接的在前，忠诚高的在前
+% 排好序的成员身份：直接的在前，近的在前
 memberships(P, Ms) :-
     findall(k(Ind, NL, G)-m(G, L, Via), (member(P, G, L, Via), ( Via == '' -> Ind = 0 ; Ind = 1 ), NL is -L), Ks),
     keysort(Ks, S), pairs_values(S, Ms).
@@ -191,21 +171,19 @@ sum_step(K, T, A, B) :- ( trait(T, K, V), number(V) -> B is A + V ; B = A ).
 bond(G, B) :- traits(G, Ts), aggregate_all(max(V), (member(T, Ts), trait(T, bond, V)), B), !.
 bond(G, B) :- scale(G, S), nth1(I, [small, medium, large], S), nth1(I, [3.0, 2.0, 1.0], B).
 
-% 入会规矩：群体自己写的 join_policy / join_standing 优先，其次特性 entry(规矩, 门槛)，closed 就进不来
-entry(G, closed, 0.0) :- has(G, closed), \+ prop(G, join_policy, _), !.
-entry(G, Policy, Threshold) :-
-    traits(G, Ts), ( member(entry(P0, T0), Ts) -> true ; P0 = sponsor, T0 = 4 ),
+% 入会规矩：群体自己写的 join_policy 优先，其次特性 entry(规矩)，closed 就进不来
+entry(G, closed) :- has(G, closed), \+ prop(G, join_policy, _), !.
+entry(G, Policy) :-
+    traits(G, Ts), ( member(entry(P0), Ts) -> true ; P0 = sponsor ),
     ( prop(G, join_policy, P1), memberchk(P1, [open, sponsor, trial, closed]) -> P2 = P1 ; P2 = P0 ),
-    ( prop(G, join_standing, T1), number(T1) -> T2 = T1 ; T2 = T0 ),
-    ( P2 == trial, \+ trial_of(G, _, _) -> Policy = sponsor ; Policy = P2 ),
-    Threshold is float(T2).
+    ( P2 == trial, \+ trial_of(G, _, _) -> Policy = sponsor ; Policy = P2 ).
 
 trial_of(G, Item, Text) :-
     prop(G, trial, Raw), atom(Raw), catch(atom_json_dict(Raw, D, []), _, fail),
     get_dict(item, D, I), I \== "", atom_string(Item, I),
     ( get_dict(text, D, Text) -> true ; Text = "" ).
 
-% 首领：成员关系上写了 leader: true 的人；否则角色像首领的、忠诚最高的（新人不算）
+% 首领：成员关系上写了 leader: true 的人；否则角色像首领的（新人不算）
 leader_of(G, P) :- rel('MEMBER_OF', P, G, Ps), memberchk(leader-true, Ps), !.
 leader_of(G, P) :-
     findall(R-L-Q, (direct(Q, G, Role, L), Role \== recruit, leader_rank(Role, R)), Ks), Ks \== [],
@@ -219,18 +197,6 @@ stances_of(G, O, S) :-
     group(G), setof(X, P^( rel('FACTION_REL', G, X, P) ; rel('FACTION_REL', X, G, P) ), Os),
     member(O, Os), O \== G, group(O), stance(G, O, S).
 foe(S) :- memberchk(S, [rival, hostile]).
-
-% 声望：G 里认识 P 的成员对他的好恶之和 / (人数 + 1)——一个人说好不算数，大家都说好才高
-standing(P, G, V) :- memo(standing(P, G), V, standing_(P, G, V)).
-standing_(P, G, V) :-
-    findall(X, ( rel('MEMBER_OF', M, G), M \== P, living(M), regard_props(M, P, _), regard(M, P, X) ), Xs),
-    sum_list(Xs, S), length(Xs, N), V0 is S / (N + 1), V1 is max(-10.0, min(10.0, V0)), round1(V1, V).
-
-standing_label(V, trusted) :- V >= 6, !.
-standing_label(V, welcome) :- V >= 3, !.
-standing_label(V, unknown) :- V > -1, !.
-standing_label(V, distrusted) :- V > -4, !.
-standing_label(_, hated).
 
 attitude_label(S, 'loyal / protective') :- S >= 4, !.
 attitude_label(S, friendly) :- S >= 1.5, !.
@@ -268,10 +234,6 @@ attitude_part(_, _, Mine, Theirs, P, R) :-          % 我方和对方的群体�
     stance(A, B, S), stance_score(S, K), K =\= 0,
     scale(A, Sc), scale_weight(Sc, W), P is K * L / 10 * W,
     format(atom(R), "your ~w is ~w with their ~w", [A, S, B]).
-attitude_part(_, Other, Mine, Theirs, P, R) :-      % 对方在我方群体里的名声
-    member(G-L, Mine), \+ memberchk(G, Theirs),
-    standing(Other, G, V), const(standing_weight, W), P is V * W * L / 10, abs(P) >= 0.1,
-    standing_label(V, Lab), format(atom(R), "~w thinks of them as ~w", [G, Lab]).
 attitude_part(Me, _, Mine, Theirs, P, R) :-         % 在谁的地盘上碰见
     location(Me, Here), controller(Here, C),
     (   memberchk(C-_, Mine), member(T, Theirs), stance(C, T, S), foe(S)
@@ -284,11 +246,11 @@ attitude_part(Me, _, Mine, Theirs, P, R) :-         % 在谁的地盘上碰见
 % 提示词
 % ---------------------------------------------------------------------
 
-membership_line(P, m(G, L, Via), Line) :-
+membership_line(P, m(G, _, Via), Line) :-
     kind(G, K), scale(G, S), role(P, G, Role),
     ( Via == '' -> ViaT = '' ; format(atom(ViaT), ", through ~w", [Via]) ),
     ( prop(G, goal, Goal), Goal \== '' -> format(atom(GoalT), " — goal: ~w", [Goal]) ; GoalT = '' ),
-    format(atom(Line), "~w (~w, ~w; ~w, loyalty ~0f/10~w)~w", [G, K, S, Role, L, ViaT, GoalT]).
+    format(atom(Line), "~w (~w, ~w; ~w~w)~w", [G, K, S, Role, ViaT, GoalT]).
 
 detail_line(G, T) :-
     findall(Txt, ( own_trait(G, Tr, Why), trait_text(Tr, _),
@@ -307,7 +269,7 @@ top(N, L, H) :- length(L, Len), K is min(N, Len), length(H, K), append(H, _, L).
 % 决策时的处境
 context(Me, T) :- situation(Me, T).
 
-situation(Me, "Your factions (their goals are yours too, as far as your loyalty goes):") :-
+situation(Me, "Your factions (their goals are yours too):") :-
     once(member(Me, _, _, _)).
 situation(Me, T) :-
     memberships(Me, Ms), top(4, Ms, Top), member(M, Top), M = m(G, _, Via),
@@ -354,9 +316,6 @@ facing(Me, Other, T) :-
     ( kv(Ps, reason, '', Why), Why \== '' -> format(atom(W), " — ~w", [Why]) ; W = '' ),
     format(atom(T), "Your ~w is ~w with their ~w~w.", [A, S, B, W]).
 facing(Me, Other, T) :-
-    member(Me, G, _, _), \+ in_group(Other, G), standing(Other, G, V), abs(V) >= 0.5,
-    standing_label(V, L), signed(V, SV), format(atom(T), "~w regards ~w as ~w (~w).", [G, Other, L, SV]).
-facing(Me, Other, T) :-
     attitude(Me, Other, S, _), attitude_label(S, L), signed(S, SS),
     format(atom(T), "Because of all this you lean ~w toward ~w (faction score ~w).", [L, Other, SS]).
 facing(Me, Other, T) :- player(Other), findall(H, join_hint(Me, Other, H), Hs), top(2, Hs, H2), member(T, H2).
@@ -365,16 +324,16 @@ facing(Me, Other, T) :-
     (   T = "Faction matters you know:"
     ;   top(4, Ls, L4), member(X, L4), format(atom(T), "- ~w", [X])
     ).
-facing(_, _, "Faction loyalty shapes this talk: protect your own people, never hand rivals your side's secrets, and remember that how a faction sees someone is how its members feel about them. Family and gang ties are personal; town-wide ties are looser.").
+facing(_, _, "Faction ties shape this talk: protect your own people and never hand rivals your side's secrets. Family and gang ties are personal; town-wide ties are looser.").
 
 direct_or_up(P, G) :- member(P, G, _, _).
 
 join_hint(Me, Other, T) :-
     direct(Me, G), \+ in_group(Other, G),
-    join_check(Other, G, Me, Policy, _, _, Blockers, _, Item, _), Policy \== closed,
+    join_check(Other, G, Me, Policy, Blockers, _, Item, _), Policy \== closed,
     (   Blockers == []
     ->  (   Policy == open -> How = "you can simply welcome them"
-        ;   Policy == sponsor -> How = "you are willing to vouch for them"
+        ;   Policy == sponsor -> How = "you can vouch for them"
         ;   format(atom(How), "they would first have to bring ~w to your leader", [Item])
         ),
         format(atom(T), "If ~w asks to join ~w: ~w.", [Other, G, How])
@@ -400,51 +359,37 @@ membership_summary(P, Text) :-
 
 % ---------------------------------------------------------------------
 % 入会、退出
-%   open     声望够了，找任意一个在场成员开口即可
-%   sponsor  声望够了，还要有在场成员愿意替你担保
-%   trial    声望够了，首领出一道考验（把某样东西亲手交给他）；交到才算入会
+%   open     找任意一个在场成员开口即可
+%   sponsor  在场的一个成员替你引荐（记下是谁）
+%   trial    首领出一道考验（把某样东西亲手交给他）；交到才算入会
 %   closed   外人进不来
-% 与该群体敌对的群体成员一律不收；身在其对头里，门槛 +2。
+% 与该群体敌对的群体成员一律不收。
 % ---------------------------------------------------------------------
 
-join_check(P, G, Via, Policy, Threshold, Standing, Blockers, Sponsors, Item, Text) :-
-    group(G), entry(G, Policy, T0), sum(G, join, Tj),
-    findall(Pen, (stances_of(G, O, rival), direct(P, O), const(rival_join_penalty, Pen)), Pens), sum_list(Pens, Tr),
-    Threshold is T0 + Tj + Tr,
-    standing(P, G, Standing),
+join_check(P, G, Via, Policy, Blockers, Present, Item, Text) :-
+    group(G), entry(G, Policy),
     ( trial_of(G, Item, Text) -> true ; Item = '', Text = "" ),
     ( location(P, Here) -> true ; Here = '' ),
     findall(M, ( direct(M, G, Role, _), M \== P, Role \== recruit, Here \== '', location(M, Here),
                  ( Via == '' ; M == Via ) ), Present0), sort(Present0, Present),
-    findall(M, ( member(M, Present), willing(M, P, Policy) ), Sponsors),
-    findall(B, blocker(P, G, Via, Policy, Threshold, Standing, Present, Sponsors, B), Blockers).
+    findall(B, blocker(P, G, Via, Policy, Present, B), Blockers).
 
-willing(M, P, sponsor) :- !, attitude(M, P, S, _), personal_trust(M, P, T), S + T >= 3.0.
-willing(_, _, _).
-
-% 个人交情：M 对 P 有多亲近（emotions.pl 的 warmth/3，玩家和 NPC 一样）
-personal_trust(M, P, T) :- warmth(M, P, T).
-
-blocker(P, G, _, _, _, _, _, _, "already a member") :- direct(P, G).
-blocker(_, G, _, closed, _, _, _, _, B) :- kind(G, K), format(atom(B), "~w is a ~w; outsiders cannot simply join", [G, K]).
-blocker(P, G, _, _, _, _, _, _, B) :-
+blocker(P, G, _, _, _, "already a member") :- direct(P, G).
+blocker(_, G, _, closed, _, B) :- kind(G, K), format(atom(B), "~w is a ~w; outsiders cannot simply join", [G, K]).
+blocker(P, G, _, _, _, B) :-
     stances_of(G, O, hostile), direct(P, O), format(atom(B), "you belong to ~w, which ~w is hostile to", [O, G]).
-blocker(_, _, _, _, T, S, _, _, B) :- S < T, signed(S, SS), signed(T, ST),
-    format(atom(B), "standing ~w is below the ~w they require", [SS, ST]).
-blocker(_, G, Via, _, _, _, [], _, B) :-
+blocker(_, G, Via, _, [], B) :-
     (   Via == '' -> format(atom(B), "no member of ~w is here to ask", [G])
     ;   format(atom(B), "~w is not a member of ~w here", [Via, G])
     ).
-blocker(_, _, _, _, _, _, [_|_], [], "nobody here is willing to vouch for you").
-blocker(P, G, _, trial, _, _, _, _, "your trial is already under way") :- open_trial(P, G, _, _).
+blocker(P, G, _, trial, _, "your trial is already under way") :- open_trial(P, G, _, _).
 
 open_trial(P, G, Q, Giver) :-
     node('Quest', Q), prop(Q, kind, trial), prop(Q, faction, G), prop(Q, helper, P),
     \+ ( prop(Q, state, St), St \== active ), rel('GIVES_QUEST', Giver, Q).
 
-check_dict(P, G, Via, _{policy: Po, threshold: Th, standing: St1, can_join: Ok, blockers: Bs,
-                        sponsors_here: Sp, trial_item: I, trial_text: Tx}) :-
-    join_check(P, G, Via, Po, Th, St, Bs, Sp, I, Tx), round1(St, St1),
+check_dict(P, G, Via, _{policy: Po, can_join: Ok, blockers: Bs, sponsors_here: Sp, trial_item: I, trial_text: Tx}) :-
+    join_check(P, G, Via, Po, Bs, Sp, I, Tx),
     ( Bs == [] -> Ok = true ; Ok = false ).
 
 after(ask_to_join(P, G, Via), E) :-
@@ -481,16 +426,16 @@ join_effects(P, G, C, Es) :-
     admit(P, G, Via, Admit),
     append(Admit, [_{op: report, ok: true, outcome: joined, faction: G, check: C}], Es).
 
-% 收为新人，知道该群体的内情
+% 收为成员，知道该群体的内情
 admit(P, G, Via, Es) :-
-    ( Via == '' -> format(atom(N0), "~w joined ~w as a recruit", [P, G])
-    ; format(atom(N0), "~w joined ~w as a recruit (sponsored by ~w)", [P, G, Via]) ),
+    ( Via == '' -> format(atom(N0), "~w joined ~w", [P, G])
+    ; format(atom(N0), "~w joined ~w (sponsored by ~w)", [P, G, Via]) ),
     findall(F-Txt, (rel('KNOWS_FACT', _, F), prop(F, faction, G), \+ rel('KNOWS_FACT', P, F),
                     ( prop(F, text, Txt) -> true ; Txt = F )), Fs0), sort(Fs0, Fs),
     findall(E, admit_effect(P, G, Via, N0, Fs, E), Es).
 
 admit_effect(P, G, Via, _, _, _{op: link, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF',
-                                props: _{role: recruit, sponsor: Via}}).
+                                props: _{role: member, sponsor: Via}}).
 admit_effect(_, _, _, N0, _, _{op: note, text: N0}).
 admit_effect(P, _, _, _, Fs, _{op: link, a: P, a_label: 'Person', b: F, b_label: 'Fact', rel: 'KNOWS_FACT'}) :-
     member(F-_, Fs).
@@ -538,7 +483,7 @@ after(leave_group(P, G), E) :-
     ).
 
 % ---------------------------------------------------------------------
-% 界面：一张群体卡片（viewer 在其中的身份、声望、能不能加入；成员、地盘、立场、特性）
+% 界面：一张群体卡片（viewer 在其中的身份、能不能加入；成员、地盘、立场、特性）
 % ---------------------------------------------------------------------
 
 group_card(Viewer, G, Card) :-
@@ -549,17 +494,16 @@ group_card(Viewer, G, Card) :-
     ( rel('PART_OF', G, Par) -> true ; Par = '' ),
     ( Viewer \== '', member(Viewer, G, _, Via) -> Mem = true, role(Viewer, G, Role), ( Via == '' -> Dir = true ; Dir = false )
     ; Mem = false, Role = '', Dir = false ),
-    ( Viewer \== '' -> standing(Viewer, G, V0) ; V0 = 0.0 ), round1(V0, V),
-    ( Mem == true -> Lab = member ; standing_label(V, Lab) ),
+    ( Mem == true -> Lab = member ; Lab = outsider ),
     ( Mem == false, Viewer \== '', check_dict(Viewer, G, '', C) -> Join = C ; Join = null ),
-    findall(N-_{name: N, role: R, loyalty: L, location: Loc},
-            (direct(N, G, R, L), ( location(N, Loc) -> true ; Loc = null )), Ms0),
-    findall(NL-M, (member(_-M, Ms0), NL is -M.loyalty), Ms1), keysort(Ms1, Ms2), pairs_values(Ms2, Members),
+    findall(N-_{name: N, role: R, location: Loc},
+            (direct(N, G, R, _), ( location(N, Loc) -> true ; Loc = null )), Ms0),
+    keysort(Ms0, Ms1), pairs_values(Ms1, Members),
     territory(G, TPairs), dict_pairs(Terr, _, TPairs),
     findall(L, controller(L, G), Ctl0), sort(Ctl0, Controls),
     findall(_{with: O, stance: St, reason: Rs}, (stances_of(G, O, St), group_rel(G, O, Ps), kv(Ps, reason, '', Rs)), Rels),
     findall(_{id: T, why: W}, (own_trait(G, T, W), trait_text(T, _)), Traits),
     traits(G, All),
     Card = _{name: G, kind: K, scale: S, goal: Goal, description: Desc, founded_day: FD, parent: Par,
-             member: Mem, role: Role, direct: Dir, standing: V, label: Lab, join: Join,
+             member: Mem, role: Role, direct: Dir, label: Lab, join: Join,
              members: Members, territory: Terr, controls: Controls, relations: Rels, traits: Traits, has: All}.

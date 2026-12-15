@@ -300,9 +300,9 @@ def test_hiring_someone_here_is_a_task_for_them_and_pay_after(packs):
     assert (pay["kind"], pay["by"], pay["for"], pay["cash"], pay["step"]) == ("pay", "Lin", "Bo", 2, 2)
     why = "once(cannot_contract(help, 'Lin', _{helper: H, do: tend, what: 'Plot1', price: 2}, W))"
     assert answers(market() + person("Ada") + at("Ada", "Field"), "W", why.replace("H", "'Ada'")) == ["Ada is not here"]
-    cold = market() + rel("REGARD", "Bo", "Lin", h__history__with=-5, t__history__with=0.0)  # 关系档案：Bo 不喜欢 Lin
-    assert answers(cold, "D", hire) == []
-    assert answers(cold, "W", why.replace("H", "'Bo'")) == ["Bo won't do anything for you"]
+    # 档案里的交情不挡买卖（没有好感分）：肯不肯是 NPC 在对话里自己说
+    cold = market() + rel("REGARD", "Bo", "Lin", h__theft__to_me=3, t__theft__to_me=0.0, label="a thief")
+    assert answers(cold, "D", hire)
 
 
 def test_a_hired_job_pays_when_done_and_is_off_if_dropped(store, monkeypatch):

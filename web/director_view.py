@@ -121,25 +121,23 @@ def build_director_view(loop: Any, world: Any) -> Dict[str, Any]:
         ]
     if world is not None:
         try:
-            from dossier import strongest
+            from dossier import notable
             from narration import pretty
 
-            out["tensions"] = [  # 最深的怨（关系档案现算的好恶）
+            out["tensions"] = [  # 最挂在心上的关系（档案的称呼 + 总结）
                 {
-                    "line": f"{pretty(t['who'])} -> {pretty(t['toward'])}: {t['value']:+.1f}"
+                    "line": f"{pretty(t['who'])} -> {pretty(t['toward'])}: {t['label']}"
                     + (f" ({t['reason']})" if t.get("reason") else ""),
                 }
-                for t in strongest(world, 8)
+                for t in notable(world, 8)
             ]
         except Exception:  # noqa: BLE001
             pass
         try:
-            from relations import alliances_view
             from rulebook import ask
 
             panels = ask(world, "R", "panel('', market, R)")  # 内容包规则的市场面板（rpg 包）
             out["market"] = panels[0] if panels else []
-            out["alliances"] = alliances_view(world)
             from job_board import requests_view
 
             out["requests"] = [{"clock": "", "line": f"[{r['status']}] {r['line']}"

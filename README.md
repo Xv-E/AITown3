@@ -149,11 +149,11 @@ Persons may carry optional fields that drive emotional dialogue and motivated re
 }
 ```
 
-- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written summary, up to five key events, recent dealings and counts; see `content/README.md`). The secret is only confided to someone the NPC feels warmly about (warmth ≥ 6).
-- `bonds` and `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers.
+- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written label such as "oldest friend" or "a bitter rival", a summary, up to five key events, recent dealings and counts; see `content/README.md`). Whether to confide the secret is the NPC's own call from who the listener is to them; no score gates it.
+- `bonds` and `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers, with a starting label ("an old friend", "a well-liked friend", "an old rival"; labels carry no pronouns, so "Lin: a thief" reads right in the player's Relations menu).
 - When an NPC genuinely asks for help, the reply may carry a `favor` → a `Quest` (`kind=favor`) whose description is the personal reason. It completes when the asker holds the item; helping as the player is remembered in their dossier.
 - Dialogue may also update the speaker's `mood`.
-- Social relations also accept `RIVALS_WITH`, `FAMILY_OF` and `KNOWS`; they become dossier history too (`FAMILY_OF` is a warm memory of +4 that never fades, `KNOWS` a bare `met`). There are no person-to-person edges besides `REGARD`, and no labels such as ally or family: who sticks up for whom is read straight from how much they like each other.
+- Social relations also accept `RIVALS_WITH`, `FAMILY_OF` and `KNOWS`; they become dossier history too (`FAMILY_OF` is a memory that never fades, labelled "family"; `KNOWS` a bare `met`). There are no person-to-person edges besides `REGARD`, and **no affection score**: who someone is to you is the label the LLM writes when it summarises the dossier, and no rule reads it. The rules only count dealings and let them fade.
 
 ### Factions
 
@@ -165,18 +165,18 @@ Worlds may declare factions of any size — a family, a gang, a guild, the town 
     "goal": "Wood comes first — whoever hauls the logs eats first",
     "members": [{ "name": "Rowan", "role": "boss" }],
     "relations": [{ "with": "BerryCircle", "stance": "rival", "reason": "who eats first" }],
-    "standing": { "Traveler": 0 } }
+    "standing": { "Traveler": 3 } }
 ]
 ```
 
 - `kind` is any word; content rules give each kind its default traits (`content/base/rules/groups.pl`: family, town, guild, crew, gang, order, authority, band, beast, …), so a new kind of group is one line of data. `scale`: small | medium | large; `stance`: allied | friendly | neutral | rival | hostile.
-- Families, towns, gangs, friends who banded together and monster packs are all the same kind of thing (a group); a person's `"faction": "beast"` that names no group becomes a group of that kind.
-- Membership is inherited up `parent` (at half loyalty), so a town's feud reaches every family in it.
-- **Nothing about people and groups is stored as a score.** A faction's **standing** toward someone is how its members feel about them: the sum of their `regard` from their dossiers, divided by (how many know them + 1), so one friend inside is not the whole group's favour. A member's **loyalty** is 6 + half the average regard they hold for the fellow members they have dealt with (0..10). Starting `standing` in a world file is written into the members' dossiers.
-- **Attitude**: when two people meet, shared factions, the stances between their factions, and the other person's standing with your factions give a score (loyal / friendly / neutral / wary / hostile). It goes into dialogue and NPC decision prompts, and counts toward whether a secret is confided.
-- **Deeds reach a faction through its members**: giving, attacking, kept or broken promises go into the dossiers of the people involved and the people who saw it, so the faction's standing moves with them. There is no separate ripple.
+- Families, towns, gangs, bands and monster packs are all the same kind of thing (a group); a person's `"faction": "beast"` that names no group becomes a group of that kind.
+- Membership is inherited up `parent` (at half weight), so a town's feud reaches every family in it.
+- **Groups score nobody**: there is no standing and no loyalty. What members think of someone lives in their own dossiers. Starting `standing` in a world file only picks a starting label in the members' dossiers ("someone Axemen thinks well of" / "… distrusts").
+- **Attitude**: when two people meet, shared factions, the stances between their factions and whose ground it is give a lean (loyal / friendly / neutral / wary / hostile). It goes into dialogue and NPC decision prompts.
+- **Deeds reach a faction through its members**: giving, attacking, kept or broken promises go into the dossiers of the people involved and the people who saw it. There is no separate ripple.
 - Facts may set `"faction"`: that faction's private business, shared with members, maybe with allies, never with rivals.
-- The play UI shows your standing with each faction; dossiers list memberships.
+- The play UI lists each faction, its members and ground, and whether you can join.
 
 #### Territory and traits
 
@@ -186,14 +186,14 @@ Worlds may declare factions of any size — a family, a gang, a guild, the town 
 | trait | effect |
 |-------|--------|
 | expansionist | claims ground 1.5× faster |
-| insular | claims 0.7×, join threshold +2 |
-| welcoming | join threshold −2, recruits less loyal people |
+| insular | claims 0.7× |
+| welcoming | (story only) |
 | militant | wears rivals down 1.5× in contested places, escalates faster |
 | pacifist | escalates at half speed |
 | vengeful | escalates 1.5× |
 | mercantile | escalates slower |
 | zealous | escalates faster |
-| secretive | join threshold +1 |
+| secretive | (story only) |
 
 - Meeting someone from a rival faction on your ground makes you warier of them (−1 attitude); on their ground, −0.5.
 
@@ -201,16 +201,10 @@ Worlds may declare factions of any size — a family, a gang, a guild, the town 
 
 Every `group_tick_hours` (default 6) game hours, the content rules in `content/base/rules/group_life.pl` run a round. After skipping time the engine catches up period by period (at most 8).
 
-1. **Territory**: members standing in a place raise their faction's hold (more loyalty, faster). Unwatched ground loses 0.3 per round. Rival or hostile factions in the same place wear each other down.
+1. **Territory**: members standing in a place raise their faction's hold (each member counts 1). Unwatched ground loses 0.3 per round. Rival or hostile factions in the same place wear each other down.
 2. **Tension**: factions sharing ground build tension (allies ease it). At ±6 (about a game day and a half of friction) the stance moves one step along hostile ↔ rival ↔ neutral ↔ friendly ↔ allied. Parent and child factions never clash.
-3. **Loyalty** is not ticked: it follows how members get on with each other, so quarrels inside a group are what make people drift.
-4. **New factions**, at most one per game day:
-   - **splinter**: a member whose loyalty falls to 3 or below walks out with like-minded members (towns don't split);
-   - **coalition**: two people from different sides, both barely loyal and close to each other, found their own;
-   - **arrival**: newcomers settle an unheld place (`arrival_chance`, default 0.15 per round). They keep unnamed members there until driven out.
-
-   The LLM writes the new faction's name, goal, origin and traits (`agent/rule_extensions.py`), grounded in the founders' lives, the parent faction's history and recent events. Each trait must cite the story. Without an LLM (or with `FACTION_STORY_LLM=0`), the rules' own story is used.
-5. **Recruiting, growth, decline**: a faction takes in people on its ground whose loyalty elsewhere has faded. It grows small → medium → large with members plus ground, and dissolves with neither.
+3. **New factions**, at most one per game day: newcomers settle an unheld place (`arrival_chance`, default 0.15 per round) and keep unnamed members there until driven out. The LLM writes the new faction's name, goal, origin and traits (`agent/rule_extensions.py`), grounded in recent events. Each trait must cite the story. Without an LLM (or with `FACTION_STORY_LLM=0`), the rules' own story is used. (Nobody splinters off or bands together over how much they like each other: there is no such score.)
+4. **Recruiting, growth, decline**: a faction takes in people on its ground who belong to no group yet. It grows small → medium → large with members plus ground, and dissolves with neither.
 
 Every event goes into the chronicle (`:FactionEvent`, shown in the play UI). Members remember it, and it is announced as news, so NPCs reconsider their plans. Dialogue and decision prompts show each faction's traits, territory and latest history.
 
@@ -218,17 +212,17 @@ Knobs are rule constants in `group_life.pl` (`group_tick_hours`, `max_groups`, `
 
 #### Joining factions
 
-Each faction has a joining rule (`join_policy`, `join_standing`, `trial`; defaults come from its kind's traits):
+Each faction has a joining rule (`join_policy`, `trial`; defaults come from its kind's traits):
 
 | policy | defaults | what it takes |
 |--------|----------|---------------|
-| `open` | town | standing ≥ threshold, and a member here to ask |
-| `sponsor` | guild, crew, other | as `open`, plus a member here who leans ≥ 3 toward you (attitude + warmth from their dossier) |
-| `trial` | gang, order, authority | as `open`, then a `Quest(kind=trial)`: hand the leader `trial.item` yourself |
+| `open` | town | a member here to ask |
+| `sponsor` | guild, crew, other | a member here to vouch for you (recorded as `sponsor`) |
+| `trial` | gang, order, authority | a member here, then a `Quest(kind=trial)`: hand the leader `trial.item` yourself |
 | `closed` | family | outsiders cannot join |
 
-- Being in a faction it is hostile to blocks joining; being in a rival adds +2 to the threshold.
-- Joining makes you a `recruit` and teaches you the faction's facts. Once the faction's standing toward you reaches 5 (its members like you), a group round promotes you to full `member`.
+- Being in a faction it is hostile to blocks joining. Whether a member is *willing* to vouch for you is for them to say in conversation; the rule only checks who is present.
+- Joining makes you a `member` and teaches you the faction's facts.
 - Leaving is remembered: every member who stays records that you walked out on them (`left_us`, fades over about ten days).
 - NPCs who are members are told the real rules when they talk to you, so they don't promise what the game won't allow.
 - API: `POST /api/factions/{name}/join` (`{"via": "Rowan"}` optional), `POST /api/factions/{name}/leave`. The play UI shows a join / leave button per faction, with the reason in the tooltip when it is disabled.
@@ -293,11 +287,11 @@ Coordinates: `Person.x/y` are world cells; `Item.x/y` stay local to the item's r
 
 ## Ownership, hostility and combat
 
-**Ownership** (`agent/ownership.py`, `(:Person)-[:OWNS]->(:Item)`): what you start out holding, pick up when it's nobody's, gather or make is yours. Giving, buying and selling hand it over; stolen goods still belong to the owner when they change hands. Taking a living person's thing is **theft**, unless the owner is fond of you (regard ≥ 5): everyone who can see you (`VIEW_RADIUS`, not through walls) records it (`WITNESSED`), the owner likes you less (−5), onlookers too (−2). Give it back to win some of that back. The dead own nothing, so their things are lootable. The client shows whose things are whose and offers "Steal (Mira's)" instead of "Pick up".
+**Ownership** (`agent/ownership.py`, `(:Person)-[:OWNS]->(:Item)`): what you start out holding, pick up when it's nobody's, gather or make is yours. Giving, buying and selling hand it over; stolen goods still belong to the owner when they change hands. Taking a living person's thing is **theft**, unless the owner lent it or let you take it in a deal (`ENTRUSTED`): everyone who can see you (`VIEW_RADIUS`, not through walls) records it (`WITNESSED`), and the owner and onlookers note it in their dossiers. Giving it back is noted too. The dead own nothing, so their things are lootable. The client shows whose things are whose and offers "Steal (Mira's)" instead of "Pick up".
 
-**Hostility** (`combat.hostility(a, b)`, the reason `a` treats `b` as an enemy): `attacked me` / `fighting` (within two game hours), `faction` (different factions where one is `monster` / `bandit` / …: set `"faction"` on a person), `criminal` (a person with `"guard": true` saw them steal or assault), `hatred` (feeling ≤ −6), `war` (alliances at war). The first four make NPCs attack; the last two only when they are clearly stronger. The client shows hostile people's names in red.
+**Hostility** (`combat.hostility(a, b)`, the reason `a` treats `b` as an enemy): `attacked me` / `fighting` (within two game hours), `faction` (different factions where one is `monster` / `bandit` / …: set `"faction"` on a person), `criminal` (a person with `"guard": true` saw them steal or assault), `war` (feuding groups at war). The first four make NPCs attack; `war` only when they are clearly stronger. A grudge in a dossier is not a reason by itself: whether to pick a fight is the NPC's own decision. The client shows hostile people's names in red.
 
-**Combat**: `attack` does one `strike`: damage = power + best held weapon (`Item.damage`) − target's armour (`Item.armor`), at least 1. At 0 HP a person dies, drops everything on the ground and owns nothing. The victim (−4), anyone fond of the victim (regard ≥ 5, −3) and onlookers (−2) think worse of the attacker; an unprovoked attack is a crime the witnesses remember. NPCs react by rule before anything else (`GameLoop._combat_step`): hit back or chase, flee to a neighbouring place without enemies when losing at low HP, and drop what they were doing if they get hit. HP regenerates for people who aren't fighting. The LLM sees enemies and owners in its prompt.
+**Combat**: `attack` does one `strike`: damage = power + best held weapon (`Item.damage`) − target's armour (`Item.armor`), at least 1. At 0 HP a person dies, drops everything on the ground and owns nothing. The victim and onlookers note the assault in their dossiers; an unprovoked attack is a crime the witnesses remember. NPCs react by rule before anything else (`GameLoop._combat_step`): hit back or chase, flee to a neighbouring place without enemies when losing at low HP, and drop what they were doing if they get hit. HP regenerates for people who aren't fighting. The LLM sees enemies and owners in its prompt.
 
 ## Object actions
 

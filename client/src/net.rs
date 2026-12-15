@@ -2248,8 +2248,6 @@ pub struct DirectorData {
     #[serde(default)]
     pub market: Vec<MarketRow>,
     #[serde(default)]
-    pub alliances: Vec<AllianceView>,
-    #[serde(default)]
     pub requests: Vec<DirectorLine>,
     /// Story threads the storyteller is developing (mostly through conversations).
     #[serde(default)]
@@ -2290,26 +2288,6 @@ pub struct MarketRow {
     /// "up" | "down" | ""
     #[serde(default, deserialize_with = "lenient_string")]
     pub trend: String,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct AllianceView {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub name: String,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub members: Vec<String>,
-    #[serde(default)]
-    pub stances: Vec<StanceView>,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct StanceView {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub other: String,
-    #[serde(default)]
-    pub value: i64,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub word: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -2427,11 +2405,6 @@ pub struct FactionInfo {
     pub direct: bool,
     #[serde(default, deserialize_with = "lenient_string")]
     pub role: String,
-    #[serde(default)]
-    pub standing: Option<f64>,
-    /// "member" or how they regard the player (e.g. "trusted", "wary").
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub label: String,
     #[serde(default)]
     pub join: Option<FactionJoin>,
     #[serde(default)]
@@ -2613,12 +2586,9 @@ pub struct MemoryView {
 pub struct DossierCard {
     #[serde(default, deserialize_with = "lenient_string")]
     pub who: String,
-    #[serde(default)]
-    pub regard: f32,
+    /// Who the other person is to them, in their words ("her oldest friend", "a stranger").
     #[serde(default, deserialize_with = "lenient_string")]
-    pub feeling: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub attitude: String,
+    pub label: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub summary: String,
     #[serde(default)]
@@ -2642,7 +2612,7 @@ pub struct KnowsView {
     /// What they mean to do but can't yet, and what's missing ("I don't know how to make stew").
     #[serde(default)]
     pub stuck: Vec<StuckView>,
-    /// How they feel about people ("Likes Sage (4) [ally] - gave me berries").
+    /// Who people are to them ("Sage: an old friend - gave me berries").
     #[serde(default)]
     pub relations: Vec<String>,
     /// Their relationship notes, one card per person they have dealt with (most recent first).
@@ -2656,10 +2626,9 @@ pub struct KnowsView {
     pub seen: Vec<String>,
     #[serde(default)]
     pub omniscient: bool,
-    #[serde(default)]
-    pub grudges: Vec<String>,
-    #[serde(default)]
-    pub trust: Option<i32>,
+    /// Who the player is to them ("" = no dealings yet).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub toward_player: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub player: String,
 }

@@ -4,7 +4,7 @@
 %   strike 会在打人的人身上记下 strike_provoked = 动手前的敌对标签（'' = 没被惹）。
 % =====================================================================
 
-% 挨打的人、他的盟友、看见的人（挨打的本来就是他的敌人则不算）各在关系档案里记一笔（emotions.pl 的 assault）
+% 挨打的人、看见的人（挨打的本来就是他的敌人则不算）各在关系档案里记一笔（dossier.pl 的 assault）
 
 unprovoked(A) :- \+ ( prop(A, strike_provoked, Why), Why \== '' ).
 
@@ -12,10 +12,8 @@ after(attack(A, T, _), E) :- now(Now), struck(A, T, Now, E).
 
 struck(A, T, Now, _{op: interact, a: T, b: A, kind: assault, role: to_me, text: Why, at: Now, key: true}) :-
     format(atom(Why), "~w attacked me", [A]).
-struck(A, T, Now, _{op: interact, a: X, b: A, kind: assault, role: friend, text: Why, at: Now, key: true}) :-
-    cares(X, T), X \== A, format(atom(Why), "~w attacked ~w, whom I care about", [A, T]).
 struck(A, T, Now, _{op: interact, a: W, b: A, kind: assault, role: seen, text: Why, at: Now}) :-
-    onlooker(A, T, W), \+ cares(W, T), \+ hostility(W, T, _),
+    onlooker(A, T, W), \+ hostility(W, T, _),
     format(atom(Why), "saw ~w attack ~w", [A, T]).
 % 没被惹就动手：看见的人（包括挨打的）都记下来
 struck(A, T, Now, _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person', rel: 'WITNESSED',

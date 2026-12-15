@@ -1,11 +1,14 @@
 """
-关系档案：每个人对每个打过交道的人一份（A 对 B）。主要给提示词参考，也是情感规则（content/base/rules/emotions.pl）的材料。
+关系档案：每个人对每个打过交道的人一份（A 对 B）。给提示词和界面看；词汇见 content/base/rules/dossier.pl。
+人对人的看法不是一个数：总结时大模型给一个称呼（不带人称的名词短语，如 "oldest friend"、"a bitter rival"），
+加一小段总结和几件关键的事。规则不按好感做任何判断。
 
-  (:Person)-[:REGARD]->(:Person)   规则读的数（A 对 B）
+  (:Person)-[:REGARD]->(:Person)   统计（A 对 B）
       n__<kind>__<role>   这种来往一共几次（统计，不忘）
-      h__<kind>__<role>   近来的分量：每次 +amount，按规则的 halflife(kind) 消退（存的是 t__ 那一刻的值）
+      h__<kind>__<role>   近来的分量：每次 +amount，按规则的 halflife(kind) 消退（存的是 t__ 那一刻的值）；
+                          加起来就是这个人还有多挂在心上（on_mind），提示词按它挑人，淡了的就不提了
       t__<kind>__<role>   最后一次的模拟时间
-      attitude            总结时大模型给的态度词（close | friendly | neutral | wary | hostile；没总结过是 ""）
+      label               总结时给的称呼（没总结过是 ""，读的时候按来往种类挑一个，见 plain_label/3）
       first_at / last_at  第一次 / 最近一次来往
   (:Dossier {id, owner, about, summary, key_events, recent, updated_at})   提示词读的文字
       summary      一小段：他对我来说是谁、我现在怎么看他
@@ -13,11 +16,11 @@
       recent       JSON [{at, kind, role, text, key}]：还没总结进去的流水
     不连边（同 :Memory）：免得不限类型的 (a)-[r]-(b) 查询把档案带进别处；也没有 name，不算世界里的东西。
 
-role：to_me（他对我做的）| by_me（我对他做的）| seen（我看见他对别人做的）| ally（他对我的盟友做的）| with（一起的）
+role：to_me（他对我做的）| by_me（我对他做的）| seen（我看见他对别人做的）| with（一起的）
 
 记：规则的 interact 效果（graph_ops）或代码直接 record()。玩家不记（玩家的看法由玩家自己定）。
 遗忘：流水攒到 SUMMARY_EVERY 条、一段对话结束（flush）、或关键的事（key：偷、打、失约……）时总结一次：
-大模型读旧总结 + 关键事件 + 统计 + 流水，重写总结、挑出还算关键的事、给态度词，流水清空。
+大模型读旧总结 + 关键事件 + 统计 + 流水，重写总结、挑出还算关键的事、给称呼，流水清空。
 没挑进去的小事就忘了，只在统计里留个数。没有大模型（规则模式 / 没配置）时用模板拼，不调模型。
 """
 
@@ -36,7 +39,7 @@ SUMMARY_EVERY = 5      # 流水攒这么多条就总结
 MAX_RECENT = 20        # 流水最多留这么多条（总结不上时，旧的直接忘掉）
 MAX_KEY = 5            # 关键事件最多几件
 SUMMARY_WORDS = 70
-ATTITUDES = ("close", "friendly", "neutral", "wary", "hostile")
+LABEL_CHARS = 60       # 称呼最长这么多字符
 LLM_TIMEOUT = 20.0
 
 _settings = {"use_llm": os.environ.get("AITOWN3_DOSSIER_LLM", "1") != "0"}
@@ -228,8 +231,10 @@ def dossier_id(owner: str, about: str) -> str:
     return f"{owner}→{about}"
 
 
-def seed(world, owner: str, about: str, *, summary: str = "", amount: float = 0.0, text: str = "") -> None:
-    """开局写进去的往事（世界文件 / 导演）：一段总结，外加一笔不会淡的 history 来往（amount 可正可负）。"""
+def seed(world, owner: str, about: str, *, summary: str = "", amount: float = 0.0, text: str = "",
+         label: str = "") -> None:
+    """开局写进去的往事（世界文件 / 导演）：一段总结、一个称呼，外加一笔不会淡的 history 来往
+    （amount：有多挂在心上）。"""
     if not owner or not about or owner == about:
         return
     if amount or text or summary:
@@ -245,6 +250,22 @@ def seed(world, owner: str, about: str, *, summary: str = "", amount: float = 0.
             """,
             id=dossier_id(owner, about), a=owner, b=about, s=str(summary)[:600],
         )
+    if label:
+        set_label(world, owner, about, label)
+
+
+def set_label(world, owner: str, about: str, label: str) -> None:
+    """写下 owner 怎么称呼 about（档案已经有了才写）。"""
+    label = clean_label(label)
+    if label:
+        world.run_query(
+            "MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) SET r.label = $w", a=owner, b=about, w=label,
+        )
+
+
+def clean_label(label: Any) -> str:
+    text = " ".join(str(label or "").split()).strip(" .\"'")
+    return text[:LABEL_CHARS]
 
 
 # ---------------------------------------------------------------------
@@ -280,67 +301,51 @@ def read(world, owner: str, about: str) -> Dict[str, Any]:
         "summary": str(d.get("summary") or ""),
         "key_events": _loads(d.get("key_events")),
         "recent": _loads(d.get("recent")),
-        "attitude": str(r.get("attitude") or ""),
+        "label": clean_label(r.get("label")) or plain_label(counts_of(r)),
         "counts": [{"kind": k, "role": ro, "n": n, "text": _phrase(k, ro)} for k, ro, n in counts_of(r)
                    if _phrase(k, ro)],
+        "on_mind": on_mind(r, _now(world)),
         "first_at": r.get("first_at"),
         "last_at": r.get("last_at"),
         "updated_at": d.get("updated_at"),
     }
 
 
+def plain_label(counts: List[Tuple[str, str, int]]) -> str:
+    """没总结过：档案里有哪种来往就按规则 plain_label/3 叫他（先写的优先）。"""
+    have = {(k, r) for k, r, n in counts if n > 0}
+    for k, r, text in _rule_table("[K, R, L]", "plain_label(K, R, L)"):
+        if (str(k), str(r)) in have:
+            return str(text)
+    return "an acquaintance"
+
+
+def on_mind(props: Dict[str, Any], now: float) -> float:
+    """这个人还有多挂在心上：各种来往近来的分量（按 halflife 淡掉之后，取绝对值）加起来。"""
+    total = 0.0
+    for key, h in (props or {}).items():
+        sp = _split(key)
+        if not sp or sp[0] != "h" or not isinstance(h, (int, float)):
+            continue
+        t0 = props.get(_key("t", sp[1], sp[2]))
+        hl = _halflife_seconds(sp[1])
+        age = max(0.0, now - float(t0)) if isinstance(t0, (int, float)) else 0.0
+        total += abs(float(h)) * (0.5 ** (age / hl) if hl > 0 else 1.0)
+    return round(total, 3)
+
+
 def known(world, owner: str, limit: int = 12) -> List[str]:
-    """owner 打过交道的人，最近来往的在前。"""
+    """owner 打过交道的人：最挂在心上的在前（淡忘了的排到后面），一样的按最近来往。"""
     rows = world.run_query(
         """
         MATCH (:Person {name: $a})-[r:REGARD]->(o:Person)
-        RETURN o.name AS o ORDER BY coalesce(r.last_at, 0) DESC LIMIT $k
+        RETURN o.name AS o, properties(r) AS r
         """,
-        a=owner, k=int(limit),
+        a=owner,
     ) or []
-    return [str(r["o"]) for r in rows]
-
-
-def _rule_number(world, goal: str) -> float:
-    from rulebook import ask
-
-    try:
-        rows = ask(world, "V", goal)
-    except Exception:  # noqa: BLE001
-        return 0.0
-    return float(rows[0]) if rows else 0.0
-
-
-def regard(world, a: str, b: str) -> float:
-    """a 对 b 的好恶（-10..10，情感规则现算）。"""
-    from prolog_engine import atom
-
-    return _rule_number(world, f"regard({atom(a)}, {atom(b)}, V)")
-
-
-def warmth(world, a: str, b: str) -> float:
-    """a 对 b 有多亲近（-10..10）：吐露秘密、透露线索、肯不肯跟着走看这个。"""
-    from prolog_engine import atom
-
-    return _rule_number(world, f"warmth({atom(a)}, {atom(b)}, V)")
-
-
-def feeling_word(value: float, *, second_person: bool = True) -> str:
-    """好恶说成词（第二人称：you ...）。"""
-    v = float(value)
-    words = (
-        (7, "really like", "really likes"), (3, "like", "likes"), (1, "are warming to", "is warming to"),
-    )
-    for lo, you, they in words:
-        if v >= lo:
-            return you if second_person else they
-    if v <= -6:
-        return "can't stand" if second_person else "can't stand"
-    if v <= -3:
-        return "dislike" if second_person else "dislikes"
-    if v <= -1:
-        return "are wary of" if second_person else "is wary of"
-    return "feel neutral about" if second_person else "is neutral toward"
+    now = _now(world)
+    ranked = sorted(rows, key=lambda x: (-on_mind(x["r"] or {}, now), -float((x["r"] or {}).get("last_at") or 0)))
+    return [str(x["o"]) for x in ranked[:int(limit)]]
 
 
 def counts_text(counts: List[Dict[str, Any]], limit: int = 6) -> str:
@@ -349,13 +354,13 @@ def counts_text(counts: List[Dict[str, Any]], limit: int = 6) -> str:
 
 def describe(world, owner: str, about: str, *, data: Optional[Dict[str, Any]] = None) -> str:
     """提示词里 owner 对 about 的那一段（没打过交道返回 ""）：
-    About Mira: <总结>
+    Mira (your oldest friend): <总结>
     Key moments: ...; ...
-    Over time: talked with you 14×, ... Last seen day 3 08:00."""
+    Over time: talked with you 14×, ... Last dealings day 3 08:00."""
     d = data if data is not None else read(world, owner, about)
     if not d:
         return ""
-    lines = [f"About {about}: {d['summary'] or _template_summary(world, owner, about, d)}"]
+    lines = [f"{about} ({d['label']}): {d['summary'] or _template_summary(about, d)}"]
     if d["key_events"]:
         lines.append("Key moments: " + "; ".join(f"{e.get('text')} ({when(e.get('at'))})" for e in d["key_events"]))
     fresh = [e for e in d["recent"] if e.get("text")][-3:]
@@ -369,18 +374,14 @@ def describe(world, owner: str, about: str, *, data: Optional[Dict[str, Any]] = 
 
 
 def card(world, owner: str, about: str) -> Dict[str, Any]:
-    """界面上的一张档案卡：好恶、态度词、总结、关键的事、统计、最近一次来往（没打过交道返回 {}）。"""
+    """界面上的一张档案卡：称呼、总结、关键的事、统计、最近一次来往（没打过交道返回 {}）。"""
     d = read(world, owner, about)
     if not d:
         return {}
-    v = round(regard(world, owner, about), 1)
     return {
         "who": about,
-        "regard": v,
-        "warmth": round(warmth(world, owner, about), 1),
-        "feeling": feeling_word(v, second_person=False),
-        "attitude": d["attitude"],
-        "summary": d["summary"] or _template_summary(world, owner, about, d),
+        "label": d["label"],
+        "summary": d["summary"] or _template_summary(about, d),
         "key_events": [{"when": when(e.get("at")), "text": str(e.get("text") or "")} for e in d["key_events"]],
         "counts": counts_text(d["counts"], 8),
         "last": when(d["last_at"]) if d.get("last_at") else "",
@@ -388,7 +389,7 @@ def card(world, owner: str, about: str) -> Dict[str, Any]:
 
 
 def describe_all(world, owner: str, limit: int = 5, *, exclude: Tuple[str, ...] = ()) -> str:
-    """决策提示词：最近打过交道的几个人，每人一段。"""
+    """决策提示词：还挂在心上的几个人，每人一段。"""
     blocks = []
     for other in known(world, owner, limit + len(exclude)):
         if other in exclude:
@@ -401,21 +402,25 @@ def describe_all(world, owner: str, limit: int = 5, *, exclude: Tuple[str, ...] 
     return "\n\n".join(blocks)
 
 
-def strongest(world, limit: int = 8, *, negative: bool = True) -> List[Dict[str, Any]]:
-    """全世界最深的怨（negative）或最好的交情：[{who, toward, level, reason}]，给剧情导演 / 导演面板。"""
-    from rulebook import ask
-
-    try:
-        rows = ask(world, "[A, B, V]", "rel('REGARD', A, B), regard(A, B, V)")
-    except Exception:  # noqa: BLE001
-        return []
-    pairs = [(str(a), str(b), float(v)) for a, b, v in rows if (float(v) < -1 if negative else float(v) > 1)]
-    pairs.sort(key=lambda x: x[2] if negative else -x[2])
+def notable(world, limit: int = 8) -> List[Dict[str, Any]]:
+    """全世界最挂在心上的几份档案（NPC 的）：[{who, toward, label, reason}]，给剧情导演 / 导演面板。
+    不分好坏（没有好感分）：称呼和总结自己说明是什么样的关系。只是见过面的不算。"""
+    rows = world.run_query(
+        "MATCH (a:Person)-[r:REGARD]->(b:Person) WHERE coalesce(a.is_player, false) = false "
+        "RETURN a.name AS a, b.name AS b, properties(r) AS r"
+    ) or []
+    now = _now(world)
+    ranked = sorted(rows, key=lambda x: -on_mind(x["r"] or {}, now))
     out = []
-    for a, b, v in pairs[:limit]:
+    for x in ranked:
+        if len(out) >= limit:
+            break
+        a, b = str(x["a"]), str(x["b"])
         d = read(world, a, b)
         reason = d.get("summary") or "; ".join(str(e.get("text")) for e in d.get("key_events", [])[-2:])
-        out.append({"who": a, "toward": b, "level": round(abs(v), 1), "value": round(v, 1), "reason": reason})
+        if not reason:
+            continue
+        out.append({"who": a, "toward": b, "label": d.get("label", ""), "reason": reason})
     return out
 
 
@@ -469,7 +474,7 @@ def _run(world, owner: str, about: str, lines: Optional[List[Dict[str, str]]]) -
 
 
 def _apply(world, owner: str, about: str, result: Dict[str, Any], *, upto: Optional[int] = None) -> None:
-    """写回总结、关键事件、态度词；流水里已经总结进去的那些清掉（总结期间新来的留着）。"""
+    """写回总结、关键事件、称呼；流水里已经总结进去的那些清掉（总结期间新来的留着）。"""
     rows = world.run_query("MATCH (d:Dossier {id: $id}) RETURN d.recent AS r", id=dossier_id(owner, about)) or []
     recent = _loads(rows[0]["r"]) if rows else []
     left = recent[upto:] if upto is not None else []
@@ -484,33 +489,21 @@ def _apply(world, owner: str, about: str, result: Dict[str, Any], *, upto: Optio
         id=dossier_id(owner, about), a=owner, b=about, s=str(result.get("summary") or "")[:800],
         k=_dumps(keys), r=_dumps(left), now=_now(world),
     )
-    att = str(result.get("attitude") or "")
-    if att in ATTITUDES:
-        world.run_query(
-            "MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) SET r.attitude = $w", a=owner, b=about, w=att,
-        )
+    if result.get("label"):
+        set_label(world, owner, about, str(result["label"]))
 
 
-def _template_summary(world, owner: str, about: str, d: Dict[str, Any]) -> str:
-    v = regard(world, owner, about)
-    from prolog_engine import atom
-
-    t = _rule_number(world, f"trust_in({atom(owner)}, {atom(about)}, V)")
-    text = f"You {feeling_word(v)} {about}"
-    if t >= 2:
-        text += " and find them reliable"
-    elif t <= -2:
-        text += " and don't trust them"
-    return text + "."
+def _template_summary(about: str, d: Dict[str, Any]) -> str:
+    return f"To you, {about} is {d.get('label') or 'an acquaintance'}."
 
 
 def _template_result(world, owner: str, about: str, d: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """没有大模型：关键的事（key）进关键事件，其余忘掉；总结按情绪说一句。"""
+    """没有大模型：关键的事（key）进关键事件，其余忘掉；称呼不写（读的时候按来往种类现挑），总结说一句。"""
     d = d if d is not None else read(world, owner, about)
     keys = list(d.get("key_events") or [])
     keys += [{"at": e.get("at"), "text": e.get("text") or _phrase(e.get("kind", ""), e.get("role", ""))}
              for e in d.get("recent") or [] if e.get("key")]
-    return {"summary": _template_summary(world, owner, about, d), "key_events": keys[-MAX_KEY:]}
+    return {"summary": _template_summary(about, d), "key_events": keys[-MAX_KEY:]}
 
 
 def _persona(world, name: str) -> str:
@@ -547,21 +540,31 @@ def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
         said = "\n".join(f"{ln.get('speaker')}: {ln.get('text')}" for ln in lines[-12:] if ln.get("text"))
         if said:
             talk = f"\nConversation that just ended:\n{said}\n"
+    current = (f"What {about} is to {owner} so far: {d['label']}" if d["summary"]
+               else f"No label for {about} yet.")
     prompt = (
         f"You keep {owner}'s private notes about {about}. {owner}: {_persona(world, owner) or '-'}\n"
         f"Current notes: {d['summary'] or '(none yet)'}\n"
+        f"{current}\n"
         f"Key moments so far (oldest first):\n{old_keys}\n"
         f"Totals: {counts_text(d['counts'], 10) or 'nothing yet'}\n"
         f"New since the last notes:\n{new}\n{talk}\n"
-        "Rewrite the notes from " + owner + "'s point of view. Return ONLY JSON:\n"
-        '{"summary":"...","key_events":[{"when":"day N HH:MM","what":"..."}],'
-        '"attitude":"close|friendly|neutral|wary|hostile"}\n'
-        f"- summary: at most {SUMMARY_WORDS} words, second person (\"{about} ..., you ...\"): who {about} is to you "
-        "and how you see them now. Concrete, no filler.\n"
-        f"- key_events: at most {MAX_KEY} moments that still matter, oldest first, \"when\" copied from the lists above. "
-        "Keep old ones that still matter, add new ones only if they are significant; small talk and routine "
-        "dealings are forgotten (the totals keep count).\n"
-        "- attitude: one word for how you feel about them overall."
+        "Rewrite the notes from " + owner + "'s point of view, taking the new events into account. "
+        "Return ONLY JSON:\n"
+        '{"label":"...","summary":"...","key_events":[{"when":"day N HH:MM","what":"..."}]}\n'
+        f"- label: what {about} is to {owner} now, as a short noun phrase (2-6 words) with telling modifiers "
+        "and NO pronouns (no you / your / my / her / his), e.g. \"best friend\", \"a trusted old customer\", "
+        "\"a stranger\", \"a bitter enemy\", \"the neighbour who owes money\", \"an old friend turned violent\". "
+        "Change it when the new events change the relationship (betrayal, violence, a big kindness, a long "
+        "run of dealings); otherwise keep it.\n"
+        f"- summary: at most {SUMMARY_WORDS} words, spoken TO {owner}: call {owner} \"you\" and call {about} by "
+        f"name or they/them, never \"I\". Who {about} is to you and how you see them now, including what just happened. "
+        "Use only what the notes, events and conversation above say: invent no other events or details. "
+        "Concrete, no filler.\n"
+        f"- key_events: at most {MAX_KEY} moments that still matter, oldest first, \"when\" copied from the "
+        "lists above. Always keep harm, theft, violence, broken or kept promises, big gifts and turning points; "
+        "ordinary trades, chats and meetings are NEVER key events, however many (the totals keep count). "
+        "Leave clock times out of the summary."
     )
     raw = invoke_primary(prompt, max_tokens=400, timeout=LLM_TIMEOUT) or ""
     from rule_extensions import _parse_json
@@ -575,9 +578,14 @@ def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
         if not isinstance(e, dict) or not str(e.get("what") or "").strip():
             continue
         keys.append({"at": labels.get(str(e.get("when") or "").strip(), now), "text": str(e["what"]).strip()[:200]})
-    att = str(data.get("attitude") or "").strip().lower()
+    if not keys:  # 模型漏给关键事件：旧的留着，流水里标了关键的补上，别把偷窃、打人丢了
+        keys = list(d["key_events"]) + [
+            {"at": e.get("at", now), "text": e.get("text") or _phrase(e.get("kind", ""), e.get("role", ""))}
+            for e in d["recent"] if e.get("key")
+        ]
+        keys = keys[-MAX_KEY:]
     return {"summary": str(data["summary"]).strip(), "key_events": keys[:MAX_KEY],
-            "attitude": att if att in ATTITUDES else ""}
+            "label": clean_label(data.get("label"))}
 
 
 def wait_idle(timeout: float = 30.0) -> None:
@@ -593,23 +601,36 @@ def wait_idle(timeout: float = 30.0) -> None:
 
 
 OLD_RELS = ("FEELS", "TENSION", "FOND", "FRIENDS_WITH", "LIKES", "DISLIKES", "RIVALS_WITH", "ALLY")
-FAMILY_WARMTH = 4.0   # 世界文件 / 旧存档里的一家人：一笔这么多的往事（history），没有别的特殊待遇
+FAMILY_WEIGHT = 4.0   # 世界文件 / 旧存档里的一家人：一笔这么挂心的往事（history），称呼 "family"
+OLD_ATTITUDES = {"close": "someone close", "friendly": "a friendly face",
+                 "wary": "someone to be wary of", "hostile": "someone hard to stand"}
 
 
 def migrate(world) -> int:
     """旧存档 / 旧世界：
-    - 一家人（FAMILY_OF）换成双方档案里一笔不淡的往事（history），认识（KNOWS）换成 met；
-      档案里旧的 family 来往也并进往事；
+    - 一家人（FAMILY_OF）换成双方档案里一笔不淡的往事（history，称呼 family），认识（KNOWS）换成 met；
+      档案里旧的 family 来往也并进往事；旧的态度词（attitude）换成称呼（label）；
     - 好感、信任、矛盾、心动、朋友 / 对头 / 盟约边、bonds、组队（follows）直接丢掉；
-    - 群体的声望（STANDING）和成员的忠诚（MEMBER_OF.loyalty）丢掉（规则从档案现算）。
+    - 群体的声望（STANDING、join_standing）和成员的忠诚（MEMBER_OF.loyalty）丢掉，新人（recruit）转正。
     返回删了几条边。"""
-    for rel, kind, amount in (("FAMILY_OF", "history", FAMILY_WARMTH), ("KNOWS", "met", 0.0)):
+    for rel, kind, amount in (("FAMILY_OF", "history", FAMILY_WEIGHT), ("KNOWS", "met", 0.0)):
         pairs = world.run_query(
             f"MATCH (a:Person)-[:{rel}]-(b:Person) WHERE a <> b RETURN DISTINCT a.name AS a, b.name AS b"
         ) or []
         for r in pairs:
             record(world, str(r["a"]), str(r["b"]), kind, "with", text="family" if rel == "FAMILY_OF" else kind,
                    amount=amount, at=0.0, log=False, stamp=False)
+            if rel == "FAMILY_OF":
+                world.run_query(
+                    "MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) WHERE coalesce(r.label, '') = '' "
+                    "SET r.label = 'family'", a=str(r["a"]), b=str(r["b"]),
+                )
+    for word, label in OLD_ATTITUDES.items():
+        world.run_query(
+            "MATCH (:Person)-[r:REGARD]->(:Person) WHERE r.attitude = $w AND coalesce(r.label, '') = '' "
+            "SET r.label = $l", w=word, l=label,
+        )
+    world.run_query("MATCH (:Person)-[r:REGARD]->(:Person) WHERE r.attitude IS NOT NULL REMOVE r.attitude")
     world.run_query(
         """
         MATCH (:Person)-[r:REGARD]->(:Person) WHERE r.h__family__with IS NOT NULL
@@ -626,6 +647,8 @@ def migrate(world) -> int:
     rows = world.run_query("MATCH (:Person)-[r:STANDING]->(:Faction) DELETE r RETURN count(r) AS n") or []
     n += int(rows[0]["n"]) if rows else 0
     world.run_query("MATCH (:Person)-[m:MEMBER_OF]->(:Faction) WHERE m.loyalty IS NOT NULL REMOVE m.loyalty")
+    world.run_query("MATCH (:Person)-[m:MEMBER_OF]->(:Faction) WHERE m.role = 'recruit' SET m.role = 'member'")
+    world.run_query("MATCH (f:Faction) WHERE f.join_standing IS NOT NULL REMOVE f.join_standing")
     world.run_query(
         "MATCH (p:Person) WHERE p.bonds IS NOT NULL OR p.trust_toward_player IS NOT NULL OR p.follows IS NOT NULL "
         "REMOVE p.bonds, p.trust_toward_player, p.follows"

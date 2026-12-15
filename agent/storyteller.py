@@ -287,7 +287,7 @@ class Storyteller:
     # ----- 现状摘要 -----
 
     def digest(self, loop: "GameLoop") -> Dict[str, Any]:
-        from dossier import strongest
+        from dossier import notable
         from routine import format_clock
 
         world = loop.world
@@ -325,7 +325,7 @@ class Storyteller:
             "people": people,
             "items": items[:16],
             "conflicts": loop.conflicts[-6:],
-            "tensions": strongest(world, 6),
+            "tensions": notable(world, 6),
             "chronicle": [c.get("text") for c in loop.chronicle[-5:]],
             "recent_beats": self.beats[-3:],
             "player": player,
@@ -728,11 +728,9 @@ def _world_story_signals(world, npcs: List[str], now: float) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        from dossier import strongest
+        from dossier import notable
 
-        both = strongest(world, 4, negative=False) + strongest(world, 4)
-        out["feelings"] = [{"a": f["who"], "b": f["toward"], "value": int(round(f["value"]))}
-                           for f in both if abs(f["value"]) >= 3]
+        out["feelings"] = [{"a": f["who"], "b": f["toward"], "label": f["label"]} for f in notable(world, 8)]
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -789,12 +787,12 @@ def build_prompt(d: Dict[str, Any]) -> str:
     hearts = lines(d.get("hearts"), lambda h: f"- {h['name']}: longs for {h.get('desire') or '?'}; fears {h.get('fear') or '?'}")
     favors = lines(d.get("favors"), lambda f: f"- {f['giver']} asked {f['helper']} for {f['item']} ({f['state']}): {f.get('why')}"
                    + (f" [thread {f['thread']}]" if f.get("thread") else ""))
-    feelings = lines(d.get("feelings"), lambda f: f"- {f['a']} -> {f['b']}: {f['value']:+}")
+    feelings = lines(d.get("feelings"), lambda f: f"- to {f['a']}, {f['b']} is {f.get('label') or 'someone they know'}")
     errands = lines(d.get("errands"), lambda e: f"- {e['who']} is on the way to talk to {e['to']}: {e['topic']}")
     items = lines(d.get("items"), lambda i: f"- {i['name']}: {i['props']}")
     conflicts = lines(d.get("conflicts"), lambda c: f"- {c.get('clock')}: {c['culprit']} took {c['item']} from {c['loser']} ({c.get('how')})",
                       "- (none yet)")
-    tensions = lines(d.get("tensions"), lambda t: f"- {t['who']} -> {t['toward']}: level {t['level']} ({t.get('reason')})")
+    tensions = lines(d.get("tensions"), lambda t: f"- to {t['who']}, {t['toward']} is {t.get('label')}: {t.get('reason')}")
     chronicle = "\n".join(f"- {c}" for c in d.get("chronicle") or [] if c) or "- (nothing yet)"
     recent = lines(d.get("recent_beats"), lambda b: f"- {b.get('op')}: {b.get('text') or b.get('topic') or b}")
     player = d.get("player") or "the player"
@@ -827,13 +825,13 @@ The player is {player}.
 === Favors asked ===
 {favors}
 
-=== Strong feelings ===
+=== How people see each other ===
 {feelings}
 
 === Recent conflicts between plans ===
 {conflicts}
 
-=== Grudges ===
+=== Relationships on people's minds ===
 {tensions}
 
 === Public news ===
