@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("pyswip")
 
-from test_social_rules import answers, node, rel, person  # noqa: E402
+from test_social_rules import answers, node, rel, person, regard  # noqa: E402
 
 
 def group(name, **props):
@@ -158,7 +158,8 @@ def _join(facts, who="Hero", g="Guild", via=""):
 
 
 def _hall(kind="guild", trust=0, **gprops):
-    return (person("Hero", is_player=True) + person("Mira", trust_toward_player=trust) + group("Guild", kind=kind, **gprops)
+    return (person("Hero", is_player=True) + person("Mira") + (regard("Mira", "Hero", trust) if trust else [])
+            + group("Guild", kind=kind, **gprops)
             + member("Mira", "Guild", role="master", loyalty=8) + at("Hero", "Hall") + at("Mira", "Hall"))
 
 
@@ -279,7 +280,7 @@ def test_the_disloyal_splinter_and_friends_from_both_sides_band_together():
     cooled = facts + node("WorldMeta", "WorldMeta", group_last_emerge_at=10.0)
     assert phase(cooled, "emerge") == [], "a new group only every few rounds"
     pact = (person("Ash") + person("Bram") + group("Reds") + group("Blues") + member("Ash", "Reds", loyalty=4)
-            + member("Bram", "Blues", loyalty=4) + at("Ash", "Square") + at("Bram", "Square") + rel("FRIENDS_WITH", "Bram", "Ash"))
+            + member("Bram", "Blues", loyalty=4) + at("Ash", "Square") + at("Bram", "Square") + regard("Bram", "Ash", 4) + regard("Ash", "Bram", 4))
     ctx = [e for e in phase(pact, "emerge") if e["op"] == "extend"][0]["ctx"]
     assert ctx["type"] == "coalition" and ctx["from"] == ["Blues", "Reds"]
 

@@ -149,10 +149,11 @@ Persons may carry optional fields that drive emotional dialogue and motivated re
 }
 ```
 
-- Dialogue prompts include desire / fear / bonds with the listener; the secret is only confided to close people (`FRIENDS_WITH` / `FAMILY_OF`, or player trust ≥ 6).
-- When an NPC genuinely asks for help, the reply may carry a `favor` → a `Quest` (`kind=favor`) whose description is the personal reason. It completes when the asker holds the item; helping as the player raises trust.
+- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written summary, up to five key events, recent dealings and counts; see `content/README.md`). The secret is only confided to family or someone the NPC feels warmly about (warmth ≥ 6).
+- `bonds` and `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers.
+- When an NPC genuinely asks for help, the reply may carry a `favor` → a `Quest` (`kind=favor`) whose description is the personal reason. It completes when the asker holds the item; helping as the player is remembered in their dossier.
 - Dialogue may also update the speaker's `mood`.
-- Social relations also accept `RIVALS_WITH` and `FAMILY_OF`.
+- Social relations also accept `RIVALS_WITH` and `FAMILY_OF` (`FAMILY_OF` and `KNOWS` stay graph edges).
 
 ### Factions
 
@@ -221,7 +222,7 @@ Each faction has a joining rule (`join_policy`, `join_standing`, `trial`; defaul
 | policy | defaults | what it takes |
 |--------|----------|---------------|
 | `open` | town | standing ≥ threshold, and a member here to ask |
-| `sponsor` | guild, crew, other | as `open`, plus a member here who leans ≥ 3 toward you (attitude + personal trust) |
+| `sponsor` | guild, crew, other | as `open`, plus a member here who leans ≥ 3 toward you (attitude + warmth from their dossier) |
 | `trial` | gang, order, authority | as `open`, then a `Quest(kind=trial)`: hand the leader `trial.item` yourself |
 | `closed` | family | outsiders cannot join |
 
@@ -354,7 +355,7 @@ While the simulation runs, the **Storyteller** (`agent/storyteller.py`) reads th
 
 LLM calls run off the tick thread and apply on a later tick. Without an LLM (rule mode) it falls back to templates. The current arc is in the play state (`simulation.story`) and shown under the Bevy clock.
 
-**Plan conflicts** (`agent/conflicts.py`): when an NPC takes or uses up an item that someone else's plan relies on — after that person decided on the plan — the other plan is interrupted and replanned, both get a trigger, and the loser's `TENSION` toward the taker grows. Grudges appear in each NPC's LLM prompt and feed the Storyteller. Recent conflicts are in `simulation.conflicts`.
+**Plan conflicts** (`agent/conflicts.py`): when an NPC takes or uses up an item that someone else's plan relies on — after that person decided on the plan — the other plan is interrupted and replanned, both get a trigger, and the loser's dossier records `took_needed` against the taker. Grudges show up through dossiers in each NPC's LLM prompt and feed the Storyteller. Recent conflicts are in `simulation.conflicts`.
 
 **NPC tool calls** (`agent/npc_tools.py`, off by default): with `AITOWN3_NPC_TOOLS=on` (or `talk` / `decide`, or a per-NPC `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "on"}`) an LLM NPC can call tools before it decides or replies: `recent_history`, `search_memory`, `check_bag`, `look_around`, `relationships`, `faction_standing` (groups, read from the rules), `open_favors`, and, only while replying in a conversation, `give_item` / `give_cash` plus one `do_<action>` tool per content action marked `"talk": true` (base: `pick_up`, `drop`; rpg: `propose_alliance`; see `content/README.md`). A new in-talk behaviour is usually just that flag on an action plus its rules — no Python. Hand-overs go through the action registry (`give`'s rules) and the same after-effects as a planned give (`relations.after_action`: `job_board.on_give` closes a matching request — including one promised in talk — and the content rules' `after(give(...))` effects fire; then favors settle), so a refused give changes nothing. At most `AITOWN3_NPC_TOOL_CALLS` (4) calls per turn and 2 hand-overs; native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). In the chat box the client shows what the NPC looked up or did as a small grey aside above the reply (`dialogue.aside`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected.
 

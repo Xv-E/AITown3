@@ -88,7 +88,8 @@ def test_taking_a_bowl_without_paying_is_stealing_but_not_for_marta(packs):
 
     facts = diner("Bowl1") + rel("HAS_ITEM", "Oskar", "Bowl1") + [fact("g_sees", "Marta", "Oskar")]  # 她看见了
     got = answers(facts, "E", took)
-    assert any(e.get("op") == "feel" and e["a"] == "Marta" and e["b"] == "Oskar" for e in got), "she saw it"
+    assert any(e.get("op") == "interact" and e["a"] == "Marta" and e["b"] == "Oskar" and e["kind"] == "theft"
+               for e in got), "she saw it: it goes in her dossier on Oskar"
     assert any(e.get("op") == "note" and "you stole from Marta; seen by Marta" == e["text"] for e in got)
     assert answers(facts, "F", "forecast(take_out('Oskar', 'Bowl1', 'Counter', 'Diner'), F)")[0] == \
         "taking it is stealing"

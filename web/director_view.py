@@ -121,15 +121,15 @@ def build_director_view(loop: Any, world: Any) -> Dict[str, Any]:
         ]
     if world is not None:
         try:
-            from conflicts import all_tensions
+            from dossier import strongest
             from narration import pretty
 
-            out["tensions"] = [
+            out["tensions"] = [  # 最深的怨（关系档案现算的好恶）
                 {
-                    "line": f"{pretty(t['who'])} -> {pretty(t['toward'])}: level {int(t.get('level') or 0)}"
+                    "line": f"{pretty(t['who'])} -> {pretty(t['toward'])}: {t['value']:+.1f}"
                     + (f" ({t['reason']})" if t.get("reason") else ""),
                 }
-                for t in all_tensions(world, 8)
+                for t in strongest(world, 8)
             ]
         except Exception:  # noqa: BLE001
             pass

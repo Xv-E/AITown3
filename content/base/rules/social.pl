@@ -16,7 +16,6 @@
 :- discontiguous reason/3.
 
 reads(label('Person')).
-reads(rel('FEELS')).
 reads(rel('ALLY')).
 reads(rel('MEMBER_OF')).
 reads(rel('WITNESSED')).
@@ -28,13 +27,7 @@ reads(rel('ENTRUSTED')).
 % ---------------------------------------------------------------------
 
 const(combat_memory, 25.0).     % 模拟秒（两个游戏小时）：这么久之内打过你的人还是敌人
-const(theft_victim, -5).        % 失主亲眼看见被偷：好感
-const(theft_witness, -2).       % 旁观者看见偷窃：好感
-hatred_threshold(-6).
-
-% 好感的范围（与 relations.adjust / npc_knowledge 的取值范围一致）
-feeling_range(npc, -10, 10).
-feeling_range(player_trust, -5, 10).
+hatred_threshold(-6).            % 好恶（emotions.pl 的 regard/3）到这以下就是仇人
 
 % ---------------------------------------------------------------------
 % 词汇
@@ -49,18 +42,6 @@ owner(Item, O) :- rel('OWNS', O, Item).
 % 主人在一笔约定里借给他 / 准他拿（deals.py 写的 (:Item)-[:ENTRUSTED]->(:Person)）：拿着不算偷
 entrusted(Item, P) :- rel('ENTRUSTED', Item, P).
 recent(T) :- now(Now), const(combat_memory, M), Now - T =< M.
-
-% NPC 对玩家的好感就是信任值；其余看 FEELS 边，没有就是 0。推演里的 feel 效果叠加上去。
-feeling(A, B, V) :-
-    base_feeling(A, B, V0, Range),
-    aggregate_all(sum(D), (assumed_op(feel, E), get_dict(a, E, A), get_dict(b, E, B), get_dict(delta, E, D)), X),
-    (   X =:= 0 -> V = V0                               % 存着的值原样用
-    ;   feeling_range(Range, Lo, Hi), V is max(Lo, min(Hi, V0 + X))   % 改动后的值和真改一样夹在范围里
-    ).
-
-base_feeling(A, B, V, player_trust) :- player(B), \+ player(A), !, ( prop(A, trust_toward_player, V) -> true ; V = 0 ).
-base_feeling(A, B, V, npc) :- rel_prop('FEELS', A, B, value, V), !.
-base_feeling(_, _, 0, npc).
 
 % ---------------------------------------------------------------------
 % 敌对：子句顺序就是优先级，hostility/3 取第一个
@@ -78,7 +59,7 @@ reason(A, B, faction(G)) :- direct(B, G), has(G, attacks_on_sight), \+ in_group(
 reason(A, B, criminal(Crime, Victim, Item)) :-
     guard(A), rel('WITNESSED', A, B, Ps),
     pv(Ps, crime, Crime), pv(Ps, victim, Victim), pv(Ps, item, Item).
-reason(A, B, hatred(V)) :- feeling(A, B, V), hatred_threshold(H), V =< H.
+reason(A, B, hatred(V)) :- regard(A, B, V0), hatred_threshold(H), V0 =< H, V is round(V0).
 % A 的群体记仇（feud：一家人、朋友结的伙），又和 B 的群体敌对
 reason(A, B, war(GA, GB)) :-
     direct(A, GA), has(GA, feud), direct(B, GB), GA \== GB, stance(GA, GB, hostile).
@@ -103,7 +84,7 @@ explain(criminal(Crime, Victim, Item), A, B, T) :-
     ;   W = Crime
     ),
     format(atom(T), "~w is a guard and saw ~w commit ~w", [A, B, W]).
-explain(hatred(V), A, B, T) :- format(atom(T), "~w hates ~w (feeling ~w)", [A, B, V]).
+explain(hatred(V), A, B, T) :- format(atom(T), "~w hates ~w (regard ~w)", [A, B, V]).
 explain(war(GA, GB), A, B, T) :- format(atom(T), "~w's ~w is hostile to ~w's ~w", [A, GA, B, GB]).
 
 % ---------------------------------------------------------------------
@@ -120,7 +101,7 @@ taking(take(A, I, _), A, I).
 taking(take_out(A, I, _, _), A, I).
 taking(loot(A, I, _, _), A, I).
 
-% 拿走之后：看见的人记下来、好感下降、告诉做的人
+% 拿走之后：看见的人记下来（罪行 + 关系档案）、告诉做的人
 after(Ev, E) :- taking(Ev, A, I), theft(A, I, V), now(T), stolen(A, I, V, T, E).
 
 stolen(A, I, V, T, _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person', rel: 'WITNESSED',
@@ -128,10 +109,10 @@ stolen(A, I, V, T, _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person',
     sees(W, A).
 stolen(A, _, _, _, _{op: add_prop, entity: A, label: 'Person', prop: crimes, delta: 1}) :-
     once(sees(_, A)).
-stolen(A, I, V, T, _{op: feel, a: W, b: A, delta: D, reason: R, at: T}) :-
-    sees(W, A), \+ player(W),
-    (   W == V -> const(theft_victim, D), format(atom(R), "stole my ~w", [I])
-    ;   const(theft_witness, D), format(atom(R), "saw them steal ~w's ~w", [V, I])
+stolen(A, I, V, T, _{op: interact, a: W, b: A, kind: theft, role: Role, text: R, at: T, key: true}) :-
+    sees(W, A),
+    (   W == V -> Role = to_me, format(atom(R), "~w stole my ~w", [A, I])
+    ;   Role = seen, format(atom(R), "saw ~w steal ~w's ~w", [A, V, I])
     ).
 stolen(A, _, V, _, _{op: report, theft: true, victim: V, witnesses: Ws}) :-
     findall(W, sees(W, A), Ws).

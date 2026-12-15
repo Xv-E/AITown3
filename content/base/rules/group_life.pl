@@ -3,10 +3,11 @@
 % base 包：群体随时间的变化。
 %
 % 盟友和朋友结的伙（每两个游戏小时，见 time.pl 的 decay_every）：
-%   bonds    互相好感都够高就成了盟友（ALLY），并聚成一伙（kind: band 的群体）；好感跌破 0 的盟约破裂
-%   leave    mood_bound 的群体里，不再喜欢同伴的人退出
+%   bonds    互相的好恶（emotions.pl 的 regard/3）都够高就成了盟友（ALLY），并聚成一伙（kind: band 的群体）；
+%            一方的好恶跌破 0 盟约破裂
+%   leave    mood_bound 的群体里，不再喜欢同伴的人退出（对同伴的好恶加起来 < 0）
 %   dissolve 人太少又没地盘的群体解散（enduring 的不会）
-%   mood     两个 mood_bound 群体之间的立场 = 两边成员互相好感的平均
+%   mood     两个 mood_bound 群体之间的立场 = 两边成员互相好恶的平均
 %
 % 群体演化（每 group_tick_hours 游戏小时）：
 %   territory  有成员在场的地点控制力上升（忠诚越高越快），没人看着的慢慢流失；对头同处一地互相削弱
@@ -22,12 +23,9 @@
 :- discontiguous tick/2, after/2.
 
 reads(label('WorldMeta', [group_last_emerge_at])).
-reads(label('Person', [bonds])).
-reads(rel('FRIENDS_WITH')).
-reads(rel('LIKES')).
 reads(rel('FAMILY_OF')).
 
-const(auto_ally, 6).          % 互相好感都到这么高就自然成了盟友
+const(auto_ally, 6).          % 互相的好恶都到这么高就自然成了盟友
 const(ally_min, 4).           % 提出结盟时，对方对你的好感至少这么多
 const(stance_friendly, 4).    % 好感平均到这么高：友好
 const(stance_rival, -2).      % 到这么低：对立
@@ -76,7 +74,7 @@ tick_phase(160, rise).
 % 盟友与朋友结的伙
 % ---------------------------------------------------------------------
 
-would_ally(Other, Me) :- feeling(Other, Me, V), const(ally_min, M), V >= M.
+would_ally(Other, Me) :- regard(Other, Me, V), const(ally_min, M), V >= M.
 
 band_of(P, G) :- once(( direct(P, G), has(G, mood_bound) )).
 
@@ -125,17 +123,17 @@ tick(bonds, E) :-
     band_due, new_allies(A, B), now(T),
     ( ally_link(A, B, E) ; ally_link(B, A, E) ; join_effect(A, B, T, E) ).
 tick(bonds, _{op: unlink, a: A, a_label: 'Person', b: B, b_label: 'Person', rel: 'ALLY'}) :-
-    band_due, ally(A, B), rel_prop('FEELS', A, B, value, V), V < 0.
+    band_due, ally(A, B), regard(A, B, V), V < 0.
 
 new_allies(A, B) :-
     const(auto_ally, M),
-    rel_prop('FEELS', A, B, value, V1), V1 >= M, A @< B,
-    rel_prop('FEELS', B, A, value, V2), V2 >= M,
+    rel('REGARD', A, B), A @< B, rel('REGARD', B, A),
+    regard(A, B, V1), V1 >= M, regard(B, A, V2), V2 >= M,
     \+ ally(A, B).
 
 tick(leave, _{op: unlink, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF'}) :-
     band_due, group(G), has(G, mood_bound), direct(P, G),
-    findall(V, (direct(O, G), O \== P, feeling(P, O, V)), Vs), Vs \== [],
+    findall(V, (direct(O, G), O \== P, regard(P, O, V)), Vs), Vs \== [],
     sum_list(Vs, S), S < 0.
 
 tick(dissolve, E) :-
@@ -150,7 +148,7 @@ tick(dissolve, E) :-
 
 tick(mood, E) :-
     band_due, group(GA), has(GA, mood_bound), group(GB), GA @< GB, has(GB, mood_bound),
-    findall(V, (direct(X, GA), direct(Y, GB), ( feeling(X, Y, V) ; feeling(Y, X, V) )), Vs),
+    findall(V, (direct(X, GA), direct(Y, GB), ( regard(X, Y, V) ; regard(Y, X, V) )), Vs),
     Vs \== [], sum_list(Vs, S), length(Vs, N),
     M is max(-10, min(10, round(S / N))), stance_word(M, W),
     (   group_rel(GA, GB, _)
@@ -360,10 +358,10 @@ within_held(L) :- prop(L, parent, Out), Out \== '', controller(Out, _).
 
 best_loyalty(P, L) :- aggregate_all(max(L0), (direct(P, G, _, L0), \+ has(G, homebound)), L).
 
-personally_close(A, B) :- member(T, ['FRIENDS_WITH', 'LIKES', 'FAMILY_OF']), ( rel(T, A, B) ; rel(T, B, A) ), !.
-personally_close(A, B) :- bonded(A, B), bonded(B, A).
-bonded(A, B) :- prop(A, bonds, Raw), atom(Raw), catch(atom_json_dict(Raw, D, []), _, fail), is_dict(D),
-    atom_string(B, S), dict_pairs(D, _, Ps), member(K-_, Ps), atom_string(K, S), !.
+% 亲属，或者互相都觉得亲近（emotions.pl 的 warmth/3）
+personally_close(A, B) :- ( rel('FAMILY_OF', A, B) ; rel('FAMILY_OF', B, A) ), !.
+personally_close(A, B) :- const(close_warmth, M), warmth(A, B, WA), WA >= M, warmth(B, A, WB), WB >= M.
+const(close_warmth, 3).
 
 % 没有 LLM 时的故事（扩展先拿这个，LLM 写得好就替换）
 arrival_name(N) :- member(N, ['AshenBand', 'GreyRiders', 'SaltTraders', 'LanternOrder', 'ThornKin',

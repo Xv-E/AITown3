@@ -3492,12 +3492,13 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     if let Some(trust) = k.trust {
         section(p, "Feelings about the player");
         let feel = match trust {
-            t if t >= 5 => "trusts them a lot",
-            t if t >= 2 => "likes them",
-            t if t <= -2 => "distrusts them",
-            _ => "doesn't know them well yet",
+            t if t >= 5 => "feels close to",
+            t if t >= 2 => "is warming to",
+            t if t <= -2 => "is wary of",
+            _ => "doesn't know well yet",
         };
-        line(p, format!("  {} {feel} (trust {trust})", if k.player.is_empty() { "The player:" } else { k.player.as_str() }), TEXT, 15.0);
+        let who = if k.player.is_empty() { "the player" } else { k.player.as_str() };
+        line(p, format!("  {feel} {who} (warmth {trust})"), TEXT, 15.0);
     }
     if !k.stuck.is_empty() {
         section(p, "Meant to do, but can't yet");

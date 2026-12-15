@@ -54,7 +54,7 @@ def test_taking_someone_elses_thing_out_of_a_chest_is_theft():
     facts = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Knife") + rel("HAS_ITEM", "Ash", "Knife")
              + [fact("g_sees", "Sage", "Ash")])
     effects = answers(facts, "E", "after(take_out('Ash', 'Knife', 'Chest', 'Inn'), E)")
-    assert ops(effects) == ["add_prop", "feel", "link", "note", "report"]
+    assert ops(effects) == ["add_prop", "interact", "link", "note", "report"]
     link = next(e for e in effects if e["op"] == "link")
     assert link["rel"] == "WITNESSED" and link["props"]["crime"] == "theft" and link["props"]["victim"] == "Sage"
     lines = answers(facts, "T", "forecast(take_out('Ash', 'Knife', 'Chest', 'Inn'), T)")

@@ -530,6 +530,7 @@ def _normalize_factions(
 
 
 # (person_a, relation, person_or_item_b)  relation in KNOWS|FRIENDS_WITH|LIKES|RIVALS_WITH|FAMILY_OF
+# KNOWS / FAMILY_OF 是图上的边；FRIENDS_WITH / LIKES / RIVALS_WITH 由 builder 写成双方关系档案里的往事
 SocialLink = Tuple[str, str, str]
 
 # 仅匹配复合 CamelCase 实体名（StolenLedger），避免把 "The Missing Key" 当物品

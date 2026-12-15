@@ -120,6 +120,16 @@ def _locked_exits(world, loc: str) -> List[Dict[str, str]]:
     return out
 
 
+def _warmth_toward(world, who: str, viewer: str) -> Optional[int]:
+    """who 对看的人（viewer）有多亲近（关系档案现算，-10..10）。"""
+    try:
+        import dossier
+
+        return int(round(dossier.warmth(world, who, viewer)))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[Dict[str, Any]]:
     rows = world.run_query(
         """
@@ -132,7 +142,6 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
                coalesce(p.role, 'npc') AS role,
                coalesce(p.mood, '') AS mood,
                coalesce(p.personality, '') AS personality,
-               coalesce(p.trust_toward_player, 0) AS trust_toward_player,
                coalesce(p.speech_style, '') AS speech_style,
                coalesce(p.secret_policy, 'share_gossip') AS secret_policy,
                p.satiety AS satiety, p.hydration AS hydration,
@@ -161,7 +170,7 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
             "role": "player" if is_player else role,
             "mood": r.get("mood") or "",
             "personality": personality,
-            "trust_toward_player": int(r.get("trust_toward_player") or 0),
+            "warmth": _warmth_toward(world, n, exclude) if exclude and not is_player else None,
             "speech_style": r.get("speech_style") or "",
             "secret_policy": r.get("secret_policy") or "share_gossip",
             "survival": _survival_of(world, r),

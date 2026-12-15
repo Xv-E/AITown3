@@ -159,7 +159,7 @@ help_price(A, P) :-
     P is max(0, integer(P1)).
 
 unwilling(H, _, Why) :- player(H), format(atom(Why), "~w decides for themselves", [H]).
-unwilling(H, C, Why) :- feeling(H, C, F), F < -3, format(atom(Why), "~w won't do anything for you", [H]).
+unwilling(H, C, Why) :- regard(H, C, F), F < -3, format(atom(Why), "~w won't do anything for you", [H]).
 
 contract(help, C, A, _{parties: [C, H], terms: Ts, location: L}) :-
     get_dict(helper, A, H), H \== C, living(H), location(C, L), location(H, L), \+ unwilling(H, C, _),

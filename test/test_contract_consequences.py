@@ -1,4 +1,4 @@
-"""契约了结的后果：引擎把事实报给规则（after(contract(...))），好感、记忆、群体声望由 content/base/rules/contracts.pl 定。
+"""契约了结的后果：引擎把事实报给规则（after(contract(...))），关系档案、记忆、群体声望由 content/base/rules/contracts.pl 定。
 不连 Neo4j（规则用 pure 直接问；引擎那头用假的 happen 看报了什么）。"""
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ def _ask(out, kind, owner="Mara"):
 
 
 def _feel(effects):
-    return [e["delta"] for e in effects if e.get("op") == "feel"]
+    """记进被欠的人关系档案的来往：[(kind, key)]。"""
+    return [(e["kind"], e["key"]) for e in effects if e.get("op") == "interact" and e.get("a") == "Mara"]
 
 
 def _memory(effects):
@@ -21,11 +22,11 @@ def _memory(effects):
 
 
 def test_not_doing_it_is_worse_than_saying_so():
-    assert _feel(_ask("kept", "task")) == [1]
+    assert _feel(_ask("kept", "task")) == [("kept_word", False)]
     assert _memory(_ask("kept", "task")) == ["Ada did what they promised (go Ford)"]
-    assert _feel(_ask("broken", "task")) == [-4]
+    assert _feel(_ask("broken", "task")) == [("broke_word", True)], "a broken promise is a key event"
     assert _memory(_ask("broken", "task")) == ["Ada never did what they promised (go Ford)"]
-    assert _feel(_ask("dropped", "task")) == [-1]
+    assert _feel(_ask("dropped", "task")) == [("dropped_word", False)]
 
 
 def test_no_owner_no_consequence():
@@ -52,10 +53,10 @@ def test_bringing_what_was_asked_for_counts_more():
     def ask(out):
         return pure("E", f"after(contract({out}, 'Ada', 'Mara', deliver, stew), E)")
 
-    assert _feel(ask("kept")) == [2]  # 委托板原来就是 +2：照旧
+    assert _feel(ask("kept")) == [("delivered", False)]
     assert _memory(ask("kept")) == ["Ada brought me the stew I asked for"]
     assert _memory(ask("dropped")) == ["Ada said they would not get me the stew after all"]
-    assert _feel(ask("broken")) == [-4]
+    assert _feel(ask("broken")) == [("broke_word", True)]
 
 
 def test_the_promise_rule_reads_open_deliveries():

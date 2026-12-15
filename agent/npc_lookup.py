@@ -279,7 +279,8 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         return "\n".join(f"- {t[:200]}" for t in texts) or f"Nothing comes to mind about {query}."
 
     def what_i_know(topic: str = "") -> str:
-        from npc_knowledge import Clue, can_reveal_clue, get_trust
+        import dossier
+        from npc_knowledge import Clue, can_reveal_clue
 
         facts = _rows(
             world,
@@ -301,7 +302,7 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
 
         policy_rows = _rows(world, "MATCH (p:Person {name: $me}) RETURN coalesce(p.secret_policy, 'share_gossip') AS sp", me=me)
         policy = policy_rows[0]["sp"] if policy_rows else "share_gossip"
-        trust = get_trust(world, me) if other and _is_player(world, other) else 5
+        trust = dossier.warmth(world, me, other) if other and _is_player(world, other) else 5
         lines = []
         for f in facts:
             if not relevant(f["text"]):
@@ -315,27 +316,23 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         who = person.strip()
         if not who or who == me:
             return "Name someone else."
-        feel = _rows(
+        known = _rows(
             world,
             """
             MATCH (a:Person {name: $me}), (b:Person {name: $who})
-            OPTIONAL MATCH (a)-[r1:FEELS]->(b)
-            OPTIONAL MATCH (b)-[r2:FEELS]->(a)
-            RETURN coalesce(r1.value, 0) AS mine, coalesce(r1.reason, '') AS why,
-                   coalesce(r2.value, 0) AS theirs, EXISTS { MATCH (a)-[:ALLY]->(b) } AS ally
+            RETURN EXISTS { MATCH (a)-[:ALLY]->(b) } AS ally, EXISTS { MATCH (a)-[:FAMILY_OF]-(b) } AS family
             """,
             me=me, who=who,
         )
-        if not feel:
+        if not known:
             return f"You don't know anyone called {who}."
-        f = feel[0]
-        lines = [f"You feel {int(round(float(f['mine'] or 0))):+d}/10 about {who}" + (f" ({f['why']})" if f.get("why") else "") + "."]
-        if f.get("ally"):
-            lines.append(f"{who} is your ally.")
-        if _is_player(world, who):
-            from npc_knowledge import get_trust
+        import dossier
 
-            lines.append(f"Your trust toward {who}: {get_trust(world, me)}.")
+        lines = [dossier.describe(world, me, who) or f"You have had no dealings with {who} yet."]
+        if known[0].get("ally"):
+            lines.append(f"{who} is your ally.")
+        if known[0].get("family"):
+            lines.append(f"{who} is family.")
         try:
             from prolog_engine import atom
             from rulebook import ask
