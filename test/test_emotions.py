@@ -91,7 +91,7 @@ def test_every_interaction_the_rules_emit_has_a_weight_or_is_count_only():
 
     weighted = {k for k, in [[r[0]] for r in pure("[K, R]", "weight(K, R, _, _)")]}
     for kind in ("talk", "gift", "returned", "trade", "theft", "assault", "kept_word", "delivered",
-                 "broke_word", "dropped_word", "took_needed", "became_allies",
+                 "broke_word", "dropped_word", "took_needed", "left_us",
                  "history"):
         assert kind in weighted, kind
         assert pure("H", f"halflife({kind}, H)"), kind

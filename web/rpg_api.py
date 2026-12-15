@@ -144,28 +144,6 @@ def make_router(get_world: Callable[[], Any], after_action: Optional[Callable[..
         done = on_give(world, me, req["poster"], items[0]["n"])
         return {"success": True, "message": done or f"You give {items[0]['n']} to {req['poster']}."}
 
-    @router.post("/party/{npc}")
-    def party(npc: str, join: bool = True):
-        """邀请 npc 同行（他对你的好感够、或是盟友才会来）/ 让他离队。"""
-        from relations import invite, leave
-
-        world = get_world()
-        me = _player(world)
-        if join:
-            ok, message = invite(world, me, npc)
-        else:
-            ok, message = True, leave(world, npc)
-        return {"success": ok, "message": message}
-
-    @router.post("/ally/{npc}")
-    def ally(npc: str):
-        """向 npc 提出结盟。"""
-        from relations import propose_alliance
-
-        world = get_world()
-        ok, message = propose_alliance(world, _player(world), npc)
-        return {"success": ok, "message": message}
-
     @router.post("/do")
     def do(req: DoRequest):
         from content import get_content

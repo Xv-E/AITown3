@@ -173,15 +173,6 @@ impl NetBridge {
         self.send(NetRequestKind::SetBrain { name: name.to_string(), brain: brain.to_string() });
     }
 
-    /// Invite `npc` to travel with you (join = true) or ask them to go (false).
-    pub fn party(&self, npc: &str, join: bool) {
-        self.send(NetRequestKind::Social { path: format!("/api/party/{}?join={join}", url_encode(npc)) });
-    }
-
-    pub fn propose_alliance(&self, npc: &str) {
-        self.send(NetRequestKind::Social { path: format!("/api/ally/{}", url_encode(npc)) });
-    }
-
     pub fn fetch_requests(&self) {
         self.send(NetRequestKind::FetchRequests);
     }
@@ -221,6 +212,11 @@ impl NetBridge {
     /// Every faction: members, turf, relations, and where the player stands with each.
     pub fn fetch_factions(&self) {
         self.send(NetRequestKind::FetchFactions);
+    }
+
+    /// What everyone who has dealt with the player makes of them (their dossiers).
+    pub fn fetch_relations(&self) {
+        self.send(NetRequestKind::FetchRelations);
     }
 
     /// Ask to join (join = true) or leave a faction as the player.
@@ -316,6 +312,7 @@ enum NetRequestKind {
         id: String,
     },
     FetchFactions,
+    FetchRelations,
     FactionOp {
         name: String,
         join: bool,
@@ -386,6 +383,7 @@ enum NetResponse {
     Loaded(Result<String, String>),
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
+    Relations(Result<RelationsData, String>),
     FactionDone(Result<String, String>),
     Draft(Result<DraftSummary, String>),
     Applied(Result<String, String>),
@@ -523,6 +521,10 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::FetchFactions => NetResponse::Factions(
             http_json(server, "GET", "/api/factions", None)
                 .and_then(|v| serde_json::from_value::<FactionsData>(v).map_err(|err| format!("Bad factions JSON: {err}"))),
+        ),
+        NetRequestKind::FetchRelations => NetResponse::Relations(
+            http_json(server, "GET", "/api/relations", None)
+                .and_then(|v| serde_json::from_value::<RelationsData>(v).map_err(|err| format!("Bad relations JSON: {err}"))),
         ),
         NetRequestKind::FactionOp { name, join } => {
             let path = format!("/api/factions/{}/{}", url_encode(&name), if join { "join" } else { "leave" });
@@ -877,6 +879,8 @@ pub fn receive_network_messages(
             NetResponse::Worlds(Ok(list)) => ui.open_worlds_menu(list),
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
+            NetResponse::Relations(Ok(data)) => ui.open_relations_menu(data),
+            NetResponse::Relations(Err(err)) => ui.toast(format!("Can't load relations: {err}")),
             NetResponse::FactionDone(result) => {
                 net.refresh_now();
                 match result {
@@ -1397,11 +1401,6 @@ pub struct Actor {
     /// Buys and sells things (Trade in their menu).
     #[serde(default)]
     pub trader: bool,
-    /// Travelling with this person (party leader), "" = on their own.
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub follows: String,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub allies: Vec<String>,
     /// World cell (seamless world).
     #[serde(default)]
     pub x: Option<i32>,
@@ -2389,6 +2388,13 @@ pub struct SaveInfo {
     pub player: String,
 }
 
+/// GET /api/relations (the Relations menu): each card is what `who` makes of the player.
+#[derive(Deserialize, Clone, Default)]
+pub struct RelationsData {
+    #[serde(default)]
+    pub people: Vec<DossierCard>,
+}
+
 /// GET /api/factions (the Factions menu).
 #[derive(Deserialize, Clone, Default)]
 pub struct FactionsData {
@@ -2602,6 +2608,35 @@ pub struct MemoryView {
     pub time: String,
 }
 
+/// One relationship dossier: what someone makes of another person.
+#[derive(Deserialize, Clone, Default)]
+pub struct DossierCard {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub who: String,
+    #[serde(default)]
+    pub regard: f32,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub feeling: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub attitude: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub summary: String,
+    #[serde(default)]
+    pub key_events: Vec<DossierEvent>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub counts: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub last: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct DossierEvent {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub when: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+}
+
 #[derive(Deserialize, Clone, Default)]
 pub struct KnowsView {
     /// What they mean to do but can't yet, and what's missing ("I don't know how to make stew").
@@ -2610,6 +2645,9 @@ pub struct KnowsView {
     /// How they feel about people ("Likes Sage (4) [ally] - gave me berries").
     #[serde(default)]
     pub relations: Vec<String>,
+    /// Their relationship notes, one card per person they have dealt with (most recent first).
+    #[serde(default)]
+    pub dossiers: Vec<DossierCard>,
     #[serde(default)]
     pub facts: Vec<FactView>,
     #[serde(default)]

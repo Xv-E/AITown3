@@ -447,6 +447,37 @@ def api_factions():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+@app.get("/api/relations")
+def api_relations():
+    """客户端 Relations 面板：每个和玩家打过交道的人对玩家的档案卡（最近来往的在前）。"""
+    try:
+        import sys as _sys
+        agent_path = str(_AITOWN3 / "agent")
+        if agent_path not in _sys.path:
+            _sys.path.insert(0, agent_path)
+        import dossier
+
+        world = get_world()
+        player = get_player(world)
+        name = player["name"] if player else ""
+        rows = world.run_query(
+            """
+            MATCH (o:Person)-[r:REGARD]->(:Person {name: $p})
+            WHERE coalesce(o.dead, false) = false
+            RETURN o.name AS o ORDER BY coalesce(r.last_at, 0) DESC
+            """,
+            p=name,
+        ) if name else []
+        people = []
+        for r in rows or []:
+            c = dossier.card(world, str(r["o"]), name)
+            if c:
+                people.append({**c, "who": str(r["o"])})  # 列表里是「谁」对你，不是关于谁
+        return {"player": name, "people": people}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
 @app.post("/api/factions/{name}/join")
 def api_faction_join(name: str, req: FactionJoinRequest):
     """玩家向在场成员申请加入群体：joined | trial_started | refused。"""

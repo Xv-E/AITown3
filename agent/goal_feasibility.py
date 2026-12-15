@@ -301,10 +301,6 @@ def is_goal_satisfied(
 
         asked = asked_kind({"args": list(args or [])}, world)
         return not asked or _holds_kind(world, target_entity, asked)
-    if goal == "Form alliance" and target_entity:
-        from relations import are_allies
-
-        return are_allies(world, character, target_entity)
     if goal == "Defeat enemy" and target_entity:
         return _is_dead(world, target_entity)
     if goal in PERFORM_GOALS and target_entity:

@@ -2,9 +2,8 @@
 % =====================================================================
 % base 包：群体随时间的变化。
 %
-% 盟友和朋友结的伙（每两个游戏小时，见 time.pl 的 decay_every）：
-%   bonds    互相的好恶（emotions.pl 的 regard/3）都够高就成了盟友（ALLY），并聚成一伙（kind: band 的群体）；
-%            一方的好恶跌破 0 盟约破裂
+% 朋友结的伙（每两个游戏小时，见 time.pl 的 decay_every）：
+%   bonds    互相的好恶（emotions.pl 的 regard/3）都 ≥ band_regard 就聚成一伙（kind: band 的群体）
 %   leave    mood_bound 的群体里，不再喜欢同伴的人退出（对同伴的好恶加起来 < 0）
 %   dissolve 人太少又没地盘的群体解散（enduring 的不会）
 %   mood     两个 mood_bound 群体之间的立场 = 两边成员互相好恶的平均
@@ -13,9 +12,9 @@
 %   territory  有成员在场的地点控制力上升（忠诚越高越快），没人看着的慢慢流失；对头同处一地互相削弱
 %   control    每处的控制者 = 控制力最高且 ≥ 1 的群体（写到 Location.controlled_by）
 %   tension    共处一地的群体积累张力，满了立场恶化一级；友好共处张力下降，降到底立场改善一级
-%   loyalty    站在自家地盘上忠诚上升；丢地盘、身处敌对地盘、和首领不和则下降
 %   emerge     （有冷却）分裂、结盟另立门户、外来者进驻 —— 名字和来历交给扩展 new_group_story（LLM）
 %   recruit    控制某地的群体吸收站在那里、对原群体不再忠诚的人（每轮最多一人）
+%   promote    新人在群体眼里的声望（groups.pl 的 standing/3）够了就转正
 %   rise       成员和地盘多了升格
 % 大事写进编年史（:FactionEvent）、进新闻、记进相关成员的记忆（informal 的群体不记）。
 % =====================================================================
@@ -23,10 +22,7 @@
 :- discontiguous tick/2, after/2.
 
 reads(label('WorldMeta', [group_last_emerge_at])).
-reads(rel('FAMILY_OF')).
 
-const(auto_ally, 6).          % 互相的好恶都到这么高就自然成了盟友
-const(ally_min, 4).           % 提出结盟时，对方对你的好感至少这么多
 const(stance_friendly, 4).    % 好感平均到这么高：友好
 const(stance_rival, -2).      % 到这么低：对立
 const(stance_hostile, -5).    % 到这么低：敌对
@@ -65,16 +61,14 @@ tick_phase(40, mood).
 tick_phase(100, territory).
 tick_phase(110, control).
 tick_phase(120, tension).
-tick_phase(130, loyalty).
 tick_phase(140, emerge).
 tick_phase(150, recruit).
+tick_phase(155, promote).
 tick_phase(160, rise).
 
 % ---------------------------------------------------------------------
 % 盟友与朋友结的伙
 % ---------------------------------------------------------------------
-
-would_ally(Other, Me) :- regard(Other, Me, V), const(ally_min, M), V >= M.
 
 band_of(P, G) :- once(( direct(P, G), has(G, mood_bound) )).
 
@@ -96,7 +90,7 @@ rel_dir(A, B, X, Y) :- ( rel('FACTION_REL', B, A, _), \+ rel('FACTION_REL', A, B
 rel_prop_effect(A, B, K, V, _{op: set_rel_prop, a: X, a_label: 'Faction', b: Y, b_label: 'Faction', rel: 'FACTION_REL',
                               prop: K, value: V}) :- rel_dir(A, B, X, Y).
 
-% a、b 刚结盟：都没有伙就新成立一个；一方有就把另一方拉进来；两边各有伙就让两伙更亲近
+% a、b 成了盟友：都没有伙就新成立一个；一方有就把另一方拉进来；两边各有伙就让两伙更亲近
 join_effect(A, B, _, E) :-
     band_of(A, GA), band_of(B, GB), !, GA \== GB,
     ( group_rel(GA, GB, Ps), kv(Ps, value, 0, V0) -> true ; V0 = 0 ),
@@ -104,7 +98,7 @@ join_effect(A, B, _, E) :-
     (   group_rel(GA, GB, _)
     ->  ( rel_prop_effect(GA, GB, value, V, E) ; rel_prop_effect(GA, GB, stance, W, E) )
     ;   E = _{op: link, a: GA, a_label: 'Faction', b: GB, b_label: 'Faction', rel: 'FACTION_REL',
-              props: _{stance: W, value: V, reason: "their members are allies", tension: 0}}
+              props: _{stance: W, value: V, reason: "their members are close", tension: 0}}
     ).
 join_effect(A, B, _, E) :- band_of(A, G), !, member_link(B, G, E).
 join_effect(A, B, _, E) :- band_of(B, G), !, member_link(A, G, E).
@@ -117,19 +111,15 @@ join_effect(A, B, T, E) :-
     ).
 
 member_link(P, G, _{op: link, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF'}).
-ally_link(A, B, _{op: link, a: A, a_label: 'Person', b: B, b_label: 'Person', rel: 'ALLY'}).
 
-tick(bonds, E) :-
-    band_due, new_allies(A, B), now(T),
-    ( ally_link(A, B, E) ; ally_link(B, A, E) ; join_effect(A, B, T, E) ).
-tick(bonds, _{op: unlink, a: A, a_label: 'Person', b: B, b_label: 'Person', rel: 'ALLY'}) :-
-    band_due, ally(A, B), regard(A, B, V), V < 0.
+tick(bonds, E) :- band_due, new_pair(A, B), now(T), join_effect(A, B, T, E).
 
-new_allies(A, B) :-
-    const(auto_ally, M),
+% 互相都喜欢的两个人还没在一伙里（或两伙还不亲近）
+const(band_regard, 5).
+new_pair(A, B) :-
     rel('REGARD', A, B), A @< B, rel('REGARD', B, A),
-    regard(A, B, V1), V1 >= M, regard(B, A, V2), V2 >= M,
-    \+ ally(A, B).
+    const(band_regard, M), regard(A, B, V1), V1 >= M, regard(B, A, V2), V2 >= M,
+    \+ ( band_of(A, GA), band_of(B, GB), ( GA == GB ; stance(GA, GB, S), memberchk(S, [friendly, allied]) ) ).
 
 tick(leave, _{op: unlink, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF'}) :-
     band_due, group(G), has(G, mood_bound), direct(P, G),
@@ -293,25 +283,6 @@ tick(tension, E) :-
     ).
 
 % ---------------------------------------------------------------------
-% 忠诚
-% ---------------------------------------------------------------------
-
-tick(loyalty, _{op: set_rel_prop, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF',
-                prop: loyalty, value: L1}) :-
-    group_due, direct(P, G, _, L0), living(P), \+ player(P),
-    sum(G, loyalty, D0),
-    ( location(P, Here), controller(Here, C) -> true ; C = '' ),
-    (   C == G -> D1 is D0 + 0.15
-    ;   \+ has(G, homebound), holds_ground(G)
-    ->  ( C \== '', stance(G, C, hostile) -> D1 is D0 - 0.3 ; D1 is D0 - 0.1 )
-    ;   D1 = D0
-    ),
-    ( now(T), prop(G, lost_ground_at, T) -> D2 is D1 - 0.5 ; D2 = D1 ),
-    ( leader_of(G, Lead), Lead \== P, attitude(P, Lead, S, _), S < 0 -> D is D2 - 0.2 ; D = D2 ),
-    abs(D) > 1.0e-6,
-    L1 is round(max(0.0, min(10.0, L0 + D)) * 100) / 100.
-
-% ---------------------------------------------------------------------
 % 新群体：分裂、结盟另立门户、外来者进驻（交给扩展 new_group_story 写名字和来历）
 % ---------------------------------------------------------------------
 
@@ -358,8 +329,7 @@ within_held(L) :- prop(L, parent, Out), Out \== '', controller(Out, _).
 
 best_loyalty(P, L) :- aggregate_all(max(L0), (direct(P, G, _, L0), \+ has(G, homebound)), L).
 
-% 亲属，或者互相都觉得亲近（emotions.pl 的 warmth/3）
-personally_close(A, B) :- ( rel('FAMILY_OF', A, B) ; rel('FAMILY_OF', B, A) ), !.
+% 互相都觉得亲近（emotions.pl 的 warmth/3）
 personally_close(A, B) :- const(close_warmth, M), warmth(A, B, WA), WA >= M, warmth(B, A, WB), WB >= M.
 const(close_warmth, 3).
 
@@ -426,12 +396,11 @@ founding_effect(Ctx, Story, N, K, T, Day, Policy, Th, TJ, Off, _,
                            traits: TJ, status: active, founded_at: T, founded_day: Day,
                            join_policy: Policy, join_standing: Th, offscreen: Off}}).
 founding_effect(Ctx, _, N, _, _, _, _, _, _, _, _, E) :-
-    nth0(I, Ctx.founders, P), ( I == 0 -> R = founder, L = 8.0 ; R = member, L = 7.0 ),
-    (   E = _{op: link, a: P, a_label: 'Person', b: N, b_label: 'Faction', rel: 'MEMBER_OF', props: _{role: R, loyalty: L}}
+    nth0(I, Ctx.founders, P), ( I == 0 -> R = founder ; R = member ),
+    (   E = _{op: link, a: P, a_label: 'Person', b: N, b_label: 'Faction', rel: 'MEMBER_OF', props: _{role: R}}
     ;   Ctx.type == splinter, Parent = Ctx.parent,
         (   E = _{op: unlink, a: P, a_label: 'Person', b: Parent, b_label: 'Faction', rel: 'MEMBER_OF'}
-        ;   E = _{op: add_rel_prop, a: P, a_label: 'Person', b: Parent, b_label: 'Faction', rel: 'STANDING',
-                  prop: value, delta: -3.0, min: -10.0, max: 10.0}
+        ;   left_us(P, Parent, E), \+ memberchk(E.a, Ctx.founders)
         )
     ).
 founding_effect(_, Story, N, _, _, _, _, _, _, _, _, E) :-
@@ -460,8 +429,15 @@ tick(recruit, E) :-
            ( aggregate_all(max(Lo), direct(P, _, _, Lo), Best) -> true ; Best = 0.0 ), Best =< Lim,
            \+ ( direct(P, G), stance(C, G, hostile) ) )),
     format(atom(T), "~w threw in their lot with ~w at ~w.", [P, C, L]),
-    (   E = _{op: link, a: P, a_label: 'Person', b: C, b_label: 'Faction', rel: 'MEMBER_OF', props: _{role: member, loyalty: 6.0}}
+    (   E = _{op: link, a: P, a_label: 'Person', b: C, b_label: 'Faction', rel: 'MEMBER_OF', props: _{role: member}}
     ;   chronicle(recruit, T, [C], L, E)
+    ).
+
+tick(promote, E) :-
+    group_due, direct(P, G, recruit, _), living(P),
+    standing(P, G, V), const(promote_standing, Min), V >= Min,
+    (   E = _{op: set_rel_prop, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF', prop: role, value: member}
+    ;   format(atom(T), "~w is now a full member of ~w", [P, G]), E = _{op: note, text: T}
     ).
 
 tick(rise, E) :-

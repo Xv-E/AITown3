@@ -866,10 +866,13 @@
           ? p.warmth
           : "?";
       const persona = p?.personality || p?.role || "";
+      const about = p?.about_you
+        ? `<div class="sub">What they make of you: ${escapeHtml(p.about_you)}</div>`
+        : "";
       box.innerHTML = `<strong>Person</strong>: ${escapeHtml(selected.name)}
         <div class="sub">
           ${escapeHtml(persona)} · Warmth ${escapeHtml(String(trust))} · ${escapeHtml(p?.mood || "")}
-        </div>`;
+        </div>${about}`;
     } else {
       const it = findHereEntity(data, selected.name);
       const kind = typeof it === "object" ? it.item_kind || "" : "";

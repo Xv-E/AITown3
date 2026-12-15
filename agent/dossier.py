@@ -368,6 +368,25 @@ def describe(world, owner: str, about: str, *, data: Optional[Dict[str, Any]] = 
     return "\n".join(lines)
 
 
+def card(world, owner: str, about: str) -> Dict[str, Any]:
+    """界面上的一张档案卡：好恶、态度词、总结、关键的事、统计、最近一次来往（没打过交道返回 {}）。"""
+    d = read(world, owner, about)
+    if not d:
+        return {}
+    v = round(regard(world, owner, about), 1)
+    return {
+        "who": about,
+        "regard": v,
+        "warmth": round(warmth(world, owner, about), 1),
+        "feeling": feeling_word(v, second_person=False),
+        "attitude": d["attitude"],
+        "summary": d["summary"] or _template_summary(world, owner, about, d),
+        "key_events": [{"when": when(e.get("at")), "text": str(e.get("text") or "")} for e in d["key_events"]],
+        "counts": counts_text(d["counts"], 8),
+        "last": when(d["last_at"]) if d.get("last_at") else "",
+    }
+
+
 def describe_all(world, owner: str, limit: int = 5, *, exclude: Tuple[str, ...] = ()) -> str:
     """决策提示词：最近打过交道的几个人，每人一段。"""
     blocks = []
@@ -573,17 +592,42 @@ def wait_idle(timeout: float = 30.0) -> None:
         time.sleep(0.05)
 
 
-OLD_RELS = ("FEELS", "TENSION", "FOND", "FRIENDS_WITH", "LIKES", "DISLIKES", "RIVALS_WITH")
+OLD_RELS = ("FEELS", "TENSION", "FOND", "FRIENDS_WITH", "LIKES", "DISLIKES", "RIVALS_WITH", "ALLY")
+FAMILY_WARMTH = 4.0   # 世界文件 / 旧存档里的一家人：一笔这么多的往事（history），没有别的特殊待遇
 
 
 def migrate(world) -> int:
-    """旧存档 / 旧世界：以前的好感、信任、矛盾、心动和朋友 / 对头边、bonds 直接丢掉（不换算进档案）。返回删了几条。"""
+    """旧存档 / 旧世界：
+    - 一家人（FAMILY_OF）换成双方档案里一笔不淡的往事（history），认识（KNOWS）换成 met；
+      档案里旧的 family 来往也并进往事；
+    - 好感、信任、矛盾、心动、朋友 / 对头 / 盟约边、bonds、组队（follows）直接丢掉；
+    - 群体的声望（STANDING）和成员的忠诚（MEMBER_OF.loyalty）丢掉（规则从档案现算）。
+    返回删了几条边。"""
+    for rel, kind, amount in (("FAMILY_OF", "history", FAMILY_WARMTH), ("KNOWS", "met", 0.0)):
+        pairs = world.run_query(
+            f"MATCH (a:Person)-[:{rel}]-(b:Person) WHERE a <> b RETURN DISTINCT a.name AS a, b.name AS b"
+        ) or []
+        for r in pairs:
+            record(world, str(r["a"]), str(r["b"]), kind, "with", text="family" if rel == "FAMILY_OF" else kind,
+                   amount=amount, at=0.0, log=False, stamp=False)
+    world.run_query(
+        """
+        MATCH (:Person)-[r:REGARD]->(:Person) WHERE r.h__family__with IS NOT NULL
+        SET r.h__history__with = coalesce(r.h__history__with, 0.0) + r.h__family__with,
+            r.t__history__with = coalesce(r.t__history__with, 0.0)
+        REMOVE r.h__family__with, r.n__family__with, r.t__family__with
+        """
+    )
     rows = world.run_query(
-        "MATCH (:Person)-[r]->(:Person) WHERE type(r) IN $t DELETE r RETURN count(r) AS n", t=list(OLD_RELS),
+        "MATCH (:Person)-[r]->(:Person) WHERE type(r) IN $t DELETE r RETURN count(r) AS n",
+        t=list(OLD_RELS) + ["FAMILY_OF", "KNOWS"],
     ) or []
     n = int(rows[0]["n"]) if rows else 0
+    rows = world.run_query("MATCH (:Person)-[r:STANDING]->(:Faction) DELETE r RETURN count(r) AS n") or []
+    n += int(rows[0]["n"]) if rows else 0
+    world.run_query("MATCH (:Person)-[m:MEMBER_OF]->(:Faction) WHERE m.loyalty IS NOT NULL REMOVE m.loyalty")
     world.run_query(
-        "MATCH (p:Person) WHERE p.bonds IS NOT NULL OR p.trust_toward_player IS NOT NULL "
-        "REMOVE p.bonds, p.trust_toward_player"
+        "MATCH (p:Person) WHERE p.bonds IS NOT NULL OR p.trust_toward_player IS NOT NULL OR p.follows IS NOT NULL "
+        "REMOVE p.bonds, p.trust_toward_player, p.follows"
     )
     return n

@@ -25,6 +25,11 @@ def rel(t, a, b, **props):
     return [f"g_rel({atom(t)}, {atom(a)}, {atom(b)}, [{pairs}])"]
 
 
+def regard(a, b, value):
+    """a 对 b 的好恶正好是 value：关系档案里一笔不会淡的往事（同 test_social_rules.regard）。"""
+    return rel("REGARD", a, b, h__history__with=value, t__history__with=0.0)
+
+
 def person(name, **props):
     return node("Person", name, hp=props.pop("hp", 50), **props)
 
@@ -68,10 +73,10 @@ def test_taking_your_own_or_ownerless_things_out_is_not_theft():
     loose = person("Ash") + rel("HAS_ITEM", "Ash", "Bread")
     effects = answers(loose, "E", "after(take_out('Ash', 'Bread', 'Chest', 'Inn'), E)")
     assert effects == [{"op": "link", "a": "Ash", "a_label": "Person", "b": "Bread", "b_label": "Item", "rel": "OWNS"}]
-    # 盟友的东西可以拿
-    ally = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Knife") + rel("HAS_ITEM", "Ash", "Knife")
-            + rel("ALLY", "Sage", "Ash"))
-    assert answers(ally, "E", "after(take_out('Ash', 'Knife', 'Chest', 'Inn'), E)") == []
+    # 主人很喜欢你（regard ≥ 5）：拿他的东西不算偷
+    fond = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Knife") + rel("HAS_ITEM", "Ash", "Knife")
+            + regard("Sage", "Ash", 6))
+    assert answers(fond, "E", "after(take_out('Ash', 'Knife', 'Chest', 'Inn'), E)") == []
 
 
 def test_putting_something_in_keeps_its_owner():
@@ -136,11 +141,12 @@ def test_world_items_can_start_inside_a_container():
 
 
 def test_forecast_before_taking_out_follows_the_rules_not_the_owner_field():
-    """容器面板的提示来自这里（web/character_actions.taking_forecasts）：盟友的东西不算偷。"""
-    ally = person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope") + rel("ALLY", "Sage", "Ash")
-    lines = answers(ally, "T", "forecast(take_out('Ash', 'Rope', 'Chest', 'Inn'), T)")
+    """容器面板的提示来自这里（web/character_actions.taking_forecasts）：主人很喜欢的人拿他的东西不算偷。"""
+    fond = (person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope")
+            + regard("Sage", "Ash", 6))
+    lines = answers(fond, "T", "forecast(take_out('Ash', 'Rope', 'Chest', 'Inn'), T)")
     assert lines == ["you may take it (not stealing)"]
-    assert answers(ally, "I", "member(I, ['Rope']), theft('Ash', I, _)") == []
+    assert answers(fond, "I", "member(I, ['Rope']), theft('Ash', I, _)") == []
     stranger = person("Ash") + person("Sage") + rel("OWNS", "Sage", "Rope")
     assert answers(stranger, "I", "member(I, ['Rope']), theft('Ash', I, _)") == ["Rope"]
 

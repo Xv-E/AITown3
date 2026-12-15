@@ -378,17 +378,6 @@ def test_with_coins_buying_is_a_way_to_get_things():
     assert not solve_pddl(c.domain, c.problem, engines=["unified_planning"])["success"], "5 coins don't buy it"
 
 
-def test_an_npc_walks_over_to_propose_an_alliance():
-    snap = _camp()
-    want = [{"op": "has_rel", "a": "@self", "b": "Reed", "rel": "ALLY", "a_label": "Person", "b_label": "Person",
-             "directed": True}]
-    c = compile_pddl(snap, "Kai", want, config=PlanningConfig())
-    _, plan = _solve(c)
-    assert plan[0] == ("move", ["Kai", "Forest", "River"]), plan
-    assert plan[-1] == ("propose_alliance", ["Kai", "Reed", "River"]), plan
-    assert "holds" in c.report.text(), "whether they agree (a rule) is only known face to face"
-
-
 # ---------- 一模一样的东西按数量算 ----------
 
 def _logs_needed(need, ground, tree=0, axe=False):

@@ -33,8 +33,6 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
                p.values AS values,
                p.mood AS mood,
                coalesce(p.trader, false) AS trader,
-               coalesce(p.follows, '') AS follows,
-               [(p)-[:ALLY]->(o:Person) | o.name] AS allies,
                p.satiety AS satiety, p.hydration AS hydration,
                coalesce(p.disease, '') AS disease,
                coalesce(p.disease_severity, 0) AS severity,
@@ -70,8 +68,6 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
         "mood": r.get("mood") or "",
         "coins": int(float(r.get("coins") or 0)),
         "trader": bool(r.get("trader")),
-        "follows": r.get("follows") or "",
-        "allies": sorted(x for x in (r.get("allies") or []) if x),
         "state": r.get("state") or "",
         "survival": _survival_of(world, r),
     }
@@ -130,6 +126,16 @@ def _warmth_toward(world, who: str, viewer: str) -> Optional[int]:
         return None
 
 
+def _summary_of(world, who: str, viewer: str) -> str:
+    """who 的关系档案里对看的人的总结（没打过交道是 ""）。"""
+    try:
+        import dossier
+
+        return str(dossier.read(world, who, viewer).get("summary") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[Dict[str, Any]]:
     rows = world.run_query(
         """
@@ -171,6 +177,7 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
             "mood": r.get("mood") or "",
             "personality": personality,
             "warmth": _warmth_toward(world, n, exclude) if exclude and not is_player else None,
+            "about_you": _summary_of(world, n, exclude) if exclude and not is_player else "",
             "speech_style": r.get("speech_style") or "",
             "secret_policy": r.get("secret_policy") or "share_gossip",
             "survival": _survival_of(world, r),

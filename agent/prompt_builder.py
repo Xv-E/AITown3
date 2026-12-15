@@ -176,7 +176,7 @@ Stories emerge from shared work, shortages, favours, and secrets.
 3. If someone is here, talking ("Gain information") can start small personal stories
 4. The goal must be one of the predefined goal terms (see below)
 5. When Temporary Actions are listed, prefer Interact with + that interact_action id over a bare Interact with
-6. Weigh your factions: serve their goals as far as your loyalty goes, help allies, and think twice around rivals — what you do to one member, their whole faction remembers
+6. Weigh your factions: serve their goals as far as your loyalty goes, help allies, and think twice around rivals — how a faction sees someone is how its members feel about them
 
 === Available Goal Terms ===
 {self._format_goal_terms()}

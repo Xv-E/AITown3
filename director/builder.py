@@ -75,7 +75,8 @@ def _join_props(f) -> Dict[str, Any]:
 
 
 def _build_factions(world: "Neo4jWorld", factions) -> None:
-    """Faction 节点 + MEMBER_OF{role,loyalty} + PART_OF + FACTION_REL{stance,reason} + STANDING{value}。"""
+    """Faction 节点 + MEMBER_OF{role} + PART_OF + FACTION_REL{stance,reason}。
+    声望、忠诚不存数（规则从关系档案现算）；写好的 standing 由 seed_dossiers 写进成员的档案。"""
     for f in factions or []:
         world.add_entity(
             f.name,
@@ -93,15 +94,13 @@ def _build_factions(world: "Neo4jWorld", factions) -> None:
         for m in f.members:
             world.link_entities(
                 m["name"], "Person", f.name, "Faction", "MEMBER_OF",
-                role=m["role"], loyalty=float(m["loyalty"]),
+                role=m["role"],
             )
         for r in f.relations:
             world.link_entities(
                 f.name, "Faction", r["with"], "Faction", "FACTION_REL",
                 stance=r["stance"], reason=r["reason"],
             )
-        for person, value in f.standing.items():
-            world.link_entities(person, "Person", f.name, "Faction", "STANDING", value=float(value))
         for loc, strength in (getattr(f, "territory", None) or {}).items():
             world.link_entities(f.name, "Faction", loc, "Location", "CONTROLS", strength=float(strength))
     _sides_as_groups(world)
@@ -373,16 +372,12 @@ def build_from_blueprint(
             if world.get_entity_by_name(person, label="Person"):
                 world.link_entities(person, "Person", rumor.name, "Rumor", "BELIEVES")
 
-    # Social：认识、一家人是图上的边；朋友 / 对头和人物的 bonds、trust_toward_player 是开局前的往事，
-    # 写进双方的关系档案（agent/dossier.py：一段总结 + 一笔不会淡的 history）
+    # Social：人和人之间的（认识、一家人、朋友 / 对头）、人物的 bonds、trust_toward_player、群体的 standing
+    # 都是开局前的往事，写进关系档案（agent/dossier.py）；人和物之间的（LIKES 某样东西）照旧是边
     item_names = {i.name for i in bp.items}
     for a, rel, b in bp.social:
         if b in item_names:
             world.link_entities(a, "Person", b, "Item", rel)
-        elif rel in ("KNOWS", "FAMILY_OF"):
-            world.link_entities(a, "Person", b, "Person", rel)
-            if rel == "FAMILY_OF":
-                world.link_entities(b, "Person", a, "Person", rel)
     seed_dossiers(world, bp)
 
     try:
@@ -528,23 +523,34 @@ def plan_and_build(
 # 世界文件里这些是开局的往事，不是 Person 的属性（写进关系档案）
 _NOT_PROPS = {"name", "bonds", "trust_toward_player"}
 _HISTORY = {"FRIENDS_WITH": (5.0, "An old friend."), "LIKES": (3.0, "Someone you like."),
-            "RIVALS_WITH": (-4.0, "An old rival.")}
+            "RIVALS_WITH": (-4.0, "An old rival."), "FAMILY_OF": (4.0, "Family.")}
 
 
 def seed_dossiers(world, bp) -> None:
-    """开局前的往事进关系档案：朋友 / 对头（social）、人物的 bonds（一段话）、对玩家的初始好感（trust_toward_player）。"""
+    """开局前的往事进关系档案：认识 / 一家人 / 朋友 / 对头（social）、人物的 bonds（一段话）、
+    对玩家的初始好感（trust_toward_player）、群体成员对某人的看法（faction standing）。"""
     import dossier
 
     persons = {p.name: p for p in bp.persons}
     player = next((p.name for p in bp.persons if p.role == "player"), "")
     amount: Dict[Tuple[str, str], float] = {}
     summary: Dict[Tuple[str, str], str] = {}
+    met: set = set()
     for a, rel, b in bp.social:
-        if rel in _HISTORY and a in persons and b in persons and a != b:
+        if a not in persons or b not in persons or a == b:
+            continue
+        if rel in _HISTORY:
             value, text = _HISTORY[rel]
             for pair in ((a, b), (b, a)):
                 amount[pair] = value
                 summary.setdefault(pair, text)
+        elif rel == "KNOWS":
+            met |= {(a, b), (b, a)}
+    for f in getattr(bp, "factions", None) or []:  # 群体对某人的看法 = 每个成员对他的一笔往事
+        for who, value in (getattr(f, "standing", None) or {}).items():
+            for m in f.members:
+                if who in persons and m["name"] != who:
+                    amount.setdefault((m["name"], who), float(value))
     for p in bp.persons:
         props = getattr(p, "props", None) or {}
         bonds = dict(getattr(p, "bonds", None) or {})
@@ -561,8 +567,10 @@ def seed_dossiers(world, bp) -> None:
             start = 0.0
         if player and p.name != player and start:
             amount[(p.name, player)] = start
-    for (a, b) in sorted(set(amount) | set(summary)):
+    for (a, b) in sorted(set(amount) | set(summary) | met):
         try:
+            if (a, b) in met and (a, b) not in amount and (a, b) not in summary:
+                dossier.record(world, a, b, "met", "with", amount=0.0, at=0.0, log=False, stamp=False)
             dossier.seed(world, a, b, summary=summary.get((a, b), ""), amount=amount.get((a, b), 0.0))
         except Exception as e:  # noqa: BLE001
             print(f"[build] dossier {a} -> {b} failed: {e}")

@@ -16,9 +16,9 @@ LOCATION_GOALS = frozenset({
 PERSON_GOALS = frozenset({
     "Gain information",
     "Defeat enemy",
-    # target_entity = who to ally with / whose request to fulfil (agent/goal_terms.py)
-    "Form alliance",
+    # target_entity = whose request to fulfil / whom to ask (agent/goal_terms.py); null = post on the board
     "Fulfil request",
+    "Ask for help",
 })
 ITEM_GOALS = frozenset({
     "Collect item",
@@ -31,8 +31,12 @@ ITEM_GOALS = frozenset({
     "Interact with",
 })
 # target_entity = 只需本人参与的动作名（如 sleep），不是图中实体
+# 待办 / 点菜：要做的事在 args 里（序号 / 菜名），target_entity 随便写
 ACTION_GOALS = frozenset({
     "Perform action",
+    "Do to-do",
+    "Drop to-do",
+    "Order",
 })
 
 

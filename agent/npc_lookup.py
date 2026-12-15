@@ -316,23 +316,12 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         who = person.strip()
         if not who or who == me:
             return "Name someone else."
-        known = _rows(
-            world,
-            """
-            MATCH (a:Person {name: $me}), (b:Person {name: $who})
-            RETURN EXISTS { MATCH (a)-[:ALLY]->(b) } AS ally, EXISTS { MATCH (a)-[:FAMILY_OF]-(b) } AS family
-            """,
-            me=me, who=who,
-        )
+        known = _rows(world, "MATCH (b:Person {name: $who}) RETURN b.name AS n", who=who)
         if not known:
             return f"You don't know anyone called {who}."
         import dossier
 
         lines = [dossier.describe(world, me, who) or f"You have had no dealings with {who} yet."]
-        if known[0].get("ally"):
-            lines.append(f"{who} is your ally.")
-        if known[0].get("family"):
-            lines.append(f"{who} is family.")
         try:
             from prolog_engine import atom
             from rulebook import ask
@@ -377,7 +366,7 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
              _params({"query": "what to remember, in a few words"}), recall),
         Tool("what_i_know", "Facts and rumours you know about a topic, and which ones to keep to yourself.",
              _params({"topic": "a few words; empty for everything"}, required=[]), what_i_know),
-        Tool("relationship", "How you feel about a person, alliances and faction leanings.",
+        Tool("relationship", "How you feel about a person, how close you are, and faction leanings.",
              _params({"person": "their name"}), relationship),
         Tool("my_quests", "Favors and tasks you have asked for or taken on.", _params(), my_quests),
     ]

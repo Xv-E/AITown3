@@ -8,7 +8,7 @@
 %   t__<kind>__<role>   最后一次的模拟时间
 %   attitude            总结时给的态度词：close | friendly | neutral | wary | hostile
 % role：to_me（他对我做的）| by_me（我对他做的）| seen（我看见他对别人做的）
-%       | ally（他对我的盟友做的）| with（一起的：聊天、买卖、相处）
+%       | friend（他对我在乎的人做的）| with（一起的：聊天、买卖、相处）
 %
 % 规则用 interact 效果记一笔（agent/dossier.py 写进档案）：
 %   _{op: interact, a: 记的人, b: 关于谁, kind: K, role: R, text: 一句话,
@@ -45,7 +45,7 @@ halflife(theft, 20).        weight(theft, to_me, resentment, 5).
                             weight(theft, seen, resentment, 1).
                             weight(theft, seen, distrust, 2).
 halflife(assault, 12).      weight(assault, to_me, resentment, 4).
-                            weight(assault, ally, resentment, 3).
+                            weight(assault, friend, resentment, 3).
                             weight(assault, seen, resentment, 1).
                             weight(assault, seen, distrust, 1).
 halflife(kept_word, 10).    weight(kept_word, to_me, trust, 1).       % 答应的事办了 / 按时上了班
@@ -56,8 +56,7 @@ halflife(broke_word, 20).   weight(broke_word, to_me, distrust, 3).   % 没去�
                             weight(broke_word, to_me, resentment, 2).
 halflife(dropped_word, 8).  weight(dropped_word, to_me, distrust, 1). % 说了不办
 halflife(took_needed, 3).   weight(took_needed, to_me, resentment, 2).% 抢走了我正要用的东西
-halflife(became_allies, 15). weight(became_allies, with, fondness, 1).
-                            weight(became_allies, with, trust, 1).
+halflife(left_us, 10).      weight(left_us, seen, resentment, 1).     % 退出了我所在的群体
 halflife(history, 0).       weight(history, with, fondness, 1).       % 开局前的往事（世界文件写的）；amount 可正可负
                             weight(history, with, trust, 0.5).
 
@@ -74,14 +73,15 @@ say(trade, with, "traded with you").
 say(theft, to_me, "stole from you").
 say(theft, seen, "you saw them steal").
 say(assault, to_me, "attacked you").
-say(assault, ally, "attacked your ally").
+say(assault, friend, "attacked someone you care about").
 say(assault, seen, "you saw them attack someone").
 say(kept_word, to_me, "kept their word to you").
 say(delivered, to_me, "brought you what they promised").
 say(broke_word, to_me, "broke their word to you").
 say(dropped_word, to_me, "backed out of a promise to you").
 say(took_needed, to_me, "took something you needed").
-say(became_allies, with, "became your ally").
+say(met, with, "").                    % 见过面说过话（talk 动作）：只算认识
+say(left_us, seen, "walked out on your group").
 say(history, with, "").                % 开局前的往事：不进统计（总结里已经写着）
 
 % 态度词也算一点（总结时大模型对这个人的整体看法）
@@ -143,3 +143,7 @@ warmth(A, B, V) :-
 
 % 认识的人（有档案的）
 acquainted(A, B) :- regard_props(A, B, _).
+
+% 没有「一家人」「盟友」这种标签：谁和谁亲、会不会帮谁，都直接看好恶（regard / warmth）
+const(care_regard, 5).
+cares(A, B) :- regard_props(A, B, _), A \== B, const(care_regard, M), regard(A, B, V), V >= M.

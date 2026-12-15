@@ -9,7 +9,7 @@ use std::{
 use crate::adapter::thought_line;
 use crate::icons::{Icon, IconAtlas};
 use crate::container::{open_container, ContainerView, Other};
-use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
+use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
 const TOAST_DURATION: Duration = Duration::from_secs(4);
@@ -31,6 +31,8 @@ const APPROACH_REPATH: Duration = Duration::from_millis(700);
 #[derive(Resource)]
 pub struct UiState {
     pub debug_visible: bool,
+    /// An action picked from a menu, run by ui_buttons on the next frame.
+    pub queued_action: Option<UiAction>,
     pub toast: String,
     pub toast_at: Instant,
     /// What NPCs came over to say, kept until the player talks to them (the chat never pops open by itself).
@@ -72,6 +74,7 @@ impl Default for UiState {
     fn default() -> Self {
         Self {
             debug_visible: false,
+            queued_action: None,
             toast: String::new(),
             toast_at: Instant::now(),
             waiting_chats: HashMap::new(),
@@ -378,6 +381,46 @@ impl UiState {
     }
 
     /// Pick a template world; loading it (after a confirmation) clears the current one.
+    /// Everyone who has dealt with you and what they make of you; pick one for their whole dossier.
+    pub fn open_relations_menu(&mut self, data: RelationsData) {
+        let mut menu = Menu::new(
+            "Relations",
+            if data.people.is_empty() {
+                "Nobody has had any dealings with you yet."
+            } else {
+                "What people here make of you, most recent first"
+            },
+        );
+        for d in &data.people {
+            let label = format!("{} {} you ({:+.0})", d.who, d.feeling, d.regard);
+            menu.add(trim_line(&label, 40), Command::Submenu(Box::new(relation_detail(d))));
+        }
+        menu.add("Close", Command::Close);
+        self.open_menu(menu, None);
+    }
+
+    /// Tools for looking under the hood: NPC minds, the director, the clock, other worlds.
+    pub fn open_debug_menu(&mut self) {
+        let mut menu = Menu::new("Debug", "Inspect and drive the simulation");
+        menu.add("People (NPC minds)", Command::Ui(UiAction::History));
+        menu.add("Director", Command::Ui(UiAction::TabDirector));
+        if self.sim_running {
+            menu.add("Pause NPCs  [P]", Command::Ui(UiAction::Sim { llm: false }));
+        } else {
+            menu.add("Run NPCs (rules)  [P]", Command::Ui(UiAction::Sim { llm: false }));
+            menu.add("Run NPCs (LLM)  [Shift+P]", Command::Ui(UiAction::Sim { llm: true }));
+        }
+        menu.add("+1 hour  [T]", Command::Ui(UiAction::AdvanceTime));
+        menu.add("Switch world", Command::Ui(UiAction::Worlds));
+        menu.add(
+            if self.debug_visible { "Hide debug overlay  [~]" } else { "Show debug overlay  [~]" },
+            Command::Ui(UiAction::DebugOverlay),
+        );
+        menu.add("Refresh  [R]", Command::Ui(UiAction::Refresh));
+        menu.add("Close", Command::Close);
+        self.open_menu(menu, None);
+    }
+
     pub fn open_worlds_menu(&mut self, worlds: Vec<WorldInfo>) {
         let mut menu = Menu::new(
             "Switch world",
@@ -522,7 +565,7 @@ enum Command {
         title: String,
         text: String,
     },
-    // History / Trade / Party / Ally: the person menu no longer offers them (it is Talk / Items /
+    // History / Trade: the person menu no longer offers them (it is Talk / Items /
     // Attack only); kept wired so another entry point can bring them back.
     #[allow(dead_code)]
     History {
@@ -540,15 +583,6 @@ enum Command {
     Trade {
         person: String,
     },
-    #[allow(dead_code)]
-    Party {
-        person: String,
-        join: bool,
-    },
-    #[allow(dead_code)]
-    Ally {
-        person: String,
-    },
     Deliver {
         id: String,
     },
@@ -561,6 +595,8 @@ enum Command {
     },
     /// Open the drag-and-drop panel on a chest or a person.
     OpenItems(Other),
+    /// A toolbar action picked from a menu (the Debug menu).
+    Ui(UiAction),
     Submenu(Box<Menu>),
     /// Walk up to this person / thing and open its menu (picked from a stacked tile).
     Approach(String),
@@ -620,16 +656,10 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
                 None => String::new(),
             };
             if let Some(a) = actor {
-                if a.allies.iter().any(|x| x == me) {
-                    subtitle.push_str("  ·  your ally");
-                }
                 let status = a.status_line();
                 if a.alive && !status.is_empty() {
                     subtitle.push_str(&format!("
 {status}"));
-                }
-                if a.follows == me {
-                    subtitle.push_str("  ·  in your party");
                 }
                 if a.trader {
                     subtitle.push_str("  ·  trader");
@@ -1267,6 +1297,10 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
     let command = menu.options[selected].command.clone();
     match command {
         Command::Close => ui.menu = None,
+        Command::Ui(action) => {
+            ui.menu = None;
+            ui.queued_action = Some(action); // ui_buttons runs it (it has what run_ui_action needs)
+        }
         Command::Approach(name) => {
             ui.menu = None;
             ui.cancel_travel();
@@ -1294,22 +1328,10 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
                 net.fetch_trade(&person);
             }
         }
-        Command::Party { person, join } => {
-            ui.menu = None;
-            if ensure_online(world, ui) {
-                net.party(&person, join);
-            }
-        }
         Command::Deliver { id } => {
             ui.menu = None;
             if ensure_online(world, ui) {
                 net.deliver(&id);
-            }
-        }
-        Command::Ally { person } => {
-            ui.menu = None;
-            if ensure_online(world, ui) {
-                net.propose_alliance(&person);
             }
         }
         Command::SaveGame(slot) => {
@@ -1385,6 +1407,42 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             net.execute(action, params);
         }
     }
+}
+
+/// One person's dossier on you: the feeling, the summary, the key events, the counts.
+fn relation_detail(d: &crate::net::DossierCard) -> Menu {
+    let mut lines: Vec<String> = Vec::new();
+    let mut head = format!("{} {} you ({:+.1})", d.who, d.feeling, d.regard);
+    if !d.attitude.is_empty() {
+        head.push_str(&format!(", {}", d.attitude));
+    }
+    lines.push(head);
+    // The dossier is written to its owner ("you" is them, not the player), so show it as their thoughts.
+    if !d.summary.is_empty() {
+        lines.push(String::new());
+        lines.push(format!("In {}'s head: \"{}\"", d.who, trim_line(&d.summary, 320)));
+    }
+    if !d.key_events.is_empty() {
+        lines.push(String::new());
+        lines.push("What stays with them:".to_string());
+        for e in &d.key_events {
+            lines.push(format!("- {} ({})", trim_line(&e.text, 110), e.when));
+        }
+    }
+    let mut tail = d.counts.clone();
+    if !d.last.is_empty() {
+        if !tail.is_empty() {
+            tail.push_str("; ");
+        }
+        tail.push_str(&format!("last {}", d.last));
+    }
+    if !tail.is_empty() {
+        lines.push(String::new());
+        lines.push(trim_line(&tail, 200));
+    }
+    let mut menu = Menu::new(d.who.clone(), lines.join("\n"));
+    menu.add("Back", Command::Back);
+    menu
 }
 
 /// One faction's page: who is in it, what it holds, who it fights, and join / leave.
@@ -1781,12 +1839,11 @@ pub fn update_status(
         trim_line(&net.last_message, 140)
     } else {
         format!(
-            "{}  ·  {}  ·  HP {}  ·  {} coins{}   ·   NPCs {}",
+            "{}  ·  {}  ·  HP {}  ·  {} coins   ·   NPCs {}",
             world.player.name,
             world.current_location.name,
             world.player.hp,
             world.player.coins,
-            party_text(&world),
             if ui.sim_running { "running" } else { "paused" },
         )
     };
@@ -2072,6 +2129,10 @@ pub enum UiAction {
     SaveMenu,
     Worlds,
     Factions,
+    Relations,
+    /// The Debug menu (NPC minds, director, clock, worlds).
+    DebugMenu,
+    DebugOverlay,
     Build,
     Map,
     History,
@@ -2177,11 +2238,12 @@ pub fn ui_buttons(
     mut ui: ResMut<UiState>,
     mut net: ResMut<NetBridge>,
 ) {
-    let actions: Vec<UiAction> = pressed
+    let mut actions: Vec<UiAction> = pressed
         .iter()
         .filter(|(i, _)| **i == Interaction::Pressed)
         .map(|(_, b)| b.0.clone())
         .collect();
+    actions.extend(ui.queued_action.take());
     for action in actions {
         run_ui_action(action, &world, &nearby, &mut ui, &mut net);
     }
@@ -2214,6 +2276,19 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 net.fetch_factions();
             }
         }
+        UiAction::Relations => {
+            if ensure_online(world, ui) {
+                net.fetch_relations();
+            }
+        }
+        UiAction::DebugMenu => {
+            if ui.menu.as_ref().is_some_and(|m| m.title == "Debug") {
+                ui.menu = None;
+            } else {
+                ui.open_debug_menu();
+            }
+        }
+        UiAction::DebugOverlay => ui.debug_visible = !ui.debug_visible,
         UiAction::Worlds => {
             if ensure_online(world, ui) {
                 net.fetch_worlds();
@@ -2381,7 +2456,6 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
 /// Bottom bar: everything the keyboard shortcuts do, as buttons.
 pub fn update_toolbar(
     mut commands: Commands,
-    ui: Res<UiState>,
     world: Res<WorldSnapshot>,
     icons: Res<IconAtlas>,
     bar: Query<Entity, With<Toolbar>>,
@@ -2389,7 +2463,7 @@ pub fn update_toolbar(
 ) {
     let Ok(bar) = bar.single() else { return };
     let bag = world.held_items().len();
-    let signature = format!("{}|{}|{bag}", world.online, ui.sim_running);
+    let signature = format!("{}|{bag}", world.online);
     if *shown == signature {
         return;
     }
@@ -2406,18 +2480,11 @@ pub fn update_toolbar(
         icon_button(p, i(Icon::Scroll), "Requests", UiAction::Requests, false);
         icon_button(p, i(Icon::House), "Build", UiAction::Build, false);
         icon_button(p, i(Icon::Map), "Map", UiAction::Map, false);
-        icon_button(p, i(Icon::People), "People", UiAction::History, false);
-        icon_button(p, i(Icon::Star), "Director", UiAction::TabDirector, false);
+        icon_button(p, i(Icon::Heart), "Relations", UiAction::Relations, false);
         icon_button(p, i(Icon::Flag), "Factions", UiAction::Factions, false);
-        if ui.sim_running {
-            icon_button(p, i(Icon::Pause), "Pause", UiAction::Sim { llm: false }, true);
-        } else {
-            icon_button(p, i(Icon::Play), "Run", UiAction::Sim { llm: false }, false);
-            icon_button(p, i(Icon::Spark), "Run (LLM)", UiAction::Sim { llm: true }, false);
-        }
-        icon_button(p, i(Icon::Hourglass), "+1h", UiAction::AdvanceTime, false);
         icon_button(p, i(Icon::Disk), "Save", UiAction::SaveMenu, false);
-        icon_button(p, i(Icon::Globe), "Worlds", UiAction::Worlds, false);
+        // NPC minds, the director, run / pause, +1h, worlds: one level down
+        icon_button(p, i(Icon::Dial), "Debug", UiAction::DebugMenu, false);
     });
 }
 
@@ -2638,7 +2705,7 @@ pub fn update_history_panel(
         plan_box(p, data);
         if entries.is_empty() {
             p.spawn((
-                Text::new("(nothing yet - start the NPCs from the bar below)"),
+                Text::new("(nothing yet - start the NPCs from Debug, or press P)"),
                 TextFont { font_size: 15.0, ..default() },
                 TextColor(MUTED),
             ));
@@ -3482,6 +3549,42 @@ fn memories_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
 }
 
+/// One person's relationship notes: feeling, summary, key moments, tallies.
+fn dossier_card(p: &mut ChildSpawnerCommands, d: &crate::net::DossierCard) {
+    let mut head = format!("  {} {} ({:+.1})", capitalize(&d.feeling), d.who, d.regard);
+    if !d.attitude.is_empty() {
+        head.push_str(&format!("  ·  {}", d.attitude));
+    }
+    p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(3)), ..default() })
+        .with_children(|b| {
+            line(b, head, TEXT, 15.0);
+            if !d.summary.is_empty() {
+                line(b, format!("      {}", d.summary), TEXT, 13.0);
+            }
+            for e in &d.key_events {
+                line(b, format!("      • {} ({})", e.text, e.when), MUTED, 12.0);
+            }
+            let mut tail = d.counts.clone();
+            if !d.last.is_empty() {
+                if !tail.is_empty() {
+                    tail.push_str("  ·  ");
+                }
+                tail.push_str(&format!("last {}", d.last));
+            }
+            if !tail.is_empty() {
+                line(b, format!("      {tail}"), MUTED, 12.0);
+            }
+        });
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
 fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
@@ -3507,11 +3610,16 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
         }
     }
     section(p, "People");
-    if k.relations.is_empty() {
-        line(p, "  (no strong feelings about anyone yet)".into(), MUTED, 14.0);
+    if k.dossiers.is_empty() && k.relations.is_empty() {
+        line(p, "  (hasn't dealt with anyone yet)".into(), MUTED, 14.0);
     }
-    for r in &k.relations {
-        line(p, format!("  {r}"), TEXT, 14.0);
+    if k.dossiers.is_empty() {
+        for r in &k.relations {
+            line(p, format!("  {r}"), TEXT, 14.0);
+        }
+    }
+    for d in &k.dossiers {
+        dossier_card(p, d);
     }
     section(p, "Facts and rumours");
     if k.facts.is_empty() {
@@ -3717,23 +3825,6 @@ fn contracts_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
     if !agenda.error.is_empty() {
         line(p, format!("(could not read all of it: {})", agenda.error), MUTED, 12.0);
-    }
-}
-
-/// "  ·  party: Sage, Reed" (people travelling with the player).
-fn party_text(world: &WorldSnapshot) -> String {
-    let me = &world.player.name;
-    let mut party: Vec<&str> = world
-        .characters
-        .iter()
-        .filter(|c| c.follows == *me && c.name != *me)
-        .map(|c| c.name.as_str())
-        .collect();
-    party.sort();
-    if party.is_empty() {
-        String::new()
-    } else {
-        format!("  ·  party: {}", party.join(", "))
     }
 }
 
