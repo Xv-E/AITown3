@@ -540,24 +540,31 @@ def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
         said = "\n".join(f"{ln.get('speaker')}: {ln.get('text')}" for ln in lines[-12:] if ln.get("text"))
         if said:
             talk = f"\nConversation that just ended:\n{said}\n"
+    current = (f"What {about} is to {owner} so far: {d['label']}" if d["summary"]
+               else f"No label for {about} yet.")
     prompt = (
         f"You keep {owner}'s private notes about {about}. {owner}: {_persona(world, owner) or '-'}\n"
         f"Current notes: {d['summary'] or '(none yet)'}\n"
-        f"What {about} is to {owner} so far: {d['label']}\n"
+        f"{current}\n"
         f"Key moments so far (oldest first):\n{old_keys}\n"
         f"Totals: {counts_text(d['counts'], 10) or 'nothing yet'}\n"
         f"New since the last notes:\n{new}\n{talk}\n"
-        "Rewrite the notes from " + owner + "'s point of view. Return ONLY JSON:\n"
+        "Rewrite the notes from " + owner + "'s point of view, taking the new events into account. "
+        "Return ONLY JSON:\n"
         '{"label":"...","summary":"...","key_events":[{"when":"day N HH:MM","what":"..."}]}\n'
-        f"- label: what {about} is to you now, as a short noun phrase (2-6 words) with telling modifiers and NO "
-        "pronouns (no you / your / my / her), e.g. \"best friend\", \"a trusted old customer\", \"a stranger\", "
-        "\"a bitter enemy\", \"the neighbour who owes money\". Keep the current one unless the relationship has "
-        "really changed.\n"
-        f"- summary: at most {SUMMARY_WORDS} words, second person (\"{about} ..., you ...\"): who {about} is to you "
-        "and how you see them now. Concrete, no filler.\n"
-        f"- key_events: at most {MAX_KEY} moments that still matter, oldest first, \"when\" copied from the lists above. "
-        "Keep old ones that still matter, add new ones only if they are significant; small talk and routine "
-        "dealings are forgotten (the totals keep count)."
+        f"- label: what {about} is to {owner} now, as a short noun phrase (2-6 words) with telling modifiers "
+        "and NO pronouns (no you / your / my / her / his), e.g. \"best friend\", \"a trusted old customer\", "
+        "\"a stranger\", \"a bitter enemy\", \"the neighbour who owes money\", \"an old friend turned violent\". "
+        "Change it when the new events change the relationship (betrayal, violence, a big kindness, a long "
+        "run of dealings); otherwise keep it.\n"
+        f"- summary: at most {SUMMARY_WORDS} words, spoken TO {owner}: call {owner} \"you\" and call {about} by "
+        f"name or they/them, never \"I\". Who {about} is to you and how you see them now, including what just happened. "
+        "Use only what the notes, events and conversation above say: invent no other events or details. "
+        "Concrete, no filler.\n"
+        f"- key_events: at most {MAX_KEY} moments that still matter, oldest first, \"when\" copied from the "
+        "lists above. Always keep harm, theft, violence, broken or kept promises, big gifts and turning points; "
+        "ordinary trades, chats and meetings are NEVER key events, however many (the totals keep count). "
+        "Leave clock times out of the summary."
     )
     raw = invoke_primary(prompt, max_tokens=400, timeout=LLM_TIMEOUT) or ""
     from rule_extensions import _parse_json
@@ -571,6 +578,12 @@ def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
         if not isinstance(e, dict) or not str(e.get("what") or "").strip():
             continue
         keys.append({"at": labels.get(str(e.get("when") or "").strip(), now), "text": str(e["what"]).strip()[:200]})
+    if not keys:  # 模型漏给关键事件：旧的留着，流水里标了关键的补上，别把偷窃、打人丢了
+        keys = list(d["key_events"]) + [
+            {"at": e.get("at", now), "text": e.get("text") or _phrase(e.get("kind", ""), e.get("role", ""))}
+            for e in d["recent"] if e.get("key")
+        ]
+        keys = keys[-MAX_KEY:]
     return {"summary": str(data["summary"]).strip(), "key_events": keys[:MAX_KEY],
             "label": clean_label(data.get("label"))}
 

@@ -76,3 +76,17 @@ def test_notable_relationships_are_the_ones_on_peoples_minds(town):
     got = dossier.notable(town, 5)
     assert [(n["who"], n["toward"]) for n in got] == [("Cy", "Ada")]
     assert got[0]["label"] == "an attacker" and got[0]["reason"]
+
+
+def test_a_summary_that_forgets_the_key_events_keeps_them(town, monkeypatch):
+    import llm_router
+
+    monkeypatch.setattr(dossier, "_llm_on", lambda: True)
+    monkeypatch.setattr(llm_router, "invoke_primary", lambda *a, **k:
+                        '{"label": "a thief", "summary": "Bo robbed you.", "key_events": []}')
+    dossier.record(town, "Ada", "Bo", "theft", "to_me", text="took my knife", key=True, log=True)
+    dossier.wait_idle()
+    dossier.summarize(town, "Ada", "Bo", sync=True)
+    d = dossier.read(town, "Ada", "Bo")
+    assert d["label"] == "a thief" and d["summary"] == "Bo robbed you."
+    assert [e["text"] for e in d["key_events"]] == ["took my knife"]
