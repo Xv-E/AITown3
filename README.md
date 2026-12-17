@@ -46,6 +46,11 @@ OPENAI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
 OPENAI_MODEL=qwen-flash            # NPC decisions and dialogue: frequent calls, cheap and fast
 OPENAI_CREATIVE_MODEL=qwen-plus    # Director / Storyteller / object actions: rare calls, need quality
 
+# Optional decision-model (yes/no and pick-one judgments, ~50 ms, no text): what a hungry or thirsty NPC has, did a talk strike a deal,
+# which action to take on an item. Unset = those judgments use the wording rules / OPENAI_MODEL as before.
+# DASHSCOPE_WORKSPACE_ID=your_workspace_id   # endpoint https://<id>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/systemone
+# DASHSCOPE_REGION=ap-southeast-1           # or DECISION_MODEL_URL=<full systemone URL>; DECISION_MODEL=0 turns it off
+
 # Optional local LlamaCpp (GBNF repair only)
 # DEFAULT_MODEL_PATH=Models/your-model.gguf
 

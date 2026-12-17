@@ -13,6 +13,12 @@ for sub in ("neo4j", "actions", "planner", "agent", "utility", "memory", "direct
 
 # ---------- 共享 fixture ----------
 
+@pytest.fixture(autouse=True)
+def _no_decision_model(monkeypatch):
+    """测试不连 decision-model（.env 里配了也一样）；要测它的自己把 ask 换成假的。"""
+    monkeypatch.setenv("DECISION_MODEL", "0")
+
+
 @pytest.fixture(scope="session")
 def neo4j_world():
     """开发用 Neo4j；连不上就跳过。注意：图测试会清空并重建这个库。"""
