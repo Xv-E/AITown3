@@ -135,6 +135,42 @@ def clip_line(text: str, max_chars: int) -> str:
     return cut.rstrip(" ,;:—–-") + "…"
 
 
+_LINE_TAIL_RE = re.compile(r"[\s.!?…。！？~～,，;；:：\"'”’)）]*$")
+
+
+def _speech_language() -> str:
+    """The language NPCs speak unless the player writes in another one."""
+    try:
+        import game_lang
+    except ImportError:
+        return "English"
+    return game_lang.LANGUAGES.get(game_lang.current(), "English")
+
+
+def tic_note(tic: str) -> str:
+    """提示词里的一句：这人说话的口癖。"""
+    tic = (tic or "").strip()
+    if not tic:
+        return ""
+    return (f'Verbal tic: you end your sentences with "{tic}", always, whatever language you speak. '
+            "It is how you talk, not a word to explain.\n")
+
+
+def with_tic(text: str, tic: str) -> str:
+    """台词末尾补上口癖（模型忘了的时候）：放在句末标点前，已经带了就不动。
+    "Stew's ready!" + "nya" → "Stew's ready, nya!"；"炖菜好了！" + "喵" → "炖菜好了喵！"。"""
+    tic = (tic or "").strip()
+    t = (text or "").rstrip()
+    if not tic or not t:
+        return text
+    tail = _LINE_TAIL_RE.search(t).group(0)
+    body = t[: len(t) - len(tail)] if tail else t
+    if not body or body.endswith(tic):
+        return t
+    joint = ", " if body[-1].isascii() and body[-1].isalnum() else ""
+    return f"{body}{joint}{tic}{tail.strip()}"
+
+
 def _unescape_text(line_text: str) -> str:
     return (
         line_text.replace("\\n", "\n")
@@ -605,6 +641,7 @@ def _build_speaker_utterance_prompt(
     situation: str = "",
     heart_block: str = "",
     favor_block: str = "",
+    tic: str = "",
 ) -> str:
     retry = f"{retry_note}\n" if retry_note else ""
     hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
@@ -615,14 +652,14 @@ def _build_speaker_utterance_prompt(
     return f"""{retry}You are {speaker_a} at {location}. You will speak ONE line to {speaker_b}.
 {face_to_face(speaker_b)}
 Profile: {agent_a.personality}; {agent_a.background}; mood={agent_a.mood}
-Current goal: {goal}
+{tic_note(tic)}Current goal: {goal}
 Your situation: {situation or '(nothing pressing)'}
 {heart}About {speaker_b}: {partner_brief}
 What you know (do not invent beyond this):
 {facts_block}
 Memory hints: {hints}
 {DIALOGUE_CRAFT}
-Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in English only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
+Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in {_speech_language()} only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
 {favor}Return ONLY JSON: {fmt}
 JSON:"""
 
@@ -698,6 +735,7 @@ def _llm_speaker_utterance(
         situation=situation_a,
         heart_block=heart_block,
         favor_block=favor_block,
+        tic=knowledge_a.verbal_tic,
     )
 
     t0 = _time.perf_counter()
@@ -754,6 +792,7 @@ def _llm_speaker_utterance(
             ),
             heart_block=heart_block,
             favor_block=favor_block,
+            tic=knowledge_a.verbal_tic,
         )
         try:
             raw2, _ = _invoke_dialogue_primary(retry_prompt)
@@ -769,7 +808,7 @@ def _llm_speaker_utterance(
             logger.warning("speaker utterance retry failed: %s", e)
 
     if text:
-        text = clip_line(text, NPC_LINE_MAX)
+        text = with_tic(clip_line(text, NPC_LINE_MAX), knowledge_a.verbal_tic)
         extras = _parse_utterance_extras(raw)
         if not favor_block:
             extras.pop("favor", None)
@@ -1401,6 +1440,7 @@ def _build_dialogue_prompt(
     situation: str = "",
     heart_block: str = "",
     favor_block: str = "",
+    tic: str = "",
 ) -> str:
     """尽量短的对话 prompt，降低 DashScope 超时概率。"""
     retry = f"{retry_note}\n" if retry_note else ""
@@ -1412,11 +1452,11 @@ def _build_dialogue_prompt(
         clue = clue[:600] + "…"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
-    return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in (English if unsure).
+    return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in ({_speech_language()} if unsure).
 {so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
 {face_to_face(speaker_a)}
 Profile: {agent_b.personality}; {agent_b.background}; mood={agent_b.mood}; style={style}
-Your situation:
+{tic_note(tic)}Your situation:
 {situation or '(nothing pressing)'}
 If they offer help or ask what you need, answer concretely from your situation: what you need, where it can be
 found or how it is made, and what you'll give for it. Don't make up needs you don't have.
@@ -1561,6 +1601,7 @@ def _llm_dialogue(
         situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a, world),
         heart_block=heart_block,
         favor_block=favor_block,
+        tic=knowledge.verbal_tic if knowledge else "",
     )
 
     t0 = _time.perf_counter()
@@ -1704,7 +1745,7 @@ def _llm_dialogue(
             t = ln.get("text") or ""
             if len(t) > limits["npc_text"]:
                 t = t[: limits["npc_text"]]
-            npc_only.append({"speaker": speaker_b, "text": t})
+            npc_only.append({"speaker": speaker_b, "text": with_tic(t, knowledge.verbal_tic if knowledge else "")})
         npc_only = npc_only[: max(1, int(limits.get("npc_lines_max") or 1))]  # 多给的不要
         if msg:
             parsed["lines"] = [{"speaker": speaker_a, "text": msg}] + npc_only
@@ -1816,6 +1857,7 @@ def _llm_dialogue(
         ),
         heart_block=heart_block,
         favor_block=favor_block,
+        tic=knowledge.verbal_tic if knowledge else "",
     )
     text2 = ""
     gbnf_info2: Dict[str, Any] = {

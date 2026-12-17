@@ -191,7 +191,7 @@ def draft_sections(patch: Dict[str, Any]) -> List[Dict[str, Any]]:
     people = []
     for p in patch.get("persons") or []:
         people.append(f"{p.get('name')} - at {p.get('located_at')}. {p.get('personality') or ''}".strip())
-        for label, key in (("Goal", "goal"), ("Secret", "secret"), ("Background", "background")):
+        for label, key in (("Goal", "goal"), ("Background", "background")):
             if p.get(key):
                 people.append(f"    {label}: {p[key]}")
         slots = [
@@ -203,7 +203,7 @@ def draft_sections(patch: Dict[str, Any]) -> List[Dict[str, Any]]:
     if people:
         sections.append({"title": "New people", "lines": people})
     changed = [
-        f"{u.get('name')}: " + "; ".join(f"{k} -> {u[k]}" for k in ("goal", "secret", "background") if u.get(k))
+        f"{u.get('name')}: " + "; ".join(f"{k} -> {u[k]}" for k in ("goal", "background") if u.get(k))
         for u in patch.get("person_updates") or []
     ]
     if changed:

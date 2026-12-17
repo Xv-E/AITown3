@@ -55,10 +55,6 @@ class PromptBuilder:
         feeling = self._get_player_feeling_text(agent)
         if feeling:
             parts += ["=== How You Feel About the Player ===", feeling, ""]
-        secret = self._get_secret_text(agent)
-        if secret:
-            parts += ["=== Your Secret ===", secret,
-                      "Nobody else knows this. It shapes what you do; don't give it away lightly.", ""]
         people = self._get_relations_text(agent)
         if people:
             parts += ["=== People You Know ===", people, ""]
@@ -225,17 +221,6 @@ Respond with a JSON object:
         if shops:
             lines.append("To buy something, choose Collect item with that item; traders also buy what you make.")
         return "\n".join(lines)
-
-    def _get_secret_text(self, agent: "AgentProfile") -> str:
-        if self.world is None:
-            return ""
-        try:
-            rows = self.world.run_query(
-                "MATCH (p:Person {name: $n}) RETURN coalesce(p.secret, '') AS s", n=agent.name
-            ) or []
-        except Exception:
-            return ""
-        return str(rows[0].get("s") or "").strip() if rows else ""
 
     def _get_intents_text(self, agent: "AgentProfile") -> str:
         """卡住的打算（intents.py）：缺什么，先去补。"""

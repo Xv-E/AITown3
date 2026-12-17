@@ -167,8 +167,9 @@ pub fn render_speech_bubbles(
                 if t.0 != *text {
                     t.0 = text.to_string();
                 }
-                let scale = if layout.scale_factor > 0.0 { layout.scale_factor } else { 1.0 };
-                size = layout.size / scale;
+                // Already in logical pixels (bevy_sprite divides by the scale factor): dividing
+                // again shrank the bubble below its text on screens scaled above 100%.
+                size = layout.size;
             }
         }
         for child in children.iter() {
@@ -228,6 +229,7 @@ pub fn render_speech_bubbles(
                     TextBounds { width: Some(BUBBLE_WIDTH), height: None },
                     Transform::from_xyz(0.0, 0.0, 0.1),
                     SpeechText,
+                    crate::i18n::Verbatim,
                 ));
             });
     }

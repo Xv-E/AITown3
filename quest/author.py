@@ -28,7 +28,7 @@ You add ONE questline to the existing world: a short story the player can actual
 built on the people, places and tensions that are already there, plus a few new things.
 
 Good questlines:
-- start from something already going on (a grudge, a shortage, someone's goal or secret);
+- start from something already going on (a grudge, a shortage, someone's goal or fear);
 - send the player to talk to people, go somewhere new, find or make something, and bring it back;
 - have a turn: a stage that reveals something and changes what the player thought was going on;
 - reward each stage with something that matters later (an item, a path opening, a person's trust).
@@ -45,10 +45,10 @@ SCHEMA = """Respond with ONE JSON object:
   "listeners": [ <listeners: the world reacting to what happens, see below> ],
   "regions": [{"name": "OldMine", "next_to": "<existing region>", "description": "...", "tags": "a,b", "w": 18, "h": 14}],
   "persons": [{"name": "Hollis", "located_at": "<region>", "personality": "...", "background": "...",
-               "goal": "...", "secret": "...", "mood": "wary", "speech_style": "...",
+               "goal": "...", "mood": "wary", "speech_style": "...",
                "routine": [{"start": 6, "end": 18, "location": "<region>", "activity": "dig for ore"},
                            {"start": 18, "end": 6, "location": "<region>", "activity": "rest"}]}],
-  "person_updates": [{"name": "<existing NPC>", "goal": "...", "secret": "..."}],
+  "person_updates": [{"name": "<existing NPC>", "goal": "...", "background": "..."}],
   "items": [{"name": "MineKey", "located_at": "<region>" OR "held_by": "<NPC>", "item_kind": "key",
              "description": "...", "portable": true, "value": 5, "archetype": "<optional>",
              "actions": [ <object actions, only on fixtures the player interacts with> ]}],
@@ -236,7 +236,7 @@ def render_digest(d: WorldDigest) -> str:
 
 COMPLETE = """This questline must bring its own cast and setting (a complete package):
 - at least one NEW region where the story happens, next to an existing region;
-- 1-3 NEW people who belong to the story, each with personality, goal, a secret and a daily routine
+- 1-3 NEW people who belong to the story, each with personality, goal and a daily routine
   of 2-4 slots (hours 0-24, a region, an activity) so they live their own lives;
 - the NEW items the story needs, each starting somewhere (a region or a person);
 - tie it to the existing world: someone already here is involved, or it grows from a grudge/shortage."""

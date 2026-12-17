@@ -223,10 +223,12 @@ def _create_message(
     max_tokens: Optional[int] = None,
     **kwargs: Any,
 ) -> Any:
+    from game_lang import with_language
+
     client = get_openai_instance()
     params: Dict[str, Any] = {
         "model": model or primary_model_name(),
-        "messages": messages,
+        "messages": with_language(messages),
     }
     if temperature is not None:
         params["temperature"] = temperature

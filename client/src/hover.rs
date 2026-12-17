@@ -149,7 +149,7 @@ pub fn hover_tile(
                 lines.push("(click to pick one)".into());
             }
             let line = lines.join("\n");
-            if text.0 != line {
+            if crate::i18n::differs(&text.0, &line) {
                 text.0 = line;
             }
             node.left = px((at.x + 18.0).min(window.width() - 330.0).max(4.0));

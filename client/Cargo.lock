@@ -108,6 +108,7 @@ name = "aitown3-bevy-client"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "regex",
  "serde",
  "serde_json",
 ]

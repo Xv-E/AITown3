@@ -105,27 +105,25 @@ Rules:
 - Keep every cast name/role from the world stubs EXACTLY.
 - Every person needs: personality, background, goal, values, mood, hp, power_level,
   speech_style, secret_policy, trust_toward_player, located_at (must be an existing location),
-  desire, fear, secret, bonds.
+  desire, fear.
 - background: a concrete past event that ties this person to the backstory (not a job title).
 - desire: what they long for beyond today's chores; fear: what they dread losing or facing.
-- secret: something they hide that touches the backstory or another cast member.
-  The antagonist's secret must explain WHY they oppose the player — a motive, not pure villainy.
-- bonds: 1-2 entries per person {with, feeling, history}: a shared past with another cast member
-  (a debt, an old love, a rivalry, family, guilt, a broken promise). Bonds should pull people in
-  different directions so conversations carry tension and warmth.
+- The antagonist's background and goal must explain WHY they oppose the player — a motive, not pure villainy.
 - Optional: works_at, accepts_from (tool names that may be used ON this person).
+- Optional verbal_tic: a short word or sound one odd character ends every sentence with (e.g. "nya", "de gozaru").
+  Most people have none; give one to at most one cast member, and only if it fits them.
 - secret_policy: share_gossip | guarded | lie | open
 - trust_toward_player: integer -5..10, how they already feel about the player (antagonist usually <= 1; helpful npc >= 2); it seeds their relationship dossier
 - Player goal should match the quest objective; NPC goals should be local motives.
 - 1-3 facts with known_by listing who already knows them (plot-critical info on the right NPC).
   Facts are links in the backstory's chain of cause and effect, not game instructions.
 - 0-2 rumors with believed_by.
-- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF to mirror bonds (all of these become shared history in both people's relationship dossiers).
+- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF between cast members who share a past (all of these become shared history in both people's relationship dossiers).
 - factions: 2-5 factions of DIFFERENT sizes that every NPC belongs to at least one of:
   small ones (a family, a gang, a crew) and larger ones (a guild, the town watch, the whole town).
   Small factions may set parent to a larger one. Each faction has a goal that can clash with others.
   members: {name, role (e.g. mother, boss, apprentice)}; a person may belong to several. Loyalty is not set:
-  it follows from how members feel about each other (bonds, FRIENDS_WITH, RIVALS_WITH).
+  it follows from how members feel about each other (FRIENDS_WITH, RIVALS_WITH).
   relations: {with, stance: allied|friendly|neutral|rival|hostile, reason} — at least one rival or
   hostile pair so loyalties pull against each other. The player usually starts in none.
   A fact may set "faction" when it is that faction's private business.
@@ -137,7 +135,7 @@ Rules:
   trial {item, text} — an existing portable item the leader wants handed over.
 - For talk_info: at least one fact known_by an NPC but NOT the player.
 - For use_on_person: target person.accepts_from must list the tool item name.
-- background/desire/fear/secret/bond history/fact text <= 35 words; other strings <= 12 words.
+- background/desire/fear/fact text <= 35 words; other strings <= 12 words.
 - Output ONLY valid JSON.
 """
 
@@ -148,8 +146,7 @@ JSON shape:
     "name","located_at","works_at","role",
     "personality","background","goal","values","mood","hp","power_level",
     "speech_style","secret_policy","trust_toward_player","accepts_from",
-    "desire","fear","secret",
-    "bonds":[{"with","feeling","history"}]
+    "desire","fear","verbal_tic"
   }],
   "facts":[{name,text,secret_level,known_by}],
   "rumors":[{name,text,about,believed_by}],
@@ -744,16 +741,14 @@ def _apply_cast_patch(
             "values",
             "mood",
             "speech_style",
+            "verbal_tic",
             "secret_policy",
             "parent_goal",
             "desire",
             "fear",
-            "secret",
         ):
             if key in upd and upd[key] is not None and str(upd[key]).strip():
                 cur[key] = str(upd[key]).strip()
-        if isinstance(upd.get("bonds"), (list, dict)):
-            cur["bonds"] = upd["bonds"]
         if "hp" in upd and upd["hp"] is not None:
             try:
                 cur["hp"] = int(upd["hp"])

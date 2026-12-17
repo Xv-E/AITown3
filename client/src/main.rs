@@ -1,8 +1,10 @@
 mod adapter;
 mod anim;
 mod cartoon;
+mod chat_window;
 mod container;
 mod hud;
+mod i18n;
 mod icons;
 mod iso;
 mod mutter;
@@ -26,6 +28,7 @@ use ui::{NearbyInteract, UiState};
 use world_map::WorldMapState;
 
 fn main() {
+    i18n::setup_language();
     let config = ClientConfig::from_args();
     let net = NetBridge::new(&config.server);
 
@@ -49,6 +52,7 @@ fn main() {
         .insert_resource(NpcDirector::default())
         .insert_resource(NearbyInteract::default())
         .insert_resource(UiState::default())
+        .insert_resource(chat_window::ChatLayout::default())
         .insert_resource(container::ItemWindows::default())
         .insert_resource(WorldMapState::default())
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -60,7 +64,7 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
-        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, chat_window::setup_chat_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
         .add_systems(
             Update,
             (
@@ -107,11 +111,18 @@ fn main() {
                 ui::update_menu_panel,
                 ui::update_toolbar,
                 ui::button_hover,
-                ui::update_dialogue_panel,
+                chat_window::update_chat_window,
                 ui::update_debug_hud,
                 ui::update_night_overlay,
             )
                 .after(ui::interaction_input),
+        )
+        .add_systems(
+            Update,
+            (chat_window::chat_window_drag, chat_window::update_chat_log, chat_window::scroll_chat_log)
+                .chain()
+                .after(ui::interaction_input)
+                .before(chat_window::update_chat_window),
         )
         .add_systems(
             Update,
@@ -150,6 +161,10 @@ fn main() {
         .add_systems(
             PostUpdate,
             (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),
+        )
+        .add_systems(
+            PostUpdate,
+            i18n::localize_texts.before(bevy::ui::UiSystems::Prepare).before(bevy::text::Text2dUpdateSystems),
         )
         .run();
 }

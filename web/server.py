@@ -101,6 +101,10 @@ class ExecuteActionRequest(BaseModel):
     history: List[Dict[str, str]] = Field(default_factory=list)
 
 
+class LangRequest(BaseModel):
+    lang: str = "en"
+
+
 class ChatEndRequest(BaseModel):
     player: str
     npc: str
@@ -616,6 +620,12 @@ def player_chat_start(req: ChatEndRequest):
     """玩家打开了（或还开着）和 NPC 的对话框：NPC 站着等，世界停表（客户端开着框时隔一会儿再报一次）。"""
     get_world_simulator().chat(req.npc, req.player)
     return {"ok": True}
+
+
+@app.get("/api/player/chat_log")
+def player_chat_log(player: str, npc: str):
+    """玩家和 NPC 之前聊过的话（一段一段，旧的在前）：聊天框打开时拉下来，可以往回翻。"""
+    return {"conversations": get_world_simulator().chat_log(player, npc)}
 
 
 @app.post("/api/player/chat_end")
@@ -1236,6 +1246,7 @@ def _resume_last_session() -> None:
     """重启服务器：数据库里还是上次存下的那个世界，就接着那次的进度（NPC 的计划、历史……）。"""
     from savegame import matching_save
 
+    _sync_world_id()
     try:
         world = get_world()
         try:  # 旧世界里的钱（人身上的 coins 数、铜板）换成钞票（agent/money.py）
@@ -1296,6 +1307,7 @@ async def api_load_save(slot: str):
         await _stop_simulation()
     try:
         meta = await asyncio.get_running_loop().run_in_executor(_executor, _load_now, slot)
+        _sync_world_id()
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except ValueError as e:
@@ -1361,6 +1373,53 @@ def _clear_memories_on_rebuild() -> Dict[str, Any]:
         }
 
 
+def _remember_world_id(world, world_id: str) -> None:
+    """Which template world is loaded (on WorldMeta, so saves carry it): picks its translations."""
+    import game_lang
+
+    try:
+        world.run_query("MATCH (m {name: 'WorldMeta'}) SET m.world_id = $w", w=world_id)
+    except Exception:
+        pass  # older graphs without WorldMeta: the language still works, minus world names
+    game_lang.set_world(world_id)
+
+
+def _sync_world_id() -> str:
+    """Read the loaded world's id back (after a restart or a loaded save)."""
+    import game_lang
+
+    try:
+        rows = get_world().run_query(
+            "MATCH (m {name: 'WorldMeta'}) RETURN m.world_id AS w LIMIT 1"
+        ) or []
+        game_lang.set_world(str((rows[0].get("w") if rows else "") or ""))
+    except Exception:
+        pass
+    return game_lang.world_id()
+
+
+@app.get("/api/lang")
+def api_get_lang():
+    """The game language and the translations the client needs for it (server, content, world)."""
+    import game_lang
+
+    _sync_world_id()
+    lang = game_lang.current()
+    return {"lang": lang, "languages": game_lang.LANGUAGES, "world": game_lang.world_id(), "table": game_lang.tables(lang)}
+
+
+@app.post("/api/lang")
+def api_set_lang(body: LangRequest):
+    """Switch the language NPCs, the storyteller and the server's messages use."""
+    import game_lang
+
+    try:
+        game_lang.set_language(body.lang)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return api_get_lang()
+
+
 @app.get("/api/worlds")
 def api_list_worlds():
     """List template worlds from worlds/*.json."""
@@ -1380,7 +1439,9 @@ async def api_load_world(world_id: str, clear: bool = True):
 
         def _work():
             bp = load_world(world_id)
-            return build_from_blueprint(world, bp, clear=clear)
+            built = build_from_blueprint(world, bp, clear=clear)
+            _remember_world_id(world, world_id)
+            return built
 
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(_executor, _work)
