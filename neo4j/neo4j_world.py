@@ -98,6 +98,9 @@ class Neo4jWorld:
         
         self.user = user or os.getenv('NEO4J_USER', 'neo4j')
         self.password = password or os.getenv('NEO4J_PASSWORD', 'password')
+        # 用哪个库：不设就是服务器的默认库（游戏用的那个）；测试设成单独的库（test/conftest.py），
+        # 清库重建不会碰到正在玩的世界
+        self.database = os.getenv('NEO4J_DATABASE') or None
         
         # 创建数据库驱动
         try:
@@ -137,7 +140,7 @@ class Neo4jWorld:
         # 保存单例实例
         Neo4jWorld._instance = self
         
-        logger.info(f"Neo4jWorld initialized: {self.uri}")
+        logger.info(f"Neo4jWorld initialized: {self.uri}" + (f" (database {self.database})" if self.database else ""))
     
     @staticmethod
     def get_instance(uri: Optional[str] = None, user: Optional[str] = None, 
@@ -172,7 +175,7 @@ class Neo4jWorld:
         """
         删除所有节点和关系（⚠️ 危险操作，仅用于测试）
         """
-        with self.driver.session() as session:
+        with self.driver.session(database=self.database) as session:
             session.run("MATCH (n) DETACH DELETE n")
         self.invalidate_cache()
         logger.warning("All nodes and relationships cleared")
@@ -245,7 +248,7 @@ class Neo4jWorld:
         return (self._global_gen, tuple(self._tok_gen.get(t, 0) for t in sorted(tokens)))
 
     def _run(self, cypher: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
-        with self.driver.session() as session:
+        with self.driver.session(database=self.database) as session:
             result = session.run(cypher, **params)
             return [record.data() for record in result]
 
