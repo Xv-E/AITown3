@@ -24,10 +24,10 @@ def test_resolve_adds_requirements_in_order():
 def test_use_packs_switches_and_keeps(no_env):
     reg = content.use_packs(["rpg"])
     assert reg.packs == ["base", "village", "rpg"]
-    assert "buy" in reg.actions and "order_bowl_of_stew" not in reg.actions
+    assert "buy" in reg.actions and "diner_counter" not in reg.archetypes
     assert content.use_packs(["rpg"]) is reg  # 一样就不重载
     full = content.use_packs(None)
-    assert full.packs == content.active_packs() and "order_bowl_of_stew" in full.actions
+    assert full.packs == content.active_packs() and "diner_counter" in full.archetypes
 
 
 def test_env_var_wins(monkeypatch):

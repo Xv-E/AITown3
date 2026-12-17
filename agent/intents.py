@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 MAX_INTENTS = 3
 KEEP_HOURS = 36.0
 MISSING_CHARS = 400  # 卡在哪（规划失败原因）存多长；开头是没读的东西和说明，后面的 PDDL 错误先被截
-KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method")
+KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions")
 SKIP_GOALS = frozenset({"", "Gain information"})  # 去找人聊不算打算：聊天本身就是找线索
 
 
@@ -35,7 +35,9 @@ def _hours(h: float) -> float:
 
 def key(goal_data: Dict[str, Any]) -> str:
     args = ",".join(str(a) for a in goal_data.get("args") or [])
-    return f"{goal_data.get('goal')}|{goal_data.get('target_entity') or ''}|{goal_data.get('interact_action') or ''}|{args}"
+    conds = json.dumps(goal_data["conditions"], sort_keys=True) if goal_data.get("conditions") else ""  # Achieve：按条件分
+    return (f"{goal_data.get('goal')}|{goal_data.get('target_entity') or ''}|{goal_data.get('interact_action') or ''}|{args}"
+            + (f"|{conds}" if conds else ""))
 
 
 def text(intent: Dict[str, Any]) -> str:
@@ -68,9 +70,10 @@ def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
 
 
 def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: float,
-         gaps: Optional[List[Dict[str, Any]]] = None, mark: str = "") -> bool:
+         gaps: Optional[List[Dict[str, Any]]] = None, mark: str = "", deal: str = "") -> bool:
     """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是新记的。
-    gaps：缺的那几环的结构化版本（goal_planner.PlanResult.gaps），界面和对话用。"""
+    gaps：缺的那几环的结构化版本（goal_planner.PlanResult.gaps），界面和对话用。
+    deal：她做到一半成交了一笔要人办的约定（点了菜），后面的步骤等它办完再做：约定开着就等着、不重新规划。"""
     goal = {k: goal_data[k] for k in KEYS if goal_data.get(k)}
     from goal_terms import missing_target
 
@@ -82,11 +85,13 @@ def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: 
         if key(it["goal_data"]) == k:
             it["missing"] = missing[:MISSING_CHARS]
             it["gaps"] = list(gaps or [])
+            if deal:
+                it["deal"] = deal
             save(world, who, items)
             return False
     items.append({"goal_data": goal, "why": str(goal_data.get("reason") or "")[:200],
                   "missing": missing[:MISSING_CHARS], "gaps": list(gaps or []), "since": float(now),
-                  "mark": mark})
+                  "mark": mark, **({"deal": deal} if deal else {})})
     save(world, who, items)
     return True
 
@@ -124,6 +129,13 @@ def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
     found: Tuple[Optional[Dict[str, Any]], Any] = (None, None)
     owed = helpers(world, who)
     for it in items:
+        if it.get("deal"):
+            if _open_deal(world, it):
+                it["since"] = float(now)  # 等约定办完：不过期，也不重新规划（免得另找门路再弄一份）
+                keep.append(it)
+                continue
+            it.pop("deal", None)  # 办完了（东西到手）或作废了：照常重新规划
+            it.pop("told", None)
         since = it.get("since")
         if waiting_on(world, who, it, owed):
             it["since"] = since = float(now)  # 有人答应帮她：等着的时候不算过期，从现在重新算
@@ -222,9 +234,51 @@ def helpers(world: Any, who: str) -> List[Dict[str, Any]]:
         return []
 
 
+def _open_deal(world: Any, intent: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """这件打算在等的约定（还开着的话）。"""
+    if not intent.get("deal"):
+        return None
+    try:
+        import deals
+
+        d = deals.load(world, str(intent["deal"]))
+    except Exception:  # noqa: BLE001
+        return None
+    return d if d and d.get("status") == "open" else None
+
+
+def settled_waits(world: Any, who: str) -> List[Dict[str, Any]]:
+    """在等约定的打算里，那笔已经了结（办成 / 撤了 / 作废）、还没告诉过她的：返回它们（带 deal_status），
+    并记下已经告诉过（每笔只叫醒一次）。"""
+    items = load(world, who)
+    out = []
+    for it in items:
+        if not it.get("deal") or it.get("told"):
+            continue
+        try:
+            import deals
+
+            d = deals.load(world, str(it["deal"]))
+        except Exception:  # noqa: BLE001
+            d = None
+        status = str((d or {}).get("status") or "gone")
+        if status == "open":
+            continue
+        it["told"] = True
+        out.append(dict(it, deal_status=status, deal_text=deals.summary(d) if d else ""))
+    if out:
+        save(world, who, items)
+    return out
+
+
 def waiting_on(world: Any, who: str, intent: Dict[str, Any],
                owed: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-    """这件打算在等谁：她缺的东西有人答应了 / 挂在委托板上。"""
+    """这件打算在等谁：做到一半成交的约定还没办完；或者她缺的东西有人答应了 / 挂在委托板上。"""
+    deal = _open_deal(world, intent)
+    if deal is not None:
+        import deals
+
+        return deals.waiting_for(deal, who) or [{"kind": "their part of the deal", "by": "the other side"}]
     want = set(wants(world, intent))
     if not want:
         return []
@@ -272,7 +326,7 @@ def _is_person(world: Any, name: str) -> bool:
 def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Optional[Dict[str, Any]], str]:
     """决策里的 Ask for help（args=[那类东西]，target_entity=人或不写）。返回 (候选目标, 日志里说的话)：
     - 写了人：换成去找他聊（Gain information，reason 写明来托他什么）；他答应了就是对话里的 promise，一份 deliver 契约。
-    - 没写人：挂上委托板（一笔 request 合约，contract_types.place），当场办完，候选为 None。
+    - 没写人：挂上委托板（contractor 空着的一笔合约，contract_types.place），当场办完，候选为 None。
     办不了的（东西不认识、已经有人答应了、委托已经挂着）候选为 None，话里说为什么。"""
     args = [str(a).strip() for a in goal.get("args") or [] if str(a).strip()]
     stuck = load(world, who)
@@ -298,8 +352,8 @@ def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Opti
                 "priority": goal.get("priority", 0.8),
                 "reason": (f"Ask {to} to get me {kind}" + (f": {why}" if why else ""))[:200]}
         return cand, f"Going to ask {to} to get {kind}"
-    import contract_types  # 挂委托是一笔合约（type request，谁送来她付酬劳）：规则定条款，委托板记着
+    import contract_types  # 挂委托：还没定谁来办的一笔合约（谁送来她付酬劳），委托板记着
 
-    _, said = contract_types.place(world, "request", who, {"kind": kind, "why": why}, now=now)
-    contract_types.left_open(who)
+    _, said = contract_types.place(world, who, "", contract_types.thing_goal(who, kind), now=now, why=why)
+    contract_types.just_made(who)
     return None, said

@@ -40,3 +40,22 @@ after(contract(Out, D, O, Kind, What), E) :-
     ;   W =\= 0, deed_effects(D, O, W, Story, '', Es), member(E, Es)
     ).
 
+
+% ---------------------------------------------------------------------
+% 约定等太久（agent/deals.py：成交时记 deadline = 成交时刻 + deal_patience，见 trade.pl）还没办成：
+% 委托人不等了，撤掉（call_off：办成的照比例付，没办的不算谁违约，押着的钱退回）。玩家自己决定撤不撤。
+% 现在关着（const(deal_auto_call_off, false)）：约定一直开着，等接活的人办完。要打开，内容包里改成 true。
+% ---------------------------------------------------------------------
+reads(label('Contract')).
+const(deal_auto_call_off, false).
+const(deal_check_every, 6.25).     % 多久看一次（半个游戏小时）
+tick_period(P) :- const(deal_check_every, P).
+tick(_{op: call_off, deal: R, by: C, why: Why}) :-
+    const(deal_auto_call_off, true), overdue(R, C, Why).
+% 到点该撤的约定（开关关着也能问：界面、提醒用）
+overdue(R, C, Why) :-
+    const(deal_check_every, P), every(P), now(N),
+    node('Contract', R), prop(R, kind, deal), prop(R, status, open),
+    prop(R, deadline, D), number(D), D > 0, N > D,
+    prop(R, from, C), \+ player(C),
+    format(atom(Why), "~w got tired of waiting", [C]).

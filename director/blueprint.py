@@ -1108,7 +1108,8 @@ class EventBlueprint:
                 teaches=dict(x["teaches"]) if isinstance(x.get("teaches"), dict) else None,
                 container=bool(x.get("container", False)),
                 contained_in=x.get("in") or x.get("contained_in") or None,
-                props=dict(x["props"]) if isinstance(x.get("props"), dict) else {},
+                props={**({"shop": True} if x.get("shop") else {}),  # 店面容器（柜台、摊子）：主人的货，挂着卖
+                       **(dict(x["props"]) if isinstance(x.get("props"), dict) else {})},
             )
             for x in raw_items
         ]

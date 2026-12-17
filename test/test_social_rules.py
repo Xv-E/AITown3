@@ -173,12 +173,10 @@ def test_a_players_gift_is_trust_and_says_so():
     assert [e["text"] for e in eff if e["op"] == "note"] == ["Sage trust → 3"]
 
 
-def test_a_deal_moves_the_thing_and_both_sides_like_it():
-    facts = person("Ash") + person("Reed") + rel("OWNS", "Reed", "Axe")
-    eff = _effects(facts, "buy('Ash', 'Axe', 'Reed', 'Market')")
-    assert [(e["op"], e["a"], e["b"]) for e in eff if e["op"] in ("link", "unlink")] == [
-        ("unlink", "Reed", "Axe"), ("link", "Ash", "Axe")]
-    assert _feels(eff) == [("Ash", "Reed", 1), ("Reed", "Ash", 1)]
+def test_a_kept_deal_makes_the_client_like_the_contractor():
+    facts = person("Ash") + person("Reed")
+    eff = _effects(facts, "contract(kept, 'Reed', 'Ash', task, 'has 1 axe')")
+    assert ("Ash", "Reed", 1) in _feels(eff)
 
 
 def test_an_unprovoked_attack_is_seen_and_remembered():

@@ -164,8 +164,27 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
         if op == "has_item":
             person = resolve_token(cond["person"], ctx)
             item = resolve_token(cond["item"], ctx)
+            if isinstance(item, str) and item.lower().startswith("kind:"):
+                # 某类东西至少 count 件（一叠钞票按张数算，agent/stacks.py）
+                import stacks
+
+                kind = item[len("kind:"):].strip().lower()
+                want = max(1, int(cond.get("count") or 1))
+                got = stacks.held_any(world, person, kind)
+                if got < want:
+                    return False, f"{person} has {got} {kind}, not {want}"
+                return True, "ok"
             if get_item_holder(world, item) != person:
                 return False, f"{person} is not holding {item}"
+            return True, "ok"
+
+        if op == "may_use":
+            # 约定给的使用权（agent/deals.py：ENTRUSTED）
+            import deals
+
+            person, item = resolve_token(cond["person"], ctx), resolve_token(cond["item"], ctx)
+            if not deals.may_use(world, person, item):
+                return False, f"{person} has no say over {item}"
             return True, "ok"
 
         if op == "person_at":
@@ -541,34 +560,42 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         return
 
     if op == "contract":
-        # 合约（agent/contract_types.py）：做这个动作的人跟人成交一笔约定（规则 contract/4 定条款）；
-        # 当场办的当场办掉，要人办的进各人待办；成不了就算这一步失败。
-        # type / args 也可以是动作参数（deal 动作：规划出来的一笔，args 是 JSON 文本）
-        import json
-
+        # 合约（agent/contract_types.py）：做这个动作的人跟 with 成交一笔——一方让 goal 成立、另一方付规则定的钱。
+        # cash 是做的人净付多少：>= 0 她是委托人（with 来办），< 0 她来办、with 付钱（卖东西给商人）。
+        # 能当场交的当场交，要人办的进待办；成不了就算这一步失败。
         import contract_types
         from combat import now
 
-        def _args(v: Any) -> Any:
+        who = str(resolve_token(op_spec.get("by") or "@actor", ctx))
+        other = str(resolve_token(op_spec.get("with") or "", ctx) or "")
+        def _fill(v: Any) -> Any:
             if isinstance(v, dict):
-                return {k: _args(x) for k, x in v.items()}
+                return {k: _fill(x) for k, x in v.items()}
             if isinstance(v, list):
-                return [_args(x) for x in v]
+                return [_fill(x) for x in v]
             return resolve_token(v, ctx) if isinstance(v, str) and v.startswith("@") else v
 
-        who = str(resolve_token(op_spec.get("by") or "@actor", ctx))
-        type_ = _args(op_spec.get("type") or "")
-        args = _args(op_spec.get("args") or {})
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except ValueError:
-                raise ValueError(f"Bad deal args: {args}") from None
-        if not isinstance(args, dict):
-            raise ValueError("Deal args must name what is traded")
-        deal, said = contract_types.place(world, str(type_), who, args, now=now(world))
+        goal = contract_types.parse_goal(_fill(op_spec.get("goal") or ""))
+        try:
+            net = float(resolve_token(op_spec.get("cash") or "0", ctx) or 0)
+        except (TypeError, ValueError):
+            net = 0.0
+        price = op_spec.get("price")
+        price = int(resolve_token(price, ctx)) if price not in (None, "") else None
+        client, contractor = (who, other) if net >= 0 else (other, who)
+        deal, said = contract_types.place(world, client, contractor, goal, now=now(world), price=price)
         if deal is None:
             raise ValueError(said)
+        if client != who:
+            contract_types.just_made(client)  # 她来办（卖东西）：没有"等它办成"那一步
+        return
+
+    if op == "call_off":
+        # 不等了：by 把还开着的约定 deal 撤掉（agent/deals.py call_off；规则用，如客人等菜等太久）
+        import deals
+
+        deals.call_off(world, str(resolve_token(op_spec["deal"], ctx)), str(resolve_token(op_spec["by"], ctx)),
+                       str(op_spec.get("why") or ""))
         return
 
     if op == "transfer":

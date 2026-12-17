@@ -217,6 +217,19 @@ def consume(world: Any, name: str, n: int = 1) -> int:
     return int(rows[0].get("used") or 0) if rows else 0
 
 
+def held_any(world: Any, who: str, kind: str) -> int:
+    """who 手上算作这一类的有几件：item_kind 或 archetype 是它（目标里的 kind:x 这样认，同规划器和规则）。"""
+    rows = world.run_query(
+        f"""
+        MATCH (:Person {{name: $w}})-[:HAS_ITEM]->(i:Item)
+        WHERE toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k
+        RETURN sum({units('i')}) AS n
+        """,
+        w=who, k=str(kind).lower(),
+    ) or []
+    return int(rows[0].get("n") or 0) if rows else 0
+
+
 def held(world: Any, who: str, kind: str) -> int:
     """who 手上这一种有几件（几叠加起来；旧存档一件一个节点也照数）。"""
     rows = world.run_query(
