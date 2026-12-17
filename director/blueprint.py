@@ -405,9 +405,10 @@ class FactionSpec:
     members: List[Dict[str, Any]] = field(default_factory=list)
     # [{with, stance: allied|friendly|neutral|rival|hostile, reason}]
     relations: List[Dict[str, Any]] = field(default_factory=list)
-    # 开局声望：{人名: -10..10}（多数人默认 0）
+    # 群体成员开局怎么看某人：{人名: -10..10}（只用来挑成员档案里的开局称呼，不存数）
     standing: Dict[str, float] = field(default_factory=dict)
-    # 入会规矩：open | sponsor | trial | closed（空 = 按种类默认）；所需声望；考验 {item, text}
+    # 入会规矩：open | sponsor | trial | closed（空 = 按种类默认）；考验 {item, text}
+    # join_standing：旧世界文件里的所需声望，读进来但不用了
     join_policy: str = ""
     join_standing: Optional[float] = None
     trial: Dict[str, str] = field(default_factory=dict)
@@ -530,6 +531,7 @@ def _normalize_factions(
 
 
 # (person_a, relation, person_or_item_b)  relation in KNOWS|FRIENDS_WITH|LIKES|RIVALS_WITH|FAMILY_OF
+# 都不是图上的边：builder 写成双方关系档案里的往事（KNOWS → met，其余 → history）
 SocialLink = Tuple[str, str, str]
 
 # 仅匹配复合 CamelCase 实体名（StolenLedger），避免把 "The Missing Key" 当物品

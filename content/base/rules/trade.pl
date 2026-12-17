@@ -85,7 +85,6 @@ deal_ok(B, C, G, P, L) :-
 
 % ---- 请人帮忙：活着、肯帮她的人接任何目标（玩家自己决定，不由规则替他答应）----
 unwilling(H, _, Why) :- player(H), format(atom(Why), "~w decides for themselves", [H]).
-unwilling(H, C, Why) :- feeling(H, C, F), F < -3, format(atom(Why), "~w won't do anything for you", [H]).
 
 % 目标里点名的东西有主人的，主人得是这笔约定的一方：不替人把第三个人的东西送出去
 others_thing(C, H, G) :- member(D, G), want_of(D, _, item(I), _), owner(I, O), O \== C, O \== H, !.

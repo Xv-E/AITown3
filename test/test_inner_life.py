@@ -15,7 +15,6 @@ from inner_life import (  # noqa: E402
     InnerLife,
     favor_quest_name,
     inner_life_block,
-    is_close,
     parse_favor,
     register_favor,
 )
@@ -51,33 +50,31 @@ class TestInnerLifeBlock(unittest.TestCase):
             desire="sleep one night without panic",
             fear="the dark",
             secret="burns tomorrow's wood",
-            bonds={"Rowan": "owes him their life", "Sage": "closest friend"},
         )
 
-    def test_secret_hidden_from_stranger(self):
-        text = inner_life_block(self.inner, listener="Traveler", rels=["KNOWS"], trust=2)
-        self.assertIn("NEVER tell Traveler", text)
+    def test_whether_to_tell_the_secret_is_the_npcs_call(self):
+        text = inner_life_block(self.inner, listener="Traveler")
+        self.assertIn("burns tomorrow's wood", text)
+        self.assertIn("someone you truly trust", text)
+        self.assertIn("who Traveler is to you", text)
         self.assertIn("the dark", text)
-        self.assertIn("Others on your mind", text)
+        self.assertIn("You and Traveler have no history yet", text)
 
-    def test_secret_may_be_confided_to_friend(self):
-        text = inner_life_block(self.inner, listener="Sage", rels=["FRIENDS_WITH"])
-        self.assertIn("may confide", text)
-        self.assertIn("You and Sage: friends with; closest friend", text)
-        self.assertNotIn("Sage —", text)
+    def test_the_relationship_comes_from_the_dossier(self):
+        import dossier
 
-    def test_high_trust_counts_as_close(self):
-        self.assertTrue(is_close([], trust=inner_life.CONFIDE_TRUST))
-        self.assertFalse(is_close(["KNOWS"], trust=1))
+        old = dossier.describe
+        dossier.describe = lambda world, me, other: f"About {other}: saved my life once."
+        try:
+            text = inner_life_block(self.inner, listener="Rowan", world=FakeWorld())
+        finally:
+            dossier.describe = old
+        self.assertIn("About Rowan: saved my life once.", text)
 
-    def test_load_parses_bonds_json(self):
-        world = FakeWorld([
-            ("p.desire", [{"desire": "d", "fear": "f", "secret": "",
-                           "bonds": json.dumps({"Bruno": "old friend"})}]),
-        ])
+    def test_load_reads_the_heart(self):
+        world = FakeWorld([("p.desire", [{"desire": "d", "fear": "f", "secret": ""}])])
         inner = inner_life.load_inner_life(world, "Tilda")
-        self.assertEqual(inner.bonds, {"Bruno": "old friend"})
-        self.assertEqual(inner.desire, "d")
+        self.assertEqual((inner.desire, inner.fear), ("d", "f"))
 
 
 class TestFavor(unittest.TestCase):

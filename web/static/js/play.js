@@ -592,8 +592,8 @@
                 : "";
             const roleClass = p.role === "antagonist" ? " antagonist" : "";
             const trust =
-              typeof p.trust_toward_player === "number"
-                ? ` · Trust ${p.trust_toward_player}`
+              typeof p.warmth === "number"
+                ? ` · Warmth ${p.warmth}`
                 : "";
             return `<button type="button" class="entity-tile person${roleClass}${sel}" data-type="person" data-name="${escapeHtml(p.name)}">
               ${iconPerson()}
@@ -862,14 +862,17 @@
     if (selected.type === "person") {
       const p = (data.here?.persons || []).find((x) => x.name === selected.name);
       const trust =
-        p && typeof p.trust_toward_player === "number"
-          ? p.trust_toward_player
+        p && typeof p.warmth === "number"
+          ? p.warmth
           : "?";
       const persona = p?.personality || p?.role || "";
+      const about = p?.about_you
+        ? `<div class="sub">What they make of you: ${escapeHtml(p.about_you)}</div>`
+        : "";
       box.innerHTML = `<strong>Person</strong>: ${escapeHtml(selected.name)}
         <div class="sub">
-          ${escapeHtml(persona)} · Trust ${escapeHtml(String(trust))} · ${escapeHtml(p?.mood || "")}
-        </div>`;
+          ${escapeHtml(persona)} · Warmth ${escapeHtml(String(trust))} · ${escapeHtml(p?.mood || "")}
+        </div>${about}`;
     } else {
       const it = findHereEntity(data, selected.name);
       const kind = typeof it === "object" ? it.item_kind || "" : "";
@@ -1085,7 +1088,7 @@
             .join("");
           let clueHtml = "";
           if (typeof res.dialogue.trust === "number") {
-            clueHtml += `<div class="log-note">Their trust: ${res.dialogue.trust}</div>`;
+            clueHtml += `<div class="log-note">How close they feel: ${res.dialogue.trust}</div>`;
           }
           clueHtml += `<div class="log-note">Source: ${escapeHtml(src)}</div>`;
           extra = `<div class="log-extra">${lines}</div>${clueHtml}`;

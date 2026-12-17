@@ -1,5 +1,5 @@
 """
-NPC 知识包：从世界图加载 Fact / Rumor / 信任，供 LLM 提示使用。
+NPC 知识包：从世界图加载 Fact / Rumor / 对听者有多亲近（关系档案现算），供 LLM 提示使用。
 不生成任何对话念白——台词一律由 LLM 返回。
 """
 
@@ -27,50 +27,10 @@ class NpcKnowledge:
     role: str = "npc"
     speech_style: str = ""
     secret_policy: str = "share_gossip"
-    trust_toward_player: int = 0
+    relationship: str = ""       # listener 对他来说是谁（关系档案的称呼，如 "an old friend"）；没给 listener 是 ""
     facts: List[Clue] = field(default_factory=list)
     rumors: List[Clue] = field(default_factory=list)
     memory_snippets: List[str] = field(default_factory=list)
-
-
-def get_trust(world, name: str) -> int:
-    if world is None:
-        return 0
-    try:
-        rows = world.run_query(
-            """
-            MATCH (p:Person {name: $name})
-            RETURN coalesce(p.trust_toward_player, 0) AS t
-            LIMIT 1
-            """,
-            name=name,
-        )
-        return int(rows[0]["t"]) if rows else 0
-    except Exception:
-        return 0
-
-
-def set_trust(world, name: str, value: int) -> int:
-    value = max(-5, min(10, int(value)))
-    if world is None:
-        return value
-    try:
-        world.run_query(
-            """
-            MATCH (p:Person {name: $name})
-            SET p.trust_toward_player = $t
-            """,
-            name=name,
-            t=value,
-        )
-    except Exception:
-        pass
-    return value
-
-
-def adjust_trust(world, name: str, delta: int) -> int:
-    cur = get_trust(world, name)
-    return set_trust(world, name, cur + int(delta))
 
 
 def load_npc_knowledge(
@@ -79,6 +39,7 @@ def load_npc_knowledge(
     *,
     memory=None,
     player_message: str = "",
+    listener: str = "",
 ) -> NpcKnowledge:
     kb = NpcKnowledge(name=name)
     if world is None:
@@ -92,8 +53,7 @@ def load_npc_knowledge(
                coalesce(p.mood, 'neutral') AS mood,
                coalesce(p.role, 'npc') AS role,
                coalesce(p.speech_style, '') AS speech_style,
-               coalesce(p.secret_policy, 'share_gossip') AS secret_policy,
-               coalesce(p.trust_toward_player, 0) AS trust
+               coalesce(p.secret_policy, 'share_gossip') AS secret_policy
         LIMIT 1
         """,
         name=name,
@@ -106,7 +66,13 @@ def load_npc_knowledge(
         kb.role = r.get("role") or "npc"
         kb.speech_style = r.get("speech_style") or ""
         kb.secret_policy = r.get("secret_policy") or "share_gossip"
-        kb.trust_toward_player = int(r.get("trust") or 0)
+    if listener and listener != name:
+        try:
+            import dossier
+
+            kb.relationship = (dossier.read(world, name, listener) or {}).get("label") or "a stranger"
+        except Exception:  # noqa: BLE001
+            kb.relationship = ""
 
     try:
         frows = world.run_query(
@@ -190,7 +156,7 @@ def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
     """把图数据序列化进 LLM 提示；不含任何预设台词。"""
     parts = [
         f"secret_policy: {knowledge.secret_policy or 'share_gossip'}",
-        f"trust_toward_player: {knowledge.trust_toward_player}",
+        f"the listener is, to you: {knowledge.relationship or 'a stranger'}",
         f"role: {knowledge.role or 'npc'}",
     ]
     if knowledge.rumors:
@@ -201,7 +167,8 @@ def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
         parts.append("Known rumors: (none)")
     if knowledge.facts:
         parts.append(
-            "Known facts (respect secret_level vs trust/policy; high secret_level = harder to reveal):"
+            "Known facts (secret_level > 0 is private: whether to tell is your call, from your policy and "
+            "who the listener is to you; the higher the level, the more it takes):"
         )
         for c in knowledge.facts:
             parts.append(f"  - [{c.name}] (secret_level={c.secret_level}) {c.text}")
@@ -210,36 +177,19 @@ def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
     return "\n".join(parts)
 
 
-def can_reveal_clue(
-    clue: Clue,
-    *,
-    trust: int,
-    secret_policy: str = "share_gossip",
-) -> bool:
-    """根据信任与 secret_policy 判断 NPC 是否会透露该线索（仅作 prompt 提示，不作学事实门槛）。"""
+def can_reveal_clue(clue: Clue, *, secret_policy: str = "share_gossip") -> bool:
+    """不用多想就能说的线索：不是秘密（secret_level 0），或这人对什么都直说（open 一类）。
+    其余的说不说由 NPC 自己看关系决定（提示词里给称呼和秘密等级），这里不设门槛。"""
     level = int(clue.secret_level or 0)
     policy = (secret_policy or "share_gossip").strip().lower()
-    if level <= 0:
-        return True
-    if policy in ("open", "share_all", "helpful"):
-        return trust >= max(0, level - 1)
-    if policy in ("share_gossip", "gossip"):
-        # secret_level=1 在轻度信任下可分享；更高需更高信任
-        return trust >= level
-    if policy in ("guarded", "secretive"):
-        return trust >= level + 2
-    return trust >= level
+    return level <= 0 or policy in ("open", "share_all", "helpful")
 
 
 def shareable_facts_for_player(knowledge: NpcKnowledge) -> List[Clue]:
     return [
         c
         for c in (knowledge.facts or [])
-        if can_reveal_clue(
-            c,
-            trust=int(knowledge.trust_toward_player or 0),
-            secret_policy=knowledge.secret_policy,
-        )
+        if can_reveal_clue(c, secret_policy=knowledge.secret_policy)
     ]
 
 
@@ -400,7 +350,7 @@ def npc_has_unshared_facts(world, npc_name: str, listener: str) -> bool:
     """听者是否还能从该 NPC 立刻学到可分享事实（仅用于调试/UI，不作目标满足判定）。"""
     if world is None or not npc_name or not listener:
         return False
-    kb = load_npc_knowledge(world, npc_name)
+    kb = load_npc_knowledge(world, npc_name, listener=listener)
     for clue in shareable_facts_for_player(kb):
         if clue.name and not person_knows_fact(world, listener, clue.name):
             return True

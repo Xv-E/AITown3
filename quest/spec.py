@@ -674,14 +674,15 @@ def _fix_places(patch: QuestlinePatch, known: KnownWorld) -> List[str]:
     return notes
 
 
-# 模型常编的「说过话」关系：系统里说过话就是 KNOWS
-TALK_RELS = {"TALKED_TO", "TALKED_WITH", "SPOKE_TO", "SPOKE_WITH", "MET", "HAS_MET", "KNOWS_PERSON", "CONVERSED_WITH"}
+# 模型常编的「说过话」关系：系统里说过话 = 对方有一份关于你的关系档案（NPC -[:REGARD]-> 玩家；玩家自己不记档案）
+TALK_RELS = {"KNOWS", "TALKED_TO", "TALKED_WITH", "SPOKE_TO", "SPOKE_WITH", "MET", "HAS_MET", "KNOWS_PERSON",
+             "CONVERSED_WITH"}
 TIME_WORDS = ("clock", "time", "hour", "night", "day", "dawn", "dusk", "noon", "midnight", "evening", "morning")
 
 
 def _fix_conditions(patch: QuestlinePatch, known: KnownWorld) -> List[str]:
     """阶段条件里的两种常见笔误：
-    - 编出来的「说过话」关系 -> KNOWS；
+    - 「说过话」关系 -> 对方的关系档案（REGARD，方向反过来：NPC -> 玩家）；
     - 想查「几点」：阶段条件查不了时辰（世界里没有钟这个东西），去掉，留给第二步的监听器（at）。"""
     notes: List[str] = []
     names = known.regions | known.persons | known.items | known.other_names | set(patch.new_names())
@@ -695,8 +696,8 @@ def _fix_conditions(patch: QuestlinePatch, known: KnownWorld) -> List[str]:
             if c.get("op") == "any":
                 c = {**c, "of": fix(c.get("of") or [], where)}
             if c.get("op") in ("has_rel", "not_has_rel") and str(c.get("rel") or "").upper() in TALK_RELS:
-                notes.append(f"{where}: relation {c['rel']} -> KNOWS (talking to someone)")
-                c = {**c, "rel": "KNOWS"}
+                notes.append(f"{where}: relation {c['rel']} -> REGARD (they have dealt with you)")
+                c = {**c, "rel": "REGARD", "a": c.get("b"), "b": c.get("a")}
             entity = str(c.get("entity") or "")
             if entity and not entity.startswith("@") and entity not in names                     and any(w in entity.lower() for w in TIME_WORDS):
                 notes.append(f"{where}: stages can't check the time of day ({entity}); dropped - "

@@ -83,49 +83,31 @@ def knows_view(world, name: str) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
 
-    grudges: List[str] = []
-    try:
-        from conflicts import tensions_of
-
-        for t in tensions_of(world, name):
-            level = int(t.get("level") or 0)
-            why = f" ({t['reason']})" if t.get("reason") else ""
-            if t.get("dir") == "out":
-                grudges.append(f"Annoyed with {pretty(t['other'])}, level {level}{why}")
-            else:
-                grudges.append(f"{pretty(t['other'])} is annoyed with them, level {level}{why}")
-    except Exception:  # noqa: BLE001
-        pass
-
-    trust: Optional[int] = None
     player = ""
     rows = world.run_query(
         """
         MATCH (me:Person {name: $n})
         OPTIONAL MATCH (p:Person) WHERE coalesce(p.is_player, false) OR p.role = 'player'
-        RETURN coalesce(me.trust_toward_player, 0) AS trust, collect(p.name)[0] AS player,
-               coalesce(me.is_player, false) OR me.role = 'player' AS me_player
+        RETURN collect(p.name)[0] AS player, coalesce(me.is_player, false) OR me.role = 'player' AS me_player
         """,
         n=name,
     ) or []
     if rows and not rows[0].get("me_player"):
-        trust, player = int(rows[0].get("trust") or 0), str(rows[0].get("player") or "")
+        player = str(rows[0].get("player") or "")
+    toward_player = ""  # 玩家对他来说是谁（关系档案的称呼）
     relations: List[str] = []
+    dossiers: List[Dict[str, Any]] = []  # 人物面板：每个打过交道的人一张档案卡
     try:
-        from relations import alliance_of, alliances_view, members, relations_of, word_for
+        import dossier
 
-        group = alliance_of(world, name)
-        if group:
-            mates = [pretty(m) for m in members(world, group) if m != name]
-            relations.append(f"Member of {group} (with {', '.join(mates) or 'nobody else'})")
-            for g in alliances_view(world):
-                if g["name"] == group:
-                    relations += [f"  {group} and {s['other']}: {s['word']} ({s['value']})" for s in g["stances"]]
-
-        for r in relations_of(world, name):
-            tags = f"  [{', '.join(r['tags'])}]" if r["tags"] else ""
-            why = f" - {r['reason']}" if r.get("reason") else ""
-            relations.append(f"{word_for(int(r['value'])).capitalize()} {pretty(r['other'])} ({int(r['value'])}){tags}{why}")
+        if player:
+            toward_player = str((dossier.read(world, name, player) or {}).get("label") or "")
+        for other in dossier.known(world, name, 10):
+            c = dossier.card(world, name, other)
+            if c:
+                dossiers.append(dict(c, who=pretty(other)))
+                why = f" - {c['summary']}" if c.get("summary") else ""
+                relations.append(f"{pretty(other)}: {c['label']}{why}")
     except Exception:  # noqa: BLE001
         pass
     # 想做却还做不成的事（intents）：卡在哪说成一句话，另附结构化的缺口（gaps）给别的界面用
@@ -140,12 +122,12 @@ def knows_view(world, name: str) -> Dict[str, Any]:
     return {
         "stuck": stuck,
         "relations": relations,
+        "dossiers": dossiers,
         "facts": facts,
         "places": places,
         "seen": seen,
         "omniscient": omniscient,
-        "grudges": grudges,
-        "trust": trust,
+        "toward_player": toward_player,
         "player": player,
     }
 

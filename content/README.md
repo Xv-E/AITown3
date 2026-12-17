@@ -17,7 +17,7 @@ content/
 默认加载 `base`，再按名字顺序加载 `content/` 下其它带 `pack.json` 的包（如 `rpg`、`village`）。
 
 - `village`：边境村落的建设（工地、作坊、面包房……）
-- `rpg`：商人买卖（`buy` / `sell`）、供需定价、结盟
+- `rpg`：商人买卖（`buy` / `sell`）、供需定价
 - `diner`：一家餐厅（世界 `worlds/diner.json`）— 老板的柜台（`diner_counter`，店面容器）里摆着一碗碗 `bowl_of_stew`，顾客买一碗（`buy_from`）钱进老板口袋，白拿就是偷；
   也可以坐下来点菜（`diner/rules/diner.pl`：跟店主成交一笔点菜合约，店主自己做、自己端，送到再付钱）。
   厨师从储藏柜拿两筐 `produce`，在 `stove` 上做 `stew_pot`（配方 `stew_pot`），放上柜台就是柜台里多四碗（柜台里不到两碗时告警 `contains_lt`）；菜贩从菜园采 `produce`（`pick_produce`）卖给老板。
@@ -140,7 +140,7 @@ base 包的动作 `put_in`（放进去）/ `take_out`（拿出来）/ `loot`（�
 | `has_rel` / `not_has_rel` | a, b, rel, [a_label], [b_label], [directed] | 存在 / 不存在关系（默认 `ADJACENT_TO`） |
 | `neq` | a, b | 两个值不同（如不能攻击自己） |
 | `any` | of: [条件...] | 任一成立 |
-| `holds` | goal | 内容包规则（`rules/*.pl`）里的 goal 成立，如 `"would_ally(@other, @c)"`；规划时当作成立，执行时才检查 |
+| `holds` | goal | 内容包规则（`rules/*.pl`）里的 goal 成立，如 `"at_war(@c, @other)"`；规划时当作成立，执行时才检查 |
 
 ### 操作（`effects`、`effects_on[].ops`、`on_exit`）
 
@@ -156,7 +156,7 @@ base 包的动作 `put_in`（放进去）/ `take_out`（拿出来）/ `loot`（�
 | `link` / `unlink` | a, b, rel, [a_label], [b_label], [bidirectional], [props] | 建 / 删关系（带 `props` 时每次新建一条带属性的边，用来记一件事） |
 | `set_rel_prop` / `add_rel_prop` | a, b, rel, prop, value / delta, [min], [max], [a_label], [b_label] | 关系上的属性设为 / 加减（设值时关系不存在就建） |
 | `merge_node` | label, name, [props] | 有就沿用、没有就新建节点（props 只在新建时写） |
-| `feel` | a, b, delta, [reason] | a 对 b 的好感加减（范围、对玩家的信任、自动结盟由引擎处理） |
+| `interact` | a, b, kind, [role, amount, text, key, log] | a 的关系档案里记一笔和 b 的来往（role 默认 to_me；key: true 是关键的事，马上重写总结；log: false 只算分量不进最近记录） |
 | `relocate` | entity, to, [label] | 移到某地（解除持有） |
 | `set_state` | entity, state | 设置人物状态（`null` 清除） |
 
@@ -309,8 +309,8 @@ Routine 里用 `"action": "sleep"` 让角色在该时段去执行这个动作：
 对话里答应的事是契约（图里的 `:Contract`）：被答应的人决策时看得到一段「What Others Owe You」——
 谁答应了什么、办没办、说了不办（和理由）。怎么反应由他自己定。
 契约了结时引擎把事实报给规则 `after(contract(Outcome, Debtor, Owner, Kind, What), E)`
-（Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：办成 +1、没办 -4、说了不办 -1
-（被欠的人对欠的人的好感），被欠的人记住这件事，对方的群体声望跟着变（`deed_effects`）。
+（Outcome：kept / broken / dropped），后果写在 `base/rules/contracts.pl`：被欠的人的档案里记一笔——
+办成 `kept_word`、送到了 `delivered`、没办 `broke_word`（关键的事）、说了不办 `dropped_word`，被欠的人记住这件事。
 数值都是 `const/2`，别的内容包可以另写 `after(contract(...))` 加后果。
 
 给人弄东西也是契约（`kind: deliver`，节点上 `item` = 要的那类东西）：
@@ -575,12 +575,41 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 - 条件里的 `value` 可以引用另一个实体的属性：`{"op": "money_gte", "person": "@c", "value": "@i.price"}`。
 - `GET /api/trade/{npc}` 列出商人卖什么、你能卖什么。
 
-### 关系（`agent/relations.py`）
+### 关系档案（`agent/dossier.py` + `base/rules/dossier.pl`）
 
-- `(:Person)-[:FEELS {value}]->(:Person)`：好感 -10..10；NPC 对玩家的好感就是 `trust_toward_player`。
-- 送东西 +3、做成买卖 +1、对话语气 -1..+2、东西被抢先拿走 -2；每两个游戏小时朝 0 回落 1 点，矛盾（TENSION）也降 1 级。
-- 互相好感 ≥ 6 自动结盟（`ALLY`），好感跌破 0 盟约破裂；玩家可以提出结盟（对方好感 ≥ 4）：`POST /api/ally/{npc}`。
-- 组队：`Person.follows = <队长>`，队员跟着队长走、不自己做决定；对方好感 ≥ 2 或是盟友才会答应：`POST /api/party/{npc}?join=true|false`。
+每个 NPC 对每个打过交道的人有一份档案，是给提示词看的。**没有好感分**：人对人的看法就是大模型给的一个称呼加一段总结，
+规则不按它做任何判断。
+- `(:Person)-[:REGARD]->(:Person)` 边上记**统计**：每种来往（kind）× 角色（role）的次数 `n__<kind>__<role>`、
+  热度 `h__…`（这件事有多挂心，按半衰期淡掉）和上次时间 `t__…`，加上 `label`（称呼）、`first_at` / `last_at`。
+- `(:Dossier {id: "A→B"})` 节点记**内容**：`summary`（第二人称的一小段总结）、`key_events`（最多 5 件，带时间）、
+  `recent`（还没总结进去的最近几笔）。攒够 5 笔、或者来了一件关键的事（偷窃、挨打、毁约……），
+  大模型在后台重写总结、挑关键事件、给**称呼**：一个不带人称的英文名词短语，可以带定语（"best friend"、"a trusted old customer"、
+  "a stranger"、"a bitter enemy"、"the neighbour who owes money"）。没有大模型（规则模式、`AITOWN3_DOSSIER_LLM=0`）时，
+  称呼按档案里有的来往挑（规则 `plain_label/3`，如偷过他的 → "a thief"；称呼不带人称，玩家在 Relations 里看「Lin: a thief」不会读反），总结用模板。
+- 规则里发 `interact` 效果记一笔（见上面的效果表）；亲眼看到的事记成 `seen`。玩家自己不记档案，但 NPC 对玩家记。
+
+**遗忘**（`dossier.pl`）：每种来往有半衰期（`halflife(Kind, Days)`），热度读的时候才按年龄折算（`on_mind(A, B, V)` 是各种来往
+淡掉之后的分量之和），所以小事几天就淡了，偷窃要二十天，开局前的往事（`history`）不淡。提示词按 `on_mind` 挑「还挂在心上的人」，
+淡了的就不提了；次数统计不忘。总结时没挑进关键事件的小事也忘了，只在统计里留个数。
+别的内容包加 `halflife/2`、`say/3`（统计里怎么说）、`plain_label/3` 就能加新的来往种类。
+
+- 人和人之间除了 `REGARD` 没有别的边，也没有「盟友」「一家人」「仇人」这种规则里的标签：
+  - 档案里的怨恨不会自己变成敌对、挨打的人的朋友不会替他记仇、主人喜欢你也不等于能拿他的东西、
+    互相喜欢不会自动结伙——这些都交给 NPC 自己看档案决定（对话、决策提示词里都有档案）；
+  - 秘密说不说也一样：提示词给出秘密、秘密等级和对方的称呼，由 NPC 自己判断；
+  - 世界文件里的 `FAMILY_OF` 是开局前一笔不淡的往事（`history`），称呼 "family"；
+  - 认识：有档案就算认识。`talk` 动作给双方各记一笔 `met`（分量 0），规划器的 `knows`、任务条件
+    `{"op": "has_rel", "a": "<NPC>", "b": "@player", "rel": "REGARD"}`（NPC 对玩家有档案）都读这条边。
+- 群体不给人打分：没有声望、没有忠诚（见第 7 节）。
+- 界面：人物面板列出 NPC 对每个人的档案卡（称呼、总结、关键事件、统计），人物列表里有「你对他来说是谁」；
+  玩家的 Relations 菜单列出每个人怎么称呼你（`GET /api/relations`）。
+- 对话：NPC 的提示词里有她对对方的档案（称呼、总结、关键事件、最近、统计）；一段对话给双方各记一笔 `talk`，不打分。
+- 世界文件里的 `bonds`、`FRIENDS_WITH` / `LIKES` / `RIVALS_WITH`、`trust_toward_player` 和群体的 `standing` 是开局前的往事：
+  建世界时写成双方档案的总结、开局称呼（"an old friend"、"an old rival"、"a friendly face"……）和一笔 `history`；
+  写的数字只用来挑开局称呼，不存。
+- 旧存档：`FAMILY_OF` 读档时转成一笔 `history`（称呼 "family"），`KNOWS` 转成 `met`，档案里旧的 `family` 来往并进 `history`，
+  旧的态度词 `attitude` 换成称呼；`FEELS` / `TENSION` / `FOND`、`ALLY`、朋友 / 对头边、群体的 `STANDING` 边、`join_standing`、
+  `MEMBER_OF.loyalty`、`bonds` / `follows` / `trust_toward_player` 直接丢掉，新人（`recruit`）转成正式成员。
 
 ### 守恒（`planning.json` 里 `"conservation": true`）
 
@@ -598,8 +627,8 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 
 ### 一伙人
 
-- 结盟的人聚成一伙：一个 `kind: band` 的群体（群体见第 7 节），两伙之间的立场 = 两边成员互相好感的平均，每两个游戏小时重算：≥4 friendly，≤-2 rival，≤-5 hostile（敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`）。
-- NPC 可以自己去结盟：目标 `Form alliance`（target = 人），规划器让他走过去 `propose_alliance`；对方好感够高才答应（条件 `holds` 问规则 `would_ally/2`，当面才知道）。
+- `kind: band` 的群体就是一伙人（群体见第 7 节）：没人会因为互相喜欢自动结伙，世界文件或导演写的才有。
+  敌对又记仇的群体之间不做买卖：条件 `holds at_war(...)`。
 
 ---
 
@@ -665,15 +694,16 @@ after(take(A, I, _), _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person
 
 | 文件 | 内容 |
 |---|---|
-| `social.pl` | 词汇（person / alive / owner / feeling…）、敌对的原因与优先级、偷窃、偷后的后果、拿之前的提示 |
-| `ownership.pl` | 手上没主的东西归谁、送礼（转手、好感、还给失主）、买卖（转手、双方好感） |
-| `combat.pl` | 打人之后：挨打的人、盟友、旁观者的好感，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
-| `time.pl` | 时间过去：好感朝 0 回落（盟友有下限）、矛盾消退、没在打架的人回血 |
-| `react.pl` | NPC 看到敌人：打得过就打（不在一处就先走过去），快不行又打不过就逃，只是讨厌又不占上风就不招惹 |
-| `groups.pl` | 群体：成员（沿 PART_OF 继承）、种类的默认特性、亲疏、提示词、对人做的事传到他的群体、入会 / 退出 / 转正、界面卡片 |
-| `group_life.pl` | 群体随时间变化：结盟成伙、散伙；地盘、控制者、张力 → 立场、忠诚、分裂 / 另立门户 / 外来者、招募、升格、解散；编年史 |
+| `social.pl` | 词汇（person / alive / owner…）、敌对的原因与优先级、偷窃、偷后的后果、拿之前的提示 |
+| `ownership.pl` | 手上没主的东西归谁、送礼（转手、记 gift / returned）、买卖（转手、双方记 trade） |
+| `combat.pl` | 打人之后：挨打的人、旁观者记一笔 assault，没被惹就动手算犯罪，告诉玩家对方还剩多少 HP |
+| `time.pl` | 时间过去：没在打架的人回血（档案里的来往不用写回落：`dossier.pl` 读的时候按半衰期折算） |
+| `dossier.pl` | 关系档案的词汇：每种来往的半衰期、统计里怎么说、没总结时的称呼、还挂在心上多少（`on_mind`） |
+| `react.pl` | NPC 看到敌人：打得过就打（不在一处就先走过去），快不行又打不过就逃，只是群体有仇又不占上风就不招惹 |
+| `groups.pl` | 群体：成员（沿 PART_OF 继承）、种类的默认特性、亲疏（只看结构：同伙、立场、地盘）、提示词、入会 / 退出、界面卡片 |
+| `group_life.pl` | 群体随时间变化：地盘、控制者、张力 → 立场、外来者进驻、招募没归属的人、升格、解散；编年史 |
 
-别的包：`rpg/rules/market.pl`（供需定价、商店缺货、上架）、`rpg/rules/alliance.pl`（提出结盟之后）。
+别的包：`rpg/rules/market.pl`（供需定价、商店缺货、上架）。
 
 ### 群体
 
@@ -687,7 +717,7 @@ trait(militant, contest, 1.5).
 ```
 
 群体自己在世界文件里写的 `traits`（如 `militant`）和种类的默认特性合在一起。数值键按连乘（`mult/3`）或相加（`sum/3`）用；
-没有键的特性是开关（`closed` 外人进不来、`homebound` 忠诚不看地盘、`feud` 对敌对群体的人见面就打、`extorts` 收保护费、`polices` 管治安……，
+没有键的特性是开关（`closed` 外人进不来、`homebound` 成员不另立门户、`feud` 对敌对群体的人见面就打、`extorts` 收保护费、`polices` 管治安……，
 全表见 `groups.pl` 开头）。人物身上的 `"faction": "beast"` 这种不是已有群体名字的，建世界时会变成一个以它为种类的群体。
 
 动作之后的一切后果都从这里来：引擎的 `relations.consequences` 只是问 `after/2` 并照着写图；

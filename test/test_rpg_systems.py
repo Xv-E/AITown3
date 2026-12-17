@@ -97,47 +97,15 @@ class Recorder:
         return []
 
 
-def test_who_joins_your_party(monkeypatch):
-    import relations
+def test_a_relationship_is_a_label_not_a_number():
+    # 送礼、买卖记进关系档案是内容包规则，见 test_social_rules.py；称呼和淡忘见 test_dossier_rules.py
+    import dossier
 
-    feel = {("Sage", "Ash"): 3, ("Reed", "Ash"): 0}
-    monkeypatch.setattr(relations, "feeling", lambda w, a, b: feel.get((a, b), 0))
-    monkeypatch.setattr(relations, "are_allies", lambda w, a, b: False)
-    monkeypatch.setattr(relations, "leader_of", lambda w, n: "")
-    world = Recorder()
-    ok, msg = relations.invite(world, "Ash", "Sage")
-    assert ok and any("SET p.follows" in q for q, _ in world.queries)
-    ok, msg = relations.invite(world, "Ash", "Reed")
-    assert not ok and "rather not" in msg
-    # 结盟是内容包规则，见 test_social_rules.py
-
-
-def test_feelings_have_words():
-    # 送礼、买卖带来的好感是内容包规则，见 test_social_rules.py
-    import relations
-
-    assert relations.you_feel(8) == "really like" and relations.you_feel(-4) == "dislike"
-
-
-def test_party_members_follow_instead_of_deciding():
-    from unittest.mock import MagicMock
-
-    from game_loop import AgentState, GameLoop
-
-    class Who:
-        def __init__(self, n):
-            self.name = n
-
-    loop = GameLoop(MagicMock(), verbose=False)
-    loop._person_flags = lambda s: {"is_player": False, "role": "npc", "dead": False, "hp": 100,
-                                    "brain": "llm", "follows": "Ash" if s.agent.name == "Sage" else ""}
-    sage, reed = AgentState(agent=Who("Sage")), AgentState(agent=Who("Reed"))
-    for s in (sage, reed):
-        s.pending_triggers = [MagicMock(priority=0.9)]
-    loop.agents = [sage, reed]
-    loop._may_auto_plan = lambda *a, **k: True
-    picked = loop._pick_deciders([sage, reed], include_player=True, limit=0)
-    assert picked == [reed], "the follower doesn't make its own decisions"
+    for gone in ("regard", "warmth", "feeling_word", "strongest"):
+        assert not hasattr(dossier, gone), gone
+    assert dossier.clean_label('  "A  bitter rival." ') == "A bitter rival"
+    assert dossier.plain_label([("trade", "with", 3)]) == "a customer"
+    assert dossier.plain_label([("theft", "to_me", 1), ("trade", "with", 9)]) == "a thief"
 
 
 def test_prices_follow_scarcity_and_demand():
@@ -166,21 +134,11 @@ def test_an_empty_shop_becomes_the_traders_own_goal():
     assert {"op": "offer", "seller": "Reed", "kind": "rope"} in listed  # 挂一份卖绳子的委托（agent/sales.py）
 
 
-def test_alliance_stances_have_words():
-    pytest.importorskip("pyswip")
-    import relations
-
-    assert relations.stance_word(6) == "friendly" and relations.stance_word(-6) == "hostile"
-    assert relations.stance_word(-3) == "rival" and relations.stance_word(0) == "neutral"
-
-
-def test_npcs_can_set_out_to_form_an_alliance():
+def test_no_deals_across_hostile_bands():
     from content import get_content
     from goal_terms import get_all_goal_terms
 
-    assert "Form alliance" in get_all_goal_terms()
-    action = get_content().actions["propose_alliance"]
-    assert any(r.get("op") == "holds" and "would_ally(@other, @c)" in r["goal"] for r in action["requires"])
+    assert "Form alliance" not in get_all_goal_terms(), "no pacts between people"
     buy = get_content().actions["buy"]
     assert any(r.get("op") == "holds" and "at_war" in r["goal"] for r in buy["requires"]), \
         "no deals across hostile alliances"
@@ -197,7 +155,7 @@ def test_a_stuck_background_npc_posts_a_request_then_thinks_with_the_llm(monkeyp
 
     loop = GameLoop(MagicMock(), verbose=False)
     loop._person_flags = lambda s: {"is_player": False, "role": "npc", "dead": False, "hp": 100,
-                                    "brain": "routine", "follows": ""}
+                                    "brain": "routine"}
     monkeypatch.setattr(game_loop, "_llm_configured", lambda: True)
     import goal_feasibility
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from .blueprint import EventBlueprint
 
@@ -67,15 +67,14 @@ def _join_props(f) -> Dict[str, Any]:
         props["wage"] = int(f.wage)
     if getattr(f, "join_policy", ""):
         props["join_policy"] = f.join_policy
-    if getattr(f, "join_standing", None) is not None:
-        props["join_standing"] = float(f.join_standing)
     if getattr(f, "trial", None):
         props["trial"] = json.dumps(dict(f.trial), ensure_ascii=False)
     return props
 
 
 def _build_factions(world: "Neo4jWorld", factions) -> None:
-    """Faction 节点 + MEMBER_OF{role,loyalty} + PART_OF + FACTION_REL{stance,reason} + STANDING{value}。"""
+    """Faction 节点 + MEMBER_OF{role} + PART_OF + FACTION_REL{stance,reason}。
+    没有声望、忠诚；写好的 standing 由 seed_dossiers 变成成员档案里的开局称呼。"""
     for f in factions or []:
         world.add_entity(
             f.name,
@@ -93,15 +92,13 @@ def _build_factions(world: "Neo4jWorld", factions) -> None:
         for m in f.members:
             world.link_entities(
                 m["name"], "Person", f.name, "Faction", "MEMBER_OF",
-                role=m["role"], loyalty=float(m["loyalty"]),
+                role=m["role"],
             )
         for r in f.relations:
             world.link_entities(
                 f.name, "Faction", r["with"], "Faction", "FACTION_REL",
                 stance=r["stance"], reason=r["reason"],
             )
-        for person, value in f.standing.items():
-            world.link_entities(person, "Person", f.name, "Faction", "STANDING", value=float(value))
         for loc, strength in (getattr(f, "territory", None) or {}).items():
             world.link_entities(f.name, "Faction", loc, "Location", "CONTROLS", strength=float(strength))
     _sides_as_groups(world)
@@ -217,7 +214,6 @@ def build_from_blueprint(
             "is_player": person.role == "player",
             "speech_style": person.speech_style or "",
             "secret_policy": person.secret_policy or "share_gossip",
-            "trust_toward_player": int(person.trust_toward_player or 0),
             "brain": getattr(person, "brain", "llm") or "llm",
             "trader": bool(getattr(person, "trader", False)),
             "sells": list(getattr(person, "sells", []) or []),
@@ -237,10 +233,8 @@ def build_from_blueprint(
         for key in ("desire", "fear", "secret"):
             if getattr(person, key, ""):
                 props[key] = getattr(person, key)
-        if getattr(person, "bonds", None):
-            props["bonds"] = json.dumps(dict(person.bonds), ensure_ascii=False)
         for key, value in (getattr(person, "props", None) or {}).items():
-            if key in props or key == "name" or value is None:
+            if key in props or key in _NOT_PROPS or value is None:
                 continue  # 内置字段优先
             props[key] = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
         world.add_entity(person.name, entity_type="Person", **props)
@@ -376,15 +370,13 @@ def build_from_blueprint(
             if world.get_entity_by_name(person, label="Person"):
                 world.link_entities(person, "Person", rumor.name, "Rumor", "BELIEVES")
 
-    # Social
+    # Social：人和人之间的（认识、一家人、朋友 / 对头）、人物的 bonds、trust_toward_player、群体的 standing
+    # 都是开局前的往事，写进关系档案（agent/dossier.py）；人和物之间的（LIKES 某样东西）照旧是边
     item_names = {i.name for i in bp.items}
     for a, rel, b in bp.social:
         if b in item_names:
             world.link_entities(a, "Person", b, "Item", rel)
-        else:
-            world.link_entities(a, "Person", b, "Person", rel)
-            if rel in ("FRIENDS_WITH", "FAMILY_OF", "RIVALS_WITH"):
-                world.link_entities(b, "Person", a, "Person", rel)
+    seed_dossiers(world, bp)
 
     try:
         import sys
@@ -524,3 +516,79 @@ def plan_and_build(
             world=world,
         )
     return build_from_blueprint(world, blueprint, clear=clear)
+
+
+# 世界文件里这些是开局的往事，不是 Person 的属性（写进关系档案）
+_NOT_PROPS = {"name", "bonds", "trust_toward_player"}
+# 世界文件里的关系边 → （称呼，有多挂心，一句往事）
+_HISTORY = {"FRIENDS_WITH": ("an old friend", 5.0, "An old friend."),
+            "LIKES": ("a well-liked friend", 3.0, "Someone you like."),
+            "RIVALS_WITH": ("an old rival", 4.0, "An old rival."),
+            "FAMILY_OF": ("family", 4.0, "Family.")}
+
+
+def _start_label(value: float, *, group: str = "") -> str:
+    """世界文件里写的数（初始好感 / 群体的看法）只用来挑开局的称呼；之后看法由档案总结决定。"""
+    if group:
+        return f"someone {group} thinks well of" if value > 0 else f"someone {group} distrusts"
+    if value >= 5:
+        return "a friend"
+    if value > 0:
+        return "a friendly face"
+    return "someone not to be trusted"
+
+
+def seed_dossiers(world, bp) -> None:
+    """开局前的往事进关系档案：认识 / 一家人 / 朋友 / 对头（social）、人物的 bonds（一段话）、
+    对玩家的初始好感（trust_toward_player）、群体成员对某人的看法（faction standing）。
+    数字不存：只用来挑开局的称呼（label）和有多挂心（history 的分量取绝对值）。"""
+    import dossier
+
+    persons = {p.name: p for p in bp.persons}
+    player = next((p.name for p in bp.persons if p.role == "player"), "")
+    amount: Dict[Tuple[str, str], float] = {}
+    summary: Dict[Tuple[str, str], str] = {}
+    label: Dict[Tuple[str, str], str] = {}
+    met: set = set()
+    for a, rel, b in bp.social:
+        if a not in persons or b not in persons or a == b:
+            continue
+        if rel in _HISTORY:
+            word, value, text = _HISTORY[rel]
+            for pair in ((a, b), (b, a)):
+                amount[pair] = value
+                label[pair] = word
+                summary.setdefault(pair, text)
+        elif rel == "KNOWS":
+            met |= {(a, b), (b, a)}
+    for f in getattr(bp, "factions", None) or []:  # 群体对某人的看法 = 每个成员档案里的一笔往事
+        for who, value in (getattr(f, "standing", None) or {}).items():
+            for m in f.members:
+                if who in persons and m["name"] != who and float(value or 0):
+                    amount.setdefault((m["name"], who), abs(float(value)))
+                    label.setdefault((m["name"], who), _start_label(float(value), group=f.name))
+    for p in bp.persons:
+        props = getattr(p, "props", None) or {}
+        bonds = dict(getattr(p, "bonds", None) or {})
+        if isinstance(props.get("bonds"), dict):
+            bonds.update({str(k): str(v) for k, v in props["bonds"].items()})
+        for other, text in bonds.items():
+            if other in persons and other != p.name and text:
+                summary[(p.name, other)] = str(text)
+                amount.setdefault((p.name, other), 0.0)
+        start = props.get("trust_toward_player", getattr(p, "trust_toward_player", 0))
+        try:
+            start = float(start or 0)
+        except (TypeError, ValueError):
+            start = 0.0
+        if player and p.name != player and start:
+            amount[(p.name, player)] = abs(start)
+            label.setdefault((p.name, player), _start_label(start))
+    for (a, b) in sorted(set(amount) | set(summary) | met):
+        try:
+            if (a, b) in met and (a, b) not in amount and (a, b) not in summary:
+                dossier.record(world, a, b, "met", "with", amount=0.0, at=0.0, log=False, stamp=False)
+            dossier.seed(world, a, b, summary=summary.get((a, b), ""), amount=amount.get((a, b), 0.0),
+                         label=label.get((a, b), ""))
+        except Exception as e:  # noqa: BLE001
+            print(f"[build] dossier {a} -> {b} failed: {e}")

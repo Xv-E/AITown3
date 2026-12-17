@@ -22,7 +22,6 @@ class GoalTerm(Enum):
     USE_ITEM = "Use item"
     INTERACT_WITH = "Interact with"
     PERFORM_ACTION = "Perform action"
-    FORM_ALLIANCE = "Form alliance"
     FULFIL_REQUEST = "Fulfil request"
     DO_TODO = "Do to-do"
     DROP_TODO = "Drop to-do"
@@ -131,12 +130,6 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
         pddl_predicates=[],
         example="Perform action sleep at Cottages",
     ),
-    GoalTerm.FORM_ALLIANCE: GoalDefinition(
-        term=GoalTerm.FORM_ALLIANCE,
-        description="与某人结盟（target_entity=人；对方对你的好感够高才会答应），结盟的人会聚成一个联盟",
-        pddl_predicates=[],
-        example="Form alliance with Sage",
-    ),
     GoalTerm.FULFIL_REQUEST: GoalDefinition(
         term=GoalTerm.FULFIL_REQUEST,
         description="帮别人弄到他要的东西交给他（target_entity=那个人）：他挂了委托就办委托（会付酬劳）；只是当面问过你（比如想要一锅汤），用 args 写那类东西，如 [\"stew\"]，采集 / 制作 / 购买由规划器排",
@@ -187,7 +180,7 @@ def goal_term_exists(term: str) -> bool:
 
 ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do", "Drop to-do", "Ask for help", "Order")  # 决策里可以带 args 的目标
 # 没有 target_entity 就没法办的目标（Use item 写了 item_kind 也行）
-NEEDS_TARGET = ("Use item", "Collect item", "Go to location", "Fulfil request", "Defeat enemy", "Form alliance")
+NEEDS_TARGET = ("Use item", "Collect item", "Go to location", "Fulfil request", "Defeat enemy")
 
 
 def missing_target(goal: Dict[str, Any]) -> str:

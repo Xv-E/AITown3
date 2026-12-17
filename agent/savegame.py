@@ -124,6 +124,12 @@ def restore_graph(world, graph: Dict[str, Any]) -> Dict[str, int]:
         arrangements.migrate(world)
     except Exception:  # noqa: BLE001
         pass
+    try:  # 旧存档里的好感 / 信任 / 矛盾 / 心动：丢掉，看法改由关系档案（dossier）记
+        import dossier
+
+        dossier.migrate(world)
+    except Exception:  # noqa: BLE001
+        pass
     return {"nodes": len(graph.get("nodes") or []), "rels": len(graph.get("rels") or [])}
 
 

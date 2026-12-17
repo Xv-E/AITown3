@@ -205,9 +205,9 @@ class TestGenericGrammars(unittest.TestCase):
         self.assertIn("Field length limits", dialogue_limits_prompt_block())
         _parse_grammar(g)
 
-    def test_dialogue_grammar_trust_only(self):
+    def test_dialogue_grammar_is_lines_only(self):
         g = generate_dialogue_grammar("A", "B", "hi")
-        self.assertIn("trust-delta", g)
+        self.assertNotIn("trust", g, "no per-talk score: the dossier summary decides who they are to each other")
         self.assertNotIn("clue-name", g)
         _parse_grammar(g)
 

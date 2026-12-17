@@ -474,7 +474,7 @@ class Neo4jWorld:
             "LOCATED_AT": "{source} is located at {target}",
             "ADJACENT_TO": "{source} is adjacent to {target}",
             "OWN": "{source} owns {target}",
-            "KNOWS": "{source} knows {target}",
+            "REGARD": "{source} has dealt with {target}",
             "HAS_KNOWLEDGE": "{source} knows about {target}",
             "HAS_ITEM": "{source} has {target}",
             "HAS_EFFECT": "{target} affects {source}",

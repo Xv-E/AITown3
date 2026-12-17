@@ -506,7 +506,7 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         return
 
     if op == "add_rel_prop":
-        # 关系上的数值属性 +delta（可选 min / max），如好感回落 FEELS.value -1；关系没有就先建一条（如第一次有了声望）
+        # 关系上的数值属性 +delta（可选 min / max），如派系张力；关系没有就先建一条（如第一次有了声望）
         import re
 
         a = resolve_token(op_spec["a"], ctx)
@@ -529,13 +529,12 @@ def apply_op(world, op_spec: Dict[str, Any], ctx: Dict[str, str]) -> None:
         )
         return
 
-    if op == "feel":
-        # a 对 b 的好感 +delta（含范围、对玩家的信任、自动结盟，见 agent/relations.py）
-        from relations import adjust
+    if op == "interact":
+        # a 的关系档案里记一笔关于 b 的来往（kind / role / text / amount / key / log，见 agent/dossier.py）
+        from dossier import interact_op
 
-        adjust(world, str(resolve_token(op_spec["a"], ctx)), str(resolve_token(op_spec["b"], ctx)),
-               int(resolve_token(op_spec.get("delta", 0), ctx) or 0),
-               reason=str(op_spec.get("reason") or ""), at=float(op_spec.get("at") or 0.0))
+        spec = {k: resolve_token(v, ctx) if isinstance(v, str) else v for k, v in op_spec.items()}
+        interact_op(world, spec)
         return
 
     if op == "pay":

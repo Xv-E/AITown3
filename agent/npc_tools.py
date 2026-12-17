@@ -300,7 +300,7 @@ class NpcToolbox:
             Tool("check_bag", "What you are carrying: items and how much cash.", self.check_bag),
             Tool("look_around", "Where you are, who is here, items lying here, and where you can go.",
                  self.look_around),
-            Tool("relationships", "How you feel about people (and they about you). Optionally one person.",
+            Tool("relationships", "Your notes on people you have dealt with (what they are to you, key moments, tallies). Optionally one person.",
                  self.relationships, {"person": dict(s, description="exact name, or omit for everyone")}),
             Tool("faction_standing", "Which groups you belong to, and how your groups incline you toward someone.",
                  self.faction_standing, {"person": dict(s, description="exact name, or omit")}),
@@ -501,24 +501,16 @@ class NpcToolbox:
         }
 
     def relationships(self, person: str = "") -> Dict[str, Any]:
-        from relations import feeling, relations_of, you_feel
+        """你和某人的交情（关系档案：总结、关键的事、统计）；不给人名就是最近打过交道的几个人。"""
+        import dossier
 
         if person:
-            out: Dict[str, Any] = {
-                "person": person,
-                "you": you_feel(feeling(self.world, self.me, person)),
-                "they": you_feel(feeling(self.world, person, self.me)).replace("feel", "feels", 1),
-            }
-            rows = _rows(self.world, "MATCH (p:Person {name: $n}) RETURN coalesce(p.is_player, false) AS pl", n=person)
-            if rows and rows[0].get("pl"):
-                from npc_knowledge import get_trust
-
-                out["trust_toward_player"] = get_trust(self.world, self.me)
-            return out
+            return {"person": person, "notes": dossier.describe(self.world, self.me, person)
+                    or f"You have had no dealings with {person} yet."}
         return {"people": [
-            {"name": r["other"], "you": you_feel(int(r["value"])), **({"why": r["reason"]} if r.get("reason") else {}),
-             **({"tags": r["tags"]} if r.get("tags") else {})}
-            for r in relations_of(self.world, self.me)[:8]
+            {"name": other, "is": d.get("label") or "", "notes": d.get("summary") or ""}
+            for other in dossier.known(self.world, self.me, 8)
+            for d in [dossier.read(self.world, self.me, other)]
         ]}
 
     def faction_standing(self, person: str = "") -> Dict[str, Any]:

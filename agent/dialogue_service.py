@@ -20,15 +20,12 @@ from inner_life import (
     DIALOGUE_CRAFT,
     apply_mood,
     favor_prompt_block,
-    graph_relations,
     inner_life_block,
-    is_close,
     load_inner_life,
     register_favor,
 )
 from local_subgraph import exists_named, local_subgraph
 from npc_knowledge import (
-    adjust_trust,
     knowledge_prompt_block,
     load_npc_knowledge,
 )
@@ -111,15 +108,7 @@ def _repair_truncated_json(text: str) -> Optional[dict]:
     if not lines:
         return None
 
-    trust_delta = 0
-    tm = re.search(r'"trust_delta"\s*:\s*(-?\d+)', frag)
-    if tm:
-        try:
-            trust_delta = int(tm.group(1))
-        except ValueError:
-            trust_delta = 0
-
-    return {"lines": lines, "trust_delta": trust_delta}
+    return {"lines": lines}
 
 
 # NPC 一句台词的硬上限（和 GBNF 的 npc_text 一致）；提示词里要求得更短，给模型留余量
@@ -209,12 +198,7 @@ def _parse_dialogue_payload(
     if not lines:
         return None
 
-    try:
-        trust_delta = int(data.get("trust_delta", 0))
-    except (TypeError, ValueError):
-        trust_delta = 0
-    trust_delta = max(-1, min(2, trust_delta))
-    out: Dict[str, Any] = {"lines": lines, "trust_delta": trust_delta}
+    out: Dict[str, Any] = {"lines": lines}
     out.update(_parse_heart_extras(data))
     return out
 
@@ -399,8 +383,7 @@ def _repair_dialogue_local_gbnf(
         "fallback_used": True,
     }
     schema = (
-        f'{{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],'
-        f'"trust_delta":-1|0|1|2}}\n'
+        f'{{"lines":[{{"speaker":"{speaker_b}","text":"..."}}]}}\n'
         f"{dialogue_limits_prompt_block()}\n"
         f"Do not include {speaker_a}'s utterance in lines."
     )
@@ -544,21 +527,9 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
     """(内心 + 关系 + 势力块, 求助格式块)。玩家自己不生成求助任务。"""
     if world is None:
         return "", ""
-    view = None
-    try:
-        from group_views import attitude
-
-        view = attitude(world, me, other)
-    except Exception as e:
-        logger.debug("group attitude failed: %s", e)
     try:
         inner = load_inner_life(world, me)
-        rels = graph_relations(world, me, other)
-        # 亲近度 = 个人信任（仅对玩家）+ 群体倾向
-        trust = view["score"] if view is not None and view["reasons"] else None
-        if knowledge is not None and _is_player(world, other):
-            trust = int(getattr(knowledge, "trust_toward_player", 0) or 0) + (trust or 0)
-        heart = inner_life_block(inner, listener=other, rels=rels, trust=trust)
+        heart = inner_life_block(inner, listener=other, world=world)
     except Exception as e:
         logger.debug("inner life block failed: %s", e)
         heart = ""
@@ -706,6 +677,7 @@ def _llm_speaker_utterance(
         speaker_a,
         memory=memory,
         player_message=f"talk to {speaker_b}",
+        listener=speaker_b,
     )
     facts_block = _speaker_facts_block(knowledge_a)
     mem_hints = [m[:160] for m in (knowledge_a.memory_snippets or [])[:3] if m]
@@ -888,42 +860,6 @@ def _health_claims(world, text: str) -> List[str]:
         return []
 
 
-_SECRET_STOP = {
-    "yourself", "himself", "herself", "nobody", "anyone", "everyone", "always", "never", "before", "after",
-    "about", "their", "there", "which", "other", "would", "could", "still", "never", "every", "where", "while",
-}
-
-
-def _secret_keys(secret: str) -> set:
-    words = re.findall(r"[a-z]{5,}", (secret or "").lower())
-    return {w[:6] for w in words if w not in _SECRET_STOP}
-
-
-def _leaks_secret(world, speaker: str, listener: str, text: str, knowledge=None) -> bool:
-    """说出了（或明显暗示了）不该对这个人说的秘密：一句话里出现秘密的两个以上关键词。"""
-    if world is None or not text:
-        return False
-    try:
-        inner = load_inner_life(world, speaker)
-        if not inner.secret:
-            return False
-        trust = None
-        if knowledge is not None and _is_player(world, listener):
-            trust = int(getattr(knowledge, "trust_toward_player", 0) or 0)
-        if is_close(graph_relations(world, speaker, listener), trust):
-            return False
-    except Exception:  # noqa: BLE001
-        return False
-    keys = _secret_keys(inner.secret)
-    if len(keys) < 2:
-        return False
-    for sentence in re.split(r"(?<=[.!?…])\s+", text):
-        found = {w[:6] for w in re.findall(r"[a-z]{5,}", sentence.lower())} & keys
-        if len(found) >= 2:
-            return True
-    return False
-
-
 def _repeats(text: str, said: List[str]) -> bool:
     """和这段对话里自己说过的某句几乎一样。"""
     from difflib import SequenceMatcher
@@ -1010,8 +946,6 @@ def _line_problems(
             )
         if any(talks_about_listener(t, listener) for t in texts):
             problems.append(f'you talked about {listener} as if they were elsewhere; you are talking to them, say "you"')
-        if any(_leaks_secret(world, speaker, listener, t, knowledge) for t in texts):
-            problems.append(f"you gave away your secret to {listener}; keep it to yourself")
         if any(_repeats(t, said) for t in texts):
             problems.append("you repeated something you already said in this conversation; answer what they just said instead")
         missing = _unknown_requests(world, texts, speaker, listener)
@@ -1497,8 +1431,8 @@ Memory hints: {hints}
 {limits_block}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"trust_delta":0,"mood":"how you feel now, one word","promise":"","price":0,"will_do":[]}}
-1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo. trust_delta in -1..2.
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","promise":"","price":0,"will_do":[]}}
+1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
 JSON:"""
@@ -1539,7 +1473,6 @@ def _soft_npc_fallback(
     return {
         "summary": f"At {location}, " + " | ".join(parts),
         "lines": lines,
-        "trust_delta": 0,
         "source": "soft_fallback",
     }
 
@@ -1841,7 +1774,6 @@ def _llm_dialogue(
             meta=attempt_meta,
             parsed={
                 "lines": parsed["lines"],
-                "trust_delta": parsed.get("trust_delta"),
                 "mood": parsed.get("mood"),
                 "favor": parsed.get("favor"),
                 "promise": parsed.get("promise"),
@@ -1947,7 +1879,7 @@ def _llm_dialogue(
         ok=True,
         error="soft_fallback_after_primary_failure",
         meta={**meta, "attempt": 4, "provider": "soft_fallback", "fallback_used": True},
-        parsed={"lines": soft["lines"], "trust_delta": soft.get("trust_delta")},
+        parsed={"lines": soft["lines"]},
         gbnf={"used": False, "provider": "soft_fallback", "fallback_used": True},
         elapsed_ms=(_time.perf_counter() - t0) * 1000,
     )
@@ -2004,7 +1936,6 @@ def _llm_unavailable_result(
     return {
         "summary": f"Dialogue unavailable at {location}: {error}",
         "lines": lines,
-        "trust_delta": 0,
         "source": "error",
         "error": error,
     }
@@ -2027,11 +1958,11 @@ def generate_talk_dialogue(
 ) -> Dict[str, Any]:
     """
     返回:
-      summary, lines, trust_delta, source, trust
+      summary, lines, source
       player_message, utterance_source (provided|llm|empty)
     NPC 台词仅来自 LLM；force_mock / 模型不可用时 source=error 且无 NPC 行。
     无 player_message 时先 LLM 生成发起方发言，再 LLM 生成对方回复。
-    apply_trust=False：只生成不写图（后台预生成用），好感留到 apply_talk_dialogue 再记。
+    apply_trust=False：只生成不写图（后台预生成用），档案留到 apply_talk_dialogue 再记。
     loop / tool_actions：开了工具的 NPC 回话时能查自己的日志、动手递东西（预生成时 tool_actions=False，只查不做）。
     """
     msg = (player_message or "").strip()
@@ -2046,7 +1977,6 @@ def generate_talk_dialogue(
             msg,
             error="force_mock: dialogue requires LLM",
         )
-        result["trust"] = 0
         result["player_message"] = msg
         result["utterance_source"] = utterance_source
         return result
@@ -2098,8 +2028,6 @@ def generate_talk_dialogue(
         early = {
             "summary": f"{speaker_a} spoke to {speaker_b}",
             "lines": [{"speaker": speaker_a, "text": msg}] if msg else [],
-            "trust_delta": 0,
-            "trust": 0,
             "source": "llm" if msg else "error",
             "player_message": "",
             "utterance_source": utterance_source,
@@ -2113,7 +2041,7 @@ def generate_talk_dialogue(
         return early
 
     knowledge = load_npc_knowledge(
-        world, speaker_b, memory=memory, player_message=msg
+        world, speaker_b, memory=memory, player_message=msg, listener=speaker_a
     )
 
     # Call 2: 被谈话方回复
@@ -2167,48 +2095,36 @@ def generate_talk_dialogue(
         if utterance_meta.get(key):
             result[f"speaker_{key}"] = utterance_meta[key]
     if not apply_trust:
-        result["trust_base"] = knowledge.trust_toward_player
+        result["trust_base"] = 0  # 还没记：apply_talk_dialogue 记（_settle_trust）
         return result
-    return _settle_trust(world, speaker_a, speaker_b, result, knowledge.trust_toward_player)
+    return _settle_trust(world, speaker_a, speaker_b, result, 0)
 
 
-def _settle_trust(world, speaker_a: str, speaker_b: str, result: Dict[str, Any], base: int) -> Dict[str, Any]:
-    """按这段话记好感：NPC 之间改 FEELS，对玩家改 trust_toward_player。"""
-    delta = int(result.get("trust_delta") or 0)
-    raw_delta = delta
-    if not _is_player_name(world, speaker_a):
-        # NPC 之间：回话的人对发起的人的好感随这段话变（trust_toward_player 只记对玩家的）
-        if world is not None and delta and result.get("source") == "llm":
-            try:
-                from relations import adjust as _adjust_feeling
+def _talk_text(lines: List[Dict[str, str]], limit: int = 160) -> str:
+    said = [f"{ln.get('speaker')}: {ln.get('text')}" for ln in lines or [] if ln.get("text")]
+    text = " / ".join(said[:2])
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
 
-                _adjust_feeling(world, speaker_b, speaker_a, delta, reason="how our talk went")
-            except Exception:  # noqa: BLE001
-                pass
-        delta = 0
-    if world is not None and delta and result.get("source") == "llm":
-        new_trust = adjust_trust(world, speaker_b, delta)
-    else:
-        new_trust = base + (delta if result.get("source") == "llm" else 0)
-    result["trust"] = new_trust
-    result["trust_delta"] = delta if result.get("source") == "llm" else 0
-    if world is not None and raw_delta and result.get("source") == "llm":
-        # 谈话结果同时传到 speaker_b 所在群体对 speaker_a 的声望（规则 after(deed(...))）
+
+def _settle_trust(world, speaker_a: str, speaker_b: str, result: Dict[str, Any], base: int = 0) -> Dict[str, Any]:
+    """按这段话记关系档案：双方各记一笔 talk（怎么看对方由档案总结时大模型定，这里不打分）。"""
+    lines = result.get("lines") or []
+    if world is not None and lines:
         try:
-            from rulebook import happen
+            import dossier
 
-            notes = happen(world, "deed", speaker_a, speaker_b, raw_delta * 0.5, f"talk with {speaker_b}").get("notes")
-            if notes:
-                result["faction_changes"] = notes
-        except Exception as e:
-            logger.debug("talk ripple failed: %s", e)
+            text = _talk_text(lines)
+            dossier.record(world, speaker_b, speaker_a, "talk", "with", text=text)
+            dossier.record(world, speaker_a, speaker_b, "talk", "with", text=text)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("dossier talk record failed: %s", e)
     return result
 
 
 def unavailable_dialogue(speaker_a: str, speaker_b: str, location: str, error: str) -> Dict[str, Any]:
     """没有台词的对话结果（例如预生成超时）。"""
     result = _llm_unavailable_result(speaker_a, speaker_b, location, "", error=error)
-    result.update(trust=0, player_message="", utterance_source="empty")
+    result.update(player_message="", utterance_source="empty")
     return result
 
 
@@ -2481,7 +2397,7 @@ def apply_talk_dialogue(
     memory=None,
     player_message: str = "",
 ) -> Dict[str, Any]:
-    """对话真的发生了：记好感、写记忆、转移事实（generate_talk_dialogue 只生成不写）。"""
+    """对话真的发生了：记关系档案、写记忆、转移事实（generate_talk_dialogue 只生成不写）。"""
     if "trust_base" in dialogue:
         _settle_trust(world, speaker_a, speaker_b, dialogue, int(dialogue.pop("trust_base") or 0))
     lines = dialogue.get("lines") or []

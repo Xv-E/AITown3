@@ -24,6 +24,11 @@ def rel(t, a, b, **props):
     return [f"g_rel({atom(t)}, {atom(a)}, {atom(b)}, [{pairs}])"]
 
 
+def regard(a, b, value):
+    """a 对 b 的好恶正好是 value：关系档案里一笔不会淡的往事（history，喜爱 ×1）。"""
+    return rel("REGARD", a, b, h__history__with=value, t__history__with=0.0)
+
+
 def person(name, **props):
     return node("Person", name, hp=props.pop("hp", 50), **props)
 
@@ -44,13 +49,18 @@ def why(facts, a, b):
 
 
 def test_reasons_come_in_priority_order():
-    base = person("Ash") + person("Bram") + rel("FEELS", "Ash", "Bram", value=-9)
-    assert why(base, "Ash", "Bram") == "hatred"
-    hit = person("Ash", attacked_by="Bram", attacked_at=95.0) + person("Bram") + rel("FEELS", "Ash", "Bram", value=-9)
-    assert why(hit, "Ash", "Bram") == "attacked me", "being attacked outranks hatred"
-    stale = person("Ash", attacked_by="Bram", attacked_at=10.0) + person("Bram") + rel("FEELS", "Ash", "Bram", value=-9)
-    assert why(stale, "Ash", "Bram") == "hatred", "an old attack is forgotten"
-    assert why(base, "Bram", "Ash") == "", "hostility is one-way"
+    hit = person("Ash", attacked_by="Bram", attacked_at=95.0, fighting="Bram", fighting_at=95.0) + person("Bram")
+    assert why(hit, "Ash", "Bram") == "attacked me", "being attacked outranks fighting"
+    stale = person("Ash", attacked_by="Bram", attacked_at=10.0) + person("Bram")
+    assert why(stale, "Ash", "Bram") == "", "an old attack is forgotten"
+    assert why(hit, "Bram", "Ash") == "", "hostility is one-way"
+
+
+def test_a_grudge_in_the_dossier_is_not_a_reason_to_fight():
+    """没有好感分：档案里记着多少仇都不会自己变成敌对；要不要动手是 NPC 自己看档案决定。"""
+    grudge = person("Ash") + person("Bram") + rel("REGARD", "Ash", "Bram", h__theft__to_me=5, t__theft__to_me=0.0,
+                                                    label="a sworn enemy")
+    assert why(grudge, "Ash", "Bram") == ""
 
 
 def test_monsters_fight_everyone_and_the_dead_fight_nobody():
@@ -61,11 +71,6 @@ def test_monsters_fight_everyone_and_the_dead_fight_nobody():
     assert why(person("Wolf", dead=True) + person("Sage") + pack, "Sage", "Wolf") == ""
 
 
-def test_npcs_feel_about_the_player_through_trust():
-    facts = person("Sage", trust_toward_player=-7) + person("Hero", is_player=True) + rel("FEELS", "Sage", "Hero", value=5)
-    assert why(facts, "Sage", "Hero") == "hatred", "trust, not the FEELS edge, is how an NPC feels about the player"
-
-
 def test_feuding_groups_at_war():
     facts = (person("Ash") + person("Bram") + node("Faction", "Lau", kind="family") + node("Faction", "Chan", kind="guild")
              + rel("MEMBER_OF", "Ash", "Lau") + rel("MEMBER_OF", "Bram", "Chan") + rel("FACTION_REL", "Chan", "Lau", stance="hostile"))
@@ -73,11 +78,11 @@ def test_feuding_groups_at_war():
     assert why(facts, "Bram", "Ash") == "", "a guild does not"
 
 
-def test_theft_needs_a_living_owner_who_is_not_your_ally():
+def test_theft_needs_a_living_owner():
     facts = person("Sage") + person("Ash") + rel("OWNS", "Sage", "Knife")
     goal = "theft('Ash', 'Knife', O)"
     assert answers(facts, "O", goal) == ["Sage"]
-    assert answers(facts + rel("ALLY", "Sage", "Ash"), "O", goal) == []
+    assert answers(facts + regard("Sage", "Ash", 6), "O", goal) == ["Sage"], "an old friend's things are still theirs"
     assert answers(person("Sage", dead=True) + person("Ash") + rel("OWNS", "Sage", "Knife"), "O", goal) == []
     assert answers(facts, "O", "theft('Sage', 'Knife', O)") == [], "your own things"
 
@@ -94,8 +99,9 @@ def test_taking_what_the_owner_entrusted_to_you_is_not_theft():
 def test_handing_over_a_lent_thing_keeps_it_the_owners():
     facts = person("Sage") + person("Ash") + rel("OWNS", "Sage", "Letter")
     goal = "after(give('Sage', 'Letter', 'Ash', 'Grove'), E)"
-    gift = [(e["op"], e.get("rel") or e.get("reason")) for e in answers(facts, "E", goal)]
-    assert gift == [("unlink", "OWNS"), ("link", "OWNS"), ("feel", "gave me Letter")], "a plain gift changes hands"
+    gift = [(e["op"], e.get("rel") or e.get("kind")) for e in answers(facts, "E", goal)]
+    assert gift == [("unlink", "OWNS"), ("link", "OWNS"), ("interact", "gift"), ("interact", "gift")], \
+        "a plain gift changes hands"
     assert answers(facts + rel("ENTRUSTED", "Letter", "Ash", deal="d1"), "E", goal) == [], \
         "a loan stays the owner's and is not a gift"
 
@@ -104,14 +110,13 @@ def test_forecast_names_who_would_turn_hostile_and_leaves_no_trace():
     from prolog_engine import fact
 
     facts = (person("Ash") + person("Sage") + person("Rowan", guard=True) + person("Hero", is_player=True)
-             + rel("OWNS", "Sage", "Knife") + rel("FEELS", "Sage", "Ash", value=-2)
+             + rel("OWNS", "Sage", "Knife")
              + [fact("g_sees", w, "Ash") for w in ("Rowan", "Sage", "Hero")])
     lines = answers(facts, "T", "forecast(take('Ash', 'Knife', 'Grove'), T)")
     assert lines[0] == "taking it is stealing"
-    # 守卫看见了就当罪犯；失主 -2 再 -5 = -7，跌破仇恨线；玩家的感受不替他推演
+    # 守卫看见了就当罪犯；失主只记一笔（怎么看由他自己定，不推演）；玩家的感受也不替他推演
     assert any(t.startswith("then Rowan would turn hostile (Rowan is a guard and saw Ash commit theft") for t in lines)
-    assert any(t.startswith("then Sage would turn hostile (Sage hates Ash (feeling -7))") for t in lines)
-    assert not any("Hero" in t for t in lines)
+    assert not any("Sage would" in t or "Hero" in t for t in lines)
     assert answers(facts, "x", "\\+ hyp(_)") == ["x"], "the assumptions are gone afterwards"
 
 
@@ -121,7 +126,7 @@ def test_after_a_theft_the_effects_are_plain_graph_ops():
     facts = person("Ash") + person("Sage") + rel("OWNS", "Sage", "Knife") + [fact("g_sees", "Sage", "Ash")]
     effects = answers(facts, "E", "after(take('Ash', 'Knife', 'Grove'), E)")
     ops = sorted(e["op"] for e in effects)
-    assert ops == ["add_prop", "feel", "link", "note", "report"]
+    assert ops == ["add_prop", "interact", "link", "note", "report"]
     link = next(e for e in effects if e["op"] == "link")
     assert link["rel"] == "WITNESSED" and link["props"] == {"crime": "theft", "victim": "Sage", "item": "Knife", "at": 100.0}
 
@@ -146,7 +151,8 @@ def _effects(facts, event):
 
 
 def _feels(effects):
-    return sorted((e["a"], e["b"], e["delta"]) for e in effects if e["op"] == "feel")
+    """记进关系档案的：(谁记, 关于谁, 哪种来往, 角色)。"""
+    return sorted((e["a"], e["b"], e["kind"], e["role"]) for e in effects if e["op"] == "interact")
 
 
 def test_what_you_hold_and_nobody_owns_becomes_yours():
@@ -159,33 +165,33 @@ def test_gifts_hand_over_what_is_yours_and_warm_the_receiver():
     facts = person("Ash") + person("Sage") + rel("OWNS", "Ash", "Pie")
     eff = _effects(facts, "give('Ash', 'Pie', 'Sage', 'Camp')")
     assert [(e["op"], e["a"]) for e in eff if e["op"] in ("link", "unlink")] == [("unlink", "Ash"), ("link", "Sage")]
-    assert _feels(eff) == [("Sage", "Ash", 3)]
-    # 偷来的东西转手还是原主的；还给失主再加一笔
+    assert _feels(eff) == [("Ash", "Sage", "gift", "by_me"), ("Sage", "Ash", "gift", "to_me")]
+    # 偷来的东西转手还是原主的；还给失主是 returned，不算礼物
     back = _effects(person("Ash") + person("Sage") + rel("OWNS", "Sage", "Pie"), "give('Ash', 'Pie', 'Sage', 'Camp')")
     assert not [e for e in back if e["op"] in ("link", "unlink")]
-    assert _feels(back) == [("Sage", "Ash", 3), ("Sage", "Ash", 3)]
+    assert _feels(back) == [("Sage", "Ash", "returned", "to_me")]
 
 
-def test_a_players_gift_is_trust_and_says_so():
-    facts = person("Hero", is_player=True) + person("Sage", trust_toward_player=1)
+def test_a_players_gift_is_a_gift_like_anyone_elses():
+    facts = person("Hero", is_player=True) + person("Sage")
     eff = _effects(facts, "give('Hero', 'Pie', 'Sage', 'Camp')")
-    assert _feels(eff) == [("Sage", "Hero", 2)]
-    assert [e["text"] for e in eff if e["op"] == "note"] == ["Sage trust → 3"]
+    assert ("Sage", "Hero", "gift", "to_me") in _feels(eff)  # 玩家自己那笔（by_me）引擎不记
 
 
-def test_a_kept_deal_makes_the_client_like_the_contractor():
+def test_a_kept_deal_goes_in_the_clients_dossier():
     facts = person("Ash") + person("Reed")
     eff = _effects(facts, "contract(kept, 'Reed', 'Ash', task, 'has 1 axe')")
-    assert ("Ash", "Reed", 1) in _feels(eff)
+    assert ("Ash", "Reed", "kept_word", "to_me") in _feels(eff)
 
 
 def test_an_unprovoked_attack_is_seen_and_remembered():
     from prolog_engine import fact
 
     facts = (person("Ash") + person("Bram", hp=30) + person("Cole") + person("Dana")
-             + rel("ALLY", "Bram", "Cole") + [fact("g_sees", "Dana", "Ash")])
+             + regard("Bram", "Cole", 6) + regard("Cole", "Bram", 6) + [fact("g_sees", "Dana", "Ash")])
     eff = _effects(facts, "attack('Ash', 'Bram', 'Camp')")
-    assert _feels(eff) == [("Bram", "Ash", -4), ("Cole", "Ash", -3), ("Dana", "Ash", -2)]
+    # 只记挨打的人和看见的人；没看见的朋友不记（他听说了自己会怎么想，是对话里的事）
+    assert _feels(eff) == [("Bram", "Ash", "assault", "to_me"), ("Dana", "Ash", "assault", "seen")]
     assert sorted(e["a"] for e in eff if e["op"] == "link") == ["Bram", "Dana"]
     report = next(e for e in eff if e["op"] == "report")
     assert report == {"op": "report", "crime": True, "witnesses": ["Dana"]}
@@ -208,15 +214,11 @@ def _tick(facts, prev, now):
     return answers(facts + [fact("g_tick", prev, now)], "E", "tick(E)", now=now)
 
 
-def test_feelings_drift_back_but_allies_keep_a_floor():
-    facts = (person("Ash") + person("Bram") + person("Cole")
-             + rel("FEELS", "Ash", "Bram", value=5) + rel("FEELS", "Bram", "Ash", value=-4)
-             + rel("FEELS", "Ash", "Cole", value=3) + rel("ALLY", "Ash", "Cole")
-             + rel("TENSION", "Bram", "Cole", level=2))
-    eff = _tick(facts, 20.0, 26.0)
-    got = sorted((e["rel"], e["a"], e["b"], e["delta"]) for e in eff if e["op"] == "add_rel_prop")
-    assert got == [("FEELS", "Ash", "Bram", -1), ("FEELS", "Bram", "Ash", 1), ("TENSION", "Bram", "Cole", -1)]
-    assert _tick(facts, 26.0, 30.0) == [], "once per period"
+def test_time_does_not_write_the_dossier_it_fades_when_read():
+    facts = person("Ash") + person("Bram") + rel("REGARD", "Ash", "Bram", h__gift__to_me=2, t__gift__to_me=0.0)
+    assert not [e for e in _tick(facts, 20.0, 26.0) if e["op"] == "add_rel_prop"]
+    assert answers(facts, "V", "on_mind('Ash', 'Bram', V)", now=0.0) == [2]
+    assert answers(facts, "V", "on_mind('Ash', 'Bram', V)", now=8 * 300.0) == [1.0], "gifts fade by half in 8 days"
 
 
 def test_people_heal_unless_they_were_just_hit():
@@ -227,7 +229,7 @@ def test_people_heal_unless_they_were_just_hit():
 
 
 # ---------------------------------------------------------------------
-# 盟友与朋友结的伙（content/base/rules/group_life.pl，content/rpg/rules/alliance.pl）
+# 结伙（content/base/rules/group_life.pl）
 # ---------------------------------------------------------------------
 
 def _phase(facts, phase, prev=20.0, now=26.0):
@@ -245,33 +247,18 @@ def band(name):
     return node("Faction", name, kind="band")
 
 
-def test_mutual_liking_makes_allies_and_a_band():
-    facts = person("Ash") + person("Bram") + rel("FEELS", "Ash", "Bram", value=7) + rel("FEELS", "Bram", "Ash", value=6)
-    assert _ops(_phase(facts, "bonds")) == [
-        ("link", "Ash", "Bram", None), ("link", "Bram", "Ash", None),
-        ("merge_node", "Ash's Band", None, None), ("set_prop", "Ash's Band", None, "active"),
-        ("link", "Ash", "Ash's Band", None), ("link", "Bram", "Ash's Band", None)]
-    new = _phase(facts, "bonds")[2]
-    assert new["label"] == "Faction" and new["props"]["kind"] == "band", "a band is just a group of kind band"
-    assert _phase(facts, "bonds", 26.0, 30.0) == [], "only every two game hours"
+def test_liking_each_other_no_longer_forms_or_breaks_bands():
+    """没有好感分：互相喜欢不会自动结伙，不喜欢同伴也不会退伙，两伙的立场也不跟着成员的好恶走。"""
+    from rulebook import pure
+
+    phases = {str(p) for p in pure("P", "tick_phase(_, P)")}
+    assert not phases & {"bonds", "leave", "mood", "promote"}
+    facts = (person("Ash") + person("Bram") + band("Reds") + rel("MEMBER_OF", "Ash", "Reds")
+             + rel("MEMBER_OF", "Bram", "Reds") + regard("Ash", "Bram", -7) + regard("Bram", "Ash", -7))
+    assert _phase(facts, "dissolve") == [], "two members who fell out are still a band"
 
 
-def test_joining_an_existing_band_or_bringing_two_bands_closer():
-    base = person("Ash") + person("Bram") + rel("FEELS", "Ash", "Bram", value=7) + rel("FEELS", "Bram", "Ash", value=7)
-    one = base + band("Reds") + rel("MEMBER_OF", "Ash", "Reds")
-    assert _ops(_phase(one, "bonds"))[2:] == [("link", "Bram", "Reds", None)]
-    two = one + band("Blues") + rel("MEMBER_OF", "Bram", "Blues") + rel("FACTION_REL", "Reds", "Blues", value=1, stance="neutral")
-    assert _ops(_phase(two, "bonds"))[2:] == [("set_rel_prop", "Reds", "Blues", 4), ("set_rel_prop", "Reds", "Blues", "friendly")]
-    fresh = one + band("Blues") + rel("MEMBER_OF", "Bram", "Blues")
-    assert _ops(_phase(fresh, "bonds"))[2:] == [("link", "Reds", "Blues", "friendly")]
-
-
-def test_falling_out_breaks_the_bond_and_empties_the_band():
-    facts = (person("Ash") + person("Bram") + person("Cole") + band("Reds")
-             + rel("ALLY", "Ash", "Bram") + rel("FEELS", "Ash", "Bram", value=-1)
-             + rel("MEMBER_OF", "Ash", "Reds") + rel("MEMBER_OF", "Bram", "Reds") + rel("FEELS", "Bram", "Ash", value=2))
-    assert _ops(_phase(facts, "bonds")) == [("unlink", "Ash", "Bram", None)]
-    assert _ops(_phase(facts, "leave")) == [("unlink", "Ash", "Reds", None)], "Ash no longer likes the band"
+def test_a_band_without_members_dissolves_quietly():
     lonely = person("Ash") + band("Reds") + rel("MEMBER_OF", "Ash", "Reds")
     assert _ops(_phase(lonely, "dissolve"))[:2] == [("set_prop", "Reds", None, "dissolved"), ("set_prop", "Reds", None, 26.0)]
     assert all(e["op"] == "set_prop" for e in _phase(lonely, "dissolve")), "bands are informal: no chronicle"
@@ -279,18 +266,12 @@ def test_falling_out_breaks_the_bond_and_empties_the_band():
     assert _phase(gang, "dissolve") == [], "a one-man gang is still a gang"
 
 
-def test_bands_feel_about_each_other_like_their_members_do():
-    facts = (person("Ash") + person("Bram") + band("Reds") + band("Blues")
-             + rel("MEMBER_OF", "Ash", "Reds") + rel("MEMBER_OF", "Bram", "Blues")
-             + rel("FEELS", "Ash", "Bram", value=-7) + rel("FEELS", "Bram", "Ash", value=-6))
-    assert _ops(_phase(facts, "mood")) == [("link", "Blues", "Reds", "hostile")]
-    at_war = facts + rel("FACTION_REL", "Reds", "Blues", value=-7, stance="hostile")
-    assert _ops(_phase(at_war, "mood")) == [("set_rel_prop", "Reds", "Blues", -7), ("set_rel_prop", "Reds", "Blues", "hostile")]
+def test_hostile_bands_feud():
+    at_war = (person("Ash") + person("Bram") + band("Reds") + band("Blues") + rel("MEMBER_OF", "Ash", "Reds")
+              + rel("MEMBER_OF", "Bram", "Blues") + rel("FACTION_REL", "Reds", "Blues", value=-7, stance="hostile"))
     assert answers(at_war, "x", "at_war('Ash', 'Bram')") == ["x"]
     assert answers(at_war, "x", "at_war('Ash', 'Ash')") == []
-    cool = (person("Ash") + person("Bram") + band("Reds") + band("Blues") + rel("MEMBER_OF", "Ash", "Reds")
-            + rel("MEMBER_OF", "Bram", "Blues") + rel("FACTION_REL", "Reds", "Blues", value=-7, stance="hostile"))
-    assert why(cool, "Ash", "Bram") == "war", "bands feud: members of a hostile band are enemies"
+    assert why(at_war, "Ash", "Bram") == "war", "bands feud: members of a hostile band are enemies"
 
 
 # ---------------------------------------------------------------------
@@ -319,10 +300,11 @@ def test_hit_back_when_attacked():
     assert c["plan"] == [["attack", ["Ash", "Bram", "Camp"]]] and c["text"] == "Fights Bram (attacked me)"
 
 
-def test_mere_hatred_only_fights_when_clearly_stronger():
-    hate = rel("FEELS", "Ash", "Bram", value=-8)
-    assert _react(_arena(hp=50) + hate, "Ash") is None, "as strong as Bram: keeps away"
-    assert _react(_arena(hp=50, power_level=5) + hate, "Ash")["goal"] == "Defeat enemy"
+def test_a_mere_feud_only_fights_when_clearly_stronger():
+    feud = (node("Faction", "Lau", kind="family") + node("Faction", "Chan", kind="guild")
+            + rel("MEMBER_OF", "Ash", "Lau") + rel("MEMBER_OF", "Bram", "Chan") + rel("FACTION_REL", "Chan", "Lau", stance="hostile"))
+    assert _react(_arena(hp=50) + feud, "Ash") is None, "as strong as Bram: keeps away"
+    assert _react(_arena(hp=50, power_level=5) + feud, "Ash")["goal"] == "Defeat enemy"
 
 
 def test_run_when_losing_and_hurt():

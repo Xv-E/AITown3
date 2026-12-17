@@ -16,8 +16,8 @@
     { "op": "prop_gte", "entity": "@b", "label": "Person", "prop": "hp", "value": 1, "message": "@b is dead" }
   ],
   "effects": [
-    { "op": "link", "a": "@a", "a_label": "Person", "b": "@b", "b_label": "Person", "rel": "KNOWS",
-      "bidirectional": true }
+    { "op": "interact", "a": "@a", "b": "@b", "kind": "met", "role": "with", "amount": 0, "log": false },
+    { "op": "interact", "a": "@b", "b": "@a", "kind": "met", "role": "with", "amount": 0, "log": false }
   ],
   "pddl_preconditions": ["(at ?a ?l)", "(at ?b ?l)", "(alive ?a)", "(alive ?b)"],
   "pddl_effects": ["(knows ?a ?b)", "(knows ?b ?a)"]
