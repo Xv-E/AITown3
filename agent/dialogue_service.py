@@ -2252,8 +2252,8 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
             dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), f"No deal: {note}") if x)
         return None
     mine = [t for t in deal["terms"] if t["by"] == speaker_b and t.get("todo")]
-    things = [t["what"] for t in mine if t["kind"] == "give"]
-    done = [t.get("said") or "" for t in mine if t["kind"] == "do"]
+    things = [t.get("what") or deals.describe(t) for t in mine if t["kind"] in ("goal", "give") and not t.get("task")]
+    done = [t.get("said") or "" for t in mine if t.get("task") or t["kind"] == "do"]
     if things:
         dialogue["promised"] = ", ".join(x for x in (dialogue.get("promised"), ", ".join(things)) if x)
     if done:
@@ -2263,9 +2263,10 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
         dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), note) if x)
     if one_sided and memory is not None:  # 只是她答应对方：照原来的说法记进双方记忆
         for t in mine:
-            if t["kind"] == "give":
-                mine_line = f"I promised {speaker_a} at {location} to get them {t['what']}."
-                their_line = f"{speaker_b} promised at {location} to get me {t['what']}."
+            if not t.get("task") and t["kind"] != "do":
+                what = t.get("what") or deals.describe(t)
+                mine_line = f"I promised {speaker_a} at {location} to get them {what}."
+                their_line = f"{speaker_b} promised at {location} to get me {what}."
             else:
                 mine_line = f"I told {speaker_a} at {location} I would {t.get('said')}."
                 their_line = f"{speaker_b} told me at {location} they would {t.get('said')}."

@@ -93,6 +93,8 @@ def listed(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def goal_key(goal: Dict[str, Any]) -> str:
     """一个目标认作同一件事的写法：目标 | 对象 | 参数（不分大小写）。"""
     args = ",".join(str(a) for a in goal.get("args") or [])
+    if goal.get("conditions"):  # Achieve：几条条件就是这件事
+        args = json.dumps(goal["conditions"], sort_keys=True, ensure_ascii=False)
     return f"{goal.get('goal')}|{goal.get('target_entity') or ''}|{args}".lower()
 
 
@@ -303,6 +305,16 @@ def close(world: Any, who: str, todo_key: str, *, status: str = "cancelled") -> 
     return hit
 
 
+def update_goal(world: Any, who: str, todo_key: str, goal: Dict[str, Any]) -> None:
+    """改一条的目标（约定里"至少几件"往上挪了，deals._rebase）。key 不变（按约定和条款记的）。"""
+    items = load(world, who)
+    for t in items:
+        if key(t) == todo_key:
+            t["goal"] = dict(goal)
+            save(world, who, items)
+            return
+
+
 def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: float, text_: str = "",
              why: str = "", source: str = "promise",
              extra: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
@@ -312,7 +324,7 @@ def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: 
     for_whom = str(for_whom or "").strip()
     if not for_whom or for_whom == who or not isinstance(goal, dict) or not goal.get("goal"):
         return None
-    goal = {k: goal[k] for k in ("goal", "target_entity", "args") if goal.get(k)}
+    goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions") if goal.get(k)}
     todo = {"type": "task", "for": for_whom, "goal": goal, "text": str(text_ or "").strip()[:80],
             "why": str(why or "")[:200], "since": float(now), "source": source}
     todo.update(extra or {})
@@ -455,6 +467,8 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
         if is_chore(t):
             keep.append(t)  # 杂务由 sync_chores 管
         elif is_task(t):
+            if not t.get("done") and not t.get("deal") and (t.get("goal") or {}).get("conditions"):
+                t["done"] = _conditions_hold(world, t["goal"]["conditions"])  # 还东西这类：条件成立就办成了
             (done if t.get("done") else keep).append(t)
         elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
             t["done"] = True
@@ -464,6 +478,15 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     if done:
         save(world, who, keep)
     return done
+
+
+def _conditions_hold(world: Any, conditions: List[Dict[str, Any]]) -> bool:
+    from graph_ops import check_all
+
+    try:
+        return bool(check_all(world, list(conditions), {})[0])
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: float) -> List[Dict[str, Any]]:

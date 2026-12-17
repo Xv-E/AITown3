@@ -1,18 +1,18 @@
 {
   "name": "deal",
   "category": "trade",
-  "description": "Make a trade the rules work out (who gives what, who pays): planned trades come out as this step",
+  "description": "Make a deal: one side sees that the goal comes true, the other pays what the rules ask (planned deals come out as this step)",
   "duration": 1.0,
   "planning": false,
   "params": [
     { "name": "c", "type": "Person", "source": "self" },
-    { "name": "type", "type": "Text", "source": "" },
-    { "name": "args", "type": "Text", "source": "" },
+    { "name": "with", "type": "Text", "source": "" },
+    { "name": "goal", "type": "Text", "source": "" },
     { "name": "cash", "type": "Text", "source": "" }
   ],
   "requires": [],
   "effects": [
-    { "op": "contract", "type": "@type", "args": "@args" }
+    { "op": "contract", "with": "@with", "goal": "@goal", "cash": "@cash" }
   ],
-  "narrative": "@c makes a deal (@type)."
+  "narrative": "@c makes a deal with @with."
 }

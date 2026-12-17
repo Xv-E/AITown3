@@ -399,6 +399,33 @@ def _cash_props() -> Dict[str, Any]:
     return props
 
 
+def hold(world: Any, who: str, n: Any) -> int:
+    """押出 who 的 n 张钞票（约定成交时，agent/deals.py）：从她那叠里拿走，记在约定上，办成了放给对方、没办成退回。
+    返回押了几张（她有多少押多少；成交前已查过够不够）。"""
+    import stacks
+
+    try:
+        n = int(math.floor(float(n or 0)))
+    except (TypeError, ValueError):
+        return 0
+    if n <= 0 or not who:
+        return 0
+    rows = world.run_query(
+        f"MATCH (:Person {{name: $w}})-[:HAS_ITEM]->(i:Item) WHERE {stacks.kind_expr('i')} = $k "
+        "RETURN i.name AS n ORDER BY coalesce(i.count, 1) DESC", w=who, k=KIND) or []
+    got = 0
+    for r in rows:
+        if got >= n:
+            break
+        got += stacks.consume(world, str(r["n"]), n - got)
+    return got
+
+
+def release(world: Any, who: str, n: Any) -> int:
+    """押着的钱放出来给 who（办成的人，或者退回给付钱的人）。"""
+    return mint(world, who, n)
+
+
 def mint(world: Any, who: str, n: Any) -> int:
     """凭空给 who n 张钞票（建世界时的起始钱、旧存档换算）：加到她那一叠上。平时付钱用 pay，钱不会凭空多出来。"""
     import stacks

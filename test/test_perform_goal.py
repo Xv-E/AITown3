@@ -1,4 +1,4 @@
-"""决策里的内容动作：模型写 "Order bowl of stew" + Counter1 时改成 Perform action order_bowl_of_stew [Counter1]；
+"""决策里的内容动作：模型写 "Ring bell" + Counter1 时改成 Perform action ring_bell [Counter1]；
 提示词列出能做的动作；规划器补上 here / self，东西在别处就先走过去。不连 Neo4j。"""
 
 from __future__ import annotations
@@ -6,11 +6,23 @@ from __future__ import annotations
 import pytest
 
 
+BELL = {"name": "ring_bell", "category": "service", "description": "Ring the bell on the diner counter",
+        "duration": 0.5,
+        "params": [{"name": "c", "type": "Person", "source": "self"}, {"name": "k", "type": "Item", "source": "ground"},
+                   {"name": "l", "type": "Location", "source": "here"}],
+        "requires": [{"op": "person_at", "person": "@c", "location": "@l"},
+                     {"op": "item_at", "entity": "@k", "location": "@l"}],
+        "effects": [{"op": "set_prop", "entity": "@k", "label": "Item", "prop": "rung", "value": True}]}
+
+
 @pytest.fixture
 def diner():
     import content
 
-    return content.use_packs(["diner"])
+    reg = content.use_packs(["diner"])
+    reg.actions["ring_bell"] = BELL  # 一个点名地上东西的内容动作（测试用）
+    yield reg
+    reg.actions.pop("ring_bell", None)
 
 
 def test_performable_actions_are_the_plain_content_actions(diner):
@@ -18,7 +30,7 @@ def test_performable_actions_are_the_plain_content_actions(diner):
 
     acts = {a["name"]: a for a in performable_actions()}
     # 地上的 Item 是"那里的某件东西"，要点名；here 的 Location 才是自己补的地方
-    assert acts["order_bowl_of_stew"]["args"] == [("k", "Item")]
+    assert acts["ring_bell"]["args"] == [("k", "Item")]
     assert acts["sleep"]["args"] == []
     # 走路、给、拿有自己的目标
     assert not {"move", "give", "pick_up", "attack"} & set(acts)
@@ -28,18 +40,18 @@ def test_goal_terms_list_the_actions(diner):
     from goal_terms import performable_actions_text
 
     text = performable_actions_text()
-    assert 'target_entity="order_bowl_of_stew", args=[<item>]: Order a bowl of stew' in text
+    assert 'target_entity="ring_bell", args=[<item>]: Ring the bell on the diner counter' in text
     assert 'target_entity="sleep":' in text
 
 
 def test_an_action_verb_becomes_perform_action(diner):
     from goal_terms import normalize_goal
 
-    order = ("Perform action", "order_bowl_of_stew", ["Counter1"])
-    assert normalize_goal("Order bowl of stew", "Counter1") == order
+    order = ("Perform action", "ring_bell", ["Counter1"])
+    assert normalize_goal("Ring bell", "Counter1") == order
     assert normalize_goal("Sleep", None) == ("Perform action", "sleep", [])
-    assert normalize_goal("Perform action", "Counter1", [], "order_bowl_of_stew") == order
-    assert normalize_goal("Perform action", "order_bowl_of_stew", ["Counter1"]) == order
+    assert normalize_goal("Perform action", "Counter1", [], "ring_bell") == order
+    assert normalize_goal("Perform action", "ring_bell", ["Counter1"]) == order
     # 真正的目标、编不出来的照旧（后面回退到 Gain information）
     assert normalize_goal("Collect item", "Counter1") == ("Collect item", "Counter1", [])
     assert normalize_goal("Dance wildly", "Keeper") == ("Dance wildly", "Keeper", [])
@@ -48,8 +60,8 @@ def test_an_action_verb_becomes_perform_action(diner):
 def test_decider_turns_an_action_verb_into_a_plan_goal(diner):
     from multi_step_decider import MultiStepDecider
 
-    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Order bowl of stew", "target_entity": "Counter1"})
-    assert (syn.final_goal, syn.target_entity, syn.args) == ("Perform action", "order_bowl_of_stew", ["Counter1"])
+    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Ring bell", "target_entity": "Counter1"})
+    assert (syn.final_goal, syn.target_entity, syn.args) == ("Perform action", "ring_bell", ["Counter1"])
     syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Go to location", "target_entity": "Cottage",
                                                           "args": ["x"]})
     assert syn.args == []
@@ -75,15 +87,15 @@ def test_perform_walks_to_the_thing_first(diner, monkeypatch):
     monkeypatch.setattr(goal_planner, "_plan_go_to_location",
                         lambda w, c, where, explore=False: goal_planner.PlanResult(
                             success=True, plan=[("move", [c, "Yard", where])]))
-    res = goal_planner._plan_perform_action(Lab(), "Ada", {"target_entity": "order_bowl_of_stew", "args": ["Counter1"]})
+    res = goal_planner._plan_perform_action(Lab(), "Ada", {"target_entity": "ring_bell", "args": ["Counter1"]})
     assert res.success, res.error
-    assert res.plan == [("move", ["Ada", "Yard", "Diner"]), ("order_bowl_of_stew", ["Ada", "Counter1", "Diner"])]
+    assert res.plan == [("move", ["Ada", "Yard", "Diner"]), ("ring_bell", ["Ada", "Counter1", "Diner"])]
 
 
 def test_perform_with_nowhere_to_walk_does_it_on_the_spot(diner):
     import goal_planner
 
-    act = "order_bowl_of_stew"
+    act = "ring_bell"
     res = goal_planner._plan_perform_action(Lab(counter_at=None), "Ada", {"target_entity": act, "args": ["Counter1"]})
     assert res.plan == [(act, ["Ada", "Counter1", "Yard"])]
     # 全给了照旧

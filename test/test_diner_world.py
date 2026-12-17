@@ -73,7 +73,8 @@ def test_a_hungry_customer_buys_a_bowl_off_the_counter():
     deals = deals_for(snap, "Oskar", offers=[("Marta", "bowl_of_stew")])
     _, plan = _solve(compile_pddl(snap, "Oskar", FOOD, config=PlanningConfig(extra_actions=deals)))
     assert plan == [("move", ["Oskar", "Square", "Diner"]),
-                    ("deal", ["Oskar", "buy", '{"kind":"bowl_of_stew","seller":"Marta"}', "1"])], plan
+                    ("deal", ["Oskar", "Marta", '[{"item":"kind:bowl_of_stew","op":"has_item","person":"Oskar"}]', "1"]),
+                    ("await_deal", ["Oskar", "Marta", '[{"item":"kind:bowl_of_stew","op":"has_item","person":"Oskar"}]'])], plan
     assert deals_for(snap, "Oskar") == [], "not on sale: nothing to buy"
     c = compile_pddl(snap, "Oskar", FOOD, config=PlanningConfig(exclude_actions={"craft_bowl_of_stew"}))
     assert not solve_pddl(c.domain, c.problem, engines=["unified_planning"])["success"], "and taking it is stealing"
@@ -115,7 +116,8 @@ def test_the_owner_walks_to_the_market_and_buys_produce():
     _, plan = _solve(compile_pddl(snap, "Marta", [{"op": "has_item", "person": "@self", "item": "kind:produce"}],
                                   config=PlanningConfig(extra_actions=deals)))
     assert plan == [("move", ["Marta", "Diner", "Square"]), ("move", ["Marta", "Square", "Market"]),
-                    ("deal", ["Marta", "buy", '{"kind":"produce","seller":"Bo"}', "1"])], plan
+                    ("deal", ["Marta", "Bo", '[{"item":"kind:produce","op":"has_item","person":"Marta"}]', "1"]),
+                    ("await_deal", ["Marta", "Bo", '[{"item":"kind:produce","op":"has_item","person":"Marta"}]'])], plan
 
 
 def test_the_world_file_loads_and_validates():

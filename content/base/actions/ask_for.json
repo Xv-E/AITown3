@@ -1,0 +1,87 @@
+{
+  "name": "ask_for",
+  "category": "trade",
+  "description": "Ask the owner to hand you a thing of theirs that a deal lets you use (you carry their letter, use their key): it stays theirs",
+  "duration": 0.5,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "o",
+      "type": "Person",
+      "source": "people_here"
+    },
+    {
+      "name": "i",
+      "type": "Item",
+      "source": ""
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "neq",
+      "a": "@c",
+      "b": "@o",
+      "message": "You already have it"
+    },
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "person_at",
+      "person": "@o",
+      "location": "@l"
+    },
+    {
+      "op": "has_rel",
+      "a": "@o",
+      "a_label": "Person",
+      "b": "@i",
+      "b_label": "Item",
+      "rel": "OWNS",
+      "directed": true,
+      "message": "@i is not @o's to hand over"
+    },
+    {
+      "op": "has_item",
+      "person": "@o",
+      "item": "@i",
+      "message": "@o doesn't have @i"
+    },
+    {
+      "op": "may_use",
+      "person": "@c",
+      "item": "@i",
+      "message": "No deal lets you use @i"
+    }
+  ],
+  "effects": [
+    {
+      "op": "unlink",
+      "a": "@o",
+      "a_label": "Person",
+      "b": "@i",
+      "b_label": "Item",
+      "rel": "HAS_ITEM"
+    },
+    {
+      "op": "link",
+      "a": "@c",
+      "a_label": "Person",
+      "b": "@i",
+      "b_label": "Item",
+      "rel": "HAS_ITEM"
+    }
+  ],
+  "narrative": "@o hands @c @i."
+}

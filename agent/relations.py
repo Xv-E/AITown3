@@ -42,7 +42,16 @@ def after_action(world, actor: str, action: str, params: Dict[str, str], *, at: 
         todos.on_action(world, actor, action, list(params.values()), capability=cap)  # 答应做的事做成了：待办核销
     except Exception:  # noqa: BLE001
         pass
-    return consequences(world, actor, action, params, at=at)  # 有人买 → 更抢手、上架……都是规则
+    out = consequences(world, actor, action, params, at=at)  # 有人买 → 更抢手、上架……都是规则
+    try:  # 约定里的目标：这个动作之后成立了的，记下是谁办成的（agent/deals.py）
+        import deals
+
+        notes = deals.check(world, actor, now=at)
+        if notes:
+            out["notes"] = list(out.get("notes") or []) + notes
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def consequences(world, actor: str, action: str, params: Dict[str, str], *, at: float = 0.0) -> Dict[str, Any]:

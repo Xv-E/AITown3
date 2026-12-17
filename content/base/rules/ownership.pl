@@ -26,11 +26,8 @@ given(G, I, R, T, _{op: interact, a: G, b: R, kind: gift, role: by_me, text: Why
 given(G, I, R, T, _{op: interact, a: R, b: G, kind: returned, role: to_me, text: Why, at: T}) :-
     owner(I, R), format(atom(Why), "~w gave my ~w back", [G, I]).
 
-% 买卖：东西归买的人；双方各记一笔
-after(buy(C, I, S, _), E) :- now(T), traded(C, S, I, C, T, E).
-after(sell(C, I, B, _), E) :- now(T), traded(C, B, I, B, T, E).
-% 在店面容器（diner 柜台）里买：卖家是容器的主人
-after(buy_from(C, I, Box, _), E) :- rel('OWNS', S, Box), now(T), traded(C, S, I, C, T, E).
+% 买卖（约定，agent/deals.py）：卖的人自己的东西到了买的人手上就归买的人（deals._transfer）；
+% 关系档案里记的走办成约定的后果（contracts.pl）。traded/6 留给内容包自己写的交易后果用
 
 traded(_, _, I, Buyer, _, _{op: unlink, a: O, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
     owner(I, O), O \== Buyer.

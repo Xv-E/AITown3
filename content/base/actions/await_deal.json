@@ -1,0 +1,14 @@
+{
+  "name": "await_deal",
+  "category": "trade",
+  "description": "Wait for a deal already made to come through before the steps that need it (planned waits come out as this step)",
+  "duration": 0.0,
+  "planning": false,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "deal", "type": "Text", "source": "" }
+  ],
+  "requires": [],
+  "effects": [],
+  "narrative": "@c waits for a deal to come through."
+}

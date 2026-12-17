@@ -178,12 +178,10 @@ def test_a_players_gift_is_a_gift_like_anyone_elses():
     assert ("Sage", "Hero", "gift", "to_me") in _feels(eff)  # 玩家自己那笔（by_me）引擎不记
 
 
-def test_a_deal_moves_the_thing_and_both_sides_like_it():
-    facts = person("Ash") + person("Reed") + rel("OWNS", "Reed", "Axe")
-    eff = _effects(facts, "buy('Ash', 'Axe', 'Reed', 'Market')")
-    assert [(e["op"], e["a"], e["b"]) for e in eff if e["op"] in ("link", "unlink")] == [
-        ("unlink", "Reed", "Axe"), ("link", "Ash", "Axe")]
-    assert _feels(eff) == [("Ash", "Reed", "trade", "with"), ("Reed", "Ash", "trade", "with")]
+def test_a_kept_deal_goes_in_the_clients_dossier():
+    facts = person("Ash") + person("Reed")
+    eff = _effects(facts, "contract(kept, 'Reed', 'Ash', task, 'has 1 axe')")
+    assert ("Ash", "Reed", "kept_word", "to_me") in _feels(eff)
 
 
 def test_an_unprovoked_attack_is_seen_and_remembered():

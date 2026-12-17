@@ -128,6 +128,8 @@ class PlanningConfig:
     # 这次规划临时加的动作（同内容包格式；可带 decode_as = {"action", "args"} 还原成哪个游戏动作），
     # 如委托板上的委托（agent/contract_types.py 的 planning_actions）
     extra_actions: List[Dict[str, Any]] = field(default_factory=list)
+    # 可以用这几个人的东西（钱除外）：成交前给接活的人规划一次，看他要用委托人的哪几样（agent/contract_types.py）
+    usable_from: Set[str] = field(default_factory=set)
 
     @staticmethod
     def from_dict(d: Optional[Dict[str, Any]]) -> "PlanningConfig":
@@ -145,6 +147,7 @@ class PlanningConfig:
             exclude_kinds={x.lower() for x in strs("exclude_kinds")},
             keep_items=strs("keep_items"),
             require_actions=strs("require_actions"),
+            usable_from=strs("usable_from"),
             unroll_counters=bool(d.get("unroll_counters", True)),
             count_items=bool(d.get("count_items", True)),
             count_min=int(d.get("count_min", 3)),
@@ -213,19 +216,27 @@ def load_snapshot(world) -> Snapshot:
     return snap
 
 
-def mark_theirs(snap: Snapshot, me: str) -> Snapshot:
+def mark_theirs(snap: Snapshot, me: str, usable_from: Any = ()) -> Snapshot:
     """规划用：归别人（还活着的人）的东西记 theirs = true。拿东西的动作（take_out / pick_up / loot）
     的 plan_requires 不拿 theirs 的：规划器不替她计划去偷；她自己（大模型）要拿照样能拿，后果走偷窃规则。
+    她有使用权的（约定里 ENTRUSTED 给她的，agent/deals.py；或者 usable_from 里那几个人的东西，钱除外——
+    成交前算她要用委托人的哪几样）不算别人的，记 usable = true：在别人手上的可以跟主人要（ask_for）。
     返回新的快照（objects 是新的 dict），不改传进来的。"""
     owner = {b: a for a, b in snap.edges.get("OWNS", ())}
+    lent = {i for i, p in snap.edges.get("ENTRUSTED", ()) if p == me}
+    usable_from = set(usable_from or ())
     objects = dict(snap.objects)
-    for item, who in owner.items():
+    for item, who in list(owner.items()) + [(i, "") for i in lent if i not in owner]:
         if who == me or item not in objects or objects[item][0] != "Item":
             continue
-        label, props = objects.get(who) or ("", {})
-        if label != "Person" or float((props or {}).get("hp", 1) or 0) <= 0:
+        props = objects[item][1] or {}
+        if item in lent or (who in usable_from and str(props.get("item_kind") or "") != "cash"):
+            objects[item] = ("Item", {**props, "usable": True})
             continue
-        objects[item] = ("Item", {**(objects[item][1] or {}), "theirs": True})
+        label, pprops = objects.get(who) or ("", {})
+        if label != "Person" or float((pprops or {}).get("hp", 1) or 0) <= 0:
+            continue
+        objects[item] = ("Item", {**props, "theirs": True})
     return Snapshot(objects=objects, location=snap.location, holder=snap.holder, edges=snap.edges)
 
 
@@ -472,6 +483,77 @@ def _planned_effects(effects: Any) -> List[Dict[str, Any]]:
     return [e for e in effects or [] if not (isinstance(e, dict) and e.get("op") == "contract")]
 
 
+def achieve_ops(conditions: List[Dict[str, Any]], archetypes: Any = ()) -> List[List[Dict[str, Any]]]:
+    """效果 achieve 的规划形式：让这些条件成立（别人答应替她办的事，agent/contract_types.py），
+    翻译成一般的效果；有"或"（any）时是几种做法，返回每一种的效果列表。
+      has_item P kind:x [count n]   P 手上多 n 件那一类的（新的：东西怎么来的不管）
+      has_item P 某件                那一件到了 P 手上
+      item_at / person_at            挪到那里
+      prop_eq / prop_gte / prop_lte  属性变成那个值（布尔的 prop_neq 取反）
+      has_rel / not_has_rel          连上 / 断开
+      neq                            只是约束，没有效果
+    其余的条件没有效果形式：Unsupported。"""
+    alts: List[List[Dict[str, Any]]] = [[]]
+    for c in conditions or []:
+        mine = _achieve_one(c, archetypes)
+        alts = [a + b for a in alts for b in mine]
+    return alts
+
+
+def _achieve_one(c: Dict[str, Any], archetypes: Any) -> List[List[Dict[str, Any]]]:
+    op = c.get("op")
+    if op == "any":
+        out: List[List[Dict[str, Any]]] = []
+        for sub in c.get("of") or []:
+            out += _achieve_one(sub, archetypes)
+        if not out:
+            raise Unsupported("any with nothing in it")
+        return out
+    if op == "neq":
+        return [[]]
+    if op == "has_item":
+        item = str(c.get("item") or "")
+        if item.lower().startswith("kind:"):
+            kind = item[len("kind:"):].strip().lower()
+            n = max(1, _int_value(c.get("count")) or 1)
+            spawn = {"op": "spawn_item", "held_by": c["person"], ("archetype" if kind in archetypes else "item_kind"): kind}
+            return [[dict(spawn) for _ in range(n)]]
+        return [[{"op": "hand", "item": item, "to": c["person"]}]]
+    if op == "item_at":
+        return [[{"op": "relocate", "entity": c["entity"], "to": c["location"]}]]
+    if op == "person_at":
+        return [[{"op": "relocate", "entity": c["person"], "to": c["location"]}]]
+    if op in ("prop_eq", "prop_gte", "prop_lte"):
+        return [[{"op": "set_prop", "entity": c["entity"], "label": c.get("label") or "Item", "prop": c["prop"],
+                  "value": c.get("value")}]]
+    if op == "prop_neq" and isinstance(c.get("value"), bool):
+        return [[{"op": "set_prop", "entity": c["entity"], "label": c.get("label") or "Item", "prop": c["prop"],
+                  "value": not c["value"]}]]
+    if op in ("has_rel", "not_has_rel"):
+        base = {k: c[k] for k in ("a", "b", "rel", "a_label", "b_label") if k in c}
+        if op == "has_rel":
+            return [[dict(base, op="link")]]
+        return [[dict(base, op="unlink", bidirectional=True)]]
+    raise Unsupported(f"condition '{op}' has no effect form")
+
+
+def expand_achieve(spec: Dict[str, Any], archetypes: Any = ()) -> List[Dict[str, Any]]:
+    """动作里的 achieve 效果换成一般的效果（achieve_ops）；有几种做法就是几个动作（--a1、--a2…，还原成同一个）。"""
+    effects = list(spec.get("effects") or [])
+    if not any(isinstance(e, dict) and e.get("op") == "achieve" for e in effects):
+        return [spec]
+    alts: List[List[Dict[str, Any]]] = [[]]
+    for e in effects:
+        if isinstance(e, dict) and e.get("op") == "achieve":
+            mine = achieve_ops(list(e.get("conditions") or []), archetypes)
+            alts = [a + b for a in alts for b in mine]
+        else:
+            alts = [a + [e] for a in alts]
+    if len(alts) == 1:
+        return [dict(spec, effects=alts[0])]
+    return [dict(spec, name=f"{spec['name']}--a{i}", effects=a) for i, a in enumerate(alts, 1)]
+
+
 _MONEY = "coins"  # 规划里钱数的名字：手上几张钞票（agent/money.py 的 with_cash_counts 写进快照）
 
 
@@ -501,8 +583,13 @@ class Compiler:
         self.cfg = cfg
         self.content = content
         # 调用方额外给的动作（同内容包格式），例如任务线验证里的「完成第 k 阶段」
-        self.extra_actions = list(extra_actions or []) + list(getattr(cfg, "extra_actions", None) or [])
         self.report = CompileReport()
+        self.extra_actions = []
+        for spec in list(extra_actions or []) + list(getattr(cfg, "extra_actions", None) or []):
+            try:
+                self.extra_actions += expand_achieve(spec, getattr(content, "archetypes", {}) or {})
+            except Unsupported as e:
+                self.report.add(str(spec.get("name")), "achieve", f"skipped: {e}")
         self.objs: Dict[str, Obj] = {}
         self.by_name: Dict[str, str] = {}
         self.preds: Dict[str, List[str]] = {}
@@ -724,6 +811,9 @@ class Compiler:
         不然只预留 spawn_pool（2）个时，规划器以为最多只能砍两根木头。"""
         need = 0
         for c in goal or []:
+            if c.get("op") == "has_item" and _int_value(c.get("count")):
+                need = max(need, int(_int_value(c.get("count")) or 0))
+                continue
             if c.get("op") not in ("prop_lte", "prop_gte"):
                 continue
             who = self.character if c.get("entity") in ("@self", "@actor") else str(c.get("entity") or "")
@@ -843,6 +933,10 @@ class Compiler:
             return [[self._rel("LOCATED_AT", self._term(cond["entity"], env), self._term(cond["location"], env))]]
         if op == "not_held":
             return [[self._held(self._term(cond["item"], env)).negate()]]
+        if op == "may_use":
+            # 约定给的使用权（mark_theirs 记的 usable）；执行时问 deals.may_use
+            return self._cond({"op": "prop_eq", "entity": cond["item"], "label": "Item", "prop": "usable",
+                               "value": True}, env)
         if op == "money_gte":
             # 钱（agent/money.py）：主规划不管（coins 在 drop_props 里）；带钱再求一次时比手上钞票数（快照里的 coins）
             if _MONEY in cfg.drop_props:
@@ -973,6 +1067,13 @@ class Compiler:
             if e.type == "item":
                 self._drop_holder(w, e)
             w.eff.append(Eff(self._rel("LOCATED_AT", e, to).text, "located-at"))
+            return w
+        if kind == "hand":
+            # 那一件到了 to 手上（achieve 的 has_item）：先从原来的人手上拿掉
+            e, to = self._term(op["item"], env), self._term(op["to"], env)
+            self._drop_holder(w, e)
+            w.eff.append(Eff(self._rel("HAS_ITEM", to, e).text, "has-item"))
+            w.eff.append(Eff(self._held(e).text, "held"))
             return w
         if kind == "delete_entity":
             e = self._term(op["entity"], env)
@@ -1180,7 +1281,9 @@ class Compiler:
         decode = [v for v, _ in params]
         source = name
         how = spec.get("decode_as")
-        if isinstance(how, dict) and how.get("action"):
+        if isinstance(how, dict) and how.get("skip"):
+            source, decode = "", []  # 只在规划里有的一步（约定办成、收钱），计划里不出现
+        elif isinstance(how, dict) and how.get("action"):
             # 临时加的动作还原成游戏里的哪个动作、哪些参数（@x = 这个动作的参数，别的原样）
             source = str(how["action"])
             decode = [env[a[1:]].text if isinstance(a, str) and a.startswith("@") and a[1:] in env else str(a)
@@ -1317,7 +1420,19 @@ class Compiler:
                 return f"@{var}"
             return value
 
-        conds = [{k: bind(v) for k, v in c.items()} for c in goal]
+        conds = []
+        for c in goal:
+            n = _int_value(c.get("count")) if c.get("op") == "has_item" else None
+            c = {k: v for k, v in c.items() if k != "count"} if c.get("op") == "has_item" else c
+            item = str(c.get("item") or "")
+            if n is None or n <= 1 or not item.lower().startswith("kind:"):
+                conds.append({k: bind(v) for k, v in c.items()})
+                continue
+            # 某类东西至少 n 件：n 件两两不同的（一模一样的东西之后按数量算：_collapse_counts）
+            mine = [{k: bind(v) for k, v in c.items()} for _ in range(n)]
+            conds += mine
+            vs = [m["item"] for m in mine]
+            conds += [{"op": "neq", "a": x, "b": y} for k, x in enumerate(vs) for y in vs[k + 1:]]
         alts: Alts = [list(extra)]
         for c in conds:
             try:
@@ -2465,7 +2580,7 @@ class Compiler:
         out: List[PlanStep] = []
         for name, args in plan:
             s = by_name.get(str(name).lower())
-            if s is None or s.goal:
+            if s is None or s.goal or not s.source:
                 continue
             bind: Dict[str, str] = {}
             for (var, _), arg in zip(dict.fromkeys(s.params), args):
@@ -2516,7 +2631,8 @@ def compile_pddl(
 ) -> Compiled:
     from content import get_content
 
-    comp = Compiler(mark_theirs(snap, character), character, config or load_config(), content or get_content(),
+    cfg = config or load_config()
+    comp = Compiler(mark_theirs(snap, character, cfg.usable_from), character, cfg, content or get_content(),
                     extra_actions)
     comp.compile(_as_goal(goal))
     return Compiled(comp.domain(), comp.problem(), comp.report, comp)

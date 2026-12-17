@@ -161,15 +161,14 @@ def _parse_json(text: str) -> Optional[Dict[str, Any]]:
 
 @extension("make_deal")
 def make_deal(world, effect: Dict[str, Any]) -> List[Any]:
-    """规则成交一笔约定（{"deal": {parties, terms, location}, "at": 时刻}），如店里的人问过客人、客人点了菜。
-    记成约定（contract_types.make → deals.make）：要人办的条款进各人待办，付钱的轮到时由代码转手。
-    type：哪种合约（不写就是 order）。"""
+    """规则成交一笔约定（{"client", "contractor", "goal": 条件列表, "at": 时刻}），如店里的人问过客人、客人点了菜。
+    同玩家、大模型点名的一样走 contract_types.place：规则定价钱，钱押出来，目标进接活的人的待办。"""
     import rulebook
-    from contract_types import make
+    from contract_types import place
 
-    spec = effect.get("deal")
-    if not isinstance(spec, dict):
+    client, contractor = str(effect.get("client") or ""), str(effect.get("contractor") or "")
+    if not client or not contractor:
         return []
-    deal, said = make(world, spec, now=float(effect.get("at") or 0.0), memory=rulebook._memory[0],
-                      type_=str(effect.get("type") or spec.get("type") or "order"))
+    deal, said = place(world, client, contractor, effect.get("goal") or [], now=float(effect.get("at") or 0.0),
+                       memory=rulebook._memory[0])
     return [{"op": "note", "text": said}] if said else []

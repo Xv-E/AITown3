@@ -21,11 +21,12 @@ def every_pack():
 
 
 # 计划里的交易（contract_types.planning_deals 翻译的，还原成 deal）：cash 参数是她这一笔净付多少
-BUY_AXE = ("deal", ["Kai", "buy", '{"kind":"axe","seller":"Reed"}', "8"])
+BUY_AXE = ("deal", ["Kai", "Reed", '[{"item":"kind:axe","op":"has_item","person":"Kai"}]', "8"])
+AXE_COMES = ("await_deal", BUY_AXE[1][:3])  # 成交以后"等它办成"：斧子到手在这一步
 
 
 def sell(item, cash):
-    return ("deal", ["Kai", "sell", f'{{"buyer":"Reed","item":"{item}"}}', f"{-cash}"])
+    return ("deal", ["Kai", "Reed", f'[{{"item":"{item}","op":"has_item","person":"Reed"}}]', f"{-cash}"])
 
 
 def test_spending_and_earning_actions_are_read_from_content(every_pack):
@@ -33,10 +34,10 @@ def test_spending_and_earning_actions_are_read_from_content(every_pack):
     spend, earn = money.money_actions(every_pack)
     assert spend["deal"].cash_arg == 3
     assert not {"buy", "sell", "buy_from"} & (set(spend) | set(earn))
-    deals = [{"name": "deal--sell--Reed--Fish1", "deal": {"net": -6.0, "at": "River", "gives": "Fish1"}},
-             {"name": "deal--buy--axe--Reed", "deal": {"net": 8.0, "at": "River", "gives": ""}}]
+    deals = [{"name": "deal--Reed--Fish1", "deal": {"net": -6.0, "at": "River", "gives": "Fish1"}},
+             {"name": "deal--Reed--kind_axe", "deal": {"net": 8.0, "at": "River", "gives": ""}}]
     (got,) = money.earning_deals(deals).values()
-    assert (got.name, got.fixed, got.at, got.gives) == ("deal--sell--Reed--Fish1", 6.0, "River", "Fish1")
+    assert (got.name, got.fixed, got.at, got.gives) == ("deal--Reed--Fish1", 6.0, "River", "Fish1")
 
 
 def give_cash(snap, who, n):
@@ -63,7 +64,7 @@ class Snap:
 
 
 def _selling(*items):
-    return money.earning_deals([{"name": f"deal--sell--Reed--{i}", "deal": {"net": -(p // 2), "at": "River", "gives": i}}
+    return money.earning_deals([{"name": f"deal--Reed--{i}", "deal": {"net": -(p // 2), "at": "River", "gives": i}}
                                 for i, p in items])
 
 
@@ -135,7 +136,7 @@ def test_with_enough_coins_she_just_buys(camp):
     camp["coins"] = 10
     camp["held"] = {"Fish1": ("fish", 12)}
     res = goal_planner._plan_compiled(World(), "Kai", AXE, {})
-    assert res.success and res.plan == [("move", ["Kai", "Forest", "River"]), BUY_AXE], res.plan
+    assert res.success and res.plan == [("move", ["Kai", "Forest", "River"]), BUY_AXE, AXE_COMES], res.plan
     assert not res.engine.startswith("money")
 
 
@@ -145,7 +146,7 @@ def test_short_of_coins_she_sells_something_first(camp):
     camp["held"] = {"Fish1": ("fish", 12), "Twig1": ("firewood", 2)}
     res = goal_planner._plan_compiled(World(), "Kai", AXE, {})
     assert res.success and res.engine.startswith("money"), res.error
-    assert res.plan == [("move", ["Kai", "Forest", "River"]), sell("Fish1", 6), BUY_AXE], res.plan  # 一趟办完，木柴留着
+    assert res.plan == [("move", ["Kai", "Forest", "River"]), sell("Fish1", 6), BUY_AXE, AXE_COMES], res.plan  # 一趟办完，木柴留着
 
 
 def test_earning_is_not_only_selling(camp, monkeypatch):
@@ -170,7 +171,7 @@ def test_earning_is_not_only_selling(camp, monkeypatch):
     res = goal_planner._plan_compiled(World(), "Kai", AXE, {})
     assert res.success, res.error
     names = [a for a, _ in res.plan]
-    assert names.count("busk") == 2 and names.index("busk") < names.index("deal") and res.plan[-1] == BUY_AXE, res.plan
+    assert names.count("busk") == 2 and names.index("busk") < names.index("deal") and res.plan[-2:] == [BUY_AXE, AXE_COMES], res.plan
 
 
 def test_when_nothing_covers_it_she_is_told_how_much_and_where_money_might_be(camp, monkeypatch):

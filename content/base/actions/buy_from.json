@@ -72,11 +72,15 @@
   "effects": [
     {
       "op": "contract",
-      "type": "buy",
-      "args": {
-        "item": "@i",
-        "seller": "@seller"
-      }
+      "with": "@seller",
+      "cash": "1",
+      "goal": [
+        {
+          "op": "has_item",
+          "person": "@c",
+          "item": "@i"
+        }
+      ]
     }
   ],
   "narrative": "@c buys @i from @box and pays @seller."
