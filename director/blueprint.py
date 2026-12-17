@@ -146,9 +146,7 @@ class PersonSpec:
     # 商店：卖哪几类东西、每类备几件（缺了他会自己去采集 / 制造 / 收购）
     sells: List[str] = field(default_factory=list)
     shop_stock: int = 1
-    # 只有他自己知道的事（进他的决策 / 对话 prompt；玩家在 Profile 页看得到）
-    secret: str = ""
-    # 内心：深层渴望 / 恐惧 / 不愿说出口的秘密；对话与求助都从这里长出来
+    # 内心：深层渴望 / 恐惧；对话与求助都从这里长出来
     desire: str = ""
     fear: str = ""
     # 与他人的羁绊：{对方名字: "感受 + 共同经历"}
@@ -205,7 +203,6 @@ class PersonSpec:
             guard=bool(self.guard),
             sells=[str(k).strip().lower() for k in (self.sells or []) if str(k).strip()],
             shop_stock=max(1, int(self.shop_stock or 1)),
-            secret=(self.secret or "").strip(),
             desire=(self.desire or "").strip(),
             fear=(self.fear or "").strip(),
             bonds=_clean_bonds(self.bonds),
@@ -873,7 +870,6 @@ class EventBlueprint:
                     guard=getattr(p, "guard", False),
                     sells=list(getattr(p, "sells", []) or []),
                     shop_stock=getattr(p, "shop_stock", 1),
-                    secret=getattr(p, "secret", ""),
                     desire=p.desire,
                     fear=p.fear,
                     bonds=dict(p.bonds or {}),
@@ -1065,7 +1061,6 @@ class EventBlueprint:
                 guard=bool(x.get("guard", False)),
                 sells=list(x.get("sells") or []),
                 shop_stock=int(x.get("shop_stock", 1) or 1),
-                secret=str(x.get("secret") or ""),
                 desire=str(x.get("desire") or ""),
                 fear=str(x.get("fear") or ""),
                 bonds=_clean_bonds(x.get("bonds")),

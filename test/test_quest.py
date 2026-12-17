@@ -217,7 +217,7 @@ def test_the_draft_preview_details_every_new_thing():
     body = {"ok": True, "attempts": 2, "patch": {
         "title": "Lost Seal", "premise": "Someone stole the seal.",
         "regions": [{"name": "OldMine", "next_to": "Forest", "description": "A dark shaft."}],
-        "persons": [{"name": "Hollis", "located_at": "OldMine", "personality": "gruff", "secret": "He took it.",
+        "persons": [{"name": "Hollis", "located_at": "OldMine", "personality": "gruff", "goal": "Keep the seal hidden.",
                      "routine": [{"start": 6, "end": 18, "location": "OldMine", "activity": "dig"}]}],
         "items": [{"name": "MineKey", "held_by": "Hollis", "item_kind": "key",
                    "actions": []}],
@@ -228,7 +228,7 @@ def test_the_draft_preview_details_every_new_thing():
     summary = draft_summary(body)
     sections = {s["title"]: s["lines"] for s in summary["sections"]}
     assert sections["New places"] == ["OldMine (next to Forest): A dark shaft."]
-    assert "    Secret: He took it." in sections["New people"]
+    assert "    Goal: Keep the seal hidden." in sections["New people"]
     assert "    Day: 06-18 dig @ OldMine" in sections["New people"]
     assert sections["New items"] == ["MineKey (key) - held by Hollis."]
     assert sections["Stages"] == ["1. Ask around (from Reed): Talk to Hollis", "    Reward: gets MineKey",

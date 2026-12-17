@@ -49,15 +49,13 @@ class TestInnerLifeBlock(unittest.TestCase):
             name="Ash",
             desire="sleep one night without panic",
             fear="the dark",
-            secret="burns tomorrow's wood",
         )
 
-    def test_whether_to_tell_the_secret_is_the_npcs_call(self):
+    def test_block_has_the_heart_and_no_history_yet(self):
         text = inner_life_block(self.inner, listener="Traveler")
-        self.assertIn("burns tomorrow's wood", text)
-        self.assertIn("someone you truly trust", text)
-        self.assertIn("who Traveler is to you", text)
+        self.assertIn("sleep one night without panic", text)
         self.assertIn("the dark", text)
+        self.assertNotIn("secret", text.lower())
         self.assertIn("You and Traveler have no history yet", text)
 
     def test_the_relationship_comes_from_the_dossier(self):
@@ -72,7 +70,7 @@ class TestInnerLifeBlock(unittest.TestCase):
         self.assertIn("About Rowan: saved my life once.", text)
 
     def test_load_reads_the_heart(self):
-        world = FakeWorld([("p.desire", [{"desire": "d", "fear": "f", "secret": ""}])])
+        world = FakeWorld([("p.desire", [{"desire": "d", "fear": "f"}])])
         inner = inner_life.load_inner_life(world, "Tilda")
         self.assertEqual((inner.desire, inner.fear), ("d", "f"))
 
@@ -190,7 +188,7 @@ class TestBlueprintHearts(unittest.TestCase):
             "locations": [{"name": "Camp"}],
             "persons": [
                 {"name": "Ash", "located_at": "Camp", "desire": "rest", "fear": "dark",
-                 "secret": "s", "bonds": [{"with": "Sage", "feeling": "love", "history": "grew up together"}]},
+                 "bonds": [{"with": "Sage", "feeling": "love", "history": "grew up together"}]},
                 {"name": "Sage", "located_at": "Camp"},
             ],
         }).normalized()

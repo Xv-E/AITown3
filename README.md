@@ -112,7 +112,7 @@ Add a new world by placing a JSON file in `worlds/` (filename stem = world id). 
 ### NPC lab: debug a character by editing its file
 
 An NPC is just text. Each person in `worlds/diner.json` is a file in `worlds/diner/` (e.g. `marta.json`:
-personality, background, goal, desire, fear, secret, speech style, and rule properties such as `work`, `skills`,
+personality, background, goal, desire, fear, speech style, and rule properties such as `work`, `skills`,
 `hunger`). Edit the file and run:
 
 ```bash
@@ -144,12 +144,11 @@ Persons may carry optional fields that drive emotional dialogue and motivated re
   "name": "Ash",
   "desire": "To get through one night without waking in a panic.",
   "fear": "The dark — the fire went out the night the old camp burned.",
-  "secret": "Sometimes burns tomorrow's wood just to keep the light high.",
   "bonds": { "Rowan": "owes him their life; hates begging him for wood" }
 }
 ```
 
-- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written label such as "oldest friend" or "a bitter rival", a summary, up to five key events, recent dealings and counts; see `content/README.md`). Whether to confide the secret is the NPC's own call from who the listener is to them; no score gates it.
+- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written label such as "oldest friend" or "a bitter rival", a summary, up to five key events, recent dealings and counts; see `content/README.md`).
 - `bonds` and `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers, with a starting label ("an old friend", "a well-liked friend", "an old rival"; labels carry no pronouns, so "Lin: a thief" reads right in the player's Relations menu).
 - When an NPC genuinely asks for help, the reply may carry a `favor` → a `Quest` (`kind=favor`) whose description is the personal reason. It completes when the asker holds the item; helping as the player is remembered in their dossier.
 - Dialogue may also update the speaker's `mood`.

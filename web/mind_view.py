@@ -141,7 +141,6 @@ PROFILE_FIELDS = (
     ("goal", "Long-term goal"),
     ("mood", "Mood"),
     ("speech_style", "Speech style"),
-    ("secret", "Secret"),
 )
 
 

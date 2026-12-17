@@ -25,7 +25,7 @@ def apply_questline(world, patch: QuestlinePatch) -> Dict[str, Any]:
             p.name, entity_type="Person",
             hp=100, power_level=10, role="npc", is_player=False,
             personality=p.personality, background=p.background, goal=p.goal, mood=p.mood,
-            secret=p.secret, speech_style=p.speech_style,
+            speech_style=p.speech_style,
             secret_policy="share_gossip", trust_toward_player=0, brain="llm",  # 故事里的人用大模型想事情
             coins=5, trader=False,
             **({"routine": json.dumps(p.routine, ensure_ascii=False)} if p.routine else {}),
@@ -34,7 +34,7 @@ def apply_questline(world, patch: QuestlinePatch) -> Dict[str, Any]:
         world.link_entities(p.name, "Person", p.located_at, "Location", "VISITED")
 
     for u in patch.person_updates:
-        fields = {k: v for k, v in (("goal", u.goal), ("secret", u.secret), ("background", u.background)) if v}
+        fields = {k: v for k, v in (("goal", u.goal), ("background", u.background)) if v}
         if fields:
             world.run_query("MATCH (p:Person {name: $n}) SET p += $f", n=u.name, f=fields)
 

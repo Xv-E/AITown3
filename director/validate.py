@@ -248,7 +248,6 @@ def ensure_cast_quality(
                 trader=getattr(p, "trader", False),
                 sells=list(getattr(p, "sells", []) or []),
                 shop_stock=getattr(p, "shop_stock", 1),
-                secret=getattr(p, "secret", ""),
                 knows=dict(p.knows or {}),
                 desire=(p.desire or "").strip(),
                 fear=(p.fear or "").strip(),

@@ -224,13 +224,11 @@ def build_from_blueprint(
             props["faction"] = person.faction
         if getattr(person, "guard", False):
             props["guard"] = True
-        if getattr(person, "secret", ""):
-            props["secret"] = person.secret
         if person.accepts_from:
             props["accepts_from"] = json.dumps(list(person.accepts_from), ensure_ascii=False)
         if getattr(person, "routine", None):
             props["routine"] = json.dumps(list(person.routine), ensure_ascii=False)
-        for key in ("desire", "fear", "secret"):
+        for key in ("desire", "fear"):
             if getattr(person, key, ""):
                 props[key] = getattr(person, key)
         for key, value in (getattr(person, "props", None) or {}).items():

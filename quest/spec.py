@@ -35,7 +35,6 @@ class PersonSpec:
     background: str = ""
     goal: str = ""
     mood: str = "calm"
-    secret: str = ""
     speech_style: str = ""
     role: str = "npc"
     # 每日日程（同 routine.py 的槽位：start / end 小时、location、activity）；没有就只靠自己决策
@@ -44,11 +43,10 @@ class PersonSpec:
 
 @dataclass
 class PersonUpdate:
-    """给已有的人加动机 / 秘密（不改名字、位置）。"""
+    """给已有的人加动机（不改名字、位置）。"""
 
     name: str
     goal: str = ""
-    secret: str = ""
     background: str = ""
 
 

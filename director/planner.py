@@ -105,11 +105,10 @@ Rules:
 - Keep every cast name/role from the world stubs EXACTLY.
 - Every person needs: personality, background, goal, values, mood, hp, power_level,
   speech_style, secret_policy, trust_toward_player, located_at (must be an existing location),
-  desire, fear, secret, bonds.
+  desire, fear, bonds.
 - background: a concrete past event that ties this person to the backstory (not a job title).
 - desire: what they long for beyond today's chores; fear: what they dread losing or facing.
-- secret: something they hide that touches the backstory or another cast member.
-  The antagonist's secret must explain WHY they oppose the player — a motive, not pure villainy.
+- The antagonist's background and goal must explain WHY they oppose the player — a motive, not pure villainy.
 - bonds: 1-2 entries per person {with, feeling, history}: a shared past with another cast member
   (a debt, an old love, a rivalry, family, guilt, a broken promise). Bonds should pull people in
   different directions so conversations carry tension and warmth.
@@ -137,7 +136,7 @@ Rules:
   trial {item, text} — an existing portable item the leader wants handed over.
 - For talk_info: at least one fact known_by an NPC but NOT the player.
 - For use_on_person: target person.accepts_from must list the tool item name.
-- background/desire/fear/secret/bond history/fact text <= 35 words; other strings <= 12 words.
+- background/desire/fear/bond history/fact text <= 35 words; other strings <= 12 words.
 - Output ONLY valid JSON.
 """
 
@@ -148,7 +147,7 @@ JSON shape:
     "name","located_at","works_at","role",
     "personality","background","goal","values","mood","hp","power_level",
     "speech_style","secret_policy","trust_toward_player","accepts_from",
-    "desire","fear","secret",
+    "desire","fear",
     "bonds":[{"with","feeling","history"}]
   }],
   "facts":[{name,text,secret_level,known_by}],
@@ -748,7 +747,6 @@ def _apply_cast_patch(
             "parent_goal",
             "desire",
             "fear",
-            "secret",
         ):
             if key in upd and upd[key] is not None and str(upd[key]).strip():
                 cur[key] = str(upd[key]).strip()
