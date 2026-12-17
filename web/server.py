@@ -477,7 +477,70 @@ def api_relations():
             c = dossier.card(world, str(r["o"]), name)
             if c:
                 people.append({**c, "who": str(r["o"])})  # 列表里是「谁」对你，不是关于谁
-        return {"player": name, "people": people}
+        return {"player": name, "people": people, "cards": _person_cards(world, name)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+def _person_cards(world, player: str) -> list:
+    """Everyone alive but the player, for the Relations cards: who they are, and who you are to them."""
+    import dossier
+
+    rows = world.run_query(
+        """
+        MATCH (o:Person)
+        WHERE coalesce(o.dead, false) = false AND o.name <> $p
+        OPTIONAL MATCH (o)-[r:REGARD]->(:Person {name: $p})
+        OPTIONAL MATCH (o)-[:LOCATED_AT]->(l)
+        RETURN o.name AS name, coalesce(o.work, o.occupation, '') AS work, coalesce(o.mood, '') AS mood,
+               coalesce(o.trader, false) AS trader, coalesce(l.name, '') AS at,
+               coalesce(r.last_at, 0) AS last
+        ORDER BY last DESC, name
+        """,
+        p=player,
+    ) or []
+    cards = []
+    for r in rows:
+        who = str(r["name"])
+        to_you = dossier.card(world, who, player) if player else {}
+        cards.append({
+            "name": who,
+            "work": str(r.get("work") or ""),
+            "mood": str(r.get("mood") or ""),
+            "trader": bool(r.get("trader")),
+            "at": str(r.get("at") or ""),
+            "to_you": to_you or None,
+        })
+    return cards
+
+
+@app.get("/api/relations/{name}")
+def api_relations_of(name: str):
+    """How one person sees everyone they have dealt with (their dossier cards), most recent first."""
+    try:
+        import sys as _sys
+        agent_path = str(_AITOWN3 / "agent")
+        if agent_path not in _sys.path:
+            _sys.path.insert(0, agent_path)
+        import dossier
+
+        world = get_world()
+        player = get_player(world)
+        player_name = player["name"] if player else ""
+        rows = world.run_query(
+            """
+            MATCH (:Person {name: $n})-[r:REGARD]->(o:Person)
+            RETURN o.name AS o, coalesce(o.dead, false) AS dead ORDER BY coalesce(r.last_at, 0) DESC
+            """,
+            n=name,
+        ) or []
+        views = []
+        for r in rows:
+            other = str(r["o"])
+            c = dossier.card(world, name, other)
+            if c:
+                views.append({**c, "who": other, "is_player": other == player_name, "dead": bool(r.get("dead"))})
+        return {"name": name, "views": views}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
