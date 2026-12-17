@@ -261,6 +261,11 @@ impl NetBridge {
         self.send(NetRequestKind::FetchMind { name: name.to_string(), query: query.to_string(), kind: kind.to_string() });
     }
 
+    /// How `name` sees everyone they have dealt with (the Relations card's back).
+    pub fn fetch_relation_views(&self, name: &str) {
+        self.send(NetRequestKind::FetchRelationViews { name: name.to_string() });
+    }
+
     /// Tell the server the game language; it answers with its translations (messages, world names).
     pub fn sync_language(&mut self) {
         self.lang_synced = true;
@@ -322,6 +327,9 @@ enum NetRequestKind {
     },
     FetchSaves,
     FetchWorlds,
+    FetchRelationViews {
+        name: String,
+    },
     SyncLanguage {
         lang: String,
     },
@@ -403,6 +411,7 @@ enum NetResponse {
     Did(String, Result<(bool, String), String>),
     Saved(Result<String, String>),
     Loaded(Result<String, String>),
+    RelationViews(String, Result<Vec<DossierCard>, String>),
     Language(String, Result<HashMap<String, String>, String>),
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
@@ -549,6 +558,14 @@ fn handle_request(request: NetRequest) -> NetResponse {
             http_json(server, "GET", "/api/relations", None)
                 .and_then(|v| serde_json::from_value::<RelationsData>(v).map_err(|err| format!("Bad relations JSON: {err}"))),
         ),
+        NetRequestKind::FetchRelationViews { name } => {
+            let path = format!("/api/relations/{}", url_encode(&name));
+            let result = http_json(server, "GET", &path, None).and_then(|v| {
+                serde_json::from_value::<Vec<DossierCard>>(v.get("views").cloned().unwrap_or_default())
+                    .map_err(|err| format!("Bad relations JSON: {err}"))
+            });
+            NetResponse::RelationViews(name, result)
+        }
         NetRequestKind::FactionOp { name, join } => {
             let path = format!("/api/factions/{}/{}", url_encode(&name), if join { "join" } else { "leave" });
             NetResponse::FactionDone(http_json(server, "POST", &path, Some("{}".to_string())).map(|v| {
@@ -921,7 +938,13 @@ pub fn receive_network_messages(
             NetResponse::Worlds(Ok(list)) => ui.open_worlds_menu(list),
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
-            NetResponse::Relations(Ok(data)) => ui.open_relations_menu(data),
+            NetResponse::Relations(Ok(data)) => ui.open_relations(data),
+            NetResponse::RelationViews(name, result) => {
+                if let Some(view) = ui.relations.as_mut() {
+                    view.views.insert(name, result);
+                    view.rev += 1;
+                }
+            }
             NetResponse::Relations(Err(err)) => ui.toast(format!("Can't load relations: {err}")),
             NetResponse::FactionDone(result) => {
                 net.refresh_now();
@@ -2423,8 +2446,27 @@ pub struct SaveInfo {
 /// GET /api/relations (the Relations menu): each card is what `who` makes of the player.
 #[derive(Deserialize, Clone, Default)]
 pub struct RelationsData {
+    /// Everyone alive but the player (the Relations cards), people you know first.
     #[serde(default)]
-    pub people: Vec<DossierCard>,
+    pub cards: Vec<PersonCard>,
+}
+
+/// One person on the Relations cards.
+#[derive(Deserialize, Clone, Default)]
+pub struct PersonCard {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub work: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub mood: String,
+    #[serde(default)]
+    pub trader: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub at: String,
+    /// Who you are to them (None: they have not dealt with you).
+    #[serde(default)]
+    pub to_you: Option<DossierCard>,
 }
 
 /// GET /api/factions (the Factions menu).
@@ -2680,6 +2722,11 @@ pub struct DossierCard {
     pub counts: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub last: String,
+    /// In someone's views: this card is about the player.
+    #[serde(default)]
+    pub is_player: bool,
+    #[serde(default)]
+    pub dead: bool,
 }
 
 #[derive(Deserialize, Clone, Default)]

@@ -12,6 +12,7 @@ mod net;
 mod hover;
 mod occlude;
 mod props;
+mod relation_cards;
 mod scene;
 mod skin;
 mod speech;
@@ -64,7 +65,7 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
-        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, chat_window::setup_chat_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, chat_window::setup_chat_window, relation_cards::setup_relations_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
         .add_systems(
             Update,
             (
@@ -154,10 +155,12 @@ fn main() {
             )
                 .chain()
                 .after(adapter::run_npc_behaviour)
-                .after(scene::player_input),
+                .after(scene::player_input)
+                .after(scene::render_scene),
         )
         .add_systems(Update, (auto_screenshot, scene::camera_zoom))
         .add_systems(Update, hover::hover_tile.after(ui::interaction_input))
+        .add_systems(Update, (relation_cards::update_relations_window, relation_cards::light_relations_tiles).after(ui::interaction_input))
         .add_systems(
             PostUpdate,
             (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),

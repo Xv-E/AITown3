@@ -29,6 +29,7 @@
   "Cleared all NPC memories": "已清除所有 NPC 记忆",
 
   "talk to {}": "和{}说话",
+  "To you, {} is {}.": "在你看来，{0}是{1}。",
   "{} pays {} cash for {}": "{0}付了 {1} 钱买{2}",
   "{} pays {} cash for it": "{0}为此付了 {1} 钱",
   "Earlier it couldn't be done ({}); now it can": "之前做不成（{}）；现在可以了",

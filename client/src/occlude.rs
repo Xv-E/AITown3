@@ -4,6 +4,8 @@
 //! a window cut into the walls in front of them, so the room they are in and what lies
 //! around them stay in view.
 
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 
@@ -47,6 +49,11 @@ fn screen_rect(pos: Vec2, size: Vec2, anchor: &Anchor) -> (Vec2, Vec2) {
     (min, min + size)
 }
 
+/// Where an occluder stands, as a key that survives the scene being rebuilt.
+fn spot(t: &Transform) -> (i32, i32) {
+    ((t.translation.x * 4.0).round() as i32, (t.translation.y * 4.0).round() as i32)
+}
+
 fn overlap(a: (Vec2, Vec2), b: (Vec2, Vec2)) -> bool {
     a.0.x < b.1.x && b.0.x < a.1.x && a.0.y < b.1.y && b.0.y < a.1.y
 }
@@ -62,6 +69,7 @@ pub fn see_through(
     time: Res<Time>,
     people: Query<(&Transform, &Sprite, &Anchor, Has<PlayerAvatar>), (With<Figure>, Without<Occluder>)>,
     mut walls: Query<(&Transform, &mut Sprite, &Anchor, &mut Occluder)>,
+    mut last: Local<HashMap<(i32, i32), f32>>,
 ) {
     let bodies: Vec<((Vec2, Vec2), (Vec2, Vec2), f32, bool)> = people
         .iter()
@@ -78,8 +86,21 @@ pub fn see_through(
         })
         .collect();
     let step = (time.delta_secs() * FADE_RATE).min(1.0);
+    // Every server update rebuilds the scene: a new wall picks up where the old one at the
+    // same spot was, or each rebuild would snap it opaque and fade it again (a steady flicker).
+    let mut seen: HashMap<(i32, i32), f32> = HashMap::with_capacity(last.len());
     for (t, mut sprite, anchor, mut occ) in &mut walls {
-        let Some(size) = sprite.custom_size else { continue };
+        let key = spot(t);
+        if occ.is_added() {
+            if let Some(&alpha) = last.get(&key) {
+                occ.alpha = alpha;
+                sprite.color = sprite.color.with_alpha(alpha);
+            }
+        }
+        let Some(size) = sprite.custom_size else {
+            seen.insert(key, occ.alpha);
+            continue;
+        };
         let rect = screen_rect(t.translation.truncate(), size, anchor);
         let z = t.translation.z;
         let mut want: f32 = 1.0;
@@ -91,18 +112,17 @@ pub fn see_through(
             }
         }
         if (occ.alpha - want).abs() < 0.002 {
-            if occ.alpha == want {
-                continue;
-            }
             occ.alpha = want;
         } else {
             occ.alpha += (want - occ.alpha) * step;
         }
+        seen.insert(key, occ.alpha);
         let color = sprite.color.with_alpha(occ.alpha);
         if sprite.color != color {
             sprite.color = color;
         }
     }
+    *last = seen;
 }
 
 #[cfg(test)]

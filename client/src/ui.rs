@@ -28,6 +28,17 @@ const CHAT_HEARTBEAT: Duration = Duration::from_secs(15);
 /// Re-plan the walk to a moving target this often.
 const APPROACH_REPATH: Duration = Duration::from_millis(700);
 
+/// The open Relations window: the cards, the card turned over (whose views), and those views.
+pub struct RelationsView {
+    pub data: RelationsData,
+    pub detail: Option<String>,
+    pub views: HashMap<String, Result<Vec<crate::net::DossierCard>, String>>,
+    /// Bumped on every change, so the window knows to rebuild.
+    pub rev: u64,
+    /// Pixels the wheel asked to scroll (applied and cleared by the window).
+    pub scroll: f32,
+}
+
 #[derive(Resource)]
 pub struct UiState {
     pub debug_visible: bool,
@@ -40,6 +51,8 @@ pub struct UiState {
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
+    /// The Relations cards (crate::relation_cards), while open.
+    pub relations: Option<RelationsView>,
     /// Director tab (same panel spot as the NPC history; tabs switch between them).
     pub director: Option<DirectorView>,
     pub sim_running: bool,
@@ -81,6 +94,7 @@ impl Default for UiState {
             dialogue: None,
             menu: None,
             history: None,
+            relations: None,
             director: None,
             sim_running: false,
             build: None,
@@ -382,21 +396,12 @@ impl UiState {
 
     /// Pick a template world; loading it (after a confirmation) clears the current one.
     /// Everyone who has dealt with you and what they make of you; pick one for their whole dossier.
-    pub fn open_relations_menu(&mut self, data: RelationsData) {
-        let mut menu = Menu::new(
-            "Relations",
-            if data.people.is_empty() {
-                "Nobody has had any dealings with you yet."
-            } else {
-                "Who you are to each of them, in their own words"
-            },
-        );
-        for d in &data.people {
-            let label = format!("{}: {}", d.who, d.label);
-            menu.add(trim_line(&label, 40), Command::Submenu(Box::new(relation_detail(d))));
-        }
-        menu.add("Close", Command::Close);
-        self.open_menu(menu, None);
+    /// The Relations cards: everyone in town; a card's back shows how they see the others.
+    pub fn open_relations(&mut self, data: RelationsData) {
+        self.menu = None;
+        let detail = self.relations.as_ref().and_then(|v| v.detail.clone());
+        let rev = self.relations.as_ref().map_or(0, |v| v.rev + 1);
+        self.relations = Some(RelationsView { data, detail, views: HashMap::new(), rev, scroll: 0.0 });
     }
 
     /// Tools for looking under the hood: NPC minds, the director, the clock, other worlds.
@@ -932,6 +937,17 @@ pub fn interaction_input(
         return;
     }
 
+    if let Some(view) = ui.relations.as_mut() {
+        if keys.just_pressed(KeyCode::Escape) || right {
+            if view.detail.take().is_some() {
+                view.rev += 1;
+            } else {
+                ui.relations = None;
+            }
+        }
+        return;
+    }
+
     if ui.dialogue.is_some() {
         let key = [KeyCode::Escape, KeyCode::Space, KeyCode::KeyE, KeyCode::Enter]
             .iter()
@@ -1259,6 +1275,10 @@ pub fn history_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiState
         chat.scroll_request += notches * 48.0;
         return;
     }
+    if let Some(view) = ui.relations.as_mut() {
+        view.scroll -= notches * 60.0;
+        return;
+    }
     let Some(view) = ui.history.as_mut() else {
         return;
     };
@@ -1454,38 +1474,6 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             net.execute(action, params);
         }
     }
-}
-
-/// One person's dossier on you: who you are to them, the summary, the key events, the counts.
-fn relation_detail(d: &crate::net::DossierCard) -> Menu {
-    let mut lines: Vec<String> = Vec::new();
-    lines.push(format!("To {}, you are \"{}\"", d.who, d.label));
-    // The dossier is written to its owner ("you" is them, not the player), so show it as their thoughts.
-    if !d.summary.is_empty() {
-        lines.push(String::new());
-        lines.push(format!("In {}'s head: \"{}\"", d.who, trim_line(&d.summary, 320)));
-    }
-    if !d.key_events.is_empty() {
-        lines.push(String::new());
-        lines.push("What stays with them:".to_string());
-        for e in &d.key_events {
-            lines.push(format!("- {} ({})", trim_line(&e.text, 110), e.when));
-        }
-    }
-    let mut tail = d.counts.clone();
-    if !d.last.is_empty() {
-        if !tail.is_empty() {
-            tail.push_str("; ");
-        }
-        tail.push_str(&format!("last {}", d.last));
-    }
-    if !tail.is_empty() {
-        lines.push(String::new());
-        lines.push(trim_line(&tail, 200));
-    }
-    let mut menu = Menu::new(d.who.clone(), lines.join("\n"));
-    menu.add("Back", Command::Back);
-    menu
 }
 
 /// One faction's page: who is in it, what it holds, who it fights, and join / leave.
@@ -2087,6 +2075,10 @@ pub enum UiAction {
     CloseDialogue,
     /// Switch the game language (the client's text and what NPCs say).
     Language,
+    /// Turn a Relations card over: how this person sees the others.
+    RelationCard(String),
+    RelationsBack,
+    CloseRelations,
 }
 
 #[derive(Component, Clone)]
@@ -2205,10 +2197,27 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
             }
         }
         UiAction::Relations => {
-            if ensure_online(world, ui) {
+            if ui.relations.is_some() {
+                ui.relations = None;
+            } else if ensure_online(world, ui) {
                 net.fetch_relations();
             }
         }
+        UiAction::RelationCard(name) => {
+            if let Some(view) = ui.relations.as_mut() {
+                view.detail = Some(name.clone());
+                view.views.remove(&name);
+                view.rev += 1;
+                net.fetch_relation_views(&name);
+            }
+        }
+        UiAction::RelationsBack => {
+            if let Some(view) = ui.relations.as_mut() {
+                view.detail = None;
+                view.rev += 1;
+            }
+        }
+        UiAction::CloseRelations => ui.relations = None,
         UiAction::DebugMenu => {
             if ui.menu.as_ref().is_some_and(|m| m.title == "Debug") {
                 ui.menu = None;
