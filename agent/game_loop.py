@@ -60,6 +60,14 @@ LIMIT 1
 CONFLICT_MEMORY = 30.0
 # 客户端拿得到的最近对话条数
 CONVERSATION_LIMIT = 12
+# 每两个人之间留多少句聊天记录（聊天框往回翻看的就是这份）
+CHAT_LOG_LINES = 300
+
+
+def chat_key(a: str, b: str) -> str:
+    return "|".join(sorted((str(a), str(b))))
+
+
 # 被搭话的人：等对方走到身边的余量；对方手头有事时最多等多久（秒，模拟时间）
 ENGAGE_MARGIN = 3.0
 ENGAGE_WAIT = 20.0
@@ -335,6 +343,8 @@ class GameLoop:
         self.hooks: List[Any] = []
         # 最近的对话（逐句台词），给客户端在头顶一句一句地放气泡
         self.conversations: List[Dict[str, Any]] = []
+        # 每两个人之间的聊天记录：{"A|B"（名字排序）: [{t, location, lines}]}，存档里也有
+        self.chat_logs: Dict[str, List[Dict[str, Any]]] = {}
         # 实时运行时，真实 1 秒对应多少模拟秒（服务端按模拟节奏设置），用来让说话的人站够时间
         self.sim_per_wall: float = 1.0
 
@@ -2892,6 +2902,10 @@ class GameLoop:
             "lines": said,
         })
         del self.conversations[:-CONVERSATION_LIMIT]
+        log = self.chat_logs.setdefault(chat_key(a, b), [])
+        log.append({"t": round(self.sim_time, 2), "location": location, "lines": said})
+        while len(log) > 1 and sum(len(c["lines"]) for c in log) > CHAT_LOG_LINES:
+            log.pop(0)
         # 剧情靠对话往前走：差事办成、玩家说的话，都记进 Storyteller 的线索
         st = getattr(self, "storyteller", None)
         if st is not None:
@@ -2968,6 +2982,13 @@ class GameLoop:
             if len(out) >= limit:
                 break
         return out[-limit:]
+
+    def chat_log(self, a: str, b: str) -> List[Dict[str, Any]]:
+        """a 和 b 之间聊过的话（一段一段，旧的在前），每段带上那时的钟点。"""
+        from routine import format_clock
+
+        return [{**c, "clock": format_clock(float(c.get("t") or 0.0))}
+                for c in self.chat_logs.get(chat_key(a, b)) or []]
 
     def recent_talk(self, name: str) -> str:
         """决策用：最近和谁说过什么（逐句原话）。"""

@@ -189,6 +189,7 @@ def loop_snapshot(loop: "GameLoop") -> Dict[str, Any]:
         "conflicts": loop.conflicts,
         "conversations": loop.conversations,
         "conversation_seq": getattr(loop, "_conversation_seq", 0),
+        "chat_logs": getattr(loop, "chat_logs", {}),
         "touched": {k: list(v) for k, v in loop._touched.items()},  # noqa: SLF001
         "storyteller": None if st is None else {
             "arc": st.arc, "beats": st.beats, "last_at": st.last_at,
@@ -207,6 +208,7 @@ def restore_loop(loop: "GameLoop", snap: Dict[str, Any]) -> None:
     loop.conflicts = list(snap.get("conflicts") or [])
     loop.conversations = list(snap.get("conversations") or [])
     loop._conversation_seq = int(snap.get("conversation_seq") or 0)  # noqa: SLF001
+    loop.chat_logs = {str(k): list(v) for k, v in (snap.get("chat_logs") or {}).items()}
     loop._touched = {k: tuple(v) for k, v in (snap.get("touched") or {}).items()}  # noqa: SLF001
     st, saved = loop.storyteller, snap.get("storyteller")
     if st is not None and saved:

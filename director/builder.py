@@ -213,6 +213,7 @@ def build_from_blueprint(
             "role": person.role,
             "is_player": person.role == "player",
             "speech_style": person.speech_style or "",
+            "verbal_tic": getattr(person, "verbal_tic", "") or "",
             "secret_policy": person.secret_policy or "share_gossip",
             "brain": getattr(person, "brain", "llm") or "llm",
             "trader": bool(getattr(person, "trader", False)),
@@ -368,7 +369,7 @@ def build_from_blueprint(
             if world.get_entity_by_name(person, label="Person"):
                 world.link_entities(person, "Person", rumor.name, "Rumor", "BELIEVES")
 
-    # Social：人和人之间的（认识、一家人、朋友 / 对头）、人物的 bonds、trust_toward_player、群体的 standing
+    # Social：人和人之间的（认识、一家人、朋友 / 对头）、trust_toward_player、群体的 standing
     # 都是开局前的往事，写进关系档案（agent/dossier.py）；人和物之间的（LIKES 某样东西）照旧是边
     item_names = {i.name for i in bp.items}
     for a, rel, b in bp.social:
@@ -517,7 +518,7 @@ def plan_and_build(
 
 
 # 世界文件里这些是开局的往事，不是 Person 的属性（写进关系档案）
-_NOT_PROPS = {"name", "bonds", "trust_toward_player"}
+_NOT_PROPS = {"name", "trust_toward_player"}
 # 世界文件里的关系边 → （称呼，有多挂心，一句往事）
 _HISTORY = {"FRIENDS_WITH": ("an old friend", 5.0, "An old friend."),
             "LIKES": ("a well-liked friend", 3.0, "Someone you like."),
@@ -537,7 +538,7 @@ def _start_label(value: float, *, group: str = "") -> str:
 
 
 def seed_dossiers(world, bp) -> None:
-    """开局前的往事进关系档案：认识 / 一家人 / 朋友 / 对头（social）、人物的 bonds（一段话）、
+    """开局前的往事进关系档案：认识 / 一家人 / 朋友 / 对头（social）、
     对玩家的初始好感（trust_toward_player）、群体成员对某人的看法（faction standing）。
     数字不存：只用来挑开局的称呼（label）和有多挂心（history 的分量取绝对值）。"""
     import dossier
@@ -567,13 +568,6 @@ def seed_dossiers(world, bp) -> None:
                     label.setdefault((m["name"], who), _start_label(float(value), group=f.name))
     for p in bp.persons:
         props = getattr(p, "props", None) or {}
-        bonds = dict(getattr(p, "bonds", None) or {})
-        if isinstance(props.get("bonds"), dict):
-            bonds.update({str(k): str(v) for k, v in props["bonds"].items()})
-        for other, text in bonds.items():
-            if other in persons and other != p.name and text:
-                summary[(p.name, other)] = str(text)
-                amount.setdefault((p.name, other), 0.0)
         start = props.get("trust_toward_player", getattr(p, "trust_toward_player", 0))
         try:
             start = float(start or 0)

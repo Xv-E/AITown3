@@ -187,28 +187,13 @@ class TestBlueprintHearts(unittest.TestCase):
         bp = EventBlueprint.from_dict({
             "locations": [{"name": "Camp"}],
             "persons": [
-                {"name": "Ash", "located_at": "Camp", "desire": "rest", "fear": "dark",
-                 "bonds": [{"with": "Sage", "feeling": "love", "history": "grew up together"}]},
+                {"name": "Ash", "located_at": "Camp", "desire": "rest", "fear": "dark"},
                 {"name": "Sage", "located_at": "Camp"},
             ],
         }).normalized()
         ash = next(p for p in bp.persons if p.name == "Ash")
         self.assertEqual(ash.fear, "dark")
-        self.assertEqual(ash.bonds, {"Sage": "love; grew up together"})
 
-    def test_template_worlds_bonds_point_at_real_people(self):
-        root = os.path.join(os.path.dirname(__file__), "..", "worlds")
-        for fn in os.listdir(root):
-            if not fn.endswith(".json"):
-                continue
-            from director.world_loader import expand_includes
-
-            with open(os.path.join(root, fn), encoding="utf-8") as f:
-                data = expand_includes(json.load(f), Path(root))  # 人物可以写在单独的文件里
-            names = {p["name"] for p in data.get("persons", [])}
-            for p in data.get("persons", []):
-                for who in (p.get("bonds") or {}):
-                    self.assertIn(who, names, f"{fn}: {p['name']} bond -> {who}")
 
 
 if __name__ == "__main__":

@@ -722,7 +722,7 @@ pub fn camera_zoom(
     ui: Res<UiState>,
     mut camera: Query<&mut Projection, With<Camera2d>>,
 ) {
-    if scroll.delta.y == 0.0 || ui.history.is_some() || ui.director.is_some() || ui.world_map.is_some() || ui.menu.is_some() {
+    if scroll.delta.y == 0.0 || ui.history.is_some() || ui.dialogue.as_ref().is_some_and(|d| d.chat) || ui.director.is_some() || ui.world_map.is_some() || ui.menu.is_some() {
         return;
     }
     let Ok(mut projection) = camera.single_mut() else { return };

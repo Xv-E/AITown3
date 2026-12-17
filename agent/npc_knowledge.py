@@ -26,6 +26,7 @@ class NpcKnowledge:
     mood: str = "neutral"
     role: str = "npc"
     speech_style: str = ""
+    verbal_tic: str = ""         # 口癖（每句末尾带的词）
     secret_policy: str = "share_gossip"
     relationship: str = ""       # listener 对他来说是谁（关系档案的称呼，如 "an old friend"）；没给 listener 是 ""
     facts: List[Clue] = field(default_factory=list)
@@ -53,6 +54,7 @@ def load_npc_knowledge(
                coalesce(p.mood, 'neutral') AS mood,
                coalesce(p.role, 'npc') AS role,
                coalesce(p.speech_style, '') AS speech_style,
+               coalesce(p.verbal_tic, '') AS verbal_tic,
                coalesce(p.secret_policy, 'share_gossip') AS secret_policy
         LIMIT 1
         """,
@@ -65,6 +67,7 @@ def load_npc_knowledge(
         kb.mood = r.get("mood") or "neutral"
         kb.role = r.get("role") or "npc"
         kb.speech_style = r.get("speech_style") or ""
+        kb.verbal_tic = str(r.get("verbal_tic") or "").strip()
         kb.secret_policy = r.get("secret_policy") or "share_gossip"
     if listener and listener != name:
         try:

@@ -604,7 +604,7 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 - 界面：人物面板列出 NPC 对每个人的档案卡（称呼、总结、关键事件、统计），人物列表里有「你对他来说是谁」；
   玩家的 Relations 菜单列出每个人怎么称呼你（`GET /api/relations`）。
 - 对话：NPC 的提示词里有她对对方的档案（称呼、总结、关键事件、最近、统计）；一段对话给双方各记一笔 `talk`，不打分。
-- 世界文件里的 `bonds`、`FRIENDS_WITH` / `LIKES` / `RIVALS_WITH`、`trust_toward_player` 和群体的 `standing` 是开局前的往事：
+- 世界文件里的 `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH`、`trust_toward_player` 和群体的 `standing` 是开局前的往事：
   建世界时写成双方档案的总结、开局称呼（"an old friend"、"an old rival"、"a friendly face"……）和一笔 `history`；
   写的数字只用来挑开局称呼，不存。
 - 旧存档：`FAMILY_OF` 读档时转成一笔 `history`（称呼 "family"），`KNOWS` 转成 `met`，档案里旧的 `family` 来往并进 `history`，

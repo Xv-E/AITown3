@@ -36,6 +36,7 @@ class PersonSpec:
     goal: str = ""
     mood: str = "calm"
     speech_style: str = ""
+    verbal_tic: str = ""
     role: str = "npc"
     # 每日日程（同 routine.py 的槽位：start / end 小时、location、activity）；没有就只靠自己决策
     routine: List[Dict[str, Any]] = field(default_factory=list)

@@ -454,6 +454,11 @@ class WorldSimulator:
         loop = self._game_loop
         return list(loop.conversations[-max(1, int(limit)):]) if loop else []
 
+    def chat_log(self, a: str, b: str) -> List[Dict[str, Any]]:
+        """两个人之间聊过的话（一段一段，旧的在前）。"""
+        loop = self._game_loop
+        return loop.chat_log(a, b) if loop else []
+
     def mutters(self, limit: int = 8) -> List[Dict[str, Any]]:
         """最近的嘀咕（旧的在前，客户端按 id 去重后在头顶显示一会儿）。"""
         loop = self._game_loop

@@ -425,7 +425,7 @@ pub fn update_npc_bubbles(
             // Nothing said right now: only a lasting state (asleep...), no action label.
             (state_label, BUBBLE_COLOR)
         };
-        if text.0 != next {
+        if crate::i18n::differs(&text.0, &next) {
             text.0 = next;
         }
         if color.0 != tint {
@@ -440,7 +440,7 @@ pub fn update_npc_bubbles(
             .activity(&avatar.name)
             .map(thought_line)
             .unwrap_or_default();
-        if text.0 != next {
+        if crate::i18n::differs(&text.0, &next) {
             text.0 = next;
         }
     }

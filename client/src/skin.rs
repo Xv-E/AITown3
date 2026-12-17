@@ -77,6 +77,11 @@ impl UiSkin {
         Self::sliced(&self.title, TITLE_BORDER)
     }
 
+    /// The comic speech bubble as a UI frame (chat lines).
+    pub fn bubble_node(&self) -> ImageNode {
+        Self::sliced(&self.bubble, BUBBLE_BORDER)
+    }
+
     pub fn slot_node(&self, lit: bool) -> ImageNode {
         Self::sliced(if lit { &self.slot_lit } else { &self.slot }, SLOT_BORDER)
     }

@@ -47,6 +47,8 @@ pub struct NetBridge {
     rx: Mutex<Receiver<NetResponse>>,
     server: String,
     state_in_flight: bool,
+    /// The server knows the game language and sent its translations (again after a load).
+    lang_synced: bool,
     last_state_sync: Instant,
     /// True while the `/api/stream` push channel is connected; polling pauses meanwhile.
     streaming: Arc<AtomicBool>,
@@ -80,6 +82,7 @@ impl NetBridge {
             rx: Mutex::new(response_rx),
             server: server.to_string(),
             state_in_flight: false,
+            lang_synced: false,
             last_state_sync: Instant::now() - SYNC_INTERVAL,
             streaming,
             position_tx,
@@ -258,6 +261,17 @@ impl NetBridge {
         self.send(NetRequestKind::FetchMind { name: name.to_string(), query: query.to_string(), kind: kind.to_string() });
     }
 
+    /// Tell the server the game language; it answers with its translations (messages, world names).
+    pub fn sync_language(&mut self) {
+        self.lang_synced = true;
+        self.send(NetRequestKind::SyncLanguage { lang: crate::i18n::language() });
+    }
+
+    /// What the player and `npc` said to each other before (the chat box shows it above the new lines).
+    pub fn fetch_chat_log(&self, player: &str, npc: &str) {
+        self.send(NetRequestKind::FetchChatLog { player: player.to_string(), npc: npc.to_string() });
+    }
+
     pub fn fetch_history(&self, name: &str) {
         self.send(NetRequestKind::FetchHistory {
             name: name.to_string(),
@@ -308,6 +322,9 @@ enum NetRequestKind {
     },
     FetchSaves,
     FetchWorlds,
+    SyncLanguage {
+        lang: String,
+    },
     LoadWorld {
         id: String,
     },
@@ -349,6 +366,10 @@ enum NetRequestKind {
     FetchHistory {
         name: String,
     },
+    FetchChatLog {
+        player: String,
+        npc: String,
+    },
     FetchBlueprints,
     Build {
         archetype: String,
@@ -368,6 +389,7 @@ enum NetResponse {
     Simulation(Result<bool, String>),
     Time(Result<String, String>),
     History(String, Result<History, String>),
+    ChatLog(String, Result<Vec<(String, String)>, String>),
     Blueprints(Result<Vec<Blueprint>, String>),
     Build(Result<(bool, String), String>),
     /// Fire-and-forget requests: nothing to show.
@@ -381,6 +403,7 @@ enum NetResponse {
     Did(String, Result<(bool, String), String>),
     Saved(Result<String, String>),
     Loaded(Result<String, String>),
+    Language(String, Result<HashMap<String, String>, String>),
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
     Relations(Result<RelationsData, String>),
@@ -584,6 +607,21 @@ fn handle_request(request: NetRequest) -> NetResponse {
                 v.get("message").and_then(Value::as_str).unwrap_or("Questline added to the world.").to_string()
             }),
         ),
+        NetRequestKind::SyncLanguage { lang } => {
+            let body = serde_json::json!({ "lang": lang }).to_string();
+            let result = http_json(server, "POST", "/api/lang", Some(body)).map(|v| {
+                v.get("table")
+                    .and_then(Value::as_object)
+                    .map(|t| t.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+                    .unwrap_or_default()
+            });
+            NetResponse::Language(lang, result)
+        }
+        NetRequestKind::FetchChatLog { player, npc } => {
+            let path = format!("/api/player/chat_log?player={}&npc={}", url_encode(&player), url_encode(&npc));
+            let result = http_json(server, "GET", &path, None).map(|v| chat_log_lines(&v));
+            NetResponse::ChatLog(npc, result)
+        }
         NetRequestKind::FetchHistory { name } => {
             let path = format!("/api/characters/{name}/history?limit=80");
             let result = http_json(server, "GET", &path, None).and_then(|value| {
@@ -811,6 +849,9 @@ pub fn receive_network_messages(
                 clock.observe(&next.simulation);
                 *world = next;
                 net.state_in_flight = false;
+                if !net.lang_synced {
+                    net.sync_language();
+                }
                 net.last_message = if net.is_streaming() {
                     "Live (server push).".to_string()
                 } else {
@@ -819,6 +860,7 @@ pub fn receive_network_messages(
             }
             NetResponse::State(Err(err)) => {
                 net.state_in_flight = false;
+                net.lang_synced = false;
                 net.last_message = format!("Offline: {err}");
                 if world.online {
                     world.online = false;
@@ -935,6 +977,7 @@ pub fn receive_network_messages(
             }),
             NetResponse::Loaded(result) => {
                 net.refresh_now();
+                net.sync_language();
                 ui.sim_running = false;
                 ui.toast(match result {
                     Ok(msg) => format!("{msg} - NPCs are paused; start them from the bar."),
@@ -942,6 +985,9 @@ pub fn receive_network_messages(
                 });
             }
             NetResponse::Done => {}
+            // An older server without /api/lang: the client's own table still works.
+            NetResponse::Language(lang, Ok(table)) => crate::i18n::set_server_table(&lang, table),
+            NetResponse::Language(_, Err(_)) => {}
             NetResponse::Director(result) => {
                 if let Some(view) = ui.director.as_mut() {
                     view.in_flight = false;
@@ -1009,6 +1055,14 @@ pub fn receive_network_messages(
             NetResponse::Time(Err(err)) => {
                 ui.toast(format!("Time skip failed: {err}"));
             }
+            NetResponse::ChatLog(npc, result) => match result {
+                Ok(earlier) => {
+                    if let Some(view) = ui.dialogue.as_mut().filter(|v| v.chat && v.partner == npc) {
+                        view.set_earlier(earlier);
+                    }
+                }
+                Err(err) => ui.toast(format!("Couldn't load the earlier chat: {err}")),
+            },
             NetResponse::History(name, result) => {
                 if let Some(view) = ui.history.as_mut().filter(|v| v.name == name) {
                     view.in_flight = false;
@@ -2464,6 +2518,35 @@ pub struct WorldInfo {
     pub title: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub premise: String,
+}
+
+/// `/api/player/chat_log` → lines to show: a small grey "when, where" line, then what each one said.
+fn chat_log_lines(value: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut last_when: Option<String> = None;
+    for convo in value.get("conversations").and_then(Value::as_array).into_iter().flatten() {
+        let clock = convo.get("clock").and_then(Value::as_str).unwrap_or("");
+        let place = convo.get("location").and_then(Value::as_str).unwrap_or("");
+        let when = match (clock.is_empty(), place.is_empty()) {
+            (false, false) => format!("{clock} · {place}"),
+            (false, true) => clock.to_string(),
+            (true, false) => place.to_string(),
+            (true, true) => "earlier".to_string(),
+        };
+        // Each thing the player says is its own exchange on the server; one "when, where" line per sitting.
+        if last_when.as_deref() != Some(when.as_str()) {
+            out.push((crate::ui::ASIDE.to_string(), when.clone()));
+            last_when = Some(when);
+        }
+        for line in convo.get("lines").and_then(Value::as_array).into_iter().flatten() {
+            let speaker = line.get("speaker").and_then(Value::as_str).unwrap_or("");
+            let text = line.get("text").and_then(Value::as_str).unwrap_or("").trim();
+            if !text.is_empty() {
+                out.push((speaker.to_string(), text.to_string()));
+            }
+        }
+    }
+    out
 }
 
 /// Percent-encode a query-string value (UTF-8, so Chinese searches work too).
