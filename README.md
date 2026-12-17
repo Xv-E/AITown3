@@ -65,6 +65,11 @@ DEFAULT_EMBEDDING_MODEL_PATH=sentence-transformers/all-MiniLM-L6-v2
 
 Password must match your Neo4j instance or you will get `Unauthorized`.
 
+The game uses the server's default database (`neo4j`; set `NEO4J_DATABASE` to use another). The tests
+wipe and rebuild their database, so they always run in a separate one, `aitowntest` (override with
+`NEO4J_TEST_DATABASE`), which they create on first run. That needs Neo4j Enterprise / Desktop (several
+databases); where it can't be created, the graph tests are skipped rather than touching the game's world.
+
 ## Run the play client
 
 One step (Windows): double-click `play.cmd`, or from the project root

@@ -85,7 +85,7 @@ class Neo4jMemory:
             from neo4j_world import Neo4jWorld
             driver = Neo4jWorld.get_instance().driver
         self.driver = driver
-        self.database = database or os.getenv("MEMORY_NEO4J_DATABASE") or None
+        self.database = database or os.getenv("MEMORY_NEO4J_DATABASE") or os.getenv("NEO4J_DATABASE") or None
 
         if embedder is None:
             from embedder import STEmbedder

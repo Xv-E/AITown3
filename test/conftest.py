@@ -1,4 +1,5 @@
 import inspect
+import os
 import sys
 from pathlib import Path
 
@@ -9,6 +10,41 @@ for sub in ("neo4j", "actions", "planner", "agent", "utility", "memory", "direct
     p = str(ROOT / sub)
     if p not in sys.path:
         sys.path.append(p)
+
+# 图测试会清空并重建库：一律用单独的测试库（默认 aitowntest），不碰游戏用的默认库。
+# 要在别的库上跑：NEO4J_TEST_DATABASE=<库名>。必须在任何模块连 Neo4j 之前设好。
+TEST_DATABASE = os.environ.get("NEO4J_TEST_DATABASE", "aitowntest").strip()
+os.environ["NEO4J_DATABASE"] = TEST_DATABASE
+os.environ.pop("MEMORY_NEO4J_DATABASE", None)
+_test_db_problem = ""
+
+
+def _ensure_test_database() -> str:
+    """测试库不在就建（Neo4j 企业版能建多个库）；建不了返回原因，图测试就跳过，不会退回游戏库。"""
+    from env_loader import load_project_env
+    from neo4j import GraphDatabase
+
+    load_project_env()
+    uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+    uri = uri if "://" in uri else f"bolt://{uri}"
+    try:
+        driver = GraphDatabase.driver(uri, auth=(os.getenv("NEO4J_USER", "neo4j"),
+                                                 os.getenv("NEO4J_PASSWORD", "password")))
+        try:
+            with driver.session(database="system") as s:
+                s.run(f"CREATE DATABASE `{TEST_DATABASE}` IF NOT EXISTS WAIT").consume()
+            with driver.session(database=TEST_DATABASE) as s:
+                s.run("RETURN 1").consume()
+        finally:
+            driver.close()
+    except Exception as e:  # noqa: BLE001
+        return f"test database '{TEST_DATABASE}' unavailable ({str(e).splitlines()[0][:200]})"
+    return ""
+
+
+def pytest_sessionstart(session):
+    global _test_db_problem
+    _test_db_problem = _ensure_test_database()
 
 
 # ---------- 共享 fixture ----------
@@ -21,9 +57,11 @@ def _no_decision_model(monkeypatch):
 
 @pytest.fixture(scope="session")
 def neo4j_world():
-    """开发用 Neo4j；连不上就跳过。注意：图测试会清空并重建这个库。"""
+    """测试库（TEST_DATABASE，不是游戏用的库）；连不上 / 建不了就跳过。图测试会清空并重建它。"""
     from neo4j_world import Neo4jWorld
 
+    if _test_db_problem:
+        pytest.skip(f"Neo4j {_test_db_problem}")
     try:
         world = Neo4jWorld.get_instance()
         world.run_query("RETURN 1 AS ok")
