@@ -65,11 +65,15 @@
   "effects": [
     {
       "op": "contract",
-      "type": "sell",
-      "args": {
-        "item": "@i",
-        "buyer": "@buyer"
-      }
+      "with": "@buyer",
+      "cash": "-1",
+      "goal": [
+        {
+          "op": "has_item",
+          "person": "@buyer",
+          "item": "@i"
+        }
+      ]
     }
   ],
   "narrative": "@c sells @i to @buyer."

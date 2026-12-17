@@ -338,6 +338,7 @@ def test_invented_talk_relations_and_clock_conditions_are_fixed():
         {"op": "prop_eq", "entity": "TownClock", "prop": "hour", "value": 22}]
     p = _patch(stages=stages)
     notes = normalize(p, KNOWN)
-    assert p.stages[0].complete_when[0]["rel"] == "KNOWS"
+    assert p.stages[0].complete_when[0] == {"op": "has_rel", "a": "Hollis", "b": "@player", "rel": "REGARD"}, \
+        "talking to someone = they keep a dossier on you"
     assert all(c.get("entity") != "TownClock" for c in p.stages[2].complete_when)
     assert any("time of day" in n for n in notes) and validate(p, KNOWN) == []

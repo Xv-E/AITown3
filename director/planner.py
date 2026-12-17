@@ -115,25 +115,26 @@ Rules:
   different directions so conversations carry tension and warmth.
 - Optional: works_at, accepts_from (tool names that may be used ON this person).
 - secret_policy: share_gossip | guarded | lie | open
-- trust_toward_player: integer -5..10 (antagonist usually <= 1; helpful npc >= 2)
+- trust_toward_player: integer -5..10, how they already feel about the player (antagonist usually <= 1; helpful npc >= 2); it seeds their relationship dossier
 - Player goal should match the quest objective; NPC goals should be local motives.
 - 1-3 facts with known_by listing who already knows them (plot-critical info on the right NPC).
   Facts are links in the backstory's chain of cause and effect, not game instructions.
 - 0-2 rumors with believed_by.
-- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF to mirror bonds.
+- social: KNOWS between player and each NPC; FRIENDS_WITH/LIKES/RIVALS_WITH/FAMILY_OF to mirror bonds (all of these become shared history in both people's relationship dossiers).
 - factions: 2-5 factions of DIFFERENT sizes that every NPC belongs to at least one of:
   small ones (a family, a gang, a crew) and larger ones (a guild, the town watch, the whole town).
   Small factions may set parent to a larger one. Each faction has a goal that can clash with others.
-  members: {name, role (e.g. mother, boss, apprentice), loyalty 0-10}; a person may belong to several.
+  members: {name, role (e.g. mother, boss, apprentice)}; a person may belong to several. Loyalty is not set:
+  it follows from how members feel about each other (bonds, FRIENDS_WITH, RIVALS_WITH).
   relations: {with, stance: allied|friendly|neutral|rival|hostile, reason} — at least one rival or
-  hostile pair so loyalties pull against each other. The player usually starts in none (standing 0).
+  hostile pair so loyalties pull against each other. The player usually starts in none.
   A fact may set "faction" when it is that faction's private business.
   territory: {Location: strength 1-10} over FIXED MAP places each faction holds (towns hold many,
   gangs and families one or two; rivals may share a contested place).
   traits: 1-3 {id, why} picked from: expansionist, insular, welcoming, militant, pacifist, vengeful,
   mercantile, zealous, secretive — each "why" ties the trait to the faction's story.
-  Optional join rules: join_policy open|sponsor|trial|closed (families are closed), join_standing
-  (standing an outsider needs), trial {item, text} — an existing portable item the leader wants handed over.
+  Optional join rules: join_policy open|sponsor|trial|closed (families are closed),
+  trial {item, text} — an existing portable item the leader wants handed over.
 - For talk_info: at least one fact known_by an NPC but NOT the player.
 - For use_on_person: target person.accepts_from must list the tool item name.
 - background/desire/fear/secret/bond history/fact text <= 35 words; other strings <= 12 words.
@@ -156,9 +157,9 @@ JSON shape:
   "factions":[{
     "name","kind":"family|gang|guild|crew|order|authority|town|other",
     "scale":"small|medium|large","description","goal","parent",
-    "members":[{"name","role","loyalty"}],
+    "members":[{"name","role"}],
     "relations":[{"with","stance","reason"}],
-    "join_policy","join_standing","trial":{"item","text"},
+    "join_policy","trial":{"item","text"},
     "territory":{"Place":5},"traits":[{"id","why"}]
   }]
 }

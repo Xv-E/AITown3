@@ -5,7 +5,7 @@ PDDL domain / problem 字符串生成
   - 谓词集中在 KNOWN_PREDICATES 里，便于扩展
   - ACTION_PREDICATES 声明每个动作要用到哪些谓词，从而按需导出最小 domain
   - 每个动作的 PDDL 块来自 ActionRegistry（即 action.to_pddl()）
-  - Problem 从 Neo4j 现状读取（at / adjacent / visited / has-item / item-at / alive / knows）
+  - Problem 从 Neo4j 现状读取（at / adjacent / visited / has-item / item-at / alive / knows = 有关系档案）
 """
 
 from __future__ import annotations
@@ -168,7 +168,7 @@ def collect_world_state(
 
     if "knows" in include:
         rows = world.run_query(
-            "MATCH (a:Person)-[:KNOWS]->(b:Person) RETURN a.name AS a, b.name AS b"
+            "MATCH (a:Person)-[:REGARD]->(b:Person) RETURN a.name AS a, b.name AS b"  # 有关系档案 = 认识
         )
         for r in rows:
             facts.append(f"(knows {_norm(r['a'])} {_norm(r['b'])})")

@@ -63,23 +63,15 @@ def test_a_new_bowl_on_the_counter_is_the_owners(packs):
 # 买、偷
 # ---------------------------------------------------------------------
 
-def test_buying_off_the_counter_pays_the_owner_and_takes_it_out(packs):
-    (deal,) = answers(diner("Bowl1"), "D", "once(contract(buy, 'Oskar', _{item: 'Bowl1', box: 'Counter'}, D))")
-    pay, give = deal["terms"]
-    assert (pay["by"], pay["for"], pay["cash"]) == ("Oskar", "Marta", 1)
-    assert give["ops"] == [
-        {"op": "unlink", "a": "Counter", "a_label": "Item", "b": "Bowl1", "b_label": "Item", "rel": "CONTAINS"},
-        {"op": "link", "a": "Oskar", "a_label": "Person", "b": "Bowl1", "b_label": "Item", "rel": "HAS_ITEM"}]
-    why = "once(cannot_contract(buy, 'Oskar', _{item: 'Bowl1', seller: 'Marta'}, W))"
+BOWL = "[_{op: has_item, person: 'Oskar', item: 'Bowl1'}]"
+
+
+def test_buying_off_the_counter_is_getting_that_bowl_for_its_price(packs):
+    """买柜台上的一碗 = Marta 让"Oskar 手上有 Bowl1"成立，付它的价钱，在柜台那里成交。"""
+    assert answers(diner("Bowl1"), "_{p: P, l: L}", f"once(deal_ok('Oskar', 'Marta', {BOWL}, P, L))") == \
+        [{"p": 1, "l": "Diner"}]
+    why = f"once(cannot_contract('Oskar', 'Marta', {BOWL}, W))"
     assert answers(diner("Bowl1", offered=False), "W", why) == ["Marta isn't selling Bowl1"]
-
-
-def test_bought_it_is_hers(packs):
-    facts = diner() + node("Item", "Bowl1", archetype="bowl_of_stew", price=1) \
-        + rel("HAS_ITEM", "Oskar", "Bowl1") + rel("OWNS", "Marta", "Bowl1")
-    got = answers(facts, "E", "after(buy_from('Oskar', 'Bowl1', 'Counter', 'Diner'), E)")
-    assert {"op": "unlink", "a": "Marta", "a_label": "Person", "b": "Bowl1", "b_label": "Item", "rel": "OWNS"} in got
-    assert {"op": "link", "a": "Oskar", "a_label": "Person", "b": "Bowl1", "b_label": "Item", "rel": "OWNS"} in got
 
 
 def test_taking_a_bowl_without_paying_is_stealing_but_not_for_marta(packs):
@@ -88,7 +80,8 @@ def test_taking_a_bowl_without_paying_is_stealing_but_not_for_marta(packs):
 
     facts = diner("Bowl1") + rel("HAS_ITEM", "Oskar", "Bowl1") + [fact("g_sees", "Marta", "Oskar")]  # 她看见了
     got = answers(facts, "E", took)
-    assert any(e.get("op") == "feel" and e["a"] == "Marta" and e["b"] == "Oskar" for e in got), "she saw it"
+    assert any(e.get("op") == "interact" and e["a"] == "Marta" and e["b"] == "Oskar" and e["kind"] == "theft"
+               for e in got), "she saw it: it goes in her dossier on Oskar"
     assert any(e.get("op") == "note" and "you stole from Marta; seen by Marta" == e["text"] for e in got)
     assert answers(facts, "F", "forecast(take_out('Oskar', 'Bowl1', 'Counter', 'Diner'), F)")[0] == \
         "taking it is stealing"
@@ -117,14 +110,12 @@ def test_the_planner_buys_off_the_counter_by_kind(packs):
     """规划问规则：跟挂着卖炖菜的 Marta 按类买（到柜台那里、付 1、手上多一碗）；她不卖食物这一大类。"""
     import contract_types
 
-    got = answers(diner("Bowl1"), "_{type: T, args: A, deal: D}",
-                  "plan_contract(T, 'Oskar', A), once(contract_would_be(T, 'Oskar', A, D))")
-    (spec,) = [contract_types.deal_spec(g["type"], g["args"], g["deal"], "Oskar", {"bowl_of_stew": {}}) for g in got]
-    assert spec["requires"][0] == {"op": "person_at", "person": "@c", "location": "Diner"}
-    assert spec["effects"] == [{"op": "pay", "from": "@c", "to": "Marta", "amount": 1},
-                               {"op": "spawn_item", "held_by": "@c", "archetype": "bowl_of_stew"}]
-    assert answers(diner("Bowl1"), "A", "plan_contract(buy, 'Marta', A)") == [], "not from herself"
-    assert answers(diner("Bowl1", offered=False), "A", "plan_contract(buy, 'Oskar', A)") == [], "not on sale"
+    got = answers(diner("Bowl1"), "_{c: C, x: X, g: G}", "plan_contract('Oskar', C, X, G)")
+    assert {"c": "Oskar", "x": "Marta",
+            "g": [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew"}]} in got
+    assert answers(diner("Bowl1"), "X", "plan_contract('Marta', 'Marta', X, _)") == [], "not from herself"
+    assert not [g for g in answers(diner("Bowl1", offered=False), "X", "plan_contract('Oskar', 'Oskar', X, _)")
+                if g != "Marta"], "nobody else"
 
 
 def test_whats_someone_elses_is_marked_theirs_for_the_planner():
@@ -157,7 +148,7 @@ def test_a_pot_on_the_counter_puts_four_bowls_in_it_and_the_owner_can_serve_one(
     snap = _town({"Marta": "Diner"}, owns=(("Marta", "Counter"),), Counter=COUNTER,
                  Pot=("stew_pot", "Marta", {}))
     plan = _plan_without(snap, "Marta", [{"op": "has_item", "person": "@self", "item": "kind:food"}],
-                         "order_bowl_of_stew", "craft_bowl_of_stew")
+                         "deal", "craft_bowl_of_stew")
     assert [a for a, _ in plan] == ["use_on", "take_out"], plan
 
 
@@ -203,10 +194,9 @@ def test_a_stall_is_a_shop_and_a_crate_puts_three_loaves_on_it(packs):
     got = answers(facts, "E", "after(rest('Mira'), E)")
     assert {"op": "offer", "seller": "Mira", "kind": "bread"} in got
     assert {"op": "link", "a": "Mira", "a_label": "Person", "b": "Bread1", "b_label": "Item", "rel": "OWNS"} in got
-    (deal,) = answers(facts + selling("Mira", "bread") + rel("OWNS", "Mira", "Bread1"), "D",
-                      "once(contract(buy, 'Lin', _{item: 'Bread1', box: 'Stall'}, D))")
-    assert [(t["kind"], t["by"], t["for"], t.get("cash")) for t in deal["terms"]] == \
-        [("pay", "Lin", "Mira", 10), ("give", "Mira", "Lin", None)], "no price yet: its value"
+    goal = "[_{op: has_item, person: 'Lin', item: 'kind:bread'}]"
+    assert answers(facts + selling("Mira", "bread") + rel("OWNS", "Mira", "Bread1"), "P",
+                   f"once(deal_ok('Lin', 'Mira', {goal}, P, _))") == [10], "no price yet: its value"
 
 
 def test_no_contract_type_pays_nobody():

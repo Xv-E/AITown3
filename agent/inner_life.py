@@ -5,7 +5,6 @@
   desire  深层渴望（不同于当天的 goal）
   fear    害怕失去 / 面对的东西
   secret  不愿说出口的事；只在足够亲近时才会吐露
-  bonds   JSON {对方名字: "感受 + 共同经历"}
 
 对话里 NPC 若真心求人帮忙，可返回 favor {item, why, reward}，
 这里把它落成一个 Quest(kind=favor)：描述写「为什么」，而不只是「缺什么」。
@@ -20,10 +19,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-# 亲近到可以吐露秘密：互为朋友，或对玩家信任达到这个值
-CONFIDE_TRUST = 6
-# 熟到会主动去找玩家说事：有交情（朋友 / 家人 / 盟友），或信任达到这个值（聊过几次就有了）
-FAMILIAR_TRUST = 3
+# 熟到会主动去找玩家说事：关系档案里有开局的往事，或真打过这么多次交道（见面不算）
+FAMILIAR_DEALINGS = 3
 MAX_OPEN_FAVORS_PER_GIVER = 1
 _FAVOR_TEXT_MAX = 240
 
@@ -34,24 +31,10 @@ class InnerLife:
     desire: str = ""
     fear: str = ""
     secret: str = ""
-    bonds: Dict[str, str] = field(default_factory=dict)
 
     @property
     def empty(self) -> bool:
-        return not (self.desire or self.fear or self.secret or self.bonds)
-
-
-def _parse_bonds(raw: Any) -> Dict[str, str]:
-    if isinstance(raw, dict):
-        return {str(k): str(v) for k, v in raw.items() if k and v}
-    if isinstance(raw, str) and raw.strip().startswith("{"):
-        try:
-            data = json.loads(raw)
-            if isinstance(data, dict):
-                return {str(k): str(v) for k, v in data.items() if k and v}
-        except json.JSONDecodeError:
-            pass
-    return {}
+        return not (self.desire or self.fear or self.secret)
 
 
 def load_inner_life(world, name: str) -> InnerLife:
@@ -64,8 +47,7 @@ def load_inner_life(world, name: str) -> InnerLife:
             MATCH (p:Person {name: $n})
             RETURN coalesce(p.desire, '') AS desire,
                    coalesce(p.fear, '') AS fear,
-                   coalesce(p.secret, '') AS secret,
-                   p.bonds AS bonds
+                   coalesce(p.secret, '') AS secret
             LIMIT 1
             """,
             n=name,
@@ -77,27 +59,7 @@ def load_inner_life(world, name: str) -> InnerLife:
         inner.desire = str(r.get("desire") or "")
         inner.fear = str(r.get("fear") or "")
         inner.secret = str(r.get("secret") or "")
-        inner.bonds = _parse_bonds(r.get("bonds"))
     return inner
-
-
-def graph_relations(world, a: str, b: str) -> List[str]:
-    """a 与 b 之间的社交关系类型（两个方向，去重）。"""
-    if world is None or not a or not b:
-        return []
-    try:
-        rows = world.run_query(
-            """
-            MATCH (x:Person {name: $a})-[r]-(y:Person {name: $b})
-            WHERE type(r) IN ['KNOWS', 'FRIENDS_WITH', 'LIKES', 'DISLIKES', 'RIVALS_WITH', 'FAMILY_OF']
-            RETURN DISTINCT type(r) AS rel
-            """,
-            a=a,
-            b=b,
-        ) or []
-    except Exception:
-        return []
-    return sorted({str(r["rel"]) for r in rows if r.get("rel")})
 
 
 def is_player_name(world, name: str) -> bool:
@@ -114,78 +76,78 @@ def is_player_name(world, name: str) -> bool:
 
 
 def knows_player(world, npc: str, player: str) -> bool:
-    """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。"""
+    """这个人熟到会主动去找玩家吗？对陌生人，心事只会自言自语，或等玩家来搭话时才说。
+    看关系档案：开局就有往事（history），或真打过 FAMILIAR_DEALINGS 次以上交道。不看好坏。"""
     if world is None or not npc or not player:
         return False
     try:
-        rows = world.run_query(
-            """
-            MATCH (n:Person {name: $n})
-            OPTIONAL MATCH (n)-[r]-(:Person {name: $p})
-            WHERE type(r) IN ['FRIENDS_WITH', 'FAMILY_OF', 'ALLY']
-            RETURN coalesce(n.trust_toward_player, 0) AS trust, count(r) AS ties
-            """,
-            n=npc,
-            p=player,
-        ) or []
-    except Exception:
-        return False
-    if not rows:
-        return False
-    return int(rows[0].get("ties") or 0) > 0 or int(float(rows[0].get("trust") or 0)) >= FAMILIAR_TRUST
+        import dossier
 
-
-def is_close(rels: List[str], trust: Optional[int] = None) -> bool:
-    if any(r in ("FRIENDS_WITH", "FAMILY_OF") for r in rels):
+        d = dossier.read(world, npc, player)
+    except Exception:  # noqa: BLE001
+        return False
+    if not d:
+        return False
+    rows = world.run_query(
+        "MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) RETURN properties(r) AS r", a=npc, b=player,
+    ) or []
+    counts = dossier.counts_of(rows[0]["r"] or {}) if rows else []
+    if any(k == "history" for k, _, _ in counts) or d.get("summary"):
         return True
-    return trust is not None and trust >= CONFIDE_TRUST
+    return sum(n for k, _, n in counts if k not in ("met", "history")) >= FAMILIAR_DEALINGS
 
 
-def relationship_line(inner: InnerLife, other: str, rels: List[str]) -> str:
-    """一句话描述「我」与对方的关系。"""
-    bits: List[str] = []
-    if rels:
-        bits.append(", ".join(r.lower().replace("_", " ") for r in rels))
-    bond = inner.bonds.get(other, "")
-    if bond:
-        bits.append(bond)
-    if not bits:
-        return f"You and {other} have no history yet; first impressions matter."
-    return f"You and {other}: " + "; ".join(bits)
+def relationship_block(world, me: str, other: str) -> str:
+    """「我」和对方的交情：关系档案里的总结、关键的事、统计（dossier.describe）。"""
+    try:
+        import dossier
+
+        text = dossier.describe(world, me, other)
+    except Exception:  # noqa: BLE001
+        text = ""
+    return text or f"You and {other} have no history yet; first impressions matter."
 
 
-def others_in_heart(inner: InnerLife, exclude: str = "", limit: int = 2) -> str:
-    """心里还挂着的其他人（可在对话里自然提起）。"""
-    rest = [(k, v) for k, v in inner.bonds.items() if k != exclude][:limit]
-    return "; ".join(f"{k} — {v}" for k, v in rest)
+def others_in_heart(world, me: str, exclude: str = "", limit: int = 2) -> str:
+    """心里还挂着的其他人（可在对话里自然提起）：最近打过交道、有总结的人。"""
+    try:
+        import dossier
+
+        out = []
+        for other in dossier.known(world, me, limit + 3):
+            if other == exclude:
+                continue
+            d = dossier.read(world, me, other)
+            if d.get("summary"):
+                out.append(f"{other} — {d['summary']}")
+            if len(out) >= limit:
+                break
+        return "; ".join(out)
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def inner_life_block(
     inner: InnerLife,
     *,
     listener: str,
-    rels: List[str],
-    trust: Optional[int] = None,
+    world=None,
 ) -> str:
-    """对话 prompt 用：渴望 / 恐惧 / 秘密（按亲近度给出处理方式）/ 关系。"""
+    """对话 prompt 用：渴望 / 恐惧 / 秘密 / 和对方的交情（说不说秘密由 NPC 看交情自己定）。"""
     lines: List[str] = []
     if inner.desire:
         lines.append(f"What you long for: {inner.desire}")
     if inner.fear:
         lines.append(f"What you fear: {inner.fear}")
     if inner.secret:
-        if is_close(rels, trust):
-            lines.append(
-                f"Your secret: {inner.secret} (you are close to {listener}; "
-                "you may confide it if the moment feels right)"
-            )
-        else:
-            lines.append(
-                f"Your secret (NEVER tell {listener}: don't state it, don't hint at what it is about, don't admit "
-                f"to hiding anything; at most hesitate or change the subject): {inner.secret}"
-            )
-    lines.append(relationship_line(inner, listener, rels))
-    others = others_in_heart(inner, exclude=listener)
+        lines.append(
+            f"Your secret: {inner.secret} (you only ever confide it in someone you truly trust — judge from who "
+            f"{listener} is to you, below. With anyone else: don't state it, don't hint at what it is about, don't "
+            "admit to hiding anything; at most hesitate or change the subject.)"
+        )
+    lines.append(relationship_block(world, inner.name, listener) if world is not None
+                 else f"You and {listener} have no history yet; first impressions matter.")
+    others = others_in_heart(world, inner.name, exclude=listener) if world is not None else ""
     if others:
         lines.append(f"Others on your mind: {others}")
     return "\n".join(lines)
@@ -416,32 +378,18 @@ def apply_mood(world, name: str, mood: Any) -> Optional[str]:
 
 
 def settle_favors(world, memory=None) -> List[str]:
-    """完成已兑现的人情：记入双方记忆；帮忙的是玩家则信任 +1；求助者的势力对帮忙者声望上升。"""
+    """完成已兑现的人情：记入双方记忆，求助者的关系档案里记一笔「答应的事办成了」。"""
     notes: List[str] = []
     for f in sync_favor_quests(world):
         giver, helper, item = f.get("giver"), f.get("helper"), f.get("item")
         notes.append(f"{f['name']}: {giver} got {item}")
         if helper:
             try:
-                rows = world.run_query(
-                    """
-                    MATCH (p:Person {name: $n})
-                    RETURN coalesce(p.is_player, false) AS ip, coalesce(p.role, '') AS role
-                    """,
-                    n=helper,
-                ) or []
-                if rows and (rows[0].get("ip") or rows[0].get("role") == "player"):
-                    from npc_knowledge import adjust_trust
+                import dossier
 
-                    adjust_trust(world, giver, 1)
-            except Exception:
-                pass
-            try:
-                from rulebook import happen
-
-                # 兑现人情：求助者的家 / 帮派都会记住（规则 after(deed(...))）
-                notes.extend(happen(world, "deed", helper, giver, 2.0, f"kept a promise to {giver}").get("notes") or [])
-            except Exception:
+                dossier.record(world, giver, helper, "delivered", "to_me",
+                               text=f"{helper} got me the {item} I asked for", key=True)
+            except Exception:  # noqa: BLE001
                 pass
         if memory is not None and giver:
             try:

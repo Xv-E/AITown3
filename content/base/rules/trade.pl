@@ -1,16 +1,17 @@
 :- encoding(utf8).
 % =====================================================================
-% base 包：一手交钱一手交货的买卖，都是合约（agent/contract_types.py），成交时当场办完（条款 now: true）。
+% base 包：合约只有一种——委托人把一个目标交给接活的人，付规则定的价钱（agent/contract_types.py、agent/deals.py）。
+% 这里只说：谁肯接、多少钱、在哪成交；规划器能考虑哪几笔。东西是做的、买的还是本来就有，不管。
 %
-%   buy       买卖家的一件货：卖家挂着这一类的卖货委托（agent/sales.py）才卖；付价钱，东西当场到手
-%             Args 点名那一件（item），或者只说哪一类（kind，可带 seller）：卖家的货里挑一件
-%             （rpg 的 buy：商人手上的；base 的 buy_from：店面容器——diner 柜台——里的；规划出来的 deal 按类买）
-%   sell      把手上的东西卖给商人：他付半价，东西当场交过去（rpg 的 sell 动作）
+%   deal_ok(Client, Contractor, Goal, Price, Where)
+%   cannot_contract(Client, Contractor, Goal, Why)
+%   plan_contract(Me, Client, Contractor, Goal)      Me 是委托人或接活的人
+%   deal_patience(Contractor, 秒) / const(deal_patience, 秒)   等多久没办成就撤（contracts.pl）
 %
-% 动作那边只写 {"op": "contract", "type": ..., "args": {...}}；谁跟谁、付多少、谁给什么在这里定。
-% 规划器也看这里（agent/contract_types.py 的 planning_deals）：plan_contract/3 列出她能考虑的几笔，
-% contract_would_be/4 说每一笔会是什么样（当它一定办得成：钱够不够、人在不在场由规划器自己排），
-% 条款翻译成规划效果——不另写一份。
+% Goal 是条件 dict 的列表（同规划器的目标）；has_item 的 count 是"再多几件"。
+%   买：卖家（挂着卖货委托的，agent/sales.py）让"我手上再多 N 件某类"或"我手上有那一件"成立，价钱 = 货价 × N
+%   卖：我让"商人手上有那一件"成立，商人付半价
+%   请人帮忙：活着、肯帮她的人接任何目标；价钱谈好的照谈好的，没谈就按条件数算（help_rate）
 % =====================================================================
 
 reads(label('Item', [price, value, archetype, owner, item_kind, shop])).
@@ -21,58 +22,34 @@ reads(rel('OWNS')).
 
 :- discontiguous after/2.
 
-trade_here(C, L) :- ( location(C, L) -> true ; L = '' ).
-trade_what(I, W) :- ( prop(I, archetype, W), W \== '' -> true ; W = I ).
+const(help_rate, 2).   % 请人帮忙没谈价钱：每个条件几张
+
+trade_kind(I, K) :-
+    member(Key, [item_kind, archetype]), prop(I, Key, K0), atom(K0), K0 \== '', downcase_atom(K0, K).
 % 价钱：市场定的 price；还没定价（刚做出来的一碗）就按 value
 trade_price(I, P) :-
     (   prop(I, price, P0), number(P0) -> true ; prop(I, value, P0), number(P0) ),
     P is integer(floor(P0)).
 
+% 目标里的一条"P 手上有"：What = kind(K) 或 item(I)，N = 再多几件
+want_of(D, P, What, N) :-
+    get_dict(op, D, has_item), get_dict(person, D, P), get_dict(item, D, I0),
+    ( get_dict(count, D, N0), number(N0) -> N = N0 ; N = 1 ),
+    (   atom_concat('kind:', K0, I0) -> downcase_atom(K0, K), What = kind(K) ; What = item(I0) ).
+one_want(G, P, What, N) :- G = [D], want_of(D, P, What, N).
+
 % ---- 卖货委托（agent/sales.py）：挂着就是在卖，撤下就是不卖了。按类挂（item_kind 或 archetype）----
-trade_kind(I, K) :-
-    member(Key, [item_kind, archetype]), prop(I, Key, K0), atom(K0), K0 \== '', downcase_atom(K0, K).
 offering(S, K) :-
     node('Contract', R), prop(R, kind, sale), prop(R, status, open), prop(R, to, S), prop(R, item, K).
 
-% S 的货：手上的，或他拥有的店面容器（shop: true）里装着的
+% S 的货：手上的，或他拥有的店面容器（shop: true）里装着的；别人的东西（借来的、托他带的）不是他的货
 shop(B, S) :- prop(B, shop, true), rel('OWNS', S, B).
-goods(S, I) :- rel('HAS_ITEM', S, I).
+his(S, I) :- \+ ( owner(I, O), O \== S ).
+goods(S, I) :- rel('HAS_ITEM', S, I), his(S, I).
 goods(S, I) :- shop(B, S), rel('CONTAINS', B, I).
 on_sale(S, I) :- goods(S, I), trade_kind(I, K), offering(S, K), !.
 has_goods(S, K) :- goods(S, I), trade_kind(I, K), !.
-
-% 店面容器里摆着的就是在卖的：主人挂上那几类（按 archetype）
-after(_, _{op: offer, seller: S, kind: K}) :-
-    shop(B, S), living(S), findall(K0, ( rel('CONTAINS', B, I), prop(I, archetype, A), atom(A), A \== '',
-                                         downcase_atom(A, K0) ), Ks0),
-    sort(Ks0, Ks), member(K, Ks), \+ offering(S, K).
-% 店面容器里没主的东西（刚放进去的一碗）归容器的主人；从柜台拿走不付钱就是偷（social.pl 的 theft/3）
-after(_, _{op: link, a: S, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
-    shop(B, S), rel('CONTAINS', B, I), \+ owner(I, _).
-% 卖光了（这一类一件都没了）就撤下
-after(_, _{op: withdraw_offer, seller: S, kind: K, why: "sold out"}) :-
-    offering(S, K), \+ has_goods(S, K).
-
-% 交过去：手上的走 HAS_ITEM，店面容器里的从容器里拿出来
-hand_ops(From, To, I, [Out, _{op: link, a: To, a_label: 'Person', b: I, b_label: 'Item', rel: 'HAS_ITEM'}]) :-
-    (   rel('HAS_ITEM', From, I) -> Out = _{op: unlink, a: From, a_label: 'Person', b: I, b_label: 'Item', rel: 'HAS_ITEM'}
-    ;   rel('CONTAINS', B, I) -> Out = _{op: unlink, a: B, a_label: 'Item', b: I, b_label: 'Item', rel: 'CONTAINS'}
-    ).
-
-% ---- 买 ----
-% Args：item，seller（卖家；不写就是装着它的店面容器的主人：args 里给 box 也行）；
-%       或者 kind（哪一类），seller（不写就是挂着这一类的随便哪一个）：卖家的货里挑一件有价的
-buy_seller(A, I, S) :-
-    (   get_dict(seller, A, S), S \== '' -> true
-    ;   get_dict(box, A, B), B \== '' -> shop(B, S)
-    ;   goods(S, I)
-    ), !.
-
-buy_kind(A, K) :- get_dict(kind, A, K0), atom(K0), K0 \== '', downcase_atom(K0, K).
 kind_goods(S, K, I) :- goods(S, I), trade_kind(I, K), trade_price(I, P), P >= 1, !.
-buy_item(A, S, I) :- get_dict(item, A, I), !, buy_seller(A, I, S).
-buy_item(A, S, I) :-
-    buy_kind(A, K), ( get_dict(seller, A, S), S \== '' -> true ; offering(S, K) ), kind_goods(S, K, I), !.
 
 % 货在哪：手上的在卖家那里，店面容器里的在容器那里
 goods_at(S, I, L) :-
@@ -80,97 +57,67 @@ goods_at(S, I, L) :-
     ;   rel('CONTAINS', B, I), shop(B, S), location(B, L)
     ).
 
-buy_terms(C, S, I, W, P, [Pay, Give]) :-
-    hand_ops(S, C, I, Ops),
-    Pay = _{kind: pay, by: C, for: S, cash: P, now: true, step: 1},
-    Give = _{kind: give, by: S, for: C, what: W, item: I, now: true, step: 1, ops: Ops}.
+% 店面容器里摆着的就是在卖的：主人挂上那几类（按 archetype）
+after(_, _{op: offer, seller: S, kind: K}) :-
+    shop(B, S), living(S), findall(K0, ( rel('CONTAINS', B, I), prop(I, archetype, A), atom(A), A \== '',
+                                         downcase_atom(A, K0) ), Ks0),
+    sort(Ks0, Ks), member(K, Ks), \+ offering(S, K).
+% 店面容器里没主的东西（刚放进去的一碗）归容器的主人；从柜台拿走不付钱就是偷（social.pl 的 theft/3），
+% 除非约定准她自取（ENTRUSTED）
+after(_, _{op: link, a: S, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
+    shop(B, S), rel('CONTAINS', B, I), \+ owner(I, _).
+% 卖光了（这一类一件都没了）就撤下
+after(_, _{op: withdraw_offer, seller: S, kind: K, why: "sold out"}) :-
+    offering(S, K), \+ has_goods(S, K).
 
-contract(buy, C, A, _{parties: [C, S], terms: Ts, location: L}) :-
-    buy_item(A, S, I), C \== S, on_sale(S, I), trade_price(I, P), P >= 1,
-    trade_here(C, L), trade_what(I, W), buy_terms(C, S, I, W, P, Ts).
+% ---- 买 ----
+deal_ok(C, S, G, P, L) :-
+    one_want(G, C, kind(K), N), S \== C, offering(S, K), living(S), kind_goods(S, K, I),
+    trade_price(I, P1), P is P1 * N, goods_at(S, I, L).
+deal_ok(C, S, G, P, L) :-
+    one_want(G, C, item(I), 1), S \== C, goods(S, I), on_sale(S, I), living(S),
+    trade_price(I, P), P >= 1, goods_at(S, I, L).
 
-% 规划：按类买，到货在的地方去（她现在在哪不管）
-contract_would_be(buy, C, A, _{parties: [C, S], terms: Ts, location: L}) :-
-    buy_item(A, S, I), C \== S, on_sale(S, I), trade_price(I, P), P >= 1, goods_at(S, I, L),
-    ( buy_kind(A, W) -> true ; trade_what(I, W) ), buy_terms(C, S, I, W, P, Ts).
+% ---- 卖给商人：她让"商人手上有那一件"成立，商人付半价 ----
+deal_ok(B, C, G, P, L) :-
+    one_want(G, B, item(I), 1), B \== C, prop(B, trader, true), living(B), rel('HAS_ITEM', C, I), his(C, I),
+    \+ trade_kind(I, cash), ( trade_price(I, P0) -> P is P0 // 2 ; P = 0 ), location(B, L).
 
-cannot_contract(buy, C, A, Why) :-
-    \+ get_dict(item, A, _), buy_kind(A, K),
-    (   get_dict(seller, A, S), S \== '' -> true ; S = '' ),
-    (   S == '', \+ offering(_, K) -> format(atom(Why), "Nobody is selling ~w", [K])
-    ;   S == C -> Why = "You can't buy from yourself"
-    ;   S \== '', \+ offering(S, K) -> format(atom(Why), "~w isn't selling ~w", [S, K])
-    ;   format(atom(Why), "There is no ~w left to buy", [K])
+% ---- 请人帮忙：活着、肯帮她的人接任何目标（玩家自己决定，不由规则替他答应）----
+unwilling(H, _, Why) :- player(H), format(atom(Why), "~w decides for themselves", [H]).
+
+% 目标里点名的东西有主人的，主人得是这笔约定的一方：不替人把第三个人的东西送出去
+others_thing(C, H, G) :- member(D, G), want_of(D, _, item(I), _), owner(I, O), O \== C, O \== H, !.
+
+deal_ok(C, H, G, P, L) :-
+    H \== C, living(H), \+ unwilling(H, C, _), location(H, L), \+ others_thing(C, H, G),
+    \+ one_want(G, C, kind(_), _),          % 要东西：找卖的人（上面），不白找人帮
+    length(G, N), N >= 1,
+    (   var(P) -> const(help_rate, R), P is R * N ; true ).
+
+cannot_contract(C, C, _, "You can't make a deal with yourself").
+cannot_contract(C, H, G, Why) :-
+    others_thing(C, H, G), member(D, G), want_of(D, _, item(I), _), owner(I, O), O \== C, O \== H,
+    format(atom(Why), "~w is ~w's: only ~w can say where it goes", [I, O, O]).
+cannot_contract(_, X, _, Why) :- \+ living(X), format(atom(Why), "~w can't take anything on now", [X]).
+cannot_contract(C, X, _, Why) :- unwilling(X, C, Why).
+cannot_contract(C, S, G, Why) :-
+    one_want(G, C, kind(K), _), ( offering(S, _) ; prop(S, trader, true) ),
+    (   \+ offering(S, K) -> format(atom(Why), "~w isn't selling ~w", [S, K])
+    ;   format(atom(Why), "~w has no ~w left to sell", [S, K])
     ).
-cannot_contract(buy, C, A, Why) :-
-    get_dict(item, A, I),
-    (   \+ buy_seller(A, I, _) -> format(atom(Why), "Nobody is selling ~w", [I])
-    ;   buy_seller(A, I, S),
-        (   C == S -> Why = "You can't buy from yourself"
-        ;   \+ goods(S, I) -> format(atom(Why), "~w doesn't have ~w", [S, I])
-        ;   \+ on_sale(S, I) -> format(atom(Why), "~w isn't selling ~w", [S, I])
-        ;   \+ trade_price(I, _) -> format(atom(Why), "~w has no price yet", [I])
-        )
+cannot_contract(C, S, G, Why) :-
+    one_want(G, C, item(I), _),
+    (   rel('HAS_ITEM', S, I), \+ his(S, I) -> format(atom(Why), "~w isn't ~w's to sell", [I, S])
+    ;   \+ goods(S, I) -> format(atom(Why), "~w doesn't have ~w", [S, I])
+    ;   \+ on_sale(S, I) -> format(atom(Why), "~w isn't selling ~w", [S, I])
+    ;   \+ trade_price(I, _) -> format(atom(Why), "~w has no price yet", [I])
     ).
-
-% ---- 卖 ----
-sell_terms(C, B, I, Ts) :-
-    trade_what(I, W), hand_ops(C, B, I, Ops),
-    ( trade_price(I, P0) -> P is P0 // 2 ; P = 0 ),
-    Give = _{kind: give, by: C, for: B, what: W, item: I, now: true, step: 1, ops: Ops},
-    (   P >= 1 -> Ts = [_{kind: pay, by: B, for: C, cash: P, now: true, step: 1}, Give] ; Ts = [Give] ).
-
-contract(sell, C, A, _{parties: [C, B], terms: Ts, location: L}) :-
-    get_dict(item, A, I), get_dict(buyer, A, B), C \== B, rel('HAS_ITEM', C, I),
-    trade_here(C, L), sell_terms(C, B, I, Ts).
-
-% 规划：到商人那里去卖
-contract_would_be(sell, C, A, _{parties: [C, B], terms: Ts, location: L}) :-
-    get_dict(item, A, I), get_dict(buyer, A, B), C \== B, rel('HAS_ITEM', C, I), location(B, L),
-    sell_terms(C, B, I, Ts).
 
 % ---- 规划器考虑哪几笔（agent/contract_types.py 的 planning_deals）----
 % 跟挂着卖货委托的人按类买；手上有价的东西卖给活着的商人（卖东西是挣钱的办法，agent/money.py）
-plan_contract(buy, C, _{seller: S, kind: K}) :- offering(S, K), S \== C, living(S).
-plan_contract(sell, C, _{buyer: B, item: I}) :-
-    rel('HAS_ITEM', C, I), \+ trade_kind(I, cash), trade_price(I, P), P >= 2,
+plan_contract(C, C, S, [_{op: has_item, person: C, item: KI}]) :-
+    offering(S, K), S \== C, living(S), atom_concat('kind:', K, KI).
+plan_contract(C, B, C, [_{op: has_item, person: B, item: I}]) :-
+    rel('HAS_ITEM', C, I), his(C, I), \+ trade_kind(I, cash), trade_price(I, P), P >= 2,
     node('Person', B), prop(B, trader, true), B \== C, living(B).
-
-cannot_contract(sell, C, A, Why) :-
-    get_dict(item, A, I), get_dict(buyer, A, B),
-    (   C == B -> Why = "You can't sell to yourself"
-    ;   \+ rel('HAS_ITEM', C, I) -> format(atom(Why), "You don't have ~w", [I])
-    ).
-
-% ---- 挂委托（委托板）：还不知道跟谁——谁把那类东西交给她，她付酬劳 ----
-% 对方是 ''（还没人接）；酬劳不写由引擎按市价算（agent/job_board.py 的 reward_for），也可以在 Args 里给 reward
-contract(request, P, A, _{parties: [P, ''], terms: [Give|Pay], location: L, why: Why}) :-
-    get_dict(kind, A, K), K \== '', trade_here(P, L),
-    ( get_dict(why, A, Why) -> true ; Why = '' ),
-    Give = _{kind: give, by: '', for: P, what: K, step: 1},
-    ( get_dict(reward, A, R), number(R) -> Pay = [_{kind: pay, by: P, for: '', cash: R, step: 2}] ; Pay = [] ).
-
-cannot_contract(request, _, A, "Say what kind of thing you are asking for") :- \+ ( get_dict(kind, A, K), K \== '' ).
-
-% ---- 请人代做（help）：帮手替她做一件事（do 条款，进帮手的待办），做完她付价钱 ----
-% Args：helper、do（动作名）、what（做在什么上，可以空）、price（数或数字原子）
-help_price(A, P) :-
-    (   get_dict(price, A, P0) -> ( number(P0) -> P1 = P0 ; atom_number(P0, P1) -> true ; P1 = 0 ) ; P1 = 0 ),
-    P is max(0, integer(P1)).
-
-unwilling(H, _, Why) :- player(H), format(atom(Why), "~w decides for themselves", [H]).
-unwilling(H, C, Why) :- feeling(H, C, F), F < -3, format(atom(Why), "~w won't do anything for you", [H]).
-
-contract(help, C, A, _{parties: [C, H], terms: Ts, location: L}) :-
-    get_dict(helper, A, H), H \== C, living(H), location(C, L), location(H, L), \+ unwilling(H, C, _),
-    get_dict(do, A, Act), Act \== '', ( get_dict(what, A, W) -> true ; W = '' ), help_price(A, P),
-    Do = _{kind: do, by: H, for: C, do: _{do: Act, what: W}, step: 1},
-    (   P > 0 -> Ts = [Do, _{kind: pay, by: C, for: H, cash: P, step: 2}] ; Ts = [Do] ).
-
-cannot_contract(help, C, A, Why) :-
-    get_dict(helper, A, H),
-    (   H == C -> Why = "You can't hire yourself"
-    ;   \+ living(H) -> format(atom(Why), "~w can't help anyone now", [H])
-    ;   \+ ( location(C, L), location(H, L) ) -> format(atom(Why), "~w is not here", [H])
-    ;   unwilling(H, C, Why)
-    ).

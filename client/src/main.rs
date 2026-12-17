@@ -162,6 +162,7 @@ fn auto_screenshot(
     mut commands: Commands,
     time: Res<Time>,
     mut done: Local<u32>,
+    mut menu_opened: Local<bool>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut ui: ResMut<UiState>,
     mut world: ResMut<net::WorldSnapshot>,
@@ -173,6 +174,22 @@ fn auto_screenshot(
     // AITOWN_SCREENSHOT_BAG=1 (offline): a bag of sample things, one stack split, the menu open on the cash.
     if std::env::var("AITOWN_SCREENSHOT_BAG").is_ok() && !world.online && t > 5.0 {
         container::screenshot_bag(&mut world, &mut ui, &mut items, t > 5.5);
+    }
+    // AITOWN_SCREENSHOT_MENU=relations | debug | factions, "/1" opens its first entry too.
+    if let Ok(which) = std::env::var("AITOWN_SCREENSHOT_MENU") {
+        let (name, pick) = which.split_once('/').unwrap_or((which.as_str(), ""));
+        if t > 5.0 && !*menu_opened {
+            *menu_opened = true;
+            ui.queued_action = match name {
+                "relations" => Some(ui::UiAction::Relations),
+                "debug" => Some(ui::UiAction::DebugMenu),
+                "factions" => Some(ui::UiAction::Factions),
+                _ => None,
+            };
+        }
+        if pick == "1" && t > 6.5 && t < 6.6 {
+            keys.press(KeyCode::Digit1);
+        }
     }
     // AITOWN_SCREENSHOT_PANEL=Name/page: the People panel open on that person and page.
     if let Ok(panel) = std::env::var("AITOWN_SCREENSHOT_PANEL") {

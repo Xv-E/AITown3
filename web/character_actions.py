@@ -33,8 +33,6 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
                p.values AS values,
                p.mood AS mood,
                coalesce(p.trader, false) AS trader,
-               coalesce(p.follows, '') AS follows,
-               [(p)-[:ALLY]->(o:Person) | o.name] AS allies,
                p.satiety AS satiety, p.hydration AS hydration,
                coalesce(p.disease, '') AS disease,
                coalesce(p.disease_severity, 0) AS severity,
@@ -70,8 +68,6 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
         "mood": r.get("mood") or "",
         "coins": int(float(r.get("coins") or 0)),
         "trader": bool(r.get("trader")),
-        "follows": r.get("follows") or "",
-        "allies": sorted(x for x in (r.get("allies") or []) if x),
         "state": r.get("state") or "",
         "survival": _survival_of(world, r),
     }
@@ -120,6 +116,26 @@ def _locked_exits(world, loc: str) -> List[Dict[str, str]]:
     return out
 
 
+def _label_toward(world, who: str, viewer: str) -> str:
+    """看的人（viewer）对 who 来说是谁（关系档案的称呼；没打过交道是 ""）。"""
+    try:
+        import dossier
+
+        return str((dossier.read(world, who, viewer) or {}).get("label") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _summary_of(world, who: str, viewer: str) -> str:
+    """who 的关系档案里对看的人的总结（没打过交道是 ""）。"""
+    try:
+        import dossier
+
+        return str(dossier.read(world, who, viewer).get("summary") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[Dict[str, Any]]:
     rows = world.run_query(
         """
@@ -132,7 +148,6 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
                coalesce(p.role, 'npc') AS role,
                coalesce(p.mood, '') AS mood,
                coalesce(p.personality, '') AS personality,
-               coalesce(p.trust_toward_player, 0) AS trust_toward_player,
                coalesce(p.speech_style, '') AS speech_style,
                coalesce(p.secret_policy, 'share_gossip') AS secret_policy,
                p.satiety AS satiety, p.hydration AS hydration,
@@ -161,7 +176,8 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
             "role": "player" if is_player else role,
             "mood": r.get("mood") or "",
             "personality": personality,
-            "trust_toward_player": int(r.get("trust_toward_player") or 0),
+            "you_are": _label_toward(world, n, exclude) if exclude and not is_player else "",
+            "about_you": _summary_of(world, n, exclude) if exclude and not is_player else "",
             "speech_style": r.get("speech_style") or "",
             "secret_policy": r.get("secret_policy") or "share_gossip",
             "survival": _survival_of(world, r),

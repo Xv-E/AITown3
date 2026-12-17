@@ -279,7 +279,8 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         return "\n".join(f"- {t[:200]}" for t in texts) or f"Nothing comes to mind about {query}."
 
     def what_i_know(topic: str = "") -> str:
-        from npc_knowledge import Clue, can_reveal_clue, get_trust
+        import dossier
+        from npc_knowledge import Clue, can_reveal_clue
 
         facts = _rows(
             world,
@@ -301,13 +302,15 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
 
         policy_rows = _rows(world, "MATCH (p:Person {name: $me}) RETURN coalesce(p.secret_policy, 'share_gossip') AS sp", me=me)
         policy = policy_rows[0]["sp"] if policy_rows else "share_gossip"
-        trust = get_trust(world, me) if other and _is_player(world, other) else 5
+        who = ((dossier.read(world, me, other) or {}).get("label") or "a stranger") if other else ""
         lines = []
         for f in facts:
             if not relevant(f["text"]):
                 continue
-            ok = can_reveal_clue(Clue("fact", f["name"], f["text"], int(f["lvl"] or 0)), trust=trust, secret_policy=policy)
-            lines.append(f"- {f['text']}" + ("" if ok else f"  [keep this from {other or 'them'} for now]"))
+            ok = can_reveal_clue(Clue("fact", f["name"], f["text"], int(f["lvl"] or 0)), secret_policy=policy)
+            note = f"  [private (level {f['lvl']}): tell {other} only if you trust {who} that far]" if other else \
+                f"  [private (level {f['lvl']})]"
+            lines.append(f"- {f['text']}" + ("" if ok else note))
         lines += [f"- (rumor) {r['text']}" for r in rumors if relevant(r["text"])]
         return "\n".join(lines[:10]) or f"You don't know anything about {topic or 'that'}."
 
@@ -315,27 +318,12 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         who = person.strip()
         if not who or who == me:
             return "Name someone else."
-        feel = _rows(
-            world,
-            """
-            MATCH (a:Person {name: $me}), (b:Person {name: $who})
-            OPTIONAL MATCH (a)-[r1:FEELS]->(b)
-            OPTIONAL MATCH (b)-[r2:FEELS]->(a)
-            RETURN coalesce(r1.value, 0) AS mine, coalesce(r1.reason, '') AS why,
-                   coalesce(r2.value, 0) AS theirs, EXISTS { MATCH (a)-[:ALLY]->(b) } AS ally
-            """,
-            me=me, who=who,
-        )
-        if not feel:
+        known = _rows(world, "MATCH (b:Person {name: $who}) RETURN b.name AS n", who=who)
+        if not known:
             return f"You don't know anyone called {who}."
-        f = feel[0]
-        lines = [f"You feel {int(round(float(f['mine'] or 0))):+d}/10 about {who}" + (f" ({f['why']})" if f.get("why") else "") + "."]
-        if f.get("ally"):
-            lines.append(f"{who} is your ally.")
-        if _is_player(world, who):
-            from npc_knowledge import get_trust
+        import dossier
 
-            lines.append(f"Your trust toward {who}: {get_trust(world, me)}.")
+        lines = [dossier.describe(world, me, who) or f"You have had no dealings with {who} yet."]
         try:
             from prolog_engine import atom
             from rulebook import ask
@@ -380,7 +368,7 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
              _params({"query": "what to remember, in a few words"}), recall),
         Tool("what_i_know", "Facts and rumours you know about a topic, and which ones to keep to yourself.",
              _params({"topic": "a few words; empty for everything"}, required=[]), what_i_know),
-        Tool("relationship", "How you feel about a person, alliances and faction leanings.",
+        Tool("relationship", "How you feel about a person, how close you are, and faction leanings.",
              _params({"person": "their name"}), relationship),
         Tool("my_quests", "Favors and tasks you have asked for or taken on.", _params(), my_quests),
     ]

@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("pyswip")
 
-from test_social_rules import answers, node, rel, person  # noqa: E402
+from test_social_rules import answers, node, rel, person, regard  # noqa: E402
 
 
 def group(name, **props):
@@ -33,10 +33,6 @@ def effects(facts, event, now=100.0):
     return answers(facts, "E", f"after({event}, E)", now=now)
 
 
-def standing_changes(effs):
-    return {(e["a"], e["b"]): e["delta"] for e in effs if e["op"] == "add_rel_prop" and e["rel"] == "STANDING"}
-
-
 def notes(effs):
     return [e["text"] for e in effs if e["op"] == "note"]
 
@@ -57,8 +53,8 @@ def test_kinds_are_trait_bundles_and_own_traits_add_to_them():
     facts = group("Lau", kind="family") + group("Tigers", kind="gang", traits='[{"id": "militant", "why": "x"}]')
     assert answers(facts, "x", "has('Lau', closed), has('Lau', feud)") == ["x"]
     assert answers(facts, "M", "mult('Tigers', escalate, M)") == [1.25]
-    assert answers(facts, "[P, T]", "entry('Tigers', P, T)") == [["sponsor", 4.0]], "no trial item: falls back to sponsor"
-    assert answers(group("Odd", kind="whatever"), "[P, T]", "entry('Odd', P, T)") == [["sponsor", 4.0]]
+    assert answers(facts, "P", "entry('Tigers', P)") == ["sponsor"], "no trial item: falls back to sponsor"
+    assert answers(group("Odd", kind="whatever"), "P", "entry('Odd', P)") == ["sponsor"]
     wolves = group("Wolves", kind="beast")
     assert answers(wolves, "x", "has('Wolves', attacks_on_sight), has('Wolves', roving)") == ["x"]
 
@@ -68,9 +64,10 @@ def test_kinds_are_trait_bundles_and_own_traits_add_to_them():
 # ---------------------------------------------------------------------
 
 def test_family_outweighs_rival_crews():
+    # 只看结构：同一家人（family 的 bond 很重）压过两个对立的小帮
     facts = (person("Ash") + person("Bram") + group("Lau", kind="family") + group("Reds", kind="crew") + group("Blues", kind="crew")
-             + member("Ash", "Lau", loyalty=8) + member("Bram", "Lau", loyalty=8)
-             + member("Ash", "Reds", loyalty=6) + member("Bram", "Blues", loyalty=6)
+             + member("Ash", "Lau") + member("Bram", "Lau") + regard("Ash", "Bram", 4)
+             + member("Ash", "Reds") + member("Bram", "Blues")
              + rel("FACTION_REL", "Reds", "Blues", stance="rival"))
     score, reasons = attitude(facts, "Ash", "Bram")
     assert score > 1.5 and reasons[0] == "both of Lau (family)"
@@ -79,43 +76,52 @@ def test_family_outweighs_rival_crews():
 
 def test_rival_gangs_lean_away_and_turf_makes_it_worse():
     facts = (person("Ash") + person("Bram") + group("Reds", kind="gang", scale="small") + group("Blues", kind="gang")
-             + member("Ash", "Reds", loyalty=9) + member("Bram", "Blues")
+             + member("Ash", "Reds") + member("Bram", "Blues")
              + rel("FACTION_REL", "Blues", "Reds", stance="hostile"))
     score, _ = attitude(facts, "Ash", "Bram")
-    assert score == -3.6
+    assert score == -4.0, "hostile -4, a full member"
     turf = facts + at("Ash", "Square") + node("Location", "Square", controlled_by="Reds")
     score, reasons = attitude(turf, "Ash", "Bram")
-    assert score == -4.6 and reasons[-1] == "they are on your Reds's ground"
+    assert score == -5.0 and reasons[-1] == "they are on your Reds's ground"
 
 
-def test_a_strangers_standing_counts():
-    facts = (person("Ash") + person("Bram") + group("Reds", scale="small") + member("Ash", "Reds", loyalty=10)
-             + rel("STANDING", "Bram", "Reds", value=6.0))
-    assert attitude(facts, "Ash", "Bram") == (1.8, ["Reds thinks of them as trusted"])
+def test_a_groups_view_of_someone_is_not_a_score():
+    """群体不给人打分：成员怎么看某人只在各自的档案里，群体的倾向只看结构（同伙、立场、地盘）。"""
+    facts = (person("Ash") + person("Bram") + person("Cole") + group("Reds", scale="small")
+             + member("Ash", "Reds") + member("Cole", "Reds") + regard("Ash", "Bram", -8) + regard("Cole", "Bram", -8))
+    assert answers(facts, "[S, R]", "attitude('Ash', 'Bram', S, R)") == [[0, []]]
+    from rulebook import pure
+
+    for goal in ("standing(_, _, _)", "loyalty(_, _, _)", "standing_label(_, _)"):
+        try:
+            rows = pure("x", goal)
+        except Exception:  # noqa: BLE001
+            rows = []
+        assert not rows, goal
 
 
 def test_belonging_is_inherited_up_the_tree():
     facts = (person("Ash") + group("Lau", kind="family") + group("Town", kind="town") + rel("PART_OF", "Lau", "Town")
-             + member("Ash", "Lau", loyalty=8))
-    assert answers(facts, "[G, L, V]", "member('Ash', G, L, V)") == [["Lau", 8, ""], ["Town", 4.0, "Lau"]]
+             + member("Ash", "Lau"))
+    assert answers(facts, "[G, L, V]", "member('Ash', G, L, V)") == [["Lau", 10.0, ""], ["Town", 5.0, "Lau"]]
 
 
-def test_prompt_lines_name_groups_relations_and_the_rule_of_loyalty():
+def test_prompt_lines_name_groups_and_relations():
     facts = (person("Ash") + person("Bram") + group("Lau", kind="family", goal="Keep the stall")
-             + member("Ash", "Lau", loyalty=8) + member("Bram", "Lau"))
+             + member("Ash", "Lau") + member("Bram", "Lau") + regard("Ash", "Bram", 4))
     lines = answers(facts, "T", "context('Ash', 'Bram', T)")
     assert lines[0] == "Your factions:"
-    assert lines[1] == "- Lau (family, medium; member, loyalty 8/10) — goal: Keep the stall"
+    assert lines[1] == "- Lau (family, medium; member) — goal: Keep the stall"
     assert "You and Bram are both of Lau." in lines
-    assert lines[-1].startswith("Faction loyalty shapes this talk")
+    assert lines[-1].startswith("Faction ties shape this talk")
     situation = answers(facts + at("Ash", "Yard") + at("Bram", "Yard"), "T", "context('Ash', T)")
     assert situation[0].startswith("Your factions (their goals are yours too")
-    assert any(t.startswith("Bram: you lean friendly — both of Lau") for t in situation)
+    assert any(t.startswith("Bram: you lean loyal / protective — both of Lau") for t in situation)
     assert answers(person("Ash") + person("Bram"), "T", "context('Ash', 'Bram', T)") == [], "no groups, nothing to say"
 
 
 # ---------------------------------------------------------------------
-# 对人做的事传到群体
+# 对人做的事只记在当事人的档案里
 # ---------------------------------------------------------------------
 
 def _rivals():
@@ -123,30 +129,10 @@ def _rivals():
             + member("Bram", "Blues") + rel("FACTION_REL", "Reds", "Blues", stance="hostile"))
 
 
-def test_an_attack_angers_the_victims_group_and_pleases_its_enemies():
-    got = standing_changes(effects(_rivals(), "attack('Ash', 'Bram', 'Square')"))
-    assert got == {("Ash", "Blues"): -3.0, ("Ash", "Reds"): 1.5}
-
-
-def test_betrayal_inside_your_own_group_hurts_more():
-    facts = _rivals() + member("Ash", "Blues")
-    assert standing_changes(effects(facts, "attack('Ash', 'Bram', 'Square')"))[("Ash", "Blues")] == -4.5
-
-
-def test_gifts_talks_and_kept_promises_raise_standing_and_promote_recruits():
-    assert standing_changes(effects(_rivals(), "give('Ash', 'Knife', 'Bram', 'Square')"))[("Ash", "Blues")] == 1.0
-    assert standing_changes(effects(_rivals(), "deed('Ash', 'Bram', 2.0, 'talk')"))[("Ash", "Blues")] == 1.0
-    recruit = _rivals() + member("Ash", "Blues", role="recruit") + rel("STANDING", "Ash", "Blues", value=6.5)
-    effs = effects(recruit, "give('Ash', 'Knife', 'Bram', 'Square')")
-    assert any(e["op"] == "set_rel_prop" and e["prop"] == "role" and e["value"] == "member" for e in effs)
-    assert "Ash is now a full member of Blues" in notes(effs)
-
-
-def test_pacifists_condemn_any_violence():
-    facts = _rivals() + group("Monks", traits='["pacifist"]')
-    effs = effects(facts, "attack('Ash', 'Bram', 'Square')")
-    assert standing_changes(effs)[("Ash", "Monks")] == -1.0
-    assert any(n.startswith("Monks condemns the violence against Bram") for n in notes(effs))
+def test_deeds_write_no_standing_the_victims_dossier_carries_it():
+    effs = effects(_rivals(), "attack('Ash', 'Bram', 'Square')")
+    assert not [e for e in effs if e.get("rel") == "STANDING"]
+    assert any(e["op"] == "interact" and e["a"] == "Bram" and e["b"] == "Ash" for e in effs)
 
 
 # ---------------------------------------------------------------------
@@ -157,20 +143,21 @@ def _join(facts, who="Hero", g="Guild", via=""):
     return effects(facts, f"ask_to_join('{who}', '{g}', '{via}')")
 
 
-def _hall(kind="guild", trust=0, **gprops):
-    return (person("Hero", is_player=True) + person("Mira", trust_toward_player=trust) + group("Guild", kind=kind, **gprops)
-            + member("Mira", "Guild", role="master", loyalty=8) + at("Hero", "Hall") + at("Mira", "Hall"))
+def _hall(kind="guild", mira=0, bo=0, **gprops):
+    """Mira 在大厅里；Bo 也是成员但不在。mira / bo：他们档案里对 Hero 的一笔往事（入会不看这个）。"""
+    return (person("Hero", is_player=True) + person("Mira") + person("Bo")
+            + (regard("Mira", "Hero", mira) if mira else []) + (regard("Bo", "Hero", bo) if bo else [])
+            + group("Guild", kind=kind, **gprops)
+            + member("Mira", "Guild", role="master") + member("Bo", "Guild")
+            + at("Hero", "Hall") + at("Mira", "Hall") + at("Bo", "Docks"))
 
 
-def test_an_open_group_needs_standing_and_a_member_here():
-    town = _hall("town")
-    assert report(_join(town))["notes"] == ["standing +0.0 is below the +1.0 they require"]
-    ok = _join(town + rel("STANDING", "Hero", "Guild", value=2.0))
-    assert report(ok)["outcome"] == "joined"
+def test_an_open_group_needs_a_member_here():
+    ok = _join(_hall("town", mira=-8))
+    assert report(ok)["outcome"] == "joined", "nobody scores you: a member here to ask is enough"
     link = next(e for e in ok if e["op"] == "link" and e["rel"] == "MEMBER_OF")
-    assert link["props"] == {"role": "recruit", "loyalty": 5.0, "sponsor": ""}
-    away = person("Hero", is_player=True) + person("Mira") + group("Guild", kind="town") + member("Mira", "Guild") \
-        + rel("STANDING", "Hero", "Guild", value=2.0)
+    assert link["props"] == {"role": "member", "sponsor": ""}
+    away = [f for f in _hall("town", bo=4) if f != at("Mira", "Hall")[0]]
     assert report(_join(away))["notes"] == ["no member of Guild is here to ask"]
 
 
@@ -178,18 +165,16 @@ def test_a_family_is_closed():
     assert "Guild is a family; outsiders cannot simply join" in report(_join(_hall("family")))["notes"]
 
 
-def test_a_sponsor_must_like_you_and_rivals_raise_the_bar():
-    hall = _hall() + rel("STANDING", "Hero", "Guild", value=5.0)
-    assert report(_join(hall))["notes"] == ["nobody here is willing to vouch for you"]
-    liked = _hall(trust=3) + rel("STANDING", "Hero", "Guild", value=5.0)
-    got = _join(liked)
-    assert report(got)["outcome"] == "joined" and "Hero joined Guild as a recruit (sponsored by Mira)" in notes(got)
-    rival = liked + group("Blues") + member("Hero", "Blues") + rel("FACTION_REL", "Guild", "Blues", stance="rival")
-    assert report(_join(rival))["check"]["threshold"] == 6.0
+def test_a_sponsor_is_a_member_here_and_enemies_are_turned_away():
+    got = _join(_hall())
+    assert report(got)["outcome"] == "joined" and "Hero joined Guild (sponsored by Mira)" in notes(got)
+    assert report(_join(_hall(), via="Bo"))["notes"] == ["Bo is not a member of Guild here"]
+    enemy = _hall() + group("Blues") + member("Hero", "Blues") + rel("FACTION_REL", "Guild", "Blues", stance="hostile")
+    assert report(_join(enemy))["notes"] == ["you belong to Blues, which Guild is hostile to"]
 
 
 def test_a_trial_starts_a_quest_and_handing_it_over_admits():
-    gang = _hall("gang", trial='{"item": "cash", "text": "Bring a red packet."}') + rel("STANDING", "Hero", "Guild", value=5.0)
+    gang = _hall("gang", mira=3, bo=10, trial='{"item": "cash", "text": "Bring a red packet."}')
     got = _join(gang)
     assert report(got)["outcome"] == "trial_started" and report(got)["giver"] == "Mira"
     assert {(e["op"], e.get("rel")) for e in got} >= {("merge_node", None), ("link", "GIVES_QUEST"), ("link", "ACCEPTED_QUEST")}
@@ -201,12 +186,11 @@ def test_a_trial_starts_a_quest_and_handing_it_over_admits():
     assert "your trial is already under way" in report(_join(gang + quest))["notes"]
 
 
-def test_joining_shifts_how_allies_and_rivals_see_you_and_leaving_costs():
-    town = _hall("town") + rel("STANDING", "Hero", "Guild", value=2.0) + group("Blues") \
-        + rel("FACTION_REL", "Guild", "Blues", stance="rival")
-    assert standing_changes(_join(town))[("Hero", "Blues")] == -1.0
+def test_those_who_stay_remember_who_walked_out():
+    town = _hall("town", mira=3)
     left = effects(town + member("Hero", "Guild"), "leave_group('Hero', 'Guild')")
-    assert standing_changes(left) == {("Hero", "Guild"): -3.0} and report(left)["ok"] is True
+    assert report(left)["ok"] is True
+    assert sorted((e["a"], e["kind"]) for e in left if e["op"] == "interact") == [("Bo", "left_us"), ("Mira", "left_us")]
     assert report(effects(town, "leave_group('Hero', 'Guild')"))["ok"] is False
 
 
@@ -225,8 +209,9 @@ def strengths(effs):
 
 
 def test_presence_strengthens_ground_and_absence_lets_it_slip():
-    facts = (person("Ash") + group("Reds", kind="gang") + member("Ash", "Reds", loyalty=10) + at("Ash", "Square")
+    facts = (person("Ash") + group("Reds", kind="gang") + member("Ash", "Reds") + at("Ash", "Square")
              + node("Location", "Square") + node("Location", "Market") + rel("CONTROLS", "Reds", "Market", strength=2.0))
+    # 在场力量：每个成员 1（新人半个）；× claim_rate 0.6
     assert strengths(phase(facts, "territory")) == {("Reds", "Square"): 0.6, ("Reds", "Market"): 1.7}
     assert phase(facts, "territory", 80.0, 90.0) == [], "only once every six game hours"
     fast = [f for f in facts if "g_node('Faction'" not in f] + group("Reds", kind="gang", traits='["expansionist"]')
@@ -238,7 +223,7 @@ def test_presence_strengthens_ground_and_absence_lets_it_slip():
 
 def test_rivals_wear_each_other_down_and_control_changes_hands():
     facts = (person("Ash") + person("Bram") + group("Reds") + group("Blues") + node("Location", "Square")
-             + member("Ash", "Reds", loyalty=10) + member("Bram", "Blues", loyalty=10) + at("Ash", "Square") + at("Bram", "Square")
+             + member("Ash", "Reds") + member("Bram", "Blues") + at("Ash", "Square") + at("Bram", "Square")
              + rel("CONTROLS", "Reds", "Square", strength=5.0) + rel("CONTROLS", "Blues", "Square", strength=5.0)
              + rel("FACTION_REL", "Reds", "Blues", stance="hostile"))
     assert strengths(phase(facts, "territory")) == {("Reds", "Square"): 4.6, ("Blues", "Square"): 4.6}
@@ -261,40 +246,29 @@ def test_shared_ground_turns_rivals_hostile_unless_they_are_kin():
     assert phase(nested, "tension") == [], "a family inside its town never builds tension"
 
 
-def test_loyalty_grows_at_home_and_fades_on_hostile_ground():
-    facts = (person("Ash") + person("Bram") + group("Reds") + group("Blues") + member("Ash", "Reds") + member("Bram", "Reds")
-             + at("Ash", "Square") + at("Bram", "Market") + rel("FACTION_REL", "Reds", "Blues", stance="hostile")
-             + node("Location", "Square", controlled_by="Reds") + node("Location", "Market", controlled_by="Blues")
-             + rel("CONTROLS", "Reds", "Square", strength=5.0))
-    got = {e["a"]: e["value"] for e in phase(facts, "loyalty")}
-    assert got == {"Ash": 6.15, "Bram": 5.7}
-
-
-def test_the_disloyal_splinter_and_friends_from_both_sides_band_together():
+def test_new_groups_only_arrive_from_outside():
+    """没有忠诚和好感：不再有分裂、另立门户；只有外来者进驻没人占的地方。"""
     facts = (person("Ash") + person("Bram") + person("Cole") + group("Reds", kind="gang")
-             + member("Ash", "Reds", loyalty=2) + member("Bram", "Reds", loyalty=4) + member("Cole", "Reds", loyalty=9)
-             + rel("FRIENDS_WITH", "Ash", "Bram") + at("Ash", "Square"))
+             + member("Ash", "Reds") + member("Bram", "Reds") + member("Cole", "Reds")
+             + regard("Ash", "Cole", -8) + regard("Bram", "Cole", -8) + at("Ash", "Square") + node("Location", "Square"))
     ext = [e for e in phase(facts, "emerge") if e["op"] == "extend"]
-    assert ext and ext[0]["ctx"]["type"] == "splinter" and ext[0]["ctx"]["founders"][0] == "Ash"
+    assert all(e["ctx"]["type"] == "arrival" for e in ext)
     cooled = facts + node("WorldMeta", "WorldMeta", group_last_emerge_at=10.0)
     assert phase(cooled, "emerge") == [], "a new group only every few rounds"
-    pact = (person("Ash") + person("Bram") + group("Reds") + group("Blues") + member("Ash", "Reds", loyalty=4)
-            + member("Bram", "Blues", loyalty=4) + at("Ash", "Square") + at("Bram", "Square") + rel("FRIENDS_WITH", "Bram", "Ash"))
-    ctx = [e for e in phase(pact, "emerge") if e["op"] == "extend"][0]["ctx"]
-    assert ctx["type"] == "coalition" and ctx["from"] == ["Blues", "Reds"]
 
 
 def test_the_rule_written_story_ties_traits_to_what_happened():
-    got = answers(group("Reds"), "S", "story(_{type: splinter, parent: 'Reds', parent_kind: gang, founders: ['Ash', 'Bram'], "
-                                      "location: 'Square'}, S)")[0]
-    assert got["name"] == "FreeReds" and got["kind"] == "gang"
-    assert got["traits"][0] == {"id": "vengeful", "why": "born from Ash's grudge against Reds"}
+    got = answers(group("Reds"), "S", "story(_{type: arrival, founders: [], location: 'Square'}, S)")[0]
+    assert got["goal"] == "Make Square their own" and len(got["traits"]) == 2
+    assert all("arriving at Square" in t["why"] for t in got["traits"])
 
 
 def test_a_controlling_group_recruits_the_drifting_and_grows():
     facts = (person("Cole") + group("Reds", kind="gang") + at("Cole", "Square") + node("Location", "Square", controlled_by="Reds"))
     effs = phase(facts, "recruit")
     assert effs[0]["op"] == "link" and effs[0]["a"] == "Cole" and effs[0]["b"] == "Reds"
+    taken = facts + group("Blues") + member("Cole", "Blues")
+    assert phase(taken, "recruit") == [], "only people who belong nowhere yet"
     three = group("Reds", kind="gang", scale="small") + sum((person(p) + member(p, "Reds") for p in ("A", "B", "C")), [])
     assert any(e.get("value") == "medium" for e in phase(three, "rise"))
 

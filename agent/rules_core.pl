@@ -12,7 +12,7 @@
 %                                   给了 g_sees(W, P) 事实就只用这些（测试 / 调用方指定）
 %   busy_since(P, T).               问 react/2 时：P 从 T 起正在做一件事
 %   g_day_length(L). g_day_start(H). 一个游戏日有几模拟秒、sim_time = 0 是几点（day_length/1、day/2、hour/1 用）
-% 读哪些标签 / 关系由规则声明：reads(label('Person')). reads(rel('FEELS')).
+% 读哪些标签 / 关系由规则声明：reads(label('Person')). reads(rel('REGARD')).
 %
 % 规则应通过下面这些谓词读图——它们会叠加「假设」（推演时）：
 %   node(L, Id)  prop(Id, K, V)  rel(T, A, B)  rel(T, A, B, Props)  rel_prop(T, A, B, K, V)
@@ -52,9 +52,9 @@
 :- use_module(library(lists)).
 
 :- dynamic g_node/2, g_prop/3, g_rel/4, g_now/1, g_tick/2, g_sees/2, g_day_length/1, g_day_start/1, busy_since/2, hyp/1, memo_/2.
-:- multifile contract/4, cannot_contract/4, contract_would_be/4, plan_contract/3, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
-:- dynamic contract/4, cannot_contract/4, contract_would_be/4, plan_contract/3, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
-:- discontiguous contract/4, cannot_contract/4, contract_would_be/4, plan_contract/3, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
+:- multifile deal_ok/5, cannot_contract/4, plan_contract/4, deal_patience/2, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
+:- dynamic deal_ok/5, cannot_contract/4, plan_contract/4, deal_patience/2, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
+:- discontiguous deal_ok/5, cannot_contract/4, plan_contract/4, deal_patience/2, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
 
 load_facts(Facts) :-
     retractall(g_node(_, _)), retractall(g_prop(_, _, _)), retractall(g_rel(_, _, _, _)),

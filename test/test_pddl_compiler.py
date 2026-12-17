@@ -366,27 +366,17 @@ def test_with_coins_buying_is_a_way_to_get_things():
     snap.objects["Axe1"] = _item("axe", price=8)
     snap.holder["Axe1"] = "Reed"
     deals = deals_for(snap, "Kai", offers=[("Reed", "axe")])
-    assert [d["name"] for d in deals] == ["deal--buy--axe--Reed"]
+    assert [d["name"] for d in deals] == ["deal--Reed--kind_axe", "await--deal--Reed--kind_axe"]
     want = [{"op": "has_item", "person": "@self", "item": "kind:axe"}]
     c = compile_pddl(snap, "Kai", want, config=PlanningConfig(extra_actions=deals))
     _, plan = _solve(c)
     assert plan == [("move", ["Kai", "Forest", "River"]),
-                    ("deal", ["Kai", "buy", '{"kind":"axe","seller":"Reed"}', "8"])], plan
+                    ("deal", ["Kai", "Reed", '[{"item":"kind:axe","op":"has_item","person":"Kai"}]', "8"]),
+                    ("await_deal", ["Kai", "Reed", '[{"item":"kind:axe","op":"has_item","person":"Kai"}]'])], plan
     assert "(>= (coins kai) 8)" in c.domain.lower()
     snap.objects["Kai"] = ("Person", {"hp": 100, "coins": 5})
     c = compile_pddl(snap, "Kai", want, config=PlanningConfig(extra_actions=deals))
     assert not solve_pddl(c.domain, c.problem, engines=["unified_planning"])["success"], "5 coins don't buy it"
-
-
-def test_an_npc_walks_over_to_propose_an_alliance():
-    snap = _camp()
-    want = [{"op": "has_rel", "a": "@self", "b": "Reed", "rel": "ALLY", "a_label": "Person", "b_label": "Person",
-             "directed": True}]
-    c = compile_pddl(snap, "Kai", want, config=PlanningConfig())
-    _, plan = _solve(c)
-    assert plan[0] == ("move", ["Kai", "Forest", "River"]), plan
-    assert plan[-1] == ("propose_alliance", ["Kai", "Reed", "River"]), plan
-    assert "holds" in c.report.text(), "whether they agree (a rule) is only known face to face"
 
 
 # ---------- 一模一样的东西按数量算 ----------
@@ -456,3 +446,48 @@ def test_counting_can_be_turned_off():
     cfg.count_items = False
     c = compile_pddl(_logs_needed(2, 3), "Kai", NO_LOGS_NEEDED, config=cfg)
     assert "(located-at Log1 Forest)" in c.problem and "cnt-" not in c.problem
+
+
+# ---------- 合约用的：某类至少几件、让条件成立的效果（achieve） ----------
+
+def _deal(name, effects, requires=()):
+    return {"name": name, "params": [{"name": "c", "type": "Person", "source": "self"}], "requires": list(requires),
+            "effects": effects, "decode_as": {"action": "deal", "args": ["@c", name]}}
+
+
+def test_a_goal_can_ask_for_several_of_a_kind_even_for_someone_else():
+    snap = _camp()
+    for n in ("F1", "F2"):
+        snap.objects[n] = _item("firewood")
+        snap.location[n] = "Forest"
+    c = compile_pddl(snap, "Kai", [{"op": "has_item", "person": "Reed", "item": "kind:firewood", "count": 2}],
+                     config=PlanningConfig())
+    _, plan = _solve(c)
+    assert [a for a, _ in plan].count("give") == 2 and plan[0][0] == "pick_up", plan
+
+
+def test_achieve_turns_what_someone_promises_into_planning_effects():
+    from compiler import Unsupported, achieve_ops
+
+    snap = _camp()
+    snap.objects["Note1"] = _item("firewood")
+    snap.holder["Note1"] = "Kai"
+    carry = _deal("carry", [{"op": "achieve", "conditions": [{"op": "has_item", "person": "Reed", "item": "Note1"}]}],
+                  [{"op": "person_at", "person": "@c", "location": "Forest"}])
+    c = compile_pddl(snap, "Kai", [{"op": "has_item", "person": "Reed", "item": "Note1"}],
+                     config=PlanningConfig(extra_actions=[carry]))
+    assert _solve(c)[1] == [("deal", ["Kai", "carry"])], "someone else walks it over"
+    two = _deal("two", [{"op": "achieve", "conditions": [
+        {"op": "has_item", "person": "@c", "item": "kind:axe", "count": 2}]}])
+    c = compile_pddl(snap, "Kai", [{"op": "has_item", "person": "@self", "item": "kind:axe", "count": 2}],
+                     config=PlanningConfig(extra_actions=[two]))
+    assert _solve(c)[1] == [("deal", ["Kai", "two"])]
+    either = {"op": "any", "of": [{"op": "has_item", "person": "@c", "item": "kind:axe"},
+                                  {"op": "item_at", "entity": "Rock", "location": "River"}]}
+    assert len(achieve_ops([either])) == 2, "one action per way it could come true"
+    try:
+        achieve_ops([{"op": "money_gte", "person": "@c", "value": 3}])
+    except Unsupported:
+        pass
+    else:
+        raise AssertionError("money_gte has no effect form")

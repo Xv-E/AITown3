@@ -287,7 +287,7 @@ class Storyteller:
     # ----- 现状摘要 -----
 
     def digest(self, loop: "GameLoop") -> Dict[str, Any]:
-        from conflicts import all_tensions
+        from dossier import notable
         from routine import format_clock
 
         world = loop.world
@@ -325,7 +325,7 @@ class Storyteller:
             "people": people,
             "items": items[:16],
             "conflicts": loop.conflicts[-6:],
-            "tensions": all_tensions(world, 6),
+            "tensions": notable(world, 6),
             "chronicle": [c.get("text") for c in loop.chronicle[-5:]],
             "recent_beats": self.beats[-3:],
             "player": player,
@@ -712,7 +712,7 @@ def _world_story_signals(world, npcs: List[str], now: float) -> Dict[str, Any]:
         for n in npcs[:12]:
             inner = load_inner_life(world, n)
             if inner.desire or inner.fear:
-                bond = next(iter(inner.bonds), "") if inner.bonds else ""
+                bond = _first_bond(world, n)
                 out["hearts"].append({"name": n, "desire": inner.desire[:100], "fear": inner.fear[:100], "bond": bond})
     except Exception:  # noqa: BLE001
         pass
@@ -728,12 +728,9 @@ def _world_story_signals(world, npcs: List[str], now: float) -> Dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     try:
-        out["feelings"] = [dict(r) for r in world.run_query(
-            """
-            MATCH (a:Person)-[r:FEELS]->(b:Person) WHERE abs(coalesce(r.value, 0)) >= 3
-            RETURN a.name AS a, b.name AS b, r.value AS value ORDER BY abs(r.value) DESC LIMIT 8
-            """
-        ) or []]
+        from dossier import notable
+
+        out["feelings"] = [{"a": f["who"], "b": f["toward"], "label": f["label"]} for f in notable(world, 8)]
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -790,12 +787,12 @@ def build_prompt(d: Dict[str, Any]) -> str:
     hearts = lines(d.get("hearts"), lambda h: f"- {h['name']}: longs for {h.get('desire') or '?'}; fears {h.get('fear') or '?'}")
     favors = lines(d.get("favors"), lambda f: f"- {f['giver']} asked {f['helper']} for {f['item']} ({f['state']}): {f.get('why')}"
                    + (f" [thread {f['thread']}]" if f.get("thread") else ""))
-    feelings = lines(d.get("feelings"), lambda f: f"- {f['a']} -> {f['b']}: {f['value']:+}")
+    feelings = lines(d.get("feelings"), lambda f: f"- to {f['a']}, {f['b']} is {f.get('label') or 'someone they know'}")
     errands = lines(d.get("errands"), lambda e: f"- {e['who']} is on the way to talk to {e['to']}: {e['topic']}")
     items = lines(d.get("items"), lambda i: f"- {i['name']}: {i['props']}")
     conflicts = lines(d.get("conflicts"), lambda c: f"- {c.get('clock')}: {c['culprit']} took {c['item']} from {c['loser']} ({c.get('how')})",
                       "- (none yet)")
-    tensions = lines(d.get("tensions"), lambda t: f"- {t['who']} -> {t['toward']}: level {t['level']} ({t.get('reason')})")
+    tensions = lines(d.get("tensions"), lambda t: f"- to {t['who']}, {t['toward']} is {t.get('label')}: {t.get('reason')}")
     chronicle = "\n".join(f"- {c}" for c in d.get("chronicle") or [] if c) or "- (nothing yet)"
     recent = lines(d.get("recent_beats"), lambda b: f"- {b.get('op')}: {b.get('text') or b.get('topic') or b}")
     player = d.get("player") or "the player"
@@ -828,13 +825,13 @@ The player is {player}.
 === Favors asked ===
 {favors}
 
-=== Strong feelings ===
+=== How people see each other ===
 {feelings}
 
 === Recent conflicts between plans ===
 {conflicts}
 
-=== Grudges ===
+=== Relationships on people's minds ===
 {tensions}
 
 === Public news ===
@@ -986,3 +983,17 @@ def _validate_beat(b: Dict[str, Any], npcs: set, items: Dict[str, Dict[str, Any]
         return {"op": "adjust", "item": b["item"], "prop": prop, "delta": delta,
                 "why": str(b.get("why") or "")[:120]}
     return None
+
+
+def _first_bond(world, name: str) -> str:
+    """心里挂着的一个人：关系档案里最近打过交道、有总结的那个（「Mira: ...」）。"""
+    try:
+        import dossier
+
+        for other in dossier.known(world, name, 4):
+            summary = dossier.read(world, name, other).get("summary")
+            if summary:
+                return f"{other}: {summary}"[:160]
+    except Exception:  # noqa: BLE001
+        pass
+    return ""

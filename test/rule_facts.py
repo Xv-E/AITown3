@@ -1,6 +1,6 @@
 """测试用：规划快照（planner/compiler.py 的 Snapshot）当成规则看到的世界。
 
-规划出来的交易是问规则的（contract_types.planning_deals：plan_contract + contract_would_be），
+规划出来的交易是问规则的（contract_types.planning_deals：plan_contract + deal_ok），
 只有快照、没有 Neo4j 的测试用 see(monkeypatch, 快照) 让规则看同一个世界：东西、谁在哪、谁拿着什么、
 别的关系，再加上开着的卖货委托（selling）。"""
 
@@ -56,6 +56,7 @@ def deals_for(snap: Any, who: str, offers: Iterable[Tuple[str, str]] = ()) -> Li
     facts = snapshot_facts(snap, offers)
     rulebook.ask = lambda world, template, goal, **k: answers(facts, template, goal)
     try:
-        return contract_types.planning_deals(None, who)
+        got = contract_types.planning_deals(None, who)
+        return [x for d in got for x in [d] + ([d["then"]] if d.get("then") else [])]  # 成交、再"等它办成"
     finally:
         rulebook.ask = real

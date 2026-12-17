@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+import json
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ HARD_INTERRUPT_HP = 20
 DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
 LEAD_PLACES_TRIED = 2  # 卡住时顺着线索最多试走几个没看过的地方
+WAKE_TRIGGER_PRIORITY = 0.7  # 等着的约定了结了：接着做那件事（不打断手上的事）
 STUCK_TRIGGER_PRIORITY = 0.6  # 新卡住的打算：下次决策时先想想（低于打断线，不打断手上的事）
 EARN_JOBS_TRIED = 3  # 钱不够时最多试几件有偿委托（每件规划一次、算账，挑每步赚得最多的）
 ENCOUNTER_REMIND_HOURS = 6.0  # 同一样东西 / 同一个人对同一件事：碰见一次后隔多久再算（她没接，别每拍都提）
@@ -51,8 +53,7 @@ MATCH (p:Person {name: $n})
 RETURN coalesce(p.is_player, false) AS is_player,
        coalesce(p.role, '') AS role,
        coalesce(p.dead, false) AS dead, coalesce(p.hp, 0) AS hp,
-       coalesce(p.brain, 'llm') AS brain,
-       coalesce(p.follows, '') AS follows
+       coalesce(p.brain, 'llm') AS brain
 LIMIT 1
 """
 # 物品被别人动过多久之内（模拟秒），自己因它失败算作「被抢」；同一冲突在此期间不重复记
@@ -192,6 +193,7 @@ class AgentState:
     routine_slot_key: Optional[str] = None
     last_social_at: float = -1e9
     recent_talk_targets: List[str] = field(default_factory=list)
+    made_deals: Dict[Tuple[str, str], str] = field(default_factory=dict)  # 计划里成交的：(对方, 目标) → 约定 id
     # once 槽位已完成："<day>:<slot key>"
     # 持续状态（内容包 states/，如 asleep）：名字 / 进入时的日程段 / 进入时刻
     held_state: Optional[str] = None
@@ -259,13 +261,20 @@ def _goal_key(goal_data: Optional[Dict[str, Any]]) -> str:
         or ""
     )
     args = ",".join(str(a) for a in goal_data.get("args") or [])
-    return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}|{args}"
+    conds = json.dumps(goal_data["conditions"], sort_keys=True) if goal_data.get("conditions") else ""
+    return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}|{args}" + (f"|{conds}" if conds else "")
 
 
 def _idle_wait(goal_data: Optional[Dict[str, Any]]) -> bool:
     """干等（没事做时待在家附近）：比它好的事都可以顶掉它。"""
     g = goal_data or {}
     return str(g.get("goal") or "") == "Perform action" and str(g.get("target_entity") or "") == "wait"
+
+
+def waits_on_deal(goal: Dict[str, Any], rest: List[Tuple[str, List[str]]]) -> bool:
+    """计划做到一半成交了一笔要人办的约定，后面的步骤要不要等它办完再接着做（记成打算）。
+    找吃的（生存目标）不用：东西到手，饿了自然会吃。"""
+    return bool(rest) and bool(goal.get("goal")) and goal.get("source") != "survival"
 
 
 class GameLoop:
@@ -438,7 +447,6 @@ class GameLoop:
                 "dead": _or(props, "dead", False),
                 "hp": _or(props, "hp", 0),
                 "brain": _or(props, "brain", "llm"),
-                "follows": _or(props, "follows", ""),
             }], version=ver[PERSON_FLAGS_QUERY], n=name)
         for row in items:
             if row["name"] is not None:
@@ -666,7 +674,7 @@ class GameLoop:
         return goal
 
     def _order(self, state: AgentState, cand: Dict[str, Any]) -> None:
-        """大模型选了 "Order"（args=[菜名]）：照店里的规则成交一笔点菜合约（contract_types.place）。"""
+        """大模型选了 "Order"（args=[东西名]）：跟这里肯给她弄来的人成交一笔（contract_types.order）。"""
         import contract_types
 
         args = list(cand.get("args") or []) or [cand.get("target_entity")]
@@ -674,9 +682,9 @@ class GameLoop:
         try:
             if not dish:
                 raise ValueError("Order needs args naming a dish from the menu")
-            deal, said = contract_types.place(self.world, "order", state.agent.name, {"dish": dish},
-                                              now=self.sim_time, memory=self.memory)
-            contract_types.left_open(state.agent.name)
+            deal, said = contract_types.order(self.world, state.agent.name, dish, now=self.sim_time,
+                                              memory=self.memory)
+            contract_types.just_made(state.agent.name)
         except Exception as e:  # noqa: BLE001
             deal, said = None, f"Can't order: {e}"
         self._log(state, "todo" if deal else "decision", said, reason=str(cand.get("reason") or "").strip() or None)
@@ -699,6 +707,15 @@ class GameLoop:
         rest = list(cands[n:])
         at = next((i for i, c in enumerate(rest) if (c or {}).get("source") == "routine"), len(rest))
         return list(cands[:n]) + rest[:at] + mine + rest[at:]
+
+    def _owes_work(self, who: str) -> bool:
+        """她清单上有现在就能办的事（客人点的菜、答应别人的）：先办这些，不停下来闲聊。"""
+        import todos
+
+        try:
+            return bool(todos.candidates(self.world, who))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _todo_from_llm(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """大模型选了 "Do to-do"（args=[序号]）就换成清单上那条的目标；序号对不上的这拍不用。
@@ -805,6 +822,71 @@ class GameLoop:
         thing = what.removeprefix("kind:")
         return (f"{target} never asked you for {thing}. Fulfil request is only for what they asked for "
                 f"(or a request they posted); if you need {thing} yourself, get it for yourself.")
+
+    def _await_step(self, state: AgentState, args: List[str], *, instant: bool = False) -> Optional[Dict[str, Any]]:
+        """计划走到"等那笔约定办成"（contract_types.await_specs）：
+          办成了 → 这步过去，接着做下一步；
+          还开着 → 后面的步骤记成在等这笔的打算（同成交后那样），这件事先放下，她去做别的；
+          撤了 / 作废了 → 当这步做不成，重新规划（规划器里没有它了，会另想办法）。"""
+        import contract_types
+
+        if len(args) >= 3:  # 这份计划里成交的那笔：(对方, 目标) 找成交时记下的 id
+            deal_id = state.made_deals.get((str(args[1]), str(args[2])), "")
+        else:  # 早先就成交了的
+            deal_id = str(args[1]) if len(args) > 1 else ""
+        try:
+            status = contract_types.await_status(self.world, state.agent.name, deal_id)
+        except Exception as e:  # noqa: BLE001
+            status = f"unknown ({e})"
+        if status == "done":
+            state.plan_index += 1
+            if state.plan_index < len(state.current_plan or []):
+                return self._start_next_step(state, instant=instant)
+            self._plan_finished(state, "You got what you were waiting for.")
+            return None
+        if status == "open":
+            rest = (state.current_plan or [])[state.plan_index + 1:]
+            goal = dict(state.last_goal or {})
+            if waits_on_deal(goal, rest):
+                self._wait_on_deal(state, goal, deal_id, rest)
+            self._plan_finished(state, f"The rest of {_goal_text(goal)} waits until the deal comes through.")
+            return None
+        state.replan_reason = state.plan_error = f"The deal you were waiting on is {status}"
+        state.status = "failed"
+        return None
+
+    def _plan_finished(self, state: AgentState, said: str) -> None:
+        """计划到此为止（等着的约定接手了后面的事）：同做完一份计划那样收尾。"""
+        if self.verbose:
+            print(f"[DONE] [{state.agent.name}] {said}")
+        state.agent.complete_current_goal()
+        if self.trigger_driven:
+            from triggers import Trigger
+
+            self._push_triggers(state, [Trigger("event", "plan_done", said, 0.4, self.sim_time)])
+        state.current_plan = None
+        state.plan_index = 0
+        state.status = "idle"
+        state.decision_cooldown_until = self.sim_time + self.decision_cooldown
+        state.replan_reason = None
+        self._sync_quest_ui(state)
+
+    def _wait_on_deal(self, state: AgentState, goal: Dict[str, Any], deal_id: str,
+                      rest: List[Tuple[str, List[str]]]) -> None:
+        """计划做到一半成交了一笔要人办的约定：后面的步骤等它办完。记成打算（intents.park 带 deal），
+        约定开着就等着；办完（东西到手）下次决策时重新规划接着做，作废了就照常再想办法。"""
+        import intents
+
+        name = state.agent.name
+        next_steps = ", ".join(a for a, _ in rest[:3])
+        try:
+            intents.park(self.world, name, goal, missing=f"waiting for a deal to be done before: {next_steps}",
+                         now=self.sim_time, deal=deal_id)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] wait on deal {name}: {e}")
+            return
+        self._log(state, "intent", f"Waiting on a deal before going on: {_goal_text(goal)}", reason=next_steps)
 
     def _park_intent(self, state: AgentState, goal: Dict[str, Any]) -> Any:
         """大模型想做的事这一拍做不成（不是已经成了）：记成打算，找到线索再接着做。
@@ -931,11 +1013,6 @@ class GameLoop:
         # 公告：所有人（包括玩家）都听得到，谁能帮就来
         self._record_announcements({"events": [{"type": "announce", "text": text}]})
 
-    def _leader(self, state: AgentState) -> str:
-        """组队：这个人在跟着谁走（没有 = ""）。"""
-        row = self._person_flags(state)
-        return str(row.get("follows") or "") if row else ""
-
     def _rule_based(self, state: AgentState) -> bool:
         """这个人这一拍不用大模型做决策：规则模式，或者他本来就是只照日程的 NPC。"""
         return self.force_mock or self._routine_only(state)
@@ -1037,6 +1114,12 @@ class GameLoop:
         include_player: bool,
         max_decisions_per_tick: Optional[int],
     ) -> Dict[str, Any]:
+        try:  # 关系档案的总结：规则模式不调大模型
+            import dossier
+
+            dossier.configure(use_llm=not self.force_mock)
+        except Exception:  # noqa: BLE001
+            pass
         # 时间停住：玩家正在和人聊天，或钩子要停（比如一局里的对决：等玩家做选择）
         held = self.time_held()
         if held:
@@ -1156,7 +1239,7 @@ class GameLoop:
                 break
             if state.agent.name in self._inflight:
                 continue
-            if state.pending_action or self._engaged(state) or self._leader(state):
+            if state.pending_action or self._engaged(state):
                 continue
             if self.__dict__.get("_react_until", {}).get(state.agent.name, -1.0) > self.sim_time:
                 continue  # 正在做规则给的反应（打 / 逃……）：反应说了算
@@ -1401,14 +1484,6 @@ class GameLoop:
             result["status"] = state.status
             return result
 
-        # 组队：跟着队长走，不自己做决定
-        leader = self._leader(state)
-        if leader and not instant and not self._is_player(state) and self.get_agent_state(leader) is not None:
-            self._follow_step(state, leader)
-            result["phase"] = "following"
-            result["status"] = state.status
-            return result
-
         # 被叫住：等来找自己说话的人走过来
         if self._engaged(state):
             state.status = "waiting"
@@ -1439,8 +1514,8 @@ class GameLoop:
         # 有剩余计划：启动下一步
         if state.current_plan and state.plan_index < len(state.current_plan):
             started = self._start_next_step(state, instant=instant)
-            if started is None:
-                # 预检失败 → 重规划
+            if started is None and state.current_plan:
+                # 预检失败 → 重规划（计划交给等着的约定、收了尾的不算）
                 if can_plan:
                     self._failure_replan(
                         state,
@@ -1603,6 +1678,8 @@ class GameLoop:
         if not state.current_plan or state.plan_index >= len(state.current_plan):
             return None
         action_name, args = state.current_plan[state.plan_index]
+        if action_name == "await_deal":
+            return self._await_step(state, list(args), instant=instant)
         if any(str(a).startswith("kind:") for a in args):
             from item_chain import resolve_step_args
 
@@ -1827,11 +1904,11 @@ class GameLoop:
         spec = get_content().actions.get(action_name) or {}
         import contract_types
 
-        if (action_result.success and contract_types.contract_ops(spec) and contract_types.left_open(agent.name)
-                and state.current_plan):
-            # 成交了一笔还要人办的合约（点了菜）：她这件事就办完了，后面的步骤（拿到以后的事）不管——
-            # 东西由约定送来，饿了自然会吃。当场办完的（买卖）照常往下做
-            state.plan_index = len(state.current_plan)
+        if action_result.success and contract_types.contract_ops(spec):
+            # 成交了：记下是哪一笔，计划里后面"等它办成"（await_deal）的那一步按它找
+            made = contract_types.just_made(agent.name)
+            if made and len(args) >= 3:
+                state.made_deals[(str(args[1]), str(args[2]))] = made
         if action_result.success and state.current_plan and state.plan_index >= len(state.current_plan):
             if self.verbose:
                 print(f"[DONE] [{agent.name}] plan complete")
@@ -1841,11 +1918,8 @@ class GameLoop:
                 from triggers import Trigger
 
                 goal = state.last_goal or {}
-                self._push_triggers(state, [Trigger(
-                    "event", "plan_done",
-                    f"You finished: {goal.get('goal')} -> {goal.get('target_entity')}.",
-                    0.4, self.sim_time,
-                )])
+                done_text = f"You finished: {goal.get('goal')} -> {goal.get('target_entity')}."
+                self._push_triggers(state, [Trigger("event", "plan_done", done_text, 0.4, self.sim_time)])
             state.current_plan = None
             state.plan_index = 0
             state.status = "idle"
@@ -1994,7 +2068,7 @@ class GameLoop:
             social_target=social_target,
             last_social_at=state.last_social_at,
             sim_time=self.sim_time,
-        ):
+        ) and not self._owes_work(agent.name):
             goal = social_interrupt_goal(social_target or "", activity=slot.activity)
             assessed = assess_goal(self.world, agent.name, goal, engines=self.plan_engines)
             if assessed.ok and not assessed.already_satisfied and assessed.plan:
@@ -2491,9 +2565,9 @@ class GameLoop:
                 state.agent.location,
                 recent_talk_targets=state.recent_talk_targets,
             )
-            if target:
+            if target and not self._owes_work(state.agent.name):
                 out.append(social_interrupt_goal(target, activity=slot.activity))
-            else:
+            elif not target:
                 out.append(
                     {
                         "goal": "Go to location",
@@ -2617,7 +2691,7 @@ class GameLoop:
         return any(item in (args or []) for _, args in steps)
 
     def _record_conflict(self, loser: AgentState, culprit: str, item: str, how: str) -> None:
-        from conflicts import CONFLICT_PRIORITY, RIVAL_PRIORITY, add_tension
+        from conflicts import CONFLICT_PRIORITY, RIVAL_PRIORITY
         from routine import format_clock
         from triggers import Trigger
 
@@ -2639,20 +2713,19 @@ class GameLoop:
         }
         self.conflicts.append(entry)
         del self.conflicts[:-HISTORY_LIMIT]
-        level = add_tension(self.world, name, culprit, reason=f"took {item}", at=self.sim_time)
-        try:
-            from relations import TAKEN, adjust
+        try:  # 记进他的关系档案（took_needed，见 content/base/rules/dossier.pl）
+            import dossier
 
-            adjust(self.world, name, culprit, TAKEN, reason=f"took {item} I needed", at=self.sim_time)
+            dossier.record(self.world, name, culprit, "took_needed", "to_me",
+                           text=f"{culprit} took the {item} I needed", at=self.sim_time)
         except Exception:  # noqa: BLE001
             pass
-        entry["tension"] = level
         self._push_triggers(loser, [Trigger(
             "event", "conflict",
-            f"{culprit} took {item}, which you needed ({how}). Your grudge against {culprit} is now {level}.",
+            f"{culprit} took {item}, which you needed ({how}).",
             CONFLICT_PRIORITY, self.sim_time, {"with": culprit, "item": item},
         )])
-        self._log(loser, "conflict", f"Lost {item} to {culprit}", reason=how, tension=level)
+        self._log(loser, "conflict", f"Lost {item} to {culprit}", reason=how)
         rival = self.get_agent_state(culprit)
         if rival is not None:
             self._push_triggers(rival, [Trigger(
@@ -2661,7 +2734,7 @@ class GameLoop:
             )])
             self._log(rival, "conflict", f"Took {item} that {name} wanted")
         if self.verbose:
-            print(f"[CONFLICT] {culprit} took {item} from {name} (tension {level})")
+            print(f"[CONFLICT] {culprit} took {item} from {name}")
 
     # ----- 剧情 -----
 
@@ -2733,9 +2806,40 @@ class GameLoop:
             from rulebook import tick
 
             self._record_announcements(tick(self.world, prev, self.sim_time) or {})
+            import deals
+
+            deals.check(self.world, "", now=self.sim_time)  # 时间改了世界（不是谁的动作）：成立了的目标不算谁办成的
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] rules tick: {e}")
+        for state in self.agents:
+            self._wake_waiting(state)
+
+    def _wake_waiting(self, state: AgentState) -> None:
+        """她做到一半在等别人办的约定了结了（东西送到 / 撤了）：叫醒她，接着做那件事（或另想办法）。
+        不叫的话，靠触发器决策的人要等到别的事把她叫起来才会想起来。"""
+        if self._is_player(state):
+            return
+        import intents
+        from triggers import Trigger
+
+        try:
+            done = intents.settled_waits(self.world, state.agent.name)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] waiting on deals {state.agent.name}: {e}")
+            return
+        new = []
+        for it in done:
+            what, deal = intents.text(it), it.get("deal_text") or "the deal"
+            if it["deal_status"] == "done":
+                said = f"What you were waiting for came through ({deal}): go on with {what}."
+            else:
+                said = f"The deal you were waiting on fell through ({deal}): find another way to {what}."
+            self._log(state, "intent", said)
+            new.append(Trigger("event", "deal_settled", said, WAKE_TRIGGER_PRIORITY, self.sim_time,
+                               data={"deal": it.get("deal"), "status": it["deal_status"]}))
+        self._push_triggers(state, new)
 
     def _story_step(self) -> None:
         """到点就让 Storyteller 出一拍剧情；LLM 在线程池里写，下一拍生效，不卡模拟。"""
@@ -2824,57 +2928,6 @@ class GameLoop:
             if self.verbose:
                 print(f"[WARN] feelings after {action_name}: {e}")
 
-    def _follow_step(self, state: AgentState, leader: str) -> None:
-        """组队成员：队长在别的区域就赶过去；同一区域就走到他身边站着。"""
-        from spatial import find_path, person_cell, walkable_cells, WALK_CELLS_PER_SEC, path_length
-
-        if state.pending_action is not None:
-            return
-        name = state.agent.name
-        rows = self.world.run_query(
-            """
-            MATCH (me:Person {name: $me})-[:LOCATED_AT]->(a:Location)
-            MATCH (l:Person {name: $l})-[:LOCATED_AT]->(b:Location)
-            RETURN a.name AS mine, b.name AS theirs
-            """,
-            me=name, l=leader,
-        ) or []
-        if not rows:
-            return
-        mine, theirs = rows[0]["mine"], rows[0]["theirs"]
-        state.status = "following"
-        if mine != theirs:
-            # 另一个区域：规划一条去那里的路（已经在路上就接着走）
-            goal = {"goal": "Go to location", "target_entity": theirs, "reason": f"keeping up with {leader}",
-                    "source": "follow"}
-            if not (state.current_plan and state.plan_index < len(state.current_plan)
-                    and (state.last_goal or {}).get("target_entity") == theirs):
-                from goal_feasibility import assess_goal
-
-                assessed = assess_goal(self.world, name, goal, engines=self.plan_engines)
-                if not (assessed.ok and assessed.plan):
-                    return
-                state.last_goal = dict(goal)
-                state.current_plan, state.plan_index = list(assessed.plan), 0
-            self._start_next_step(state)
-            return
-        state.current_plan, state.plan_index = None, 0
-        here, there = person_cell(self.world, name), person_cell(self.world, leader)
-        if here is None or there is None or max(abs(here[0] - there[0]), abs(here[1] - there[1])) <= 2:
-            return
-        walkable = walkable_cells(self.world) | {here}
-        goals = {(there[0] + dx, there[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy}
-        path = find_path(walkable, here, goals)
-        if not path or len(path) < 2:
-            return
-        secs = max(0.3, path_length(path) / WALK_CELLS_PER_SEC)
-        state.pending_action = PendingAction(
-            name=act("idle"), args=[name], started_at=self.sim_time, duration=secs,
-            completes_at=self.sim_time + secs, path=list(path), hold=True, walk_seconds=secs,
-        )
-        state.sim_busy_until = state.pending_action.completes_at
-        self._walk_started(state)
-
     def heard(self, name: str, other: str, lines: List[Any]) -> bool:
         """name 刚和 other 说完话：推一个「要不要因此改主意」的触发器（带上说了什么）。"""
         from triggers import Trigger
@@ -2948,6 +3001,12 @@ class GameLoop:
         state = self.get_agent_state(name)
         if state is not None and state.engaged_by == by:
             state.engaged_by, state.engaged_until, state.chat_wall = None, 0.0, 0.0
+        try:  # 这段话说完了：双方的关系档案各总结一次
+            import dossier
+
+            dossier.flush(self.world, name, by)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _name_is_player(self, name: str) -> bool:
         try:
@@ -3372,6 +3431,7 @@ class GameLoop:
                     "target_entity": c0.get("target_entity"),
                     "interact_action": c0.get("interact_action"),
                     **({"args": list(c0["args"])} if c0.get("args") else {}),
+                    **({"conditions": list(c0["conditions"])} if c0.get("conditions") else {}),  # Achieve
                     "reason": c0.get("reason") or "",
                 }
                 break

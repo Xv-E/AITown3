@@ -49,7 +49,7 @@ GOOD = {
     "clues": [{"name": "SmokeRumor", "text": "Someone lives in the old mine.", "known_by": ["Mara"]}],
     "stages": [
         {"id": "s1", "title": "Who is in the mine?", "objective": "Find whoever is in the old mine and talk to them.",
-         "giver": "Mara", "complete_when": [{"op": "has_rel", "a": "@player", "b": "Hollis", "rel": "KNOWS"}]},
+         "giver": "Mara", "complete_when": [{"op": "has_rel", "a": "Hollis", "b": "@player", "rel": "REGARD"}]},
         {"id": "s2", "title": "The strongbox", "objective": "Open Hollis's strongbox.",
          "giver": "Hollis", "complete_when": [{"op": "prop_eq", "entity": "Strongbox", "prop": "opened", "value": True}],
          "reward": [{"op": "unlink", "a": "Hollis", "a_label": "Person", "b": "Lantern", "b_label": "Item",
@@ -183,7 +183,7 @@ def test_a_stage_already_met_by_the_previous_one_is_rejected():
     stages[0]["reward"] = [{"op": "spawn_item", "name": "MineKey", "item_kind": "key", "held_by": "@player"}]
     stages[1]["complete_when"] = [
         {"op": "has_item", "person": "@player", "item": "MineKey"},
-        {"op": "has_rel", "a": "@player", "b": "Hollis", "rel": "KNOWS"},
+        {"op": "has_rel", "a": "Hollis", "b": "@player", "rel": "REGARD"},
     ]
     result = verify(_camp(), _patch(stages=stages), "Traveler")
     assert not result.ok and result.failed_stage == 2 and "completes the moment stage 1 does" in result.reason

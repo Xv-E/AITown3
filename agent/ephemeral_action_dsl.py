@@ -331,6 +331,7 @@ CONDITION_OPS = {
     "prop_lte": ("entity", "prop", "value"),
     "prop_in": ("entity", "prop", "values"),
     "has_item": ("person", "item"),
+    "may_use": ("person", "item"),
     "person_at": ("person", "location"),
     "item_at": ("entity", "location"),
     "not_held": ("item",),

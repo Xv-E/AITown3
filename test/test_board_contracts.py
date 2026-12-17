@@ -80,8 +80,8 @@ def test_someone_getting_it_for_another_does_not_post_it_again(board):
                               "missing": "Compiled PDDL: no plan found"}]}
     assert job_board.helping_with(board, "Lin", "water") == "Oren"
     assert job_board.post(board, "Lin", "water", at=5) is None
-    deal, said = contract_types._post(board, {"terms": [{"kind": "give", "for": "Lin", "what": "water"}]},
-                                      now=5, type_="request")
+    deal, said = contract_types._post(board, "Lin", [{"op": "has_item", "person": "Lin", "item": "kind:water"}],
+                                      now=5, price=None)
     assert deal is None and "Oren asked for" in said
     assert job_board.helping_with(board, "Lin", "bread") == ""  # 别的东西照样能求人
 

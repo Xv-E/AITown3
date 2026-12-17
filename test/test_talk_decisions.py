@@ -53,19 +53,21 @@ def test_the_decision_sees_what_was_just_said():
     assert loop.recent_talk("Sage") == "", "old conversations are not 'just said'"
 
 
-def test_the_situation_block_carries_the_talk_and_feelings():
+def test_the_situation_block_carries_the_talk_and_the_relationship(monkeypatch):
+    import dossier
     from prompt_builder import PromptBuilder
 
     pb = PromptBuilder(world=MagicMock(), memory=None)
-    for name in ("_get_tensions_text", "_get_local_graph_text", "_get_routine_text",
-                 "_get_known_facts_text", "_get_memories_text"):
+    for name in ("_get_local_graph_text", "_get_routine_text", "_get_known_facts_text", "_get_memories_text"):
         setattr(pb, name, lambda *a, **k: "")
-    pb.world.run_query = lambda *a, **k: [{"player": "Ash", "trust": 6, "me_player": False}]
+    pb.world.run_query = lambda *a, **k: [{"player": "Ash", "me_player": False}]
+    monkeypatch.setattr(dossier, "describe", lambda w, me, other: f"{other} (a good neighbour): fixed my roof for nothing.")
     agent = Who("Sage")
     agent._recent_talk = 'With Ash at Camp:\n  Ash: "Could you chop some wood?"'
     text = pb.build_situation_block(agent)
     assert "=== What Was Just Said ===" in text and "chop some wood" in text
-    assert "You trust Ash a lot" in text
+    assert "Ash (a good neighbour): fixed my roof for nothing." in text
+    assert "How far you go for Ash is your call" in text
 
 
 def test_npc_talk_does_not_change_trust_toward_the_player(monkeypatch):
