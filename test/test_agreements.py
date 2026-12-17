@@ -151,3 +151,43 @@ def test_no_cash_says_no_deal(monkeypatch):
                   [deals.term("pay", "Traveller", "Ren", cash=1, step=1),
                    deals.term("give", "Ren", "Traveller", what="bowl_of_stew", step=2)])
     assert d["aside"] == "No deal: Traveller can't pay the 1 cash"
+
+
+# ---------- decision-model 判断要不要问 ----------
+
+def _fake_decision(monkeypatch, p):
+    import decision_model
+
+    seen = []
+    monkeypatch.setattr(decision_model, "available", lambda: True)
+    monkeypatch.setattr(decision_model, "yes_prob", lambda state, q: (seen.append(state) or p))
+    return seen
+
+
+def test_decision_model_says_whether_a_deal_was_struck(monkeypatch):
+    seen = _fake_decision(monkeypatch, 0.9)
+    assert agreements.need_extract(_talk(("Traveller", "Nice day."), ("Ren", "Mm.")), "Traveller", "Ren")
+    assert "Ren: Mm." in seen[0]
+    _fake_decision(monkeypatch, 0.1)
+    d = _talk(("Traveller", "Could you look at my cart?"), ("Ren", "Sure, I'll check it after my shift."))
+    assert not agreements.need_extract(d, "Traveller", "Ren")  # 模型说没谈成，台词像也不问
+
+
+def test_a_filled_promise_skips_the_decision_model(monkeypatch):
+    seen = _fake_decision(monkeypatch, 0.0)
+    assert agreements.need_extract({"lines": [], "promise": "stew_pot"}, "Traveller", "Ren")
+    assert not seen
+
+
+def test_no_decision_answer_falls_back_to_the_wording(monkeypatch):
+    _fake_decision(monkeypatch, None)
+    assert not agreements.need_extract(_talk(("Traveller", "Nice day."), ("Ren", "Mm.")), "Traveller", "Ren")
+    d = _talk(("Traveller", "Could you look at my cart?"), ("Ren", "Sure, I'll check it after my shift."))
+    assert agreements.need_extract(d, "Traveller", "Ren")
+
+
+def test_a_maybe_is_not_a_deal(monkeypatch):
+    _fake_decision(monkeypatch, 0.62)  # 试玩里「谁拿菜来我出 4 张」这种还没人接的开价
+    assert not agreements.need_extract(_talk(("Lin", "Morning!"), ("Bo", "I'm paying 4 cash for produce.")), "Lin", "Bo")
+    monkeypatch.setenv("AGREEMENT_DECIDE_MIN", "0.5")
+    assert agreements.need_extract(_talk(("Lin", "Morning!"), ("Bo", "I'm paying 4 cash for produce.")), "Lin", "Bo")
