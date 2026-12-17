@@ -5,7 +5,8 @@
 「你先把 produce 给我、我再给你炖一锅」「你把信借我、我读给你听」「我替你跑一趟、你付我两张」这种
 双方都有份、有先有后的，要这一问才列得全。问不到（没有大模型 / 出错）就用回话那方自己填的。
 
-什么时候问（need_extract）：回话那方填了 promise / will_do，或者双方谁的台词像是答应了、谈成了、报了价。
+什么时候问（need_extract）：回话那方填了 promise / will_do，或者 decision-model 判断这几句谈成了什么
+（P(是) >= AGREEMENT_DECIDE_MIN，默认 0.7：试玩时 0.5–0.7 之间多是拒绝或还没人接的开价）；decision-model 没配 / 出错时看台词像不像答应了、谈成了、报了价。
 """
 
 from __future__ import annotations
@@ -41,8 +42,30 @@ def looks_agreed(lines: List[Dict[str, Any]], who: str) -> bool:
 def need_extract(dialogue: Dict[str, Any], a: str, b: str) -> bool:
     """要不要问：回话那方填了答应的字段（整笔条款可能不止这些），或者哪一方的台词像是谈成了什么。"""
     lines = list(dialogue.get("lines") or [])
-    filled = bool(dialogue.get("promise") or dialogue.get("will_do"))
-    return filled or looks_agreed(lines, b) or looks_agreed(lines, a)
+    if dialogue.get("promise") or dialogue.get("will_do"):
+        return True
+    p = decided_agreed(dialogue, a, b)
+    if p is not None:
+        return p >= float(os.getenv("AGREEMENT_DECIDE_MIN", "0.7"))
+    return looks_agreed(lines, b) or looks_agreed(lines, a)
+
+
+def decided_agreed(dialogue: Dict[str, Any], a: str, b: str) -> Optional[float]:
+    """decision-model：这几句里 a、b 真谈成了一笔（答应、接单、讲定价）的概率；问不到是 None。"""
+    import decision_model
+
+    if not decision_model.available():
+        return None
+    rows = list(dialogue.get("_history") or []) + list(dialogue.get("lines") or [])
+    talk = decision_model.lines_text(rows[-8:])
+    if not talk:
+        return None
+    return decision_model.yes_prob(
+        talk,
+        f"In the last lines, did {a} and {b} actually agree on a deal: someone said yes to doing, giving, "
+        "lending or paying something for the other, took an order, or struck a bargain? "
+        "Offers still open, questions, refusals, small talk, or things already done in these lines are not deals.",
+    )
 
 
 AGREE_PROMPT = """Read this conversation between {a} and {b} at {location}.
