@@ -178,13 +178,27 @@ def resolve_packs(packs: List[str], *, root: Optional[Path] = None) -> List[str]
     return out
 
 
+def wanted_packs(packs: Optional[List[str]]) -> List[str]:
+    """某个世界实际要加载的包（None / 空 = 默认的全部）；环境变量 AITOWN_CONTENT_PACKS 设了就以它为准。"""
+    if os.environ.get("AITOWN_CONTENT_PACKS") or not packs:
+        return active_packs()
+    return resolve_packs(list(packs))
+
+
+def content_for(packs: Optional[List[str]]) -> ContentRegistry:
+    """某个世界的包对应的内容，不换掉当前加载的（解析世界文件用：那时还没开始建这个世界）。"""
+    wanted = wanted_packs(packs)
+    with _lock:
+        current = _content
+    if current is not None and current.packs == wanted:
+        return current
+    return load_packs(wanted)
+
+
 def use_packs(packs: Optional[List[str]]) -> ContentRegistry:
     """换成某个世界要的包（None / 空 = 默认的全部）。环境变量 AITOWN_CONTENT_PACKS 设了就以它为准。
     和当前加载的一样就什么都不做。"""
-    if os.environ.get("AITOWN_CONTENT_PACKS") or not packs:
-        wanted = active_packs()
-    else:
-        wanted = resolve_packs(list(packs))
+    wanted = wanted_packs(packs)
     with _lock:
         current = _content
     if current is not None and current.packs == wanted:
@@ -341,12 +355,13 @@ def validate_action_spec(spec: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def apply_archetype(data: Dict[str, Any]) -> Dict[str, Any]:
-    """把 {"archetype": "stove", ...} 展开：原型字段打底，实例字段覆盖（dict 深合并）。"""
+def apply_archetype(data: Dict[str, Any], content: Optional[ContentRegistry] = None) -> Dict[str, Any]:
+    """把 {"archetype": "stove", ...} 展开：原型字段打底，实例字段覆盖（dict 深合并）。
+    content 不给就用当前加载的内容包。"""
     name = data.get("archetype") if isinstance(data, dict) else None
     if not name:
         return data
-    proto = _resolve_archetype(str(name), depth=0)
+    proto = _resolve_archetype(str(name), depth=0, content=content)
     rest = {k: v for k, v in data.items() if k != "archetype"}
     if proto is None:
         print(f"[CONTENT] unknown archetype '{name}'")
@@ -356,15 +371,16 @@ def apply_archetype(data: Dict[str, Any]) -> Dict[str, Any]:
     return merged
 
 
-def _resolve_archetype(name: str, *, depth: int) -> Optional[Dict[str, Any]]:
+def _resolve_archetype(name: str, *, depth: int,
+                       content: Optional[ContentRegistry] = None) -> Optional[Dict[str, Any]]:
     """原型可用 "extends" 继承另一个原型。"""
-    proto = get_content().archetype(name)
+    proto = (content or get_content()).archetype(name)
     if proto is None or depth > 8:
         return None
     proto = copy.deepcopy(proto)
     parent = proto.pop("extends", None)
     if parent:
-        base = _resolve_archetype(str(parent), depth=depth + 1)
+        base = _resolve_archetype(str(parent), depth=depth + 1, content=content)
         if base is not None:
             proto = _deep_merge(base, proto)
     return proto

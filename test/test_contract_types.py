@@ -190,6 +190,7 @@ def test_posting_goes_on_the_board(monkeypatch):
 
     posted = []
     monkeypatch.setattr(job_board, "known_kind", lambda world, kind: kind != "unicorn")
+    monkeypatch.setattr(job_board, "helping_with", lambda world, who, kind: "")
     monkeypatch.setattr(job_board, "post", lambda world, poster, kind, **k: posted.append((poster, kind, k)) or (
         {"id": "deliver|Lin|fish|5", "poster": poster, "kind": kind, "reward": 4} if len(posted) == 1 else None))
     goal = contract_types.thing_goal("Lin", "fish")

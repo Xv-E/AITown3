@@ -28,6 +28,9 @@ class Board(Town):
             return []
         if "(m:MarketGood {name: $k})" in q:
             return [{"p": 3}]
+        if "RETURN p.intents AS v" in q:
+            got = getattr(self, "intents", {}).get(k["n"])
+            return [{"v": json.dumps(got)}] if got else []
         return super().run_query(q, **k)
 
 
@@ -63,6 +66,29 @@ def test_a_posted_request_is_an_offer_nobody_has_taken(board):
     assert job_board.open_requests(board)[0]["taker"] == ""
     assert "Oren needs water (pays 4 cash; one is worth about 3)" in job_board.prompt_text(board, "Ada")
     assert job_board.prompt_text(board, "Oren") == ""  # 自己挂的不给自己看
+
+
+def test_someone_getting_it_for_another_does_not_post_it_again(board):
+    """Lin 打算去办 Bo 的委托（还没接下），自己弄不到：不能把同一类东西再挂一张——那只是原样转发。"""
+    import contract_types
+    import job_board
+    import todos
+
+    board.cash["Lin"] = 5
+    job_board.post(board, "Oren", "water", at=0)
+    board.intents = {"Lin": [{"goal_data": {"goal": "Fulfil request", "target_entity": "Oren"},
+                              "missing": "Compiled PDDL: no plan found"}]}
+    assert job_board.helping_with(board, "Lin", "water") == "Oren"
+    assert job_board.post(board, "Lin", "water", at=5) is None
+    deal, said = contract_types._post(board, "Lin", [{"op": "has_item", "person": "Lin", "item": "kind:water"}],
+                                      now=5, price=None)
+    assert deal is None and "Oren asked for" in said
+    assert job_board.helping_with(board, "Lin", "bread") == ""  # 别的东西照样能求人
+
+    board.intents = {}
+    todos.add(board, "Ada", "Oren", "water", now=10)  # 接下了的人也一样
+    assert job_board.post(board, "Ada", "water", at=11) is None
+    assert [c["from"] for c in contracts_of(board)] == ["Oren"]
 
 
 def test_taking_it_claims_the_offer_with_its_pay(board):
