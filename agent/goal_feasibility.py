@@ -163,6 +163,18 @@ def sanitize_goal_target(
     if goal in USE_SELF_GOALS:
         if not _entity_exists(world, t, "Item"):
             return None, f"Unknown item: {t}"
+        rows = world.run_query(
+            "MATCH (i:Item {name: $n}) RETURN coalesce(i.portable, true) AS portable LIMIT 1", n=t,
+        )
+        if rows and rows[0].get("portable") is False:
+            # 固定的东西拿不起来，"用"它只能是从它那儿取东西（水龙头 → 用一份水）；
+            # 照原样规划会卡在"拿不起来"，还会被当成缺线索记成打算，一直挂着
+            from rpg_content import gather_yield_kind
+
+            made = gather_yield_kind(world, t)
+            if made:
+                return f"kind:{made}", None
+            return None, f"{t} is fixed in place and can't be used up; use Use item on or Interact instead"
         return t, None
 
     if goal in ITEM_GOALS:
