@@ -564,6 +564,21 @@ class GameLoop:
             f"You learned something new, but you still can't {intents.text(it)}: {intents.short(it)}. "
             f"What will you do about it?", STUCK_TRIGGER_PRIORITY, self.sim_time)])
 
+    def _drop_done_intent(self, state: AgentState) -> None:
+        """一份计划做完了：记着的同一件打算（之前卡住过）也就成了，别再留在提示词里说"还做不成"。"""
+        import intents
+
+        goal = dict(state.last_goal or {})
+        if not goal.get("goal"):
+            return
+        try:
+            target, bad = sanitize_goal_target(self.world, state.agent.name, str(goal["goal"]), goal.get("target_entity"))
+            if target and not bad:
+                goal["target_entity"] = target
+            intents.drop(self.world, state.agent.name, goal)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _take_up_intent(self, state: AgentState, res: Any) -> None:
         """真的接着做了：从打算里拿掉（照计划做下去；半路又卡住，大模型再选它时会重新记上）。"""
         import intents
@@ -908,9 +923,11 @@ class GameLoop:
 
         name = state.agent.name
         try:
-            _, bad = sanitize_goal_target(self.world, name, str(goal.get("goal") or ""), goal.get("target_entity"))
+            target, bad = sanitize_goal_target(self.world, name, str(goal.get("goal") or ""), goal.get("target_entity"))
             if bad:
                 return None  # 目标本身写错了（没这个东西 / 不是人），不是缺线索
+            if target and target != goal.get("target_entity"):
+                goal = dict(goal, target_entity=target)  # 按规划时的说法记（水龙头 → kind:water），做成了才对得上号
             res = assess_goal(self.world, name, goal, engines=self.plan_engines)
             if getattr(res, "already_satisfied", False) or (res.ok and res.plan):
                 return None
@@ -1923,6 +1940,7 @@ class GameLoop:
             if self.verbose:
                 print(f"[DONE] [{agent.name}] plan complete")
             agent.complete_current_goal()
+            self._drop_done_intent(state)
             last_actions = {a for a, _ in state.current_plan}
             if self.trigger_driven and last_actions != {"wait"}:
                 from triggers import Trigger
