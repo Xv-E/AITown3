@@ -685,15 +685,19 @@ def _maybe_append_give(
         """
         MATCH (:Person {name: $c})-[:HAS_ITEM]->(i:Item)
         RETURN i.name AS n, toLower(coalesce(i.item_kind, '')) AS kind,
-               coalesce(i.damage, 0) AS damage, coalesce(i.armor, 0) AS armor
+               coalesce(i.damage, 0) AS damage, coalesce(i.armor, 0) AS armor,
+               (coalesce(i.satiety, 0) > 0 OR coalesce(i.hydration, 0) > 0 OR coalesce(i.cure_power, 0) > 0
+                OR toLower(coalesce(i.item_kind, '')) IN ['food', 'meal', 'cooked', 'potion']) AS sustains
         """,
         c=character,
     ) or []
     keep = {
         r["n"] for r in rows
         if r.get("kind") in tool_kinds or (r.get("damage") or 0) > 0 or (r.get("armor") or 0) > 0
+        or r.get("sustains")
     }
-    # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活
+    # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活；
+    # 吃的、喝的、药也不送：她自己要靠它活（跑出来的毛病：每聊一次就把自己的水送掉一瓶）
     # 内容包规则也能说哪些还有用（keeps/2：种地的人留着种子……）
     try:
         from rulebook import keeps
