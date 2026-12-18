@@ -27,9 +27,11 @@
   pick        决策里的 "Do to-do"（args = 清单上的序号）换成那条的目标
   drop        决策里的 "Drop to-do"：大模型决定不办了，拿掉那条（分内的活不能放下）
 
-存放：deliver / task / shift 是两个人之间的契约，存在图里（:Contract，contracts.py），请她办事的人也看得到
-（owed_lines：谁答应了什么、几点到岗、几点走的、没来、说了不来）；杂务存在 Person.todos。
+存放：清单上的每一条都是一份委托（:Contract，contracts.py），清单就是 to = 她、还开着的那些，不另外存。
+  deliver / task 是别人托她的（from = 对方），请她办事的人也看得到（owed_lines：谁答应了什么、办得怎么样）；
+  chore（杂务）、她自己日程上的 shift 是她自己给自己的（from = to）：没有对方，了结了不报给规则。
 委托板（job_board.py）上的委托也是 deliver 契约，只是还没人接（to 为空）。
+旧存档里记在 Person.todos 上的，读的时候照样读，下次写回时搬进委托。
 办没办成由代码判定（东西到了对方手上），不由大模型说了算。
 """
 
@@ -146,7 +148,7 @@ def _valid(t: Any) -> bool:
 
 
 def _own(world: Any, who: str) -> List[Dict[str, Any]]:
-    """记在她自己身上的（弄东西的 promise、杂务；旧存档里的 task / shift 也在这儿，下次写回时搬进契约）。"""
+    """旧存档里记在她身上（Person.todos）的那些：下次写回时搬进委托。"""
     rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.todos AS v", n=who) or []
     raw = rows[0].get("v") if rows else None
     try:
@@ -161,7 +163,7 @@ def _own(world: Any, who: str) -> List[Dict[str, Any]]:
 
 
 def load(world: Any, who: str) -> List[Dict[str, Any]]:
-    """她的待办：自己身上记的，加上还欠着别人的契约（contracts.py），按记下的先后。"""
+    """她的待办：她名下还开着的委托（contracts.py；旧存档里身上记的也算上），按记下的先后。"""
     import contracts
 
     own = _own(world, who)
@@ -173,8 +175,8 @@ def load(world: Any, who: str) -> List[Dict[str, Any]]:
 
 
 def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
-    """写回：task / shift 写进契约（双方都看得到），其余记在她身上。
-    清单上没了的契约就此了结：办成的 done，没去的班 broken（说了不办的早已是 dropped）。"""
+    """写回：每一条都写进委托。清单上没了的委托就此了结：办成的 done，没去的班 broken（说了不办的早已是 dropped）。
+    认不得的（不是委托的那几种）才留在 Person.todos 上；旧存档搬完了，这个属性就清掉。"""
     import contracts
 
     mine = [t for t in items if contracts.is_contract(t)]
@@ -186,7 +188,7 @@ def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
             contracts.put(world, who, t, key=key(t), status=contracts.closed_status(t))
     own = [t for t in items if not contracts.is_contract(t)]
     world.run_query("MATCH (p:Person {name: $n}) SET p.todos = $v", n=who,
-                    v=json.dumps(own[-MAX_TODOS:], ensure_ascii=False))
+                    v=json.dumps(own[-MAX_TODOS:], ensure_ascii=False) if own else None)
 
 
 def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str = "",
@@ -491,7 +493,7 @@ def _conditions_hold(world: Any, conditions: List[Dict[str, Any]]) -> bool:
 
 def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: float) -> List[Dict[str, Any]]:
     """规则这一刻列出的杂务（[{key, text, goal, now}]）：新的记上，已有的更新（能不能现在做、目标），
-    不再列出的拿掉（做到了）。返回做到了的那些。"""
+    不再列出的拿掉（做到了）。返回做到了的那些。杂务是她自己给自己的委托（from = to）。"""
     items = load(world, who)
     fresh = {str(c.get("key")): c for c in chores if isinstance(c, dict) and c.get("key") and isinstance(c.get("goal"), dict)}
     keep, done, changed = [], [], False
@@ -501,6 +503,7 @@ def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: floa
             continue
         c = fresh.pop(str(t["key"]), None)
         if c is None:
+            t["done"] = True  # 委托了结成 done（同一个节点，规则再列出时重新打开）
             done.append(t)
             changed = True
             continue
@@ -514,6 +517,10 @@ def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: floa
                      "now": bool(c.get("now", True)), "since": float(now), "source": "chore"})
         changed = True
     if changed:
+        import contracts
+
+        for t in done:  # 做到了：先把委托记成 done（save 拿掉清单上没了的那些时，读出来的那份没有 done）
+            contracts.put(world, who, t, key=key(t), status="done")
         save(world, who, keep)
     return done
 
@@ -851,8 +858,10 @@ def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]
 
 def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str]:
     """契约了结（outcome = kept / broken / dropped）：问规则 after(contract(...))，效果照常生效。返回规则的 note。
-    没有对方的（日程上的班是她自己的安排）不报。"""
-    if not (is_task(todo) or is_deliver(todo)) or not todo.get("for"):
+    自己给自己的（杂务、她自己日程上的班）没有对方，不报。"""
+    import contracts
+
+    if not (is_task(todo) or is_deliver(todo)) or contracts.is_self(todo):
         return []
     if is_deliver(todo):
         what = str(todo.get("what") or todo.get("kind"))

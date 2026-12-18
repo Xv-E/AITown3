@@ -40,7 +40,7 @@ def contract_query(world: Any, q: str, k: Dict[str, Any]) -> Optional[List[Dict[
         return [{"k": c["key"]} for c in rows if c["to"] == k["to"] and c["key"] in k["keys"]]
     if "{from: $frm}" in q:
         return [{"d": c["data"], "s": c["status"], "to": c["to"]} for c in rows
-                if c["from"] == k["frm"] and c["kind"] not in ("arrangement", "deal")]
+                if c["from"] == k["frm"] and c["to"] != k["frm"] and c["kind"] not in ("arrangement", "deal")]
     if "c.kind = 'deliver'" in q:  # contracts.deliveries（委托板）
         got = [c for c in rows if c["kind"] == "deliver" and (not k.get("st") or c["status"] == k["st"])]
         if "DESC" in q:

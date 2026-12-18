@@ -190,5 +190,5 @@ def test_old_saves_move_their_promises_into_contracts(world):
     world.props["Ada"] = json.dumps([old])
     assert [t["text"] for t in todos.load(world, "Ada")] == ["go Ford"]
     todos.save(world, "Ada", todos.load(world, "Ada"))
-    assert json.loads(world.props["Ada"]) == [] and _statuses(world) == ["open"]
+    assert world.props["Ada"] is None and _statuses(world) == ["open"]  # 搬完了，身上不再记
     assert [t["text"] for t in todos.load(world, "Ada")] == ["go Ford"]  # 搬过去了，不会读出两份
