@@ -233,7 +233,7 @@ def test_quest_panel_shows_each_step_and_how_far_it_got(town):
     [q] = quests.for_player(town, "Keeper")
     assert q["with"] == "Ada" and q["status"] == "open" and not q["mine"]
     assert [(s["n"], s["state"]) for s in q["steps"]] == [(1, "current"), (2, "waiting")]
-    assert q["steps"][1]["waiting"].startswith("first ") and q["title"] == q["steps"][0]["text"]
+    assert q["steps"][1]["waiting"] == q["steps"][0]["text"] and q["title"] == q["steps"][0]["text"]
 
     todos.on_action(town, "Ada", "read", ["Ada", "TornLetter", "Cabin"])
     for t in todos.review(town, "Ada"):

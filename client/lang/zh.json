@@ -388,5 +388,20 @@
   "\n(you are here)": "\n（你在这里）",
   "  (indoors, in {})": "  （室内，在{}）",
   "  (indoors)": "  （室内）",
-  "  - held by {}": "  - 由{}占据"
+  "  - held by {}": "  - 由{}占据",
+
+  "Quests": "任务",
+  "{} going  ·  {} waiting on you": "{} 件进行中  ·  {} 件等你办",
+  "(no deals yet - agree on something with someone)": "（还没有任务——先和别人谈好一件事）",
+  "[you]": "[轮到你]",
+  "(you)": "（你）",
+  "not yet:": "还没轮到，先要：",
+  "With {}  ·  {}": "和{}  ·  {}",
+  "Why it ended: {}": "结束原因：{}",
+  "in progress": "进行中",
+  "done": "已完成",
+  "broken": "违约了",
+  "dropped": "放弃了",
+  "called off": "取消了",
+  "withdrawn": "撤下了"
 }

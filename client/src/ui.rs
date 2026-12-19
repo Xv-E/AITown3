@@ -343,7 +343,10 @@ impl UiState {
     }
 
     /// Quests: the player's deals and commissions, each with its steps (done / doing now / not yet).
+    /// The server writes them in English; each piece is translated on its own here, because a
+    /// whole line ("[1/2] Ada will read Letter for Bo  -  with Ada") matches no template.
     pub fn open_quests_menu(&mut self, list: Vec<QuestView>) {
+        use crate::i18n::tr;
         let open = list.iter().filter(|q| q.status == "open").count();
         let yours = list.iter().filter(|q| q.status == "open" && q.mine).count();
         let mut menu = Menu::new("Quests", format!("{open} going  ·  {yours} waiting on you"));
@@ -351,16 +354,17 @@ impl UiState {
             let total = q.steps.iter().map(|s| s.n).max().unwrap_or(0).max(1);
             let done = q.steps.iter().filter(|s| s.state == "done" || s.state == "moot").map(|s| s.n).max().unwrap_or(0);
             let head = if q.status != "open" {
-                format!("({})", q.status_text)
+                format!("({})", tr(&q.status_text))
             } else if q.mine {
-                "[you]".to_string()
+                tr("[you]")
             } else {
                 format!("[{done}/{total}]")
             };
-            let with = if q.with_whom.is_empty() { String::new() } else { format!("  -  with {}", q.with_whom) };
+            let title = tr(&q.title);
+            let with = if q.with_whom.is_empty() { String::new() } else { format!("  -  {}", tr(&format!("with {}", q.with_whom))) };
             menu.add(
-                format!("{head} {}{with}", trim_line(&q.title, 70)),
-                Command::Examine { title: trim_line(&q.title, 60), text: quest_text(q) },
+                format!("{head} {}{with}", trim_line(&title, 70)),
+                Command::Examine { title: trim_line(&title, 60), text: quest_text(q) },
             );
         }
         if list.is_empty() {
@@ -3793,12 +3797,13 @@ mod menu_tests {
 
 /// A quest's steps for the Examine box: one line each, marked done / doing now / not yet.
 fn quest_text(q: &QuestView) -> String {
+    use crate::i18n::tr;
     let mut out = Vec::new();
     if !q.with_whom.is_empty() {
-        out.push(format!("With {}  ·  {}", q.with_whom, q.status_text));
+        out.push(tr(&format!("With {}  ·  {}", q.with_whom, q.status_text)));
     }
     for t in &q.terms {
-        out.push(format!("  {t}"));
+        out.push(format!("  {}", tr(t)));
     }
     for s in &q.steps {
         let mark = match s.state.as_str() {
@@ -3807,12 +3812,17 @@ fn quest_text(q: &QuestView) -> String {
             "moot" => "[-]",
             _ => "[ ]",
         };
-        let you = if s.mine { "  (you)" } else { "" };
-        let wait = if s.waiting.is_empty() { String::new() } else { format!("\n        not yet: {}", s.waiting) };
-        out.push(format!("{mark} {}. {}{you}{wait}", s.n, s.text));
+        let you = if s.mine { format!("  {}", tr("(you)")) } else { String::new() };
+        let wait = if s.waiting.is_empty() {
+            String::new()
+        } else {
+            let first: Vec<String> = s.waiting.split("; ").map(tr).collect();
+            format!("\n        {} {}", tr("not yet:"), first.join("; "))
+        };
+        out.push(format!("{mark} {}. {}{you}{wait}", s.n, tr(&s.text)));
     }
     if !q.why.is_empty() {
-        out.push(format!("Why it ended: {}", q.why));
+        out.push(tr(&format!("Why it ended: {}", q.why)));
     }
     out.join("\n")
 }

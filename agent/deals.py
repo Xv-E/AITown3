@@ -121,7 +121,10 @@ def describe(t: Dict[str, Any]) -> str:
         thing = t.get("item") or f"{t.get('count', 1)} {str(t.get('what') or '').replace('_', ' ')}"
         return f"{to} may use {by}'s {thing}"
     if t.get("task"):
-        return f"{by} will {t.get('said') or t['task'].get('target_entity')} for {to}"
+        said = str(t.get("said") or t["task"].get("target_entity"))
+        if said.startswith(f"tell {to} "):
+            return f"{by} will {said}"  # 回去告诉他：不说两遍他
+        return f"{by} will {said} for {to}"
     return f"{by} will see that {_conds_text(t.get('conditions') or [])}"
 
 

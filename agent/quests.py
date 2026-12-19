@@ -49,7 +49,8 @@ def deal_view(deal: Dict[str, Any], player: str) -> Dict[str, Any]:
             "for": str(t.get("for") or ""),
             "state": state,
             "mine": t.get("by") == player,
-            "waiting": deals.waiting_text(deal, t) if state == "waiting" else "",
+            # 还没轮到：先要办完的那几步（"; " 隔开，每一步是一句 describe，客户端逐句翻译）
+            "waiting": deals.waiting_text(deal, t).removeprefix("first ") if state == "waiting" else "",
         })
     # 步骤号挤成 1、2、3（有价钱时目标从 2 开始）
     order = {n: i + 1 for i, n in enumerate(sorted({s["n"] for s in steps}))}
