@@ -75,7 +75,7 @@ questions, refusals, or things already done in these lines.
 A deal is its terms, in the order they happen. Each term is one of:
   {{"step": 1, "by": "<who>", "pays": <cash, a whole number>}}
   {{"step": 1, "by": "<who>", "gives": "<thing>", "count": 1}}      (hand over a thing they have or will get/make)
-  {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place or thing>"}}}}   verbs: {verbs}
+  {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place, thing or person>", "about": "<for tell: what>"}}}}   verbs: {verbs}
   {{"step": 1, "by": "<who>", "lends": "<their own thing>", "count": 1}}   (handed over, to be given back after)
   {{"step": 1, "by": "<who>", "lets_take": "<their own thing>", "count": 1}}   (the other may take it themselves)
 "by" is {a} or {b}; the term is for the other one. A term waits for every term with a smaller step;
@@ -83,6 +83,9 @@ terms with the same step can happen in any order.
 Examples: buying a bowl for one cash = [{{"step":1,"by":"<buyer>","pays":1}}, {{"step":2,"by":"<seller>","gives":"bowl of stew"}}];
 cooking someone's produce = [{{"step":1,"by":"<owner>","gives":"produce","count":2}}, {{"step":2,"by":"<cook>","gives":"pot of stew"}}];
 reading someone's letter = [{{"step":1,"by":"<owner>","lends":"letter"}}, {{"step":2,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}].
+Several deeds asked for one after another are separate terms with growing steps, in the order they were said:
+"read the letter and come tell me" = [{{"step":1,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}, {{"step":2,"by":"<reader>","does":{{"do":"tell","what":"<asker>","about":"what the letter says"}}}}].
+Only steps that were actually said.
 Return ONLY JSON: {{"deals": [{{"terms": [...]}}]}}  ({{"deals": []}} if nothing was agreed)
 JSON:"""
 

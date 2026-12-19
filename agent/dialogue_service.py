@@ -293,7 +293,7 @@ def deed_verbs() -> str:
                  for a in performable_actions() if len(a["args"]) <= 1]
     except Exception:  # noqa: BLE001
         verbs = []
-    return ", ".join(["go <place>"] + verbs)
+    return ", ".join(["go <place>"] + verbs + ['tell <person> (with "about": what to tell or ask them)'])
 
 
 def will_do_note() -> str:
@@ -302,26 +302,38 @@ def will_do_note() -> str:
         'If you agree to do something for them other than handing over a thing, list it in "will_do", '
         'one {"do": verb, "what": place or thing} per deed, e.g. [{"do":"read","what":"letter"}] or '
         '[{"do":"go","what":"old ruin"}, {"do":"read","what":"cookbook"}]; otherwise []. '
+        "List the deeds they asked for, in the order they said them: you do them one after another, in that order. "
+        "Only what was actually said in this talk; don't add steps of your own. "
+        'Coming back to tell them something is a deed too: {"do":"tell","what":"<their name>","about":"<what>"}, '
+        'e.g. "read the letter and come tell me" = [{"do":"read","what":"letter"}, '
+        '{"do":"tell","what":"<their name>","about":"what the letter says"}]. '
         f"Verbs: {deed_verbs()}. "
         "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "
         'If they pay you for it, put the cash in "price" too; they pay you first.'
     )
 
 
+WILL_DO_MAX = 5  # 一笔里最多几步
+
+
 def will_do_list(raw: Any) -> List[Dict[str, str]]:
-    """"will_do" 里答应做的事：[{"do": "read", "what": "letter"}, ...]，也认 "read letter" 这样的短句。最多 3 件。"""
+    """"will_do" 里答应做的事，按说的先后：[{"do": "read", "what": "letter"}, {"do": "tell", "what": "Bea",
+    "about": "what it says"}]，也认 "read letter" 这样的短句。最多 WILL_DO_MAX 件；先后就是做的步骤（reply_terms）。"""
     if isinstance(raw, (str, dict)):
         raw = [raw]
     out: List[Dict[str, str]] = []
     for x in raw if isinstance(raw, list) else []:
+        about = ""
         if isinstance(x, dict):
             do, what = str(x.get("do") or x.get("action") or "").strip(), str(x.get("what") or x.get("target") or "")
+            about = str(x.get("about") or x.get("topic") or "").strip()[:160]
         else:
             do, _, what = str(x or "").strip().partition(" ")
         do, what = do.lower()[:24], what.strip()[:60]
-        if re.fullmatch(r"[a-z][a-z _]{0,23}", do) and {"do": do, "what": what} not in out:
-            out.append({"do": do, "what": what})
-    return out[:3]
+        deed = {"do": do, "what": what, **({"about": about} if about else {})}
+        if re.fullmatch(r"[a-z][a-z _]{0,23}", do) and deed not in out:
+            out.append(deed)
+    return out[:WILL_DO_MAX]
 
 
 def promised_things(raw: Any) -> List[str]:
@@ -2244,7 +2256,8 @@ def _keep_will_do(world, memory, dialogue: Dict[str, Any], speaker_a: str, speak
 def reply_terms(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, *, things: bool = True,
                 deeds: bool = True) -> List[Dict[str, Any]]:
     """回话 JSON 里回话那方自己填的（promise / will_do / price）→ 约定的条款：
-    有价钱就是对方先付（第 1 步），她再给 / 再做（第 2 步）；这句话里已经递过去的那样记成办完了。"""
+    有价钱就是对方先付（第 1 步），她再给 / 再做（第 2 步）；答应做的几件按说的先后各是一步；
+    这句话里已经递过去的那样记成办完了。"""
     import deals
 
     price = promise_price(dialogue.get("price"))
@@ -2252,8 +2265,9 @@ def reply_terms(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str,
     terms = [deals.term("pay", speaker_a, speaker_b, cash=price, step=1)] if price else []
     for what in promised_things(dialogue.get("promise")) if things else []:
         terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
-    for deed in will_do_list(dialogue.get("will_do")) if deeds else []:
-        terms.append(deals.term("do", speaker_b, speaker_a, do=deed, step=step))
+    # 答应做的几件按说的先后一件接一件（第 2 件等第 1 件办成才进待办）；同一句里答应给的东西排在最前
+    for i, deed in enumerate(will_do_list(dialogue.get("will_do")) if deeds else []):
+        terms.append(deals.term("do", speaker_b, speaker_a, do=deed, step=step + i))
     return terms if len(terms) > (1 if price else 0) else []
 
 

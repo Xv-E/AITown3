@@ -235,7 +235,8 @@ def _todo_row(t: Dict[str, Any], now: Optional[float]) -> Dict[str, Any]:
         parts = ["their work", "" if todos.doable_now(t) else "not now: outside working hours"]
     else:
         kind = "task" if todos.is_task(t) else "deliver"
-        parts = [f"promised {t.get('for')}" if t.get("for") else "", todos._age(t.get("since"), now), pay]
+        parts = [f"promised {t.get('for')}" if t.get("for") else "", todos._age(t.get("since"), now), pay,
+                 f"not yet: {t['waiting']}" if t.get("waiting") else ""]  # 约定里后面的一步：等前面的办成
     return {
         "kind": kind,
         "text": label[:1].upper() + label[1:],

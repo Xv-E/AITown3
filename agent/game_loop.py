@@ -947,6 +947,10 @@ class GameLoop:
         if not got["ask"]:
             if got["raised"]:
                 self._log(state, "done", f"Talked with {other} about: {got['topic']}")
+                import todos  # 答应过回来告诉他的：说到了就办成了（下次过待办时了结）
+
+                for t in todos.on_talked(self.world, name, other):
+                    self._log(state, "todo", f"Done: {todos.text(t)}")
             elif got.get("kept"):
                 self._log(state, "decision", f"Didn't get to talk with {other} about: {got['topic']}")
             return

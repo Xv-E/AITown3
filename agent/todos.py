@@ -14,9 +14,10 @@
   add         决定去办（选了 Fulfil request）或对话里答应了（promise）：记一条，同一件不重复；
               委托板上他正好挂着这类委托（还没人接），就是接下那张（带酬劳）
   on_give     交东西时直接核销（job_board.on_give 里调；交给挂委托的人也算接下了那张）
-  task_goal   对话里答应的「do what」换成决策目标（查得到这个动作、地方、东西才算）
+  task_goal   对话里答应的「do what」换成决策目标（查得到这个动作、地方、东西才算；tell 某人 = Talk + 话题）
   add_task    对话里答应了做一件事（will_do）：记一条 task
   on_action   做成一个动作时核销对得上的 task（走到了那里、读了那本书……）
+  on_talked   找人聊过、来说的话题说到了：核销答应去告诉他的那条 task
   memory_note 办成 / 放下时记进记忆的那句话
   review      每次做决定前过一遍：办成的拿掉，交给调用方写记忆 / 日志
   candidates  还没办的，当候选目标排进去：大模型这拍没选它，代码兜底也会接着办
@@ -117,7 +118,10 @@ def text(todo: Dict[str, Any]) -> str:
     if is_chore(todo):
         return str(todo.get("text") or todo.get("key"))
     if is_task(todo):
-        return f"{todo.get('text') or goal_key(todo['goal'])} for {todo.get('for')}"
+        what = str(todo.get("text") or goal_key(todo["goal"]))
+        if what.startswith(f"tell {todo.get('for')} "):
+            return what  # 回去告诉他：「tell Bea what … for Bea」只说一次他
+        return f"{what} for {todo.get('for')}"
     if is_shift(todo):
         return str(todo.get("text") or f"be at {todo.get('location')}")
     return f"get {todo.get('what') or todo.get('kind')} for {todo.get('for')}"
@@ -326,7 +330,7 @@ def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: 
     for_whom = str(for_whom or "").strip()
     if not for_whom or for_whom == who or not isinstance(goal, dict) or not goal.get("goal"):
         return None
-    goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions") if goal.get(k)}
+    goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions", "topic") if goal.get(k)}
     todo = {"type": "task", "for": for_whom, "goal": goal, "text": str(text_ or "").strip()[:80],
             "why": str(why or "")[:200], "since": float(now), "source": source}
     todo.update(extra or {})
@@ -391,8 +395,15 @@ def resolve_name(world: Any, label: str, said: str, *, who: str = "") -> Optiona
     return None
 
 
-def task_goal(world: Any, who: str, do: str, what: str) -> Tuple[Optional[Dict[str, Any]], str]:
-    """对话里答应的「do what」（read letter / go old ruin）换成决策目标。
+_TELL_WORDS = frozenset({"tell", "report", "report to", "inform", "let know", "come back", "come tell",
+                         "talk", "talk to", "ask"})
+_YOU = frozenset({"", "you", "me", "him", "her", "them", "back"})
+
+
+def task_goal(world: Any, who: str, do: str, what: str, *, for_whom: str = "",
+              about: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
+    """对话里答应的「do what」（read letter / go old ruin / tell Bea about…）换成决策目标。
+    tell：去找那个人（"you"、"me"、没写 = 请她办事的 for_whom）说 about（Talk + 话题；说到了才算办成）。
     返回 (目标, 给人看的说法)；对不上（没有这个动作、地方、东西）返回 (None, 原因)。"""
     from content import get_content
     from goal_terms import auto_param, performable_actions
@@ -401,6 +412,14 @@ def task_goal(world: Any, who: str, do: str, what: str) -> Tuple[Optional[Dict[s
     what = str(what or "").strip()
     if not do:
         return None, "nothing to do"
+    if do in _TELL_WORDS:
+        person = for_whom if what.lower() in _YOU else resolve_name(world, "Person", what)
+        if not person or person == who:
+            return None, f"no such person to tell: {what!r}"
+        topic = str(about or "").strip() or "how it went"
+        return ({"goal": "Gain information", "target_entity": person, "topic": topic[:160]},
+                f"tell {person} {topic}" if topic.startswith(("what", "how", "where", "who", "why", "when", "if"))
+                else f"tell {person} about {topic}")
     content = get_content()
     if do in _GO_WORDS or content.capability_of(do) == "travel":
         place = resolve_name(world, "Location", what)
@@ -439,6 +458,8 @@ def _matches(goal: Dict[str, Any], action: str, args: List[str], capability: str
         return (capability or action) in ("travel", "move") and bool(got) and got[-1] == target
     if g == "Perform action":
         return action.lower() == target and all(a in got for a in want)
+    if g == "Gain information" and goal.get("topic"):
+        return False  # 去告诉他一件事：聊过不算，说到了才算（on_talked）
     # 其余目标（用东西、跟人打交道……）：动作里点到了目标对象和参数
     return bool(target) and target in got and all(a in got for a in want)
 
@@ -450,6 +471,21 @@ def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capabil
     done = []
     for t in items:
         if is_task(t) and not t.get("done") and _matches(t["goal"], str(action or ""), args, capability):
+            t["done"] = True
+            done.append(t)
+    if done:
+        save(world, who, items)
+    return done
+
+
+def on_talked(world: Any, who: str, other: str) -> List[Dict[str, Any]]:
+    """who 找 other 聊过、来说的话题说到了（asking.after_talk）：答应去告诉 other 的那条 task 记成办成。"""
+    items = load(world, who)
+    done = []
+    for t in items:
+        g = t.get("goal") or {}
+        if (is_task(t) and not t.get("done") and not t.get("waiting") and g.get("goal") == "Gain information"
+                and g.get("topic") and g.get("target_entity") == other):
             t["done"] = True
             done.append(t)
     if done:
@@ -823,6 +859,8 @@ def _task_progress(t: Dict[str, Any]) -> str:
         return "gave up" + (f" ({why})" if why else "")
     if status == "done" or t.get("done"):
         return "done"
+    if t.get("waiting"):
+        return f"not yet ({t['waiting']})"  # 约定里后面的一步：等前面的办成
     return "not done yet"
 
 

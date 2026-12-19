@@ -39,7 +39,7 @@ class _Store:
         mp.setattr(money, "hold", self._hold)
         mp.setattr(money, "release", self._release)
         mp.setattr(todos, "_kind", lambda world, w: str(w).lower())
-        mp.setattr(todos, "task_goal", lambda world, who, do, what: (
+        mp.setattr(todos, "task_goal", lambda world, who, do, what, **kw: (
             {"goal": "Perform action", "target_entity": do, "args": [what]}, f"{do} {what}"))
         mp.setattr(todos, "add_task", self._add_task)
         mp.setattr(todos, "set_waiting", self._wait)
