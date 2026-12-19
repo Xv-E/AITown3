@@ -219,3 +219,26 @@ def test_the_reply_prompt_asks_for_the_deeds_in_order():
     assert "in the order they said them" in note and '"do":"tell"' in note and "tell <person>" in note
     got = will_do_list([{"do": "read", "what": "letter"}, {"do": "tell", "what": "Bea", "about": "what it says"}])
     assert got[1] == {"do": "tell", "what": "Bea", "about": "what it says"}
+
+
+def test_quest_panel_shows_each_step_and_how_far_it_got(town):
+    """任务面板：Keeper（玩家）托 Ada 读信再回来说——两步，第 1 步在办、第 2 步等着；办完第 1 步就轮到第 2 步。"""
+    import dialogue_service as ds
+    import quests
+    import todos
+
+    ds._keep_will_do(town, None, {"will_do": [{"do": "read", "what": "the letter"},
+                                              {"do": "tell", "what": "you", "about": "what the letter says"}]},
+                     "Keeper", "Ada", "Cabin")
+    [q] = quests.for_player(town, "Keeper")
+    assert q["with"] == "Ada" and q["status"] == "open" and not q["mine"]
+    assert [(s["n"], s["state"]) for s in q["steps"]] == [(1, "current"), (2, "waiting")]
+    assert q["steps"][1]["waiting"].startswith("first ") and q["title"] == q["steps"][0]["text"]
+
+    todos.on_action(town, "Ada", "read", ["Ada", "TornLetter", "Cabin"])
+    for t in todos.review(town, "Ada"):
+        todos.settle(town, "Ada", t, "kept")
+    [q] = quests.for_player(town, "Keeper")
+    assert [s["state"] for s in q["steps"]] == ["done", "current"]
+    assert "Keeper" in q["title"]  # 现在在办的是"回来告诉 Keeper"
+    assert quests.for_player(town, "Ada")[0]["mine"]  # 从 Ada 那边看：是她要办的

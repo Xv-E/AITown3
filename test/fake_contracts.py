@@ -34,6 +34,9 @@ def contract_query(world: Any, q: str, k: Dict[str, Any]) -> Optional[List[Dict[
     if "{to: $to, status: 'open'}" in q:
         return [{"d": c["data"], "s": c["status"]} for c in rows
                 if c["to"] == k["to"] and c["status"] == "open" and c["kind"] not in ("arrangement", "deal")]
+    if "{kind: $k}) WHERE c.from = $p OR c.to = $p" in q:  # quests：玩家参与的约定（不管结局）
+        return [{"d": c["data"], "s": c["status"]} for c in rows
+                if c["kind"] == k["k"] and k["p"] in (c["from"], c["to"])]
     if q.startswith("MATCH (c:Contract {id: $id}) RETURN c.data"):  # deals.load
         return [{"d": store[k["id"]]["data"]}] if k["id"] in store else []
     if "c.key IN $keys" in q:

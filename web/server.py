@@ -482,6 +482,24 @@ def api_relations():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+@app.get("/api/quests")
+def api_quests():
+    """客户端 Quests 面板：玩家和别人谈成的约定 / 委托，一步一步（done / current / waiting）。"""
+    try:
+        import sys as _sys
+        agent_path = str(_AITOWN3 / "agent")
+        if agent_path not in _sys.path:
+            _sys.path.insert(0, agent_path)
+        import quests
+
+        world = get_world()
+        player = get_player(world)
+        name = player["name"] if player else ""
+        return {"player": name, "quests": quests.for_player(world, name)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
 def _person_cards(world, player: str) -> list:
     """Everyone alive but the player, for the Relations cards: who they are, and who you are to them."""
     import dossier
