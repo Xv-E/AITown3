@@ -723,6 +723,14 @@ def _llm_speaker_utterance(
 
     # 开口那句也要知道之前已经跟对方说过什么，不然每次都把同一件事重新求一遍
     situation_a = situation_brief(world, speaker_a) + earlier_block(speaker_a, speaker_b)
+    try:  # 她来找他是为了什么（决策的 Talk + topic，或者计划里托他办的那件事）：开口就说
+        import asking
+
+        why_here = asking.topic_line(world, speaker_a, speaker_b) if world else ""
+    except Exception:  # noqa: BLE001
+        why_here = ""
+    if why_here:
+        situation_a = (situation_a.rstrip() + "\n" if situation_a.strip() else "") + why_here
     prompt = _build_speaker_utterance_prompt(
         speaker_a=speaker_a,
         speaker_b=speaker_b,

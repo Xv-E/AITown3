@@ -47,10 +47,14 @@ def test_get_for_herself_for_someone_or_by_asking(world):
     assert (mine["final_goal"], mine["target_entity"]) == ("Collect item", "kind:canned")
     theirs = go(world, final_goal="Get", target_entity="kind:canned", **{"for": "Keeper"})
     assert (theirs["final_goal"], theirs["target_entity"], theirs["args"]) == ("Fulfil request", "Keeper", ["kind:canned"])
+    # 托人是规划器的一种办法：交给规划器，只许用托人那一步（托谁写在 ask_from）
     ask = go(world, final_goal="Get", target_entity="stew", method="ask", **{"from": "Bea"})
-    assert (ask["final_goal"], ask["target_entity"], ask["args"]) == ("Ask for help", "Bea", ["stew"])
-    board = go(world, final_goal="Get", target_entity="stew", method="ask")
-    assert (board["final_goal"], board["target_entity"]) == ("Ask for help", None)
+    assert (ask["final_goal"], ask["method"], ask["ask_from"]) == ("Achieve", "ask_help", "Bea")
+    assert ask["conditions"] == [{"op": "has_item", "person": "@self", "item": "kind:stew"}]
+    board = go(world, final_goal="Get", target_entity="kind:stew", method="ask")
+    assert (board["final_goal"], board["method"], "ask_from" in board) == ("Achieve", "post_request", False)
+    named = go(world, final_goal="Get", target_entity="Cookbook", method="ask", **{"from": "Bea"})
+    assert (named["final_goal"], named["target_entity"]) == ("Ask for help", "Bea")  # 点名的一件：照旧去问
     order = go(world, final_goal="Get", target_entity="bowl_of_stew", method="order")
     assert (order["final_goal"], order["args"]) == ("Order", ["bowl_of_stew"])
     many = go(world, final_goal="Get", target_entity="kind:wood", count=3)

@@ -32,7 +32,7 @@ ACHIEVE = "Achieve"  # 规划器的条件目标（几件东西）：不让大模
 # 决策 JSON 里除了 final_goal / target_entity / args / method 之外，这几个目标会用到的字段
 EXTRA_FIELDS = ("for", "count", "on", "from", "topic")
 # 换成老写法后多出来的字段：要原样带进 goal_data
-CARRIED = ("conditions", "near", "topic", "tool_hint", "item_kind", "decision")
+CARRIED = ("conditions", "near", "topic", "tool_hint", "item_kind", "decision", "ask_from")
 
 
 @dataclass(frozen=True)
@@ -166,7 +166,16 @@ def to_internal(data: Dict[str, Any], *, world: Any = None, me: str = "") -> Dic
         if for_whom == me:
             for_whom = ""
         if method == "ask":
-            return set_goal("Ask for help", _clean(data.get("from")), args=[thing] if thing else [])
+            # 托人是规划器的一种办法（asking.py）：要的是一类东西就交给规划器，只许用托人 / 挂委托板这一步
+            who = _clean(data.get("from"))
+            if thing and (thing.lower().startswith("kind:") or _label(world, thing) != "Item"):
+                kind = thing if thing.lower().startswith("kind:") else f"kind:{thing.lower()}"
+                cond = {"op": "has_item", "person": "@self", "item": kind}
+                if _count(data.get("count")) > 1:
+                    cond["count"] = _count(data.get("count"))
+                return set_goal(ACHIEVE, None, conditions=[cond], method="ask_help" if who else "post_request",
+                                ask_from=who)
+            return set_goal("Ask for help", who, args=[thing] if thing else [])
         if method == "order":
             return set_goal("Order", None, args=[thing] if thing else [])
         if for_whom:

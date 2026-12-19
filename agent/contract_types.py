@@ -427,9 +427,11 @@ def step_cost(action: str, args: List[Any]) -> Optional[float]:
 
 
 def planning_actions(world: Any, who: str, conditions: List[Dict[str, Any]], *,
-                     weight: float = 1.0) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
+                     weight: float = 1.0, ask: bool = False, ask_from: Optional[str] = None,
+                     now: Optional[float] = None) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
     """这次规划临时加的合约动作和它们另加的代价：
       规则说她能做的那几笔（planning_deals）；
+      ask=True 时托人弄她要的东西（asking.py：当面托某人 / 挂委托板，各带一步"等它办成"；ask_from 只托这个人）；
       接委托板上别人的有偿委托（交那类东西给挂的人、拿到酬劳——挣钱和花钱排进同一个计划）。"""
     from content import get_content
 
@@ -447,6 +449,12 @@ def planning_actions(world: Any, who: str, conditions: List[Dict[str, Any]], *,
         for spec in await_specs(world, who):
             specs.append(spec)
             costs[spec["name"]] = WAIT_COST
+    import asking
+
+    if ask:  # 点名了要托人（Get + method ask）才给：不然平面规划按步数会事事托人
+        asked, ask_costs = asking.planning_specs(world, who, conditions, now=now, ask_from=ask_from)
+        specs += asked
+        costs.update(ask_costs)
     give = content.actions.get("give")
     if give:
         import money
