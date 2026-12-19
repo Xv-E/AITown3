@@ -30,8 +30,9 @@ pub struct Verbatim;
 
 struct Template {
     holes: Regex,
-    /// Letters and marks outside the holes: the more, the more specific the template.
-    weight: usize,
+    /// Letters and marks outside the holes, then the number of holes: the more, the more
+    /// specific the template ("{} will {} {} for {}" over "{} will {} for {}").
+    weight: (usize, usize),
     out: String,
 }
 
@@ -85,7 +86,8 @@ impl State {
             let body: Vec<String> = parts.iter().map(|p| regex::escape(p)).collect();
             let pattern = format!("(?s)^{}$", body.join("(.*?)"));
             let Ok(holes) = Regex::new(&pattern) else { continue };
-            let weight = parts.iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).count()).sum();
+            let letters = parts.iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).count()).sum();
+            let weight = (letters, parts.len() - 1);
             patterns.push(pattern);
             self.templates.push(Template { holes, weight, out });
         }
@@ -415,6 +417,26 @@ mod tests {
         let mut s = state(&[("Dawn", "黎明"), ("Square", "广场")]);
         assert_eq!(s.translate("Day 1  06:00\nDawn  (paused)"), "第 1 天  06:00\n黎明  （暂停）");
         assert_eq!(s.translate("Traveller  ·  Square  ·  HP 100  ·  10 coins   ·   NPCs paused").contains("10 钱"), true);
+    }
+
+    #[test]
+    fn quest_steps_translate() {
+        let raw: HashMap<String, serde_json::Value> = serde_json::from_str(include_str!("../../lang/zh/server.json")).unwrap();
+        let mut table: Vec<(String, String)> = raw
+            .into_iter()
+            .filter(|(k, _)| !k.starts_with('_'))
+            .filter_map(|(k, v)| v.as_str().map(|v| (k, v.to_string())))
+            .collect();
+        table.extend([("Ada", "艾达"), ("Bo", "波"), ("Cabin", "小屋"), ("read", "读"), ("Letter", "信")].map(|(a, b)| (a.to_string(), b.to_string())));
+        let mut s = State { lang: "zh".into(), ..default() };
+        s.server = table.into_iter().collect();
+        s.rebuild();
+        assert_eq!(s.translate("Ada will read Letter for Bo"), "艾达替波读信");
+        assert_eq!(s.translate("Ada will go to Cabin for Bo"), "艾达替波去小屋");
+        assert_eq!(s.translate("Ada will tell Bo what the letter says"), "艾达去告诉波：what the letter says");
+        assert_eq!(s.translate("Ada will tell Bo about the ruin"), "艾达去告诉波关于the ruin的事");
+        assert_eq!(s.translate("Bo pays Ada 3 cash"), "波付给艾达 3 块钱");
+        assert_eq!(s.translate("Ada will see that Bo has 2 bean"), "艾达会让波拿到 2 个bean");
     }
 
     #[test]

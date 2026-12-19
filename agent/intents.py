@@ -40,8 +40,13 @@ def key(goal_data: Dict[str, Any]) -> str:
             + (f"|{conds}" if conds else ""))
 
 
-def text(intent: Dict[str, Any]) -> str:
+def text(intent: Dict[str, Any], *, decision_words: bool = False) -> str:
+    """打算的说法。decision_words：进决策提示词时用她选目标时的词（Collect item → Get）。"""
     g = intent.get("goal_data") or {}
+    if decision_words:
+        from decision_goals import phrase
+
+        return phrase(g)
     out = str(g.get("goal") or "?")
     if g.get("target_entity"):
         out += f" -> {g['target_entity']}"
@@ -301,14 +306,14 @@ def lines(world: Any, who: str) -> List[str]:
     owed = helpers(world, who) if items else []
     for it in items:
         why = f" (why: {it['why']})" if it.get("why") else ""
-        line = f"- {text(it)}{why}: can't yet, {it.get('missing') or 'something is missing'}"
+        line = f"- {text(it, decision_words=True)}{why}: can't yet, {it.get('missing') or 'something is missing'}"
         waits = waiting_on(world, who, it, owed)
         if waits:
             line += f" — waiting: {waiting_text(waits)}"
         else:
             want = wants(world, it)
             if want:
-                line += f" — someone could get you {', '.join(want)} (Ask for help)"
+                line += f" — someone could get you {', '.join(want)} (Get with method 'ask')"
         out.append(line)
     return out
 

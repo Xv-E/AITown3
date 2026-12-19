@@ -1047,6 +1047,16 @@ UNREAD_LIMIT = 3  # 规划失败时最多提几样没读的东西
 UNREAD_FALLBACK = 2  # 一样都跟目标对不上时留几样
 
 
+def _sim_now(world: Any) -> Optional[float]:
+    """模拟时间（托人时看谁最近拒绝过）；读不到是 None（就不按时间排除）。"""
+    try:
+        from combat import now
+
+        return float(now(world))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _plan_compiled(
     world: "Neo4jWorld",
     character: str,
@@ -1117,7 +1127,12 @@ def _plan_compiled_once(
     # 代价 = 净付的钱 × coin_weight + 她要办的 + 要等别人办的）、接委托板上的有偿委托（交东西、拿酬劳）、
     # 挂委托求她要的东西（代价 = 酬劳 + 要等人接）、请人代做
     try:
-        offered, offer_costs = contract_types.planning_actions(world, character, conditions, weight=weight)
+        import asking
+
+        gd = goal_data or {}
+        offered, offer_costs = contract_types.planning_actions(
+            world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
+            ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world))
     except Exception:  # noqa: BLE001
         offered, offer_costs = [], {}
     if offered:

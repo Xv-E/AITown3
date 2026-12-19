@@ -9,7 +9,7 @@ use std::{
 use crate::adapter::thought_line;
 use crate::icons::{Icon, IconAtlas};
 use crate::container::{open_container, ContainerView, Other};
-use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
+use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
 const TOAST_DURATION: Duration = Duration::from_secs(4);
@@ -337,6 +337,38 @@ impl UiState {
         }
         if list.is_empty() {
             menu.add("(nobody needs anything right now)", Command::Close);
+        }
+        menu.add("Close", Command::Close);
+        self.open_menu(menu, None);
+    }
+
+    /// Quests: the player's deals and commissions, each with its steps (done / doing now / not yet).
+    /// The server writes them in English; each piece is translated on its own here, because a
+    /// whole line ("[1/2] Ada will read Letter for Bo  -  with Ada") matches no template.
+    pub fn open_quests_menu(&mut self, list: Vec<QuestView>) {
+        use crate::i18n::tr;
+        let open = list.iter().filter(|q| q.status == "open").count();
+        let yours = list.iter().filter(|q| q.status == "open" && q.mine).count();
+        let mut menu = Menu::new("Quests", format!("{open} going  ·  {yours} waiting on you"));
+        for q in &list {
+            let total = q.steps.iter().map(|s| s.n).max().unwrap_or(0).max(1);
+            let done = q.steps.iter().filter(|s| s.state == "done" || s.state == "moot").map(|s| s.n).max().unwrap_or(0);
+            let head = if q.status != "open" {
+                format!("({})", tr(&q.status_text))
+            } else if q.mine {
+                tr("[you]")
+            } else {
+                format!("[{done}/{total}]")
+            };
+            let title = tr(&q.title);
+            let with = if q.with_whom.is_empty() { String::new() } else { format!("  -  {}", tr(&format!("with {}", q.with_whom))) };
+            menu.add(
+                format!("{head} {}{with}", trim_line(&title, 70)),
+                Command::Examine { title: trim_line(&title, 60), text: quest_text(q) },
+            );
+        }
+        if list.is_empty() {
+            menu.add("(no deals yet - agree on something with someone)", Command::Close);
         }
         menu.add("Close", Command::Close);
         self.open_menu(menu, None);
@@ -2040,6 +2072,7 @@ pub enum UiAction {
     Bag,
     Craft,
     Requests,
+    Quests,
     SaveMenu,
     Worlds,
     Factions,
@@ -2176,6 +2209,11 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
         UiAction::Requests => {
             if ensure_online(world, ui) {
                 net.fetch_requests();
+            }
+        }
+        UiAction::Quests => {
+            if ensure_online(world, ui) {
+                net.fetch_quests();
             }
         }
         UiAction::Craft => {
@@ -2419,6 +2457,7 @@ pub fn update_toolbar(
         icon_button(p, i(Icon::Bag), format!("Bag {bag}"), UiAction::Bag, false);
         icon_button(p, i(Icon::Tool), "Craft", UiAction::Craft, false);
         icon_button(p, i(Icon::Scroll), "Requests", UiAction::Requests, false);
+        icon_button(p, i(Icon::Star), "Quests", UiAction::Quests, false);
         icon_button(p, i(Icon::House), "Build", UiAction::Build, false);
         icon_button(p, i(Icon::Map), "Map", UiAction::Map, false);
         icon_button(p, i(Icon::Heart), "Relations", UiAction::Relations, false);
@@ -3754,4 +3793,36 @@ mod menu_tests {
         assert_eq!(item_base("Lantern"), "Lantern");
         assert_eq!(item_base("Fish 12"), "Fish");
     }
+}
+
+/// A quest's steps for the Examine box: one line each, marked done / doing now / not yet.
+fn quest_text(q: &QuestView) -> String {
+    use crate::i18n::tr;
+    let mut out = Vec::new();
+    if !q.with_whom.is_empty() {
+        out.push(tr(&format!("With {}  ·  {}", q.with_whom, q.status_text)));
+    }
+    for t in &q.terms {
+        out.push(format!("  {}", tr(t)));
+    }
+    for s in &q.steps {
+        let mark = match s.state.as_str() {
+            "done" => "[x]",
+            "current" => "[>]",
+            "moot" => "[-]",
+            _ => "[ ]",
+        };
+        let you = if s.mine { format!("  {}", tr("(you)")) } else { String::new() };
+        let wait = if s.waiting.is_empty() {
+            String::new()
+        } else {
+            let first: Vec<String> = s.waiting.split("; ").map(tr).collect();
+            format!("\n        {} {}", tr("not yet:"), first.join("; "))
+        };
+        out.push(format!("{mark} {}. {}{you}{wait}", s.n, tr(&s.text)));
+    }
+    if !q.why.is_empty() {
+        out.push(tr(&format!("Why it ended: {}", q.why)));
+    }
+    out.join("\n")
 }

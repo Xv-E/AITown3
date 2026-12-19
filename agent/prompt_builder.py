@@ -96,8 +96,8 @@ class PromptBuilder:
                 "Something is missing for these (where a thing is, a way there, something to learn first). "
                 "Go find it: explore a place you haven't been, ask someone who may know, read or learn. "
                 "As soon as it becomes possible you will pick it back up by yourself; don't choose it again now. "
-                "If what's missing is a thing, you can also have someone get it for you: choose \"Ask for help\" "
-                "with args [the thing] and target_entity the person to ask (you go and ask them), or no target "
+                "If what's missing is a thing, you can also have someone get it for you: choose \"Get\" with "
+                "method \"ask\" and \"from\" the person to ask (you go and ask them), or no \"from\" "
                 "to post it on the job board (whoever brings it gets paid from your money). "
                 "If someone is already getting it for you, wait for them.",
                 "",
@@ -219,7 +219,7 @@ Respond with a JSON object:
         for shop in shops:
             lines.append(f"{shop['trader']} sells: {', '.join(shop['goods'][:8])}")
         if shops:
-            lines.append("To buy something, choose Collect item with that item; traders also buy what you make.")
+            lines.append("To buy something, choose Get with that item; traders also buy what you make.")
         return "\n".join(lines)
 
     def _get_intents_text(self, agent: "AgentProfile") -> str:
@@ -550,7 +550,7 @@ Respond with a JSON object:
                         for c in pruned
                     ]
                     lines.append(
-                        "Temporary Actions (pruned; use Interact with + interact_action): "
+                        "Temporary Actions (pruned; choose Do with the action and args [the thing], e.g. chop [OakTree]): "
                         + "; ".join(bits)
                     )
             except Exception:
@@ -682,7 +682,7 @@ Respond with a JSON object:
                 recipes = describe_recipes(load_world_view(self.world))
                 if recipes:
                     text += (
-                        "\nKnown ways to make things (Use item on the target; "
+                        "\nKnown ways to make things (Use the tool on the target; "
                         "missing materials are fetched automatically):\n" + "\n".join(recipes)
                     )
             except Exception:

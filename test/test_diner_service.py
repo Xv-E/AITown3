@@ -543,3 +543,28 @@ def test_hungry_enough_to_eat_anything_she_orders_waits_and_eats(kitchen, monkey
     goal = {"goal": "Use item", "target_entity": "kind:food", "item_kind": "food", "craft": True, "source": "survival"}
     res = assess_goal(Here(), "Oskar", goal)
     assert res.ok and res.plan == [ORDER_STEP, WAIT_STEP, ("use_item", ["Oskar", "kind:food"])], res.plan
+
+
+def test_asking_someone_is_a_way_the_planner_takes_only_when_told(kitchen, monkeypatch):
+    """Get + method ask：规划器的 ask_help（走到她那儿托她）/ post_request（挂委托板），各带一步等它办成。
+    没点名要托人时规划器不给这两种办法（平面规划按步数，托人总是更少几步）。"""
+    import asking
+    import goal_planner
+
+    _rules_see(monkeypatch, cafe(oskar_at="Square"))
+    _counter(kitchen)
+    kitchen.objects["Square"] = ("Location", {})
+    kitchen.location["Oskar"] = "Square"
+    kitchen.edges.setdefault("ADJACENT_TO", set()).update({("Square", "Diner"), ("Diner", "Square")})
+    kitchen.edges["CONTAINS"] = set()  # 没菜料、没钱：自己做不了，也点不起
+    monkeypatch.setattr(asking, "askable", lambda w, who, kind, now=None, only="":
+                        [p for p in [("Marta", "Diner")] if not only or p[0] == only])
+    goal = [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew"}]
+    text = '[{"item":"kind:bowl_of_stew","op":"has_item","person":"Oskar"}]'
+    assert not goal_planner._plan_compiled(Here(), "Oskar", goal, {}).success  # 没让她托人
+    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {}, {"method": "ask_help", "ask_from": "Marta"})
+    assert res.success, res.error
+    assert res.plan == [("move", ["Oskar", "Square", "Diner"]), ("ask_help", ["Oskar", "Marta", text]),
+                        ("await_deal", ["Oskar", "Marta", text])]
+    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {}, {"method": "post_request"})
+    assert res.success and res.plan == [("post_request", ["Oskar", text]), ("await_deal", ["Oskar", "", text])]

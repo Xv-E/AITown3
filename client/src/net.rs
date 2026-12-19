@@ -180,6 +180,11 @@ impl NetBridge {
         self.send(NetRequestKind::FetchRequests);
     }
 
+    /// The player's deals and commissions, step by step.
+    pub fn fetch_quests(&self) {
+        self.send(NetRequestKind::FetchQuests);
+    }
+
     /// Hand the thing a request asks for to whoever posted it.
     pub fn deliver(&self, request_id: &str) {
         self.send(NetRequestKind::Social { path: format!("/api/requests/{}/deliver", url_encode(request_id)) });
@@ -344,6 +349,7 @@ enum NetRequestKind {
     },
     FetchCrafting,
     FetchRequests,
+    FetchQuests,
     Social {
         path: String,
     },
@@ -407,6 +413,7 @@ enum NetResponse {
     Mind(String, Result<MindData, String>),
     Crafting(Result<Vec<RecipeView>, String>),
     Requests(Result<Vec<RequestView>, String>),
+    Quests(Result<Vec<QuestView>, String>),
     Trade(Result<TradeView, String>),
     Did(String, Result<(bool, String), String>),
     Saved(Result<String, String>),
@@ -505,6 +512,12 @@ fn handle_request(request: NetRequest) -> NetResponse {
             http_json(server, "GET", "/api/requests", None).and_then(|v| {
                 serde_json::from_value::<Vec<RequestView>>(v.get("requests").cloned().unwrap_or(Value::Array(Vec::new())))
                     .map_err(|err| format!("Bad requests JSON: {err}"))
+            }),
+        ),
+        NetRequestKind::FetchQuests => NetResponse::Quests(
+            http_json(server, "GET", "/api/quests", None).and_then(|v| {
+                serde_json::from_value::<Vec<QuestView>>(v.get("quests").cloned().unwrap_or(Value::Array(Vec::new())))
+                    .map_err(|err| format!("Bad quests JSON: {err}"))
             }),
         ),
         NetRequestKind::Social { path } => NetResponse::Did(
@@ -960,6 +973,8 @@ pub fn receive_network_messages(
             NetResponse::Crafting(Ok(list)) => ui.open_craft_menu(list),
             NetResponse::Requests(Ok(list)) => ui.open_requests_menu(list),
             NetResponse::Requests(Err(err)) => ui.toast(format!("Can't load requests: {err}")),
+            NetResponse::Quests(Ok(list)) => ui.open_quests_menu(list),
+            NetResponse::Quests(Err(err)) => ui.toast(format!("Can't load quests: {err}")),
             NetResponse::Crafting(Err(err)) => ui.toast(format!("Can't load recipes: {err}")),
             NetResponse::Trade(Ok(view)) => ui.open_trade_menu(view),
             NetResponse::Trade(Err(err)) => ui.toast(format!("Can't trade: {err}")),
@@ -2855,6 +2870,50 @@ pub struct TradeGood {
     pub price: i64,
     #[serde(default)]
     pub affordable: bool,
+}
+
+/// One step of a quest: "done" | "current" | "waiting" | "moot".
+#[derive(Deserialize, Clone, Default)]
+pub struct QuestStep {
+    #[serde(default)]
+    pub n: i64,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub state: String,
+    /// The player has to do this step.
+    #[serde(default)]
+    pub mine: bool,
+    /// For a waiting step: what has to happen first.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub waiting: String,
+}
+
+/// A deal or commission the player is part of, with its steps.
+#[derive(Deserialize, Clone, Default)]
+pub struct QuestView {
+    #[allow(dead_code)]
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient_string", rename = "with")]
+    pub with_whom: String,
+    /// "open" | "done" | "broken" | "dropped" | "cancelled" ...
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status_text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    /// Money and rights ("Keeper pays Ada 3 cash").
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub terms: Vec<String>,
+    #[serde(default)]
+    pub steps: Vec<QuestStep>,
+    /// The player has something left to do in it.
+    #[serde(default)]
+    pub mine: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub why: String,
 }
 
 /// A request someone posted ("needs stone - pays 3 coins").

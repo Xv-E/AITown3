@@ -1,0 +1,15 @@
+{
+  "name": "ask_help",
+  "category": "trade",
+  "description": "Go to someone and ask them to get you a thing (planned asks come out as this step; it is a talk, and they may say no)",
+  "duration": 0.0,
+  "planning": false,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "with", "type": "Text", "source": "" },
+    { "name": "goal", "type": "Text", "source": "" }
+  ],
+  "requires": [],
+  "effects": [],
+  "narrative": "@c asks @with for help."
+}

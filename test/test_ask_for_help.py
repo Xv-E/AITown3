@@ -60,7 +60,7 @@ def test_what_she_is_stuck_on(town):
                       {"kind": "reach", "what": "Hill"}]}
     assert intents.wants(town, other) == ["canned"]
     [line] = intents.lines(town, "Ada")
-    assert line.endswith("— someone could get you water (Ask for help)")
+    assert line.endswith("— someone could get you water (Get with method 'ask')")
 
 
 def test_asking_with_no_one_named_posts_it_on_the_board(town):

@@ -202,6 +202,7 @@ class AgentState:
     last_social_at: float = -1e9
     recent_talk_targets: List[str] = field(default_factory=list)
     made_deals: Dict[Tuple[str, str], str] = field(default_factory=dict)  # 计划里成交的：(对方, 目标) → 约定 id
+    asked_no: Dict[Tuple[str, str], str] = field(default_factory=dict)  # 计划里托人被拒了：(对方, 目标) → 他怎么说的
     # once 槽位已完成："<day>:<slot key>"
     # 持续状态（内容包 states/，如 asleep）：名字 / 进入时的日程段 / 进入时刻
     held_state: Optional[str] = None
@@ -845,7 +846,7 @@ class GameLoop:
                 print(f"[WARN] asked_for {me}: {e}")
             return ""  # 查不了就不拦
         thing = what.removeprefix("kind:")
-        return (f"{target} never asked you for {thing}. Fulfil request is only for what they asked for "
+        return (f"{target} never asked you for {thing}. Getting something for someone is only for what they asked for "
                 f"(or a request they posted); if you need {thing} yourself, get it for yourself.")
 
     def _await_step(self, state: AgentState, args: List[str], *, instant: bool = False) -> Optional[Dict[str, Any]]:
@@ -856,6 +857,11 @@ class GameLoop:
         import contract_types
 
         if len(args) >= 3:  # 这份计划里成交的那笔：(对方, 目标) 找成交时记下的 id
+            refused = state.asked_no.pop((str(args[1]), str(args[2])), None)
+            if refused is not None:  # 托的人没答应：重新规划（这段时间不会再规划去托他这件事）
+                state.replan_reason = state.plan_error = refused
+                state.status = "failed"
+                return None
             deal_id = state.made_deals.get((str(args[1]), str(args[2])), "")
         else:  # 早先就成交了的
             deal_id = str(args[1]) if len(args) > 1 else ""
@@ -879,6 +885,92 @@ class GameLoop:
         state.replan_reason = state.plan_error = f"The deal you were waiting on is {status}"
         state.status = "failed"
         return None
+
+    def _ask_step(self, state: AgentState, action_name: str, args: List[str], *,
+                  instant: bool = False) -> Optional[Dict[str, Any]]:
+        """计划走到"托人办"（asking.py）：
+          ask_help [她, 对方, 目标]：换成一次真的 talk，话题就是托他办这件事（聊完 _after_talk 看他答应没有）；
+          post_request [她, 目标]：当场挂上委托板，计划到此为止，记成在等的打算（东西到手再接着做）。"""
+        import asking
+        import intents
+
+        name = state.agent.name
+        goal_json = str(args[-1]) if args else ""
+        kind = asking.thing_of(goal_json)
+        if action_name == asking.POST:
+            import contract_types
+
+            why = str((state.last_goal or {}).get("reason") or "")
+            try:
+                posted, said = contract_types.place(self.world, name, "", goal_json, now=self.sim_time, why=why)
+            except Exception as e:  # noqa: BLE001
+                posted, said = None, f"Can't post a request: {e}"
+            self._log(state, "todo" if posted else "decision", said)
+            if posted is None:
+                state.replan_reason = state.plan_error = said
+                state.status = "failed"
+                return None
+            goal = dict(state.last_goal or {})
+            try:
+                intents.park(self.world, name, goal, missing=f"waiting for someone to bring {kind or 'it'} "
+                             "(you posted it on the job board)", now=self.sim_time)
+            except Exception as e:  # noqa: BLE001
+                if self.verbose:
+                    print(f"[WARN] park after post {name}: {e}")
+            self._plan_finished(state, f"You posted a request for {kind or 'it'}; someone may bring it.")
+            return None
+        other = str(args[1]) if len(args) > 1 else ""
+        here = str(state.agent.location or "")
+        if not other or not here:
+            state.replan_reason = state.plan_error = "Nobody to ask"
+            state.status = "failed"
+            return None
+        asking.set_topic(self.world, name, other, f"get me {kind or 'something'}", now=self.sim_time,
+                         ask=goal_json, kind=kind)
+        state.current_plan[state.plan_index] = (act("converse"), [name, other, here])
+        return self._start_next_step(state, instant=instant)
+
+    def _after_talk(self, state: AgentState, other: str, lines: List[Dict[str, Any]]) -> None:
+        """她找 other 聊完：来说的话题说到了没有；是来托他办事的，看他答应没有（对话里成了一笔约定）。"""
+        import asking
+
+        name = state.agent.name
+        try:
+            about = asking.topic_of(self.world, name) or {}
+            got = asking.after_talk(self.world, name, other, lines, now=self.sim_time)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] after talk {name}: {e}")
+            return
+        if not got:
+            return
+        if not got["ask"]:
+            if got["raised"]:
+                self._log(state, "done", f"Talked with {other} about: {got['topic']}")
+                import todos  # 答应过回来告诉他的：说到了就办成了（下次过待办时了结）
+
+                for t in todos.on_talked(self.world, name, other):
+                    self._log(state, "todo", f"Done: {todos.text(t)}")
+            elif got.get("kept"):
+                self._log(state, "decision", f"Didn't get to talk with {other} about: {got['topic']}")
+            return
+        kind = got["kind"] or "it"
+        deal_id = asking.deal_from_talk(self.world, name, other, got["kind"], since=float(about.get("since") or 0))
+        if deal_id:
+            state.made_deals[(other, got["ask"])] = deal_id
+            self._log(state, "todo", f"{other} agreed to get you {kind}")
+            return
+        import stacks
+
+        if got["kind"] and stacks.held_any(self.world, name, got["kind"]) > 0:
+            nxt = (state.current_plan or [])[state.plan_index:state.plan_index + 1]
+            if nxt and nxt[0][0] == "await_deal" and list(nxt[0][1])[1:3] == [other, got["ask"]]:
+                state.current_plan.pop(state.plan_index)  # 当场就给了：不用等
+            self._log(state, "done", f"{other} gave you {kind}")
+            return
+        asking.note_refused(self.world, name, other, got["kind"], now=self.sim_time)
+        state.asked_no[(other, got["ask"])] = f"{other} didn't agree to get you {kind}"
+        self._log(state, "decision", f"{other} didn't agree to get you {kind}")
 
     def _plan_finished(self, state: AgentState, said: str) -> None:
         """计划到此为止（等着的约定接手了后面的事）：同做完一份计划那样收尾。"""
@@ -1707,6 +1799,10 @@ class GameLoop:
         action_name, args = state.current_plan[state.plan_index]
         if action_name == "await_deal":
             return self._await_step(state, list(args), instant=instant)
+        import asking
+
+        if action_name in (asking.ASK, asking.POST):
+            return self._ask_step(state, action_name, list(args), instant=instant)
         if any(str(a).startswith("kind:") for a in args):
             from item_chain import resolve_step_args
 
@@ -1913,6 +2009,8 @@ class GameLoop:
             if not to_player:
                 self.heard(a_name, b_name, lines or [])
                 self.heard(b_name, a_name, lines or [])
+        if action_name == act("converse") and action_result.success and len(args) >= 2 and args[0] == agent.name:
+            self._after_talk(state, str(args[1]), lines or [])
         if action_name == act("converse") and action_result.success and len(args) >= 2:
             other = args[1] if args[0] == agent.name else args[0]
             if other and other != agent.name:
@@ -3294,7 +3392,17 @@ class GameLoop:
         return out
 
     def _remember_doing(self, state: AgentState, goal: Optional[Dict[str, Any]], reason: Any) -> None:
-        """把「正在做什么、为什么」写在人身上：聊天时他说得出自己在忙什么、缺什么。"""
+        """把「正在做什么、为什么」写在人身上：聊天时他说得出自己在忙什么、缺什么。
+        选了 Talk + topic（Gain information 带 topic）：话题也记上，她开口时会说起它（asking.py）。"""
+        if goal and goal.get("topic") and goal.get("goal") == "Gain information" and goal.get("target_entity"):
+            try:
+                import asking
+
+                asking.set_topic(self.world, state.agent.name, str(goal["target_entity"]), str(goal["topic"]),
+                                 now=self.sim_time)
+            except Exception as e:  # noqa: BLE001
+                if self.verbose:
+                    print(f"[WARN] talk topic {state.agent.name}: {e}")
         try:
             from narration import goal_phrase
 

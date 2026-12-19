@@ -14,9 +14,10 @@
   add         决定去办（选了 Fulfil request）或对话里答应了（promise）：记一条，同一件不重复；
               委托板上他正好挂着这类委托（还没人接），就是接下那张（带酬劳）
   on_give     交东西时直接核销（job_board.on_give 里调；交给挂委托的人也算接下了那张）
-  task_goal   对话里答应的「do what」换成决策目标（查得到这个动作、地方、东西才算）
+  task_goal   对话里答应的「do what」换成决策目标（查得到这个动作、地方、东西才算；tell 某人 = Talk + 话题）
   add_task    对话里答应了做一件事（will_do）：记一条 task
   on_action   做成一个动作时核销对得上的 task（走到了那里、读了那本书……）
+  on_talked   找人聊过、来说的话题说到了：核销答应去告诉他的那条 task
   memory_note 办成 / 放下时记进记忆的那句话
   review      每次做决定前过一遍：办成的拿掉，交给调用方写记忆 / 日志
   candidates  还没办的，当候选目标排进去：大模型这拍没选它，代码兜底也会接着办
@@ -27,9 +28,11 @@
   pick        决策里的 "Do to-do"（args = 清单上的序号）换成那条的目标
   drop        决策里的 "Drop to-do"：大模型决定不办了，拿掉那条（分内的活不能放下）
 
-存放：deliver / task / shift 是两个人之间的契约，存在图里（:Contract，contracts.py），请她办事的人也看得到
-（owed_lines：谁答应了什么、几点到岗、几点走的、没来、说了不来）；杂务存在 Person.todos。
+存放：清单上的每一条都是一份委托（:Contract，contracts.py），清单就是 to = 她、还开着的那些，不另外存。
+  deliver / task 是别人托她的（from = 对方），请她办事的人也看得到（owed_lines：谁答应了什么、办得怎么样）；
+  chore（杂务）、她自己日程上的 shift 是她自己给自己的（from = to）：没有对方，了结了不报给规则。
 委托板（job_board.py）上的委托也是 deliver 契约，只是还没人接（to 为空）。
+旧存档里记在 Person.todos 上的，读的时候照样读，下次写回时搬进委托。
 办没办成由代码判定（东西到了对方手上），不由大模型说了算。
 """
 
@@ -115,7 +118,10 @@ def text(todo: Dict[str, Any]) -> str:
     if is_chore(todo):
         return str(todo.get("text") or todo.get("key"))
     if is_task(todo):
-        return f"{todo.get('text') or goal_key(todo['goal'])} for {todo.get('for')}"
+        what = str(todo.get("text") or goal_key(todo["goal"]))
+        if what.startswith(f"tell {todo.get('for')} "):
+            return what  # 回去告诉他：「tell Bea what … for Bea」只说一次他
+        return f"{what} for {todo.get('for')}"
     if is_shift(todo):
         return str(todo.get("text") or f"be at {todo.get('location')}")
     return f"get {todo.get('what') or todo.get('kind')} for {todo.get('for')}"
@@ -146,7 +152,7 @@ def _valid(t: Any) -> bool:
 
 
 def _own(world: Any, who: str) -> List[Dict[str, Any]]:
-    """记在她自己身上的（弄东西的 promise、杂务；旧存档里的 task / shift 也在这儿，下次写回时搬进契约）。"""
+    """旧存档里记在她身上（Person.todos）的那些：下次写回时搬进委托。"""
     rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.todos AS v", n=who) or []
     raw = rows[0].get("v") if rows else None
     try:
@@ -161,7 +167,7 @@ def _own(world: Any, who: str) -> List[Dict[str, Any]]:
 
 
 def load(world: Any, who: str) -> List[Dict[str, Any]]:
-    """她的待办：自己身上记的，加上还欠着别人的契约（contracts.py），按记下的先后。"""
+    """她的待办：她名下还开着的委托（contracts.py；旧存档里身上记的也算上），按记下的先后。"""
     import contracts
 
     own = _own(world, who)
@@ -173,8 +179,8 @@ def load(world: Any, who: str) -> List[Dict[str, Any]]:
 
 
 def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
-    """写回：task / shift 写进契约（双方都看得到），其余记在她身上。
-    清单上没了的契约就此了结：办成的 done，没去的班 broken（说了不办的早已是 dropped）。"""
+    """写回：每一条都写进委托。清单上没了的委托就此了结：办成的 done，没去的班 broken（说了不办的早已是 dropped）。
+    认不得的（不是委托的那几种）才留在 Person.todos 上；旧存档搬完了，这个属性就清掉。"""
     import contracts
 
     mine = [t for t in items if contracts.is_contract(t)]
@@ -186,7 +192,7 @@ def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
             contracts.put(world, who, t, key=key(t), status=contracts.closed_status(t))
     own = [t for t in items if not contracts.is_contract(t)]
     world.run_query("MATCH (p:Person {name: $n}) SET p.todos = $v", n=who,
-                    v=json.dumps(own[-MAX_TODOS:], ensure_ascii=False))
+                    v=json.dumps(own[-MAX_TODOS:], ensure_ascii=False) if own else None)
 
 
 def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str = "",
@@ -324,7 +330,7 @@ def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: 
     for_whom = str(for_whom or "").strip()
     if not for_whom or for_whom == who or not isinstance(goal, dict) or not goal.get("goal"):
         return None
-    goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions") if goal.get(k)}
+    goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions", "topic") if goal.get(k)}
     todo = {"type": "task", "for": for_whom, "goal": goal, "text": str(text_ or "").strip()[:80],
             "why": str(why or "")[:200], "since": float(now), "source": source}
     todo.update(extra or {})
@@ -389,8 +395,15 @@ def resolve_name(world: Any, label: str, said: str, *, who: str = "") -> Optiona
     return None
 
 
-def task_goal(world: Any, who: str, do: str, what: str) -> Tuple[Optional[Dict[str, Any]], str]:
-    """对话里答应的「do what」（read letter / go old ruin）换成决策目标。
+_TELL_WORDS = frozenset({"tell", "report", "report to", "inform", "let know", "come back", "come tell",
+                         "talk", "talk to", "ask"})
+_YOU = frozenset({"", "you", "me", "him", "her", "them", "back"})
+
+
+def task_goal(world: Any, who: str, do: str, what: str, *, for_whom: str = "",
+              about: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
+    """对话里答应的「do what」（read letter / go old ruin / tell Bea about…）换成决策目标。
+    tell：去找那个人（"you"、"me"、没写 = 请她办事的 for_whom）说 about（Talk + 话题；说到了才算办成）。
     返回 (目标, 给人看的说法)；对不上（没有这个动作、地方、东西）返回 (None, 原因)。"""
     from content import get_content
     from goal_terms import auto_param, performable_actions
@@ -399,6 +412,14 @@ def task_goal(world: Any, who: str, do: str, what: str) -> Tuple[Optional[Dict[s
     what = str(what or "").strip()
     if not do:
         return None, "nothing to do"
+    if do in _TELL_WORDS:
+        person = for_whom if what.lower() in _YOU else resolve_name(world, "Person", what)
+        if not person or person == who:
+            return None, f"no such person to tell: {what!r}"
+        topic = str(about or "").strip() or "how it went"
+        return ({"goal": "Gain information", "target_entity": person, "topic": topic[:160]},
+                f"tell {person} {topic}" if topic.startswith(("what", "how", "where", "who", "why", "when", "if"))
+                else f"tell {person} about {topic}")
     content = get_content()
     if do in _GO_WORDS or content.capability_of(do) == "travel":
         place = resolve_name(world, "Location", what)
@@ -437,6 +458,8 @@ def _matches(goal: Dict[str, Any], action: str, args: List[str], capability: str
         return (capability or action) in ("travel", "move") and bool(got) and got[-1] == target
     if g == "Perform action":
         return action.lower() == target and all(a in got for a in want)
+    if g == "Gain information" and goal.get("topic"):
+        return False  # 去告诉他一件事：聊过不算，说到了才算（on_talked）
     # 其余目标（用东西、跟人打交道……）：动作里点到了目标对象和参数
     return bool(target) and target in got and all(a in got for a in want)
 
@@ -448,6 +471,21 @@ def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capabil
     done = []
     for t in items:
         if is_task(t) and not t.get("done") and _matches(t["goal"], str(action or ""), args, capability):
+            t["done"] = True
+            done.append(t)
+    if done:
+        save(world, who, items)
+    return done
+
+
+def on_talked(world: Any, who: str, other: str) -> List[Dict[str, Any]]:
+    """who 找 other 聊过、来说的话题说到了（asking.after_talk）：答应去告诉 other 的那条 task 记成办成。"""
+    items = load(world, who)
+    done = []
+    for t in items:
+        g = t.get("goal") or {}
+        if (is_task(t) and not t.get("done") and not t.get("waiting") and g.get("goal") == "Gain information"
+                and g.get("topic") and g.get("target_entity") == other):
             t["done"] = True
             done.append(t)
     if done:
@@ -491,7 +529,7 @@ def _conditions_hold(world: Any, conditions: List[Dict[str, Any]]) -> bool:
 
 def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: float) -> List[Dict[str, Any]]:
     """规则这一刻列出的杂务（[{key, text, goal, now}]）：新的记上，已有的更新（能不能现在做、目标），
-    不再列出的拿掉（做到了）。返回做到了的那些。"""
+    不再列出的拿掉（做到了）。返回做到了的那些。杂务是她自己给自己的委托（from = to）。"""
     items = load(world, who)
     fresh = {str(c.get("key")): c for c in chores if isinstance(c, dict) and c.get("key") and isinstance(c.get("goal"), dict)}
     keep, done, changed = [], [], False
@@ -501,6 +539,7 @@ def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: floa
             continue
         c = fresh.pop(str(t["key"]), None)
         if c is None:
+            t["done"] = True  # 委托了结成 done（同一个节点，规则再列出时重新打开）
             done.append(t)
             changed = True
             continue
@@ -514,6 +553,10 @@ def sync_chores(world: Any, who: str, chores: List[Dict[str, Any]], *, now: floa
                      "now": bool(c.get("now", True)), "since": float(now), "source": "chore"})
         changed = True
     if changed:
+        import contracts
+
+        for t in done:  # 做到了：先把委托记成 done（save 拿掉清单上没了的那些时，读出来的那份没有 done）
+            contracts.put(world, who, t, key=key(t), status="done")
         save(world, who, keep)
     return done
 
@@ -816,6 +859,8 @@ def _task_progress(t: Dict[str, Any]) -> str:
         return "gave up" + (f" ({why})" if why else "")
     if status == "done" or t.get("done"):
         return "done"
+    if t.get("waiting"):
+        return f"not yet ({t['waiting']})"  # 约定里后面的一步：等前面的办成
     return "not done yet"
 
 
@@ -851,8 +896,10 @@ def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]
 
 def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str]:
     """契约了结（outcome = kept / broken / dropped）：问规则 after(contract(...))，效果照常生效。返回规则的 note。
-    没有对方的（日程上的班是她自己的安排）不报。"""
-    if not (is_task(todo) or is_deliver(todo)) or not todo.get("for"):
+    自己给自己的（杂务、她自己日程上的班）没有对方，不报。"""
+    import contracts
+
+    if not (is_task(todo) or is_deliver(todo)) or contracts.is_self(todo):
         return []
     if is_deliver(todo):
         what = str(todo.get("what") or todo.get("kind"))

@@ -1,0 +1,14 @@
+{
+  "name": "post_request",
+  "category": "trade",
+  "description": "Post a request on the job board: whoever brings the thing gets paid (planned posts come out as this step)",
+  "duration": 0.0,
+  "planning": false,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "goal", "type": "Text", "source": "" }
+  ],
+  "requires": [],
+  "effects": [],
+  "narrative": "@c posts a request on the job board."
+}
