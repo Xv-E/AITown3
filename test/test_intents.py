@@ -34,7 +34,7 @@ def test_park_remembers_what_is_missing_once():
     [it] = intents.load(w, "Ada")
     assert it["goal_data"] == {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["stew"]}
     assert it["why"] == "Keeper wants stew" and it["missing"] == "still no kale"
-    assert intents.lines(w, "Ada") == ["- Fulfil request -> Keeper (stew) (why: Keeper wants stew): can't yet, still no kale"]
+    assert intents.lines(w, "Ada") == ["- Get stew for Keeper (why: Keeper wants stew): can't yet, still no kale"]
     # 去找人聊不算打算
     assert not intents.park(w, "Ada", {"goal": "Gain information", "target_entity": "Keeper"}, missing="x", now=0)
 
@@ -148,7 +148,7 @@ def test_decision_prompt_lists_what_is_stuck():
     pb = PromptBuilder.__new__(PromptBuilder)
     pb.world = w
     assert pb._get_intents_text(NS(name="Ada")) == (
-        "- Fulfil request -> Keeper (stew) (why: Keeper wants stew): can't yet, "
+        "- Get stew for Keeper (why: Keeper wants stew): can't yet, "
         "no kale (as far as you know; explore or ask others)")
 
 
@@ -165,4 +165,4 @@ def test_a_stuck_promise_tells_her_what_she_doesnt_know(loop, monkeypatch):
     lp._park_intent(state, promise)
     # 决策提示词里写着卡在哪；读不读、什么时候读，由她自己选
     assert intents.lines(lp.world, "Ada") == [
-        "- Fulfil request -> Keeper (why: I promised Keeper I would get them stew): can't yet, " + why]
+        "- Get what Keeper asked for (why: I promised Keeper I would get them stew): can't yet, " + why]

@@ -193,7 +193,8 @@ def missing_target(goal: Dict[str, Any]) -> str:
         return ""
     if term == "Use item" and str(goal.get("item_kind") or "").strip():
         return ""
-    return (f'"{term}" needs a target_entity (what or who it is about); you gave none. '
+    said = str((goal.get("decision") or {}).get("final_goal") or term)  # 她选的是 Get / Go……：用她的说法
+    return (f'"{said}" needs a target_entity (what or who it is about); you gave none. '
             "If there is nothing you need right now, choose something else to do.")
 
 
@@ -217,8 +218,8 @@ def performable_actions() -> List[Dict[str, Any]]:
         params = spec.get("params") or []
         if not params or (params[0].get("source") or "") != "self":
             continue
-        if content.capability_of(name) or spec.get("rpg"):
-            continue
+        if content.capability_of(name) or spec.get("rpg") or spec.get("planning") is False:
+            continue  # planning: false 的（成交、等约定办成）只是规划器排出来的步骤，不是能选的事
         rest = [p for p in params[1:] if not auto_param(p)]
         out.append({
             "name": name,

@@ -845,7 +845,7 @@ class GameLoop:
                 print(f"[WARN] asked_for {me}: {e}")
             return ""  # 查不了就不拦
         thing = what.removeprefix("kind:")
-        return (f"{target} never asked you for {thing}. Fulfil request is only for what they asked for "
+        return (f"{target} never asked you for {thing}. Getting something for someone is only for what they asked for "
                 f"(or a request they posted); if you need {thing} yourself, get it for yourself.")
 
     def _await_step(self, state: AgentState, args: List[str], *, instant: bool = False) -> Optional[Dict[str, Any]]:
