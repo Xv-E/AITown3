@@ -95,3 +95,99 @@ def test_plan_mode_hands_it_to_the_agent_instead_of_planning_flat(every_pack, mo
                                 "can't get it all done.")
     assert res.gaps == [{"kind": "method", "what": "pick up then use on, enough for 2 of 4"}]
     assert not any("\u4e00" <= ch <= "\u9fff" for ch in res.error)  # 进提示词的话里没有中文的内部报错
+
+
+# ---------- 下层照上层计划补走路，不再求解 ----------
+
+PLANK = [{"op": "has_item", "person": "@self", "item": "kind:plank"}]
+
+
+def test_the_lower_level_is_the_upper_plan_with_the_walking_filled_in(every_pack, monkeypatch):
+    import hierarchy as h
+    import solver
+    from test_pddl_compiler import _village
+
+    res = h.plan_two_level(_village(), "Kai", PLANK)
+    assert res.success and res.refined, res.error
+    assert res.plan == [("move", ["Kai", "Village", "Forest"]), ("pick_up", ["Kai", "kind:log", "Forest"]),
+                        ("move", ["Kai", "Forest", "Village"]), ("use_on", ["Kai", "kind:log", "Workshop", "Village", "Village"])]
+    assert res.ledger is not None and res.lower_problem
+    # 跟按完整 domain 再求一次得到的一样
+    monkeypatch.setattr(h, "REFINE", False)
+    solver._UP_CACHE.clear()
+    solved = h.plan_two_level(_village(), "Kai", PLANK)
+    assert solved.success and not solved.refined and solved.plan == res.plan
+
+
+def test_a_count_goal_still_has_its_lower_level_solved(every_pack):
+    import hierarchy as h
+
+    # 计数类的目标上层只迈一步，补不出整件事：照旧求一次
+    res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
+    assert res.success and not res.refined
+
+
+def test_a_step_that_gets_stuck_has_what_it_needs_planned_in_front_of_it(every_pack):
+    import hierarchy as h
+    from test_pddl_compiler import _village
+
+    snap = _village()
+    compiled, ab, res, _ = h._upper(snap, "Kai", PLANK, set(), None)
+    upper = list(res["plan"])
+    whole = h._refine(compiled, ab, upper)
+    assert whole is not None
+    # 上层计划漏了"捡木头"：做木板那一步卡住，单独规划一段（去森林捡一根回来）接在前面
+    assert h._refine(compiled, ab, upper[1:]) == whole
+    # 最后目标没达成（上层计划只剩捡木头）：也单独补一段
+    assert h._refine(compiled, ab, upper[:1]) == whole
+    # 单独规划只能用给的动作：不许捡东西就补不出来
+    allowed = {"move", "use_on--log--workbench"}
+    assert h._refine(compiled, ab, upper[1:], allowed=allowed) is None
+    assert h._refine(compiled, ab, [("no_such_action", [])]) is None
+
+
+# ---------- 锁着的门：上层当它走得到，下层单独规划开锁，再接着做 ----------
+
+@pytest.fixture
+def diner_pack():
+    pytest.importorskip("unified_planning")
+    import content
+
+    return content.use_packs(["diner"])
+
+
+def _locked_vault(key=True):
+    from knowledge import filter_snapshot
+    from test_door_beliefs import _knows, _vault
+
+    snap = _vault()
+    if not key:
+        snap.objects.pop("Key1")
+        snap.location.pop("Key1")
+    return filter_snapshot(snap, "Ada", _knows(VaultDoor=True))
+
+
+GOLD = [{"op": "has_item", "person": "Ada", "item": "Gold"}]
+
+
+@pytest.mark.parametrize("refine", [True, False])
+def test_behind_a_locked_door_she_fetches_the_key_and_carries_on(diner_pack, monkeypatch, refine):
+    import hierarchy as h
+
+    monkeypatch.setattr(h, "REFINE", refine)
+    res = h.plan_two_level(_locked_vault(), "Ada", GOLD)
+    assert res.success and res.refined == refine, res.error
+    assert res.upper[0] == ("pick_up", ["Gold", "Vault"])  # 上层只管拿金子；开锁是下层的事
+    assert res.plan == [("pick_up", ["Ada", "Key1", "Yard"]), ("move", ["Ada", "Yard", "Hall"]),
+                        ("use_on", ["Ada", "Key1", "VaultDoor", "Hall", "Hall"]), ("move", ["Ada", "Hall", "Vault"]),
+                        ("pick_up", ["Ada", "Gold", "Vault"])]
+
+
+def test_with_no_key_she_is_told_she_cant_get_there(diner_pack):
+    import hierarchy as h
+
+    res = h.plan_two_level(_locked_vault(key=False), "Ada", GOLD)
+    assert not res.success
+    assert [(g.kind, g.what) for g in res.gaps] == [("reach", "Vault")]
+    # diagnose（平面规划已经失败）：锁门后面的地方照旧是去不了
+    assert [(g.kind, g.what) for g in h.diagnose(_locked_vault(), "Ada", GOLD)] == [("reach", "Vault")]

@@ -1033,14 +1033,14 @@ def plan_for_goal(
 
 
 def hierarchy_mode() -> str:
-    """planning.json 的 hierarchy：diagnose（默认，失败时用上层找缺口）/ plan（先走两层规划）/ off。"""
+    """planning.json 的 hierarchy：plan（默认，先走两层规划）/ diagnose（平面规划，失败时用上层找缺口）/ off。"""
     try:
         from content import get_content
 
-        m = str(get_content().planning.get("hierarchy") or "diagnose").strip().lower()
+        m = str(get_content().planning.get("hierarchy") or "plan").strip().lower()
     except Exception:  # noqa: BLE001
-        return "diagnose"
-    return m if m in ("diagnose", "plan", "off") else "diagnose"
+        return "plan"
+    return m if m in ("diagnose", "plan", "off") else "plan"
 
 
 UNREAD_LIMIT = 3  # 规划失败时最多提几样没读的东西
