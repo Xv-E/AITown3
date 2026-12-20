@@ -324,3 +324,34 @@ def test_a_bigger_town_plans_as_short_as_before_and_the_upper_level_stays_small(
     out = h.plan_two_level(town(**kw), who, goal)
     assert out.success, out.error
     assert len(out.plan) == steps
+
+
+def test_people_no_action_can_use_dont_become_stops_of_the_upper_level(every_pack):
+    import hierarchy as h
+    from big_town import SCENARIOS, town
+
+    # 炖菜用不着别人：认识的人再多，她们站的地方也不进上层（以前每个人的位置都算停得着的地方，代价表按人数平方涨）
+    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("stew"))
+    snap = town(**kw)
+    places = sorted(n for n, (lab, _) in snap.objects.items() if lab == "Location")
+    for i in range(300):
+        snap.objects[f"Npc{i}"] = ("Person", {"hp": 100})
+        snap.location[f"Npc{i}"] = places[i % len(places)]
+    compiled, ab, res, _ = h._upper(snap, who, goal, set(), None)
+    assert res["success"]
+    assert not any(o.name.startswith("Npc") for o in compiled.compiler.objs.values())
+    assert sum(1 for ln in ab.problem.splitlines() if "(= (travel-cost" in ln) <= 60
+    out = h.plan_two_level(snap, who, goal)
+    assert out.success and len(out.plan) == 9
+
+
+def test_travel_table_from_a_few_places_only(every_pack):
+    import hierarchy as h
+    from compiler import Snapshot
+
+    snap = Snapshot()
+    snap.edges["ADJACENT_TO"] = {("A", "B"), ("B", "A"), ("B", "C"), ("C", "B")}
+    snap.edges["LOCKED_ADJACENT_TO"] = {("C", "D")}
+    table, locked = h.travel_table(snap, ["A", "B", "C", "D"], ["A"])
+    assert set(table) == {("A", x) for x in "ABCD"}
+    assert table[("A", "C")] == 2 and table[("A", "D")] == 3 + h.DOOR_COST and ("A", "D") in locked

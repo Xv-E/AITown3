@@ -100,32 +100,47 @@ def _atom(text: str) -> Tuple[str, List[str]]:
     return (parts[0], parts[1:]) if parts else ("", [])
 
 
-def _hops(snap: Snapshot, start: Optional[str], rels: Tuple[str, ...] = ("ADJACENT_TO",)) -> Dict[str, int]:
+def _adjacency(snap: Snapshot, rels: Tuple[str, ...] = ("ADJACENT_TO",)) -> Dict[str, Set[str]]:
     adj: Dict[str, Set[str]] = {}
     for rel in rels:
         for a, b in snap.edges.get(rel, ()):
             adj.setdefault(a, set()).add(b)
+    return adj
+
+
+def _bfs(adj: Dict[str, Set[str]], start: Optional[str]) -> Dict[str, int]:
     if not start:
         return {}
-    dist, todo = {start: 0}, [start]
+    dist, todo = {start: 0}, deque([start])
     while todo:
-        cur = todo.pop(0)
-        for n in sorted(adj.get(cur, ())):
+        cur = todo.popleft()
+        d = dist[cur] + 1
+        for n in adj.get(cur, ()):
             if n not in dist:
-                dist[n] = dist[cur] + 1
+                dist[n] = d
                 todo.append(n)
     return dist
 
 
-def travel_table(snap: Snapshot, places: Iterable[str]) -> Tuple[Dict[Tuple[str, str], int], Set[Tuple[str, str]]]:
+def _hops(snap: Snapshot, start: Optional[str], rels: Tuple[str, ...] = ("ADJACENT_TO",)) -> Dict[str, int]:
+    return _bfs(_adjacency(snap, rels), start)
+
+
+def travel_table(snap: Snapshot, places: Iterable[str], sources: Optional[Iterable[str]] = None,
+                 ) -> Tuple[Dict[Tuple[str, str], int], Set[Tuple[str, str]]]:
     """两地之间的代价表：(从, 到) -> 步数（地点名）。同一个地方 0；走得到的按跳数；
-    只有穿过锁着的门才到得了的，跳数 + DOOR_COST（那一对另记进第二个返回值）；走不到 UNREACHABLE。"""
+    只有穿过锁着的门才到得了的，跳数 + DOOR_COST（那一对另记进第二个返回值）；走不到 UNREACHABLE。
+    sources：只从这几处出发算（默认 places 每一处）。大地图上只要从停得着的地方算：
+    每一处一次广度优先，是 停得着的地方数 ×（地点 + 边），不是 地点数²。"""
     places = list(dict.fromkeys(places))
+    sources = places if sources is None else list(dict.fromkeys(sources))
+    adj_open = _adjacency(snap)
+    adj_thru = _adjacency(snap, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
     table: Dict[Tuple[str, str], int] = {}
     locked: Set[Tuple[str, str]] = set()
-    for a in places:
-        open_ = _hops(snap, a)
-        thru = _hops(snap, a, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
+    for a in sources:
+        open_ = _bfs(adj_open, a)
+        thru = _bfs(adj_thru, a)
         for b in places:
             if b in open_:
                 table[(a, b)] = open_[b]
@@ -221,12 +236,13 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     if here_id is None:
         return None  # 不知道她在哪：没法按两地算代价，走原来的路
     # 两地的代价表（锁着的门后面：上层当作走得到、多算开门的代价；拿钥匙、开锁由下层单独规划，_refine）
-    by_name, locked_pairs = travel_table(snap, loc_name.values())
-    travel = {(a, b): by_name[(loc_name[a], loc_name[b])] for a in loc_name for b in loc_name}
-    dist = {oid: min(UNREACHABLE, travel[(here_id, oid)] + 1) for oid in loc_name}
+    # 只从停得着的地方算（她在的、有东西的、点名的）：上层的代价只用到这几处之间的路程，
+    # 找缺口（dist、behind_lock）只看从她这里到每一处
+    stops = _stops(comp, me, here_id) & set(loc_name)
+    by_name, locked_pairs = travel_table(snap, loc_name.values(), [loc_name[s] for s in sorted(stops)])
+    travel = {(a, b): by_name[(loc_name[a], loc_name[b])] for a in stops for b in stops}
+    dist = {oid: min(UNREACHABLE, by_name[(here, loc_name[oid])] + 1) for oid in loc_name}
     behind_lock = {oid for oid in loc_name if (here, loc_name[oid]) in locked_pairs}
-
-    stops = _stops(comp, me, here_id)
 
     def leg(a: str, b: str) -> int:
         """从 a 到 b 再做一步的代价。"""
@@ -570,15 +586,56 @@ class _Sim:
         self.ids = {oid.lower(): oid for oid in comp.objs}
         self.types: Dict[str, List[str]] = {}  # 类型 -> 对象（小写），按需算
         self._indexed: Tuple[Optional[frozenset], Dict[str, List[Tuple[str, ...]]]] = (None, {})
+        # 状态 -> (谓词 -> 排好序的 (事实, 参数组))：走路的广度优先每一步只差她在哪，
+        # 子状态从父状态的索引改几个谓词就是（_parent 记着 apply 是从哪个状态、删了加了什么），
+        # 不用每个状态把几千条事实重新排一遍（大地图上那是下层的大头）
+        self._full: Dict[frozenset, Dict[str, Tuple[List[str], List[Tuple[str, ...]]]]] = {}
+        self._parent: Dict[frozenset, Tuple[frozenset, frozenset]] = {}
+
+    def _full_index(self, state: frozenset) -> Dict[str, Tuple[List[str], List[Tuple[str, ...]]]]:
+        """谓词 -> (排好序的事实, 对应的参数组)。"""
+        got = self._full.get(state)
+        if got is not None:
+            return got
+        link = self._parent.get(state)
+        base = self._full.get(link[0]) if link else None
+        if base is not None:
+            full = dict(base)  # 没改到的谓词共用父状态的列表
+            for p in {_fact(f)[0] for f in link[1]}:
+                facts = {f for f in base.get(p, ((), ()))[0] if f in state}
+                facts |= {f for f in link[1] if f in state and _fact(f)[0] == p}
+                if facts:
+                    ordered = sorted(facts)
+                    full[p] = (ordered, [_fact(f)[1] for f in ordered])
+                else:
+                    full.pop(p, None)
+        else:
+            full = {}
+            for f in sorted(state):
+                p, a = _fact(f)
+                row = full.setdefault(p, ([], []))
+                row[0].append(f)
+                row[1].append(a)
+        if len(self._full) < 4 * REFINE_MAX_STATES:
+            self._full[state] = full
+        return full
+
+    def _by_first(self, rows: List[Tuple[str, ...]]) -> Dict[str, List[Tuple[str, ...]]]:
+        """参数组按第一个参数分好（顺序不变）；同一张列表（没改到的谓词各状态共用）只分一次。"""
+        cache = self.__dict__.setdefault("_first", {})
+        got = cache.get(id(rows))
+        if got is None or got[0] is not rows:
+            out: Dict[str, List[Tuple[str, ...]]] = {}
+            for a in rows:
+                if a:
+                    out.setdefault(a[0], []).append(a)
+            got = cache[id(rows)] = (rows, out)
+        return got[1]
 
     def _index(self, state: frozenset) -> Dict[str, List[Tuple[str, ...]]]:
         """谓词 -> 成立的参数组（排好序，结果每次一样）；同一个状态连着问只算一次。"""
         if self._indexed[0] is not state:
-            index: Dict[str, List[Tuple[str, ...]]] = {}
-            for f in sorted(state):
-                p, a = _fact(f)
-                index.setdefault(p, []).append(a)
-            self._indexed = (state, index)
+            self._indexed = (state, {p: rows[1] for p, rows in self._full_index(state).items()})
         return self._indexed[1]
 
     def initial(self, problem: str) -> frozenset:
@@ -635,7 +692,10 @@ class _Sim:
                         yield full
                 return
             p, want = _fact(_ground(pos[i].text, b))
-            for args in index.get(p, ()):
+            rows = index.get(p, ())
+            if want and not want[0].startswith("?"):
+                rows = self._by_first(rows).get(want[0], ())  # 第一个参数已定（她在的地方的相邻地点）：不扫整张表
+            for args in rows:
                 if len(args) != len(want):
                     continue
                 nb = dict(b)
@@ -653,8 +713,7 @@ class _Sim:
 
         yield from match(0, {k.lower(): v.lower() for k, v in bind.items()})
 
-    @staticmethod
-    def apply(s: Schema, b: Dict[str, str], state: frozenset) -> frozenset:
+    def apply(self, s: Schema, b: Dict[str, str], state: frozenset) -> frozenset:
         dels, adds = set(), set()
         for e in s.eff:
             g = _ground(e.text, b)
@@ -664,7 +723,10 @@ class _Sim:
                 raise _NoRefine("effect")
             else:
                 adds.add(g)
-        return frozenset((state - dels) | adds)
+        nxt = frozenset((state - dels) | adds)
+        if nxt not in self._parent and len(self._parent) < 4 * REFINE_MAX_STATES:
+            self._parent[nxt] = (state, frozenset(dels | adds))  # 改到的事实：子状态的索引只重排这几个谓词
+        return nxt
 
     def step(self, s: Schema, b: Dict[str, str]) -> PlanStep:
         args = []
