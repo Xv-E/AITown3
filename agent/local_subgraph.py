@@ -6,7 +6,7 @@
 
   持有  自己 / 对方 / 在场的人 -[:HAS_ITEM]-> 物品
   空间  所在地点 -[:ADJACENT_TO*0..2]- 地点 <-[:LOCATED_AT]- 物品（belief 模式只看眼前这一处）
-  认知  自己 -[:SAW]-> 物品（以为它在哪就算在哪，可能已过时）
+  认知  自己 -[:KNOWS]-> 物品（以为它在哪就算在哪，可能已过时）
   任务  自己 -[:GIVES_QUEST|ACCEPTED_QUEST]-> 任务 -[:INVOLVES]-> 物品
   社会  自己 -[:REGARD]-> 盟友（档案里好恶够高的）-[:HAS_ITEM]-> 物品
 
@@ -198,7 +198,7 @@ def _build(world, me: str, other: str, location: str, text: str) -> Subgraph:
                 sg.names.add(norm(r["place"]))
             sg.add(r, "here" if not r.get("d") else "near")
 
-    for r in _rows(world, "MATCH (:Person {name: $me})-[:SAW]->(i:Item)" + _ret(), me=me, lim=lim):
+    for r in _rows(world, "MATCH (:Person {name: $me})-[:KNOWS]->(i:Item)" + _ret(), me=me, lim=lim):
         sg.add(r, "saw")
     for r in _rows(world, "MATCH (:Person {name: $me})-[:GIVES_QUEST|ACCEPTED_QUEST]->(:Quest)-[:INVOLVES]->(i:Item)"
                    + _ret(), me=me, lim=lim):

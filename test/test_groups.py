@@ -173,6 +173,17 @@ def test_a_sponsor_is_a_member_here_and_enemies_are_turned_away():
     assert report(_join(enemy))["notes"] == ["you belong to Blues, which Guild is hostile to"]
 
 
+def test_joining_teaches_the_groups_own_facts_and_nothing_else_they_know():
+    """成员知道的事（KNOWS -> Fact，带 faction）入会就知道；KNOWS 指向的地点、物品不算。"""
+    hall = (_hall("town") + node("Fact", "GuildVault", faction="Guild", text="The vault is under the stairs.")
+            + node("Fact", "Gossip", text="Bo snores.") + node("Location", "Docks")
+            + rel("KNOWS", "Mira", "GuildVault") + rel("KNOWS", "Mira", "Gossip") + rel("KNOWS", "Mira", "Docks"))
+    got = _join(hall)
+    assert report(got)["outcome"] == "joined"
+    assert [(e["a"], e["b"]) for e in got if e["op"] == "link" and e["rel"] == "KNOWS"] == [("Hero", "GuildVault")]
+    assert "learned Guild's business: GuildVault" in notes(got)
+
+
 def test_a_trial_starts_a_quest_and_handing_it_over_admits():
     gang = _hall("gang", mira=3, bo=10, trial='{"item": "cash", "text": "Bring a red packet."}')
     got = _join(gang)

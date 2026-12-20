@@ -33,7 +33,7 @@ reads(label('Item', [archetype, item_kind])).
 reads(rel('PART_OF')).
 reads(rel('FACTION_REL')).
 reads(rel('CONTROLS')).
-reads(rel('KNOWS_FACT')).
+reads(rel('KNOWS', 'Fact')).  % 知道哪些事（KNOWS 也指向地点、物品，那些这里不读）
 reads(rel('GIVES_QUEST')).
 reads(rel('LOCATED_AT')).
 
@@ -341,7 +341,7 @@ join_hint(Me, Other, T) :-
     ).
 
 secret_line(Me, Other, T) :-
-    rel('KNOWS_FACT', Me, F), prop(F, faction, Fac), Fac \== '',
+    rel('KNOWS', Me, F), node('Fact', F), prop(F, faction, Fac), Fac \== '',
     (   in_group(Other, Fac) -> How = "they are one of yours; you may share it"
     ;   once(( member(Other, G, _, _), stance(Fac, G, S), stance_score(S, K), K =\= 0 )) ->
         (   foe(S) -> format(atom(How), "they side with ~w's enemies; never tell them", [Fac])
@@ -430,14 +430,14 @@ join_effects(P, G, C, Es) :-
 admit(P, G, Via, Es) :-
     ( Via == '' -> format(atom(N0), "~w joined ~w", [P, G])
     ; format(atom(N0), "~w joined ~w (sponsored by ~w)", [P, G, Via]) ),
-    findall(F-Txt, (rel('KNOWS_FACT', _, F), prop(F, faction, G), \+ rel('KNOWS_FACT', P, F),
+    findall(F-Txt, (rel('KNOWS', _, F), node('Fact', F), prop(F, faction, G), \+ rel('KNOWS', P, F),
                     ( prop(F, text, Txt) -> true ; Txt = F )), Fs0), sort(Fs0, Fs),
     findall(E, admit_effect(P, G, Via, N0, Fs, E), Es).
 
 admit_effect(P, G, Via, _, _, _{op: link, a: P, a_label: 'Person', b: G, b_label: 'Faction', rel: 'MEMBER_OF',
                                 props: _{role: member, sponsor: Via}}).
 admit_effect(_, _, _, N0, _, _{op: note, text: N0}).
-admit_effect(P, _, _, _, Fs, _{op: link, a: P, a_label: 'Person', b: F, b_label: 'Fact', rel: 'KNOWS_FACT'}) :-
+admit_effect(P, _, _, _, Fs, _{op: link, a: P, a_label: 'Person', b: F, b_label: 'Fact', rel: 'KNOWS'}) :-
     member(F-_, Fs).
 admit_effect(_, G, _, _, Fs, _{op: note, text: T}) :-
     Fs \== [], findall(F, member(F-_, Fs), Ns), atomic_list_concat(Ns, ', ', J),

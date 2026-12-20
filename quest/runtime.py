@@ -57,11 +57,10 @@ def came_across(world, player: str, start: Dict[str, Any], *, seen: List[Dict[st
     span = parse_hours(start.get("at") or "")
     if span and hour is not None and not in_hours(hour, span):
         return None
+    from knowledge import knows_fact
+
     for clue in start.get("hear") or []:
-        if world.run_query(
-            "MATCH (:Person {name: $p})-[:KNOWS_FACT|BELIEVES]->(c {name: $c}) RETURN 1 AS ok LIMIT 1",
-            p=player, c=clue,
-        ):
+        if knows_fact(world, player, clue):
             return f"heard about {clue}"
     for item in start.get("find") or []:
         if world.run_query(
@@ -190,15 +189,9 @@ def tellers_to_nudge(world, player: str) -> List[Dict[str, Any]]:
         if q.get("state") != "dormant" or q.get("hook_told"):
             continue
         for clue in (q.get("start") or {}).get("hear") or []:
-            rows = world.run_query(
-                """
-                MATCH (p:Person)-[:KNOWS_FACT|BELIEVES]->(c {name: $c})
-                WHERE p.name <> $player
-                RETURN p.name AS person, coalesce(c.text, '') AS text ORDER BY person
-                """,
-                c=clue, player=player,
-            ) or []
-            out += [{"quest": q["name"], "clue": clue, **r} for r in rows]
+            from knowledge import knowers
+
+            out += [{"quest": q["name"], "clue": clue, **r} for r in knowers(world, clue, besides=player)]
     return out
 
 

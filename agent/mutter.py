@@ -4,7 +4,7 @@
   mood     只有心情图标（开心 / 生气 / 害怕……，客户端画像素图标）
   chatter  有的没的：大模型写一句（后台线程，不卡模拟）；规则角色 / 没模型时用模板
   leak     说漏嘴：他知道的、休眠任务线要玩家「听说」的那条线索。玩家就在附近就算听到了
-           （连 KNOWS_FACT / BELIEVES，任务线随之被接下，见 quest.runtime.came_across）
+           （连 KNOWS，任务线随之被接下，见 quest.runtime.came_across）
 
 只通过 GameLoop.hooks 接入（on_tick），结果放在 loop.mutters 给客户端。
 """
@@ -200,14 +200,9 @@ class Mutterer:
                   for c in (q.get("start") or {}).get("hear") or []}
         if not wanted:
             return None
-        rows = world.run_query(
-            """
-            MATCH (:Person {name: $n})-[:KNOWS_FACT|BELIEVES]->(c)
-            WHERE c.name IN $wanted
-            RETURN c.name AS name, coalesce(c.text, c.name) AS text, labels(c) AS labels
-            """,
-            n=name, wanted=sorted(wanted),
-        ) or []
+        from knowledge import facts_of
+
+        rows = facts_of(world, name, names=wanted)
         return self.rng.choice(rows) if rows else None
 
     def _leak(self, loop, name: str, clue: Dict[str, Any]) -> None:
@@ -215,9 +210,9 @@ class Mutterer:
         text = f"...{str(clue['text']).rstrip('.')}... no, keep it to yourself."
         player = _player_near(world, name)
         if player:
-            rel = "BELIEVES" if "Rumor" in (clue.get("labels") or []) else "KNOWS_FACT"
-            label = "Rumor" if rel == "BELIEVES" else "Fact"
-            world.link_entities(player, "Person", clue["name"], label, rel)
+            from knowledge import learn_facts
+
+            learn_facts(world, player, [clue["name"]], source=f"overheard:{name}")
             memory = getattr(loop, "memory", None)
             if memory is not None:
                 try:

@@ -86,10 +86,10 @@ class FakeWorld:
             if "hook_told" in cypher:
                 self.quest["hook_told"] = True
             return []
-        if "KNOWS_FACT|BELIEVES]->(c {name: $c})" in cypher and "p.name <> $player" in cypher:
+        if "-[:KNOWS]->(f:Fact {name: $f})" in cypher and "p.name <> $besides" in cypher:
             return [{"person": "Mara", "text": "Someone lives in the old mine."}]
-        if "KNOWS_FACT|BELIEVES" in cypher:
-            return [{"ok": 1}] if p["c"] in self.knows else []
+        if "-[:KNOWS]->(:Fact {name: $f})" in cypher:
+            return [{"ok": 1}] if p["f"] in self.knows else []
         if "HAS_ITEM" in cypher:
             return [{"ok": 1}] if p["i"] in self.holds else []
         if "RETURN l.name AS loc" in cypher:
@@ -168,7 +168,7 @@ class TrailWorld:
         self.loc, self.items, self.knows = "Camp", [], []
 
     def run_query(self, cypher, **p):
-        if "KNOWS_FACT|BELIEVES" in cypher:
+        if "-[:KNOWS]->(c:Fact)" in cypher:
             return [{"names": list(self.knows)}]
         return [{"who": "Traveler", "loc": self.loc, "items": list(self.items)}]
 

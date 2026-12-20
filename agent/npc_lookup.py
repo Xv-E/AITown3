@@ -3,7 +3,7 @@ NPC 说话前查东西的只读工具（NPC_TOOLS=1，dialogue_service._invoke_d
 
 全部只读，而且只查「这个人会知道的」：
   - 眼前（所在地点、在场的人、他们手上看得见的东西）总是知道；
-  - 别处的东西按信念（SAW）走，belief 模式下看不到真相；omniscient 模式才看真实位置；
+  - 别处的东西按信念（KNOWS -> Item）走，belief 模式下看不到真相；omniscient 模式才看真实位置；
   - 事实 / 传闻只列她自己知道的，并标出对眼前这人能不能说（秘密等级 vs 信任）；
   - 记忆只搜她自己的。
 检索范围复用 local_subgraph，开销只随身边的密度增长。
@@ -112,7 +112,7 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         return f"{owner}: {items}{money}."
 
     def _known_places() -> List[str]:
-        rows = _rows(world, "MATCH (:Person {name: $me})-[:KNOWS_PLACE]->(l:Location) RETURN l.name AS n", me=me)
+        rows = _rows(world, "MATCH (:Person {name: $me})-[:KNOWS]->(l:Location) RETURN l.name AS n", me=me)
         return sorted({r["n"] for r in rows if r.get("n")} | ({loc} if loc else set()))
 
     def _where_place(thing: str) -> str:
@@ -221,7 +221,7 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
             rows = _rows(
                 world,
                 """
-                MATCH (:Person {name: $me})-[s:SAW]->(i:Item)
+                MATCH (:Person {name: $me})-[s:KNOWS]->(i:Item)
                 RETURN i.name AS name, nullif(i.archetype, '') AS archetype, nullif(i.item_kind, '') AS kind,
                        s.loc AS loc, s.holder AS holder LIMIT 60
                 """,
@@ -285,14 +285,15 @@ def build_npc_tools(world, me: str, other: str = "", *, memory=None, location: s
         facts = _rows(
             world,
             """
-            MATCH (:Person {name: $me})-[:KNOWS_FACT]->(f:Fact)
+            MATCH (:Person {name: $me})-[:KNOWS]->(f:Fact) WHERE NOT coalesce(f.rumor, false)
             RETURN f.name AS name, coalesce(f.text, f.name) AS text, coalesce(f.secret_level, 0) AS lvl LIMIT 40
             """,
             me=me,
         )
         rumors = _rows(
             world,
-            "MATCH (:Person {name: $me})-[:BELIEVES]->(r:Rumor) RETURN coalesce(r.text, r.name) AS text LIMIT 20",
+            "MATCH (:Person {name: $me})-[:KNOWS]->(r:Fact) WHERE coalesce(r.rumor, false) "
+            "RETURN coalesce(r.text, r.name) AS text LIMIT 20",
             me=me,
         )
         words = {w for w in re.findall(r"[a-z]{3,}", (topic or "").lower())}

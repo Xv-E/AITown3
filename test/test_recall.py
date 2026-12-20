@@ -88,8 +88,8 @@ class FactsWorld:
         self.facts.append({"name": "StewSecret", "text": "Old Bess puts kale in her stew."})
 
     def run_query(self, q, **k):
-        if "KNOWS_FACT" in q:
-            return self.facts
+        if "-[:KNOWS]->(f:Fact)" in q:
+            return [{**f, "kind": "fact"} for f in self.facts]
         return []
 
 

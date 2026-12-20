@@ -494,8 +494,15 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 
 ### 人物知识（`knowledge: "belief"`）
 
-每个人在图里有两类信念：`(Person)-[:KNOWS_PLACE]->(Location)`（知道的地点），
-以及 `(Person)-[:SAW {loc, holder, t, source}]->(Item)`（最后一次看到或听说某个物品在哪）。
+一个人知道的一切都是同一种关系 `(Person)-[:KNOWS]->(x)`，看指向什么（`agent/knowledge.py`）：
+
+- `-> (Location)`：知道的地点（`seen = true`：到过、亲眼看过）；
+- `-> (Item)` `{loc, holder, t, source, locked}`：最后一次看到或听说某个物品在哪（门还记着锁没锁）；
+- `-> (Fact)`：知道的事。传言也是 Fact（`rumor: true`，未必是真的，可以 `ABOUT_FACT` 它说的那件真事）。
+  世界文件里照旧写 `facts` / `rumors`，建世界时都变成 Fact。
+
+地点、物品是信念，会过时，看一眼就更新；事实只会多。规则里用 `reads(rel('KNOWS', 'Fact'))` 只读指向 Fact 的那些。
+旧世界 / 旧存档里的 `KNOWS_PLACE`、`SAW`、`KNOWS_FACT`、`BELIEVES` 和 `:Rumor` 在读档、服务器启动时换成这套（`knowledge.migrate`）。
 
 - **开局**：知道起始地点及相邻地点，以及那里的东西。世界文件里可以按人物补充：
   `"knows": { "places": ["Market", "Farm"], "items": ["SecretKey"] }`，或者 `"knows": { "all": true }` 表示全知。

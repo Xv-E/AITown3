@@ -1348,6 +1348,12 @@ def _resume_last_session() -> None:
             dossier.migrate(world)
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] relationship migration failed: {e}")
+        try:  # 旧世界里的 KNOWS_PLACE / SAW / KNOWS_FACT / BELIEVES / :Rumor 换成一种 KNOWS（agent/knowledge.py）
+            import knowledge
+
+            knowledge.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] knowledge migration failed: {e}")
         body = matching_save(world)
         if body is None:
             return

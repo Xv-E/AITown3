@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def _entity_label_for_name(world: "Neo4jWorld", name: str) -> Optional[str]:
-    for label in ("Person", "Location", "Item", "Quest", "Fact", "Rumor", "Faction"):
+    for label in ("Person", "Location", "Item", "Quest", "Fact", "Faction"):
         try:
             if world.get_entity_by_name(name, label=label):
                 return label
@@ -349,25 +349,14 @@ def build_from_blueprint(
     # Factions（先于 Fact：内情可挂在势力上）
     _build_factions(world, bp.factions)
 
-    # Facts
-    for fact in bp.facts:
-        fact_props: Dict[str, Any] = {"text": fact.text, "secret_level": fact.secret_level}
-        if getattr(fact, "faction", None):
-            fact_props["faction"] = fact.faction
-        world.add_entity(fact.name, entity_type="Fact", **fact_props)
-        for person in fact.known_by:
-            if world.get_entity_by_name(person, label="Person"):
-                world.link_entities(person, "Person", fact.name, "Fact", "KNOWS_FACT")
+    # Facts，再是传言（rumor 的 Fact：可以 ABOUT_FACT 它说的那件真事，所以真事先建）。谁知道都连 KNOWS
+    from knowledge import add_fact
 
-    # Rumors
+    for fact in bp.facts:
+        add_fact(world, fact.name, fact.text, secret_level=fact.secret_level,
+                 faction=getattr(fact, "faction", None), known_by=fact.known_by)
     for rumor in bp.rumors:
-        props: Dict[str, Any] = {"text": rumor.text}
-        world.add_entity(rumor.name, entity_type="Rumor", **props)
-        if rumor.about and world.get_entity_by_name(rumor.about, label="Fact"):
-            world.link_entities(rumor.name, "Rumor", rumor.about, "Fact", "ABOUT_FACT")
-        for person in rumor.believed_by:
-            if world.get_entity_by_name(person, label="Person"):
-                world.link_entities(person, "Person", rumor.name, "Rumor", "BELIEVES")
+        add_fact(world, rumor.name, rumor.text, rumor=True, about=rumor.about, known_by=rumor.believed_by)
 
     # Social：人和人之间的（认识、一家人、朋友 / 对头）、trust_toward_player、群体的 standing
     # 都是开局前的往事，写进关系档案（agent/dossier.py）；人和物之间的（LIKES 某样东西）照旧是边

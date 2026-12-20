@@ -12,7 +12,7 @@
 %                                   给了 g_sees(W, P) 事实就只用这些（测试 / 调用方指定）
 %   busy_since(P, T).               问 react/2 时：P 从 T 起正在做一件事
 %   g_day_length(L). g_day_start(H). 一个游戏日有几模拟秒、sim_time = 0 是几点（day_length/1、day/2、hour/1 用）
-% 读哪些标签 / 关系由规则声明：reads(label('Person')). reads(rel('REGARD')).
+% 读哪些标签 / 关系由规则声明：reads(label('Person')). reads(rel('REGARD')). reads(rel('KNOWS', 'Fact')).（只要指向 Fact 的）
 %
 % 规则应通过下面这些谓词读图——它们会叠加「假设」（推演时）：
 %   node(L, Id)  prop(Id, K, V)  rel(T, A, B)  rel(T, A, B, Props)  rel_prop(T, A, B, K, V)

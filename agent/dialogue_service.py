@@ -1295,8 +1295,8 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
         rows = world.run_query(
             """
             MATCH (p:Person {name: $n})
-            OPTIONAL MATCH (p)-[:KNOWS_PLACE]->(l:Location)
-            OPTIONAL MATCH (p)-[:KNOWS_FACT]->(f:Fact)
+            OPTIONAL MATCH (p)-[:KNOWS]->(l:Location)
+            OPTIONAL MATCH (p)-[:KNOWS]->(f:Fact)
             RETURN properties(p) AS p, collect(DISTINCT l.name) AS places, collect(DISTINCT f.name) AS facts
             """,
             n=name,
@@ -1307,7 +1307,7 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
         things = world.run_query(
             """
             MATCH (p:Person {name: $n})
-            OPTIONAL MATCH (p)-[s:SAW]->(a:Item) WHERE coalesce(a.item_kind, '') <> 'cash'
+            OPTIONAL MATCH (p)-[s:KNOWS]->(a:Item) WHERE coalesce(a.item_kind, '') <> 'cash'
             WITH p, collect({i: a, at: s.loc, by: s.holder}) AS seen
             OPTIONAL MATCH (p)-[:HAS_ITEM]->(h:Item) WHERE coalesce(h.item_kind, '') <> 'cash'
             WITH seen, collect({i: h, at: null, by: $n}) AS held

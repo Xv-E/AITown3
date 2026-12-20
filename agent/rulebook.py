@@ -68,9 +68,10 @@ def _data_facts_file(content) -> str:
 _reads_cache: Dict[Tuple[str, ...], Tuple[List[str], List[str]]] = {}
 
 
-def _reads(files: Tuple[str, ...]) -> Tuple[List[str], Dict[str, List[str]], List[str]]:
-    """规则声明要读的 (整个读的标签, {只读部分属性的标签: 属性}, 关系类型)。
-    reads(label(L)) 读全部属性；reads(label(L, [K, ...])) 只读这些属性（如物品只要 damage / armor）。"""
+def _reads(files: Tuple[str, ...]) -> Tuple[List[str], Dict[str, List[str]], List[Tuple[str, Tuple[str, ...]]]]:
+    """规则声明要读的 (整个读的标签, {只读部分属性的标签: 属性}, [(关系类型, 只读指向这些标签的)])。
+    reads(label(L)) 读全部属性；reads(label(L, [K, ...])) 只读这些属性（如物品只要 damage / armor）。
+    reads(rel(T)) 读这种关系的全部边；reads(rel(T, L)) 只读指向 L 的（KNOWS 只要 -> Fact 的，不要每拍都变的物品信念）。"""
     if files not in _reads_cache:
         rows = solve(files, [], "answers_json(X, reads(X), J)")
         decl = [d for d in (json.loads(rows[0]["J"]) if rows else []) if isinstance(d, dict)]
@@ -79,7 +80,16 @@ def _reads(files: Tuple[str, ...]) -> Tuple[List[str], Dict[str, List[str]], Lis
         for d in decl:
             if d.get("functor") == "label" and len(d["args"]) == 2 and d["args"][0] not in full:
                 some.setdefault(d["args"][0], set()).update(d["args"][1])
-        rels = sorted({d["args"][0] for d in decl if d.get("functor") == "rel"})
+        targets: Dict[str, Optional[set]] = {}
+        for d in decl:
+            if d.get("functor") != "rel":
+                continue
+            t = d["args"][0]
+            if len(d["args"]) == 1 or targets.get(t, set()) is None:
+                targets[t] = None  # 有一个文件要全部就全读
+            else:
+                targets.setdefault(t, set()).add(d["args"][1])
+        rels = [(t, tuple(sorted(ls)) if ls is not None else ()) for t, ls in sorted(targets.items())]
         _reads_cache[files] = (sorted(full), {k: sorted(v) for k, v in some.items()}, rels)
     return _reads_cache[files]
 
@@ -129,8 +139,8 @@ def _graph_facts(world, files: Tuple[str, ...], at: Optional[float]) -> List[str
         facts += _part(world, ("some", lab), lambda lab=lab, keys=keys: _some_facts(world, lab, keys))
     for lab in labels:
         facts += _part(world, ("label", lab), lambda lab=lab: _label_facts(world, lab, labels))
-    for t in rels:
-        facts += _part(world, ("rel", t), lambda t=t: _rel_facts(world, t))
+    for t, to in rels:
+        facts += _part(world, ("rel", t), lambda t=t, to=to: _rel_facts(world, t, to))
     if at is None:
         rows = world.run_query("MATCH (m:WorldMeta {name: 'WorldMeta'}) RETURN m.sim_time AS t LIMIT 1") or []
         at = rows[0]["t"] if rows and rows[0].get("t") is not None else None
@@ -169,10 +179,12 @@ def _label_facts(world, lab: str, labels: List[str]) -> List[str]:
     return out
 
 
-def _rel_facts(world, t: str) -> List[str]:
+def _rel_facts(world, t: str, to: Tuple[str, ...] = ()) -> List[str]:
+    """这种关系的边；to 不空就只要指向这些标签的（缓存仍按关系类型失效：宁可多读）。"""
     out: List[str] = []
+    where = f" AND ({' OR '.join(f'b:`{lab}`' for lab in to)})" if to else ""
     for r in world.run_query(
-        f"MATCH (a)-[r:`{t}`]->(b) WHERE a.name IS NOT NULL AND b.name IS NOT NULL "
+        f"MATCH (a)-[r:`{t}`]->(b) WHERE a.name IS NOT NULL AND b.name IS NOT NULL{where} "
         "RETURN a.name AS a, b.name AS b, properties(r) AS props"
     ) or []:
         pairs = [f"{atom(k)}-{_value(v)}" for k, v in (r["props"] or {}).items() if _value(v) is not None]
