@@ -119,6 +119,22 @@ def test_the_lower_level_is_the_upper_plan_with_the_walking_filled_in(every_pack
     assert solved.success and not solved.refined and solved.plan == res.plan
 
 
+def test_the_lower_level_can_also_leave_the_walking_out(every_pack, monkeypatch):
+    import hierarchy as h
+    import solver
+
+    # 下层也不排走路：完整目标按两地的代价查表求，再补走路；跟带 move 求出来的一样短（一趟拿完）
+    monkeypatch.setattr(h, "LOWER_NO_WALK", True)
+    solver._UP_CACHE.clear()
+    res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
+    assert res.success and res.refined, res.error
+    assert [a for a, _ in res.plan].count("use_on") == 6 and len(res.plan) == 14
+    assert [a for a, _ in res.plan].count("move") == 2
+    # 办法做不完照样说出来
+    res = h.plan_two_level(_village_needing(4, tree=3, axe_on_ground=True), "Kai", NEED_NO_LOGS)
+    assert not res.success and [g.kind for g in res.gaps] == ["method"]
+
+
 def test_a_count_goal_still_has_its_lower_level_solved(every_pack):
     import hierarchy as h
 

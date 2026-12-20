@@ -720,6 +720,44 @@ def _enable(compiled: Compiled, sim: "_Sim", by_name: Dict[str, Schema], usable:
     return steps, state
 
 
+# ---------- 下层也不走路：按完整目标求一次（没有 move、两地的代价查表），再补走路 ----------
+#
+# 计数类目标（还缺 6 根）上层只迈了一步，照上层计划补不出整件事。以前就按完整 domain（带 move）再求一次；
+# 现在下层用上层同一套写法（_abstract）：完整目标、只留上层挑中的办法，不排走路，求出来再照着补走路（_refine）。
+# 搜索方式 AITOWN3_LOWER_SEARCH，默认最优搜索：计划跟原来一样短（一趟拿完），速度跟 w=1 差不多；
+# w=3 / greedy 会挑"一根一根来回跑"（交 6 根 24 步，原来 14 步）。
+# 补不出来（带数值、条件对不上……）就照原来按完整 domain 求。
+# 默认关（AITOWN3_LOWER_NO_WALK=1 打开）：比原来慢。量过（村子交木头，下层，热的）：
+#   6 根  原来（带 move，常驻 ENHSP）约 117 ms，这里约 153 ms；20 根 约 160 ms 对 约 380 ms。
+#   Fast Downward 每次要起一个进程、翻译一遍（空问题也要 90 ms），数量又展开成档位，个数越多搜得越慢；
+#   常驻 ENHSP 按数值算，个数多了几乎不变。办法做不完（要失败）时，这里先试一次再照原来求，失败得更慢。
+
+LOWER_NO_WALK = os.environ.get("AITOWN3_LOWER_NO_WALK", "0") == "1"
+LOWER_SEARCH = os.environ.get("AITOWN3_LOWER_SEARCH", "astar(lmcut())")
+
+
+def _lower_no_walk(snap: Snapshot, character: str, goal: Any, cfg: Any, hidden: Set[str], content=None,
+                   pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0,
+                   extra: Optional[Dict[str, float]] = None
+                   ) -> Optional[Tuple[Compiled, _Abstract, List[PlanStep]]]:
+    """完整目标、不排走路求一次，再补走路。返回 (编译结果, 抽象, 原始计划)；做不了 None（调用方照原来求）。"""
+    from solver import solve_cheapest
+
+    cfg.count_as = "levels"  # 交 Fast Downward（经典规划 + 代价）
+    try:
+        compiled = compile_pddl(snap, character, goal, config=cfg, content=content)
+    except ValueError:
+        return None
+    ab = _abstract(compiled, snap, character, hidden, pay, coin_weight, extra)
+    if ab is None:
+        return None
+    res = solve_cheapest(ab.domain, ab.problem, search=LOWER_SEARCH)
+    if not res.get("success"):
+        return None
+    raw = _refine(compiled, ab, list(res.get("plan") or []))
+    return (compiled, ab, raw) if raw is not None else None
+
+
 # ---------- 入口 ----------
 
 def _goal_list(goal: Any) -> List[Dict[str, Any]]:
@@ -839,6 +877,21 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
             return out
     low_cfg = load_config(overrides)
     low_cfg.exclude_actions = low_cfg.exclude_actions | hidden | set(unused)
+    if LOWER_NO_WALK and REFINE:
+        cfg = load_config(overrides)
+        cfg.exclude_actions = set(low_cfg.exclude_actions)
+        got = _lower_no_walk(snap, character, goal, cfg, hidden, content, pay, coin_weight, extra)
+        if got is not None:
+            low_c, _, raw = got
+            comp = low_c.compiler
+            out.lower_domain, out.lower_problem = low_c.domain, low_c.problem
+            out.success, out.refined, out.plan = True, True, comp.decode(raw)
+            try:
+                out.ledger = trace(comp, raw, character)
+            except Exception:  # noqa: BLE001  （算不出账不影响计划）
+                out.ledger = None
+            out.timings["lower"] = (time.perf_counter() - t1) * 1000
+            return out
     # 下层不看代价：她自己值钱的东西、上层没挑中的，先不给下层用（不然它照样就近交出口袋里那碗）；
     # 这样排不出来（计数类的目标上层只排了一步……）再照原样求一次
     comp = compiled.compiler

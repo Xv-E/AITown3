@@ -291,10 +291,11 @@ def solve_pddl(
 _UPPER_SEARCH = os.environ.get("AITOWN3_UPPER_SEARCH", "eager_wastar([ff()],w=1)")
 
 
-def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC,
+                   search: Optional[str] = None) -> Dict[str, Any]:
     """带 action cost 的问题求代价小的计划（分层规划的上层）。默认 lama-first 不看代价，所以点名搜索方式；
-    AITOWN3_UPPER_SEARCH 为空就用最优搜索。结果按 domain + problem 文本缓存。"""
-    search = _UPPER_SEARCH or "astar(lmcut())"
+    AITOWN3_UPPER_SEARCH 为空就用最优搜索；search 给了就用它。结果按 domain + problem 文本缓存。"""
+    search = search or _UPPER_SEARCH or "astar(lmcut())"
     key = hashlib.sha1(f"fd-direct\0{search}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
     with _up_cache_lock:
         hit = _UP_CACHE.get(key)
