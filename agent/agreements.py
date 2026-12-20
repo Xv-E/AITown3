@@ -78,11 +78,14 @@ A deal is its terms, in the order they happen. Each term is one of:
   {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place, thing or person>", "about": "<for tell: what>"}}}}   verbs: {verbs}
   {{"step": 1, "by": "<who>", "lends": "<their own thing>", "count": 1}}   (handed over, to be given back after)
   {{"step": 1, "by": "<who>", "lets_take": "<their own thing>", "count": 1}}   (the other may take it themselves)
-"by" is {a} or {b}; the term is for the other one. A term waits for every term with a smaller step;
+"by" is {a} or {b}: the one who will do or hand over that term, not the one who asked for it (an errand
+{a} asks of {b} is by {b}); the term is for the other one. A term waits for every term with a smaller step;
 terms with the same step can happen in any order.
 Examples: buying a bowl for one cash = [{{"step":1,"by":"<buyer>","pays":1}}, {{"step":2,"by":"<seller>","gives":"bowl of stew"}}];
 cooking someone's produce = [{{"step":1,"by":"<owner>","gives":"produce","count":2}}, {{"step":2,"by":"<cook>","gives":"pot of stew"}}];
 reading someone's letter = [{{"step":1,"by":"<owner>","lends":"letter"}}, {{"step":2,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}].
+Getting someone a thing (bring, fetch, buy, make it for them) is "gives", in its place in the order, not a deed
+(not "go" to where it is): "go to the tap and bring me water" = [{{"step":1,"by":"<helper>","gives":"water"}}].
 Several deeds asked for one after another are separate terms with growing steps, in the order they were said:
 "read the letter and come tell me" = [{{"step":1,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}, {{"step":2,"by":"<reader>","does":{{"do":"tell","what":"<asker>","about":"what the letter says"}}}}].
 Only steps that were actually said.
@@ -141,8 +144,10 @@ def _one_term(r: Dict[str, Any], a: str, b: str) -> Optional[Dict[str, Any]]:
             things = promised_things(r.get(key))
             return deals.term(kind, by, to, what=things[0], count=_count(r.get("count")), step=step) if things else None
     if r.get("does"):
+        from dialogue_service import deed_term
+
         deeds = will_do_list(r.get("does"))
-        return deals.term("do", by, to, do=deeds[0], step=step) if deeds else None
+        return deed_term(by, to, deeds[0], step=step) if deeds else None
     return None
 
 

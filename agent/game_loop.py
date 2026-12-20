@@ -609,6 +609,13 @@ class GameLoop:
                 print(f"[WARN] chores {name}: {e}")
         if not self._rule_based(state):
             self._sync_shifts(state)
+        self._settle_done_todos(state)
+
+    def _settle_done_todos(self, state: AgentState) -> None:
+        """办成了的待办当场了结（约定往下走一步、付钱），不等下一次做决定（跑出来的：最后一步办完一个钟头才结账）。"""
+        import todos
+
+        name = state.agent.name
         try:
             done = todos.review(self.world, name)
         except Exception as e:  # noqa: BLE001
@@ -947,10 +954,10 @@ class GameLoop:
         if not got["ask"]:
             if got["raised"]:
                 self._log(state, "done", f"Talked with {other} about: {got['topic']}")
-                import todos  # 答应过回来告诉他的：说到了就办成了（下次过待办时了结）
+                import todos  # 答应过回来告诉他的：说到了就办成了，当场了结
 
-                for t in todos.on_talked(self.world, name, other):
-                    self._log(state, "todo", f"Done: {todos.text(t)}")
+                if todos.on_talked(self.world, name, other):
+                    self._settle_done_todos(state)
             elif got.get("kept"):
                 self._log(state, "decision", f"Didn't get to talk with {other} about: {got['topic']}")
             return
@@ -1947,6 +1954,8 @@ class GameLoop:
         self._remember_action(agent, action_name, args, action_result)
         if action_result.success:
             self._note_items_taken(agent.name, action_name, item_args)
+            if not self._is_player(state):
+                self._settle_done_todos(state)
         else:
             self._queue_failure_conflict(state, action_name, args, action_result.message)
 

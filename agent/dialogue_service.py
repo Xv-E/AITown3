@@ -253,12 +253,12 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     things = promised_things(data.get("promise"))
     if things:
         extras["promise"] = ", ".join(things)
-        price = promise_price(data.get("price"))
-        if price:
-            extras["price"] = price
     deeds = will_do_list(data.get("will_do"))
     if deeds:
         extras["will_do"] = deeds
+    price = promise_price(data.get("price"))
+    if price and (things or deeds):  # 跑腿也有价钱（以前只有答应给东西时才留着，付钱跑腿的价钱丢了）
+        extras["price"] = price
     return extras
 
 
@@ -293,17 +293,25 @@ def deed_verbs() -> str:
                  for a in performable_actions() if len(a["args"]) <= 1]
     except Exception:  # noqa: BLE001
         verbs = []
-    return ", ".join(["go <place>"] + verbs + ['tell <person> (with "about": what to tell or ask them)'])
+    return ", ".join(["go <place>", "give <thing> (get it to them: fetch, make or buy it first if need be)"] + verbs
+                     + ['tell <person> (with "about": what to tell or ask them)'])
+
+
+# 答应给对方弄来一样东西的说法：在 will_do 里占自己那一步（"先去市场，再打水带回来，再告诉我"）
+GIVE_VERBS = frozenset({"give", "bring", "fetch", "get", "buy", "hand", "deliver"})
 
 
 def will_do_note() -> str:
     """回话里答应替对方做的事（不是递一样东西）：去哪、读什么、照料什么……能做的动作从内容包里列出来。"""
     return (
-        'If you agree to do something for them other than handing over a thing, list it in "will_do", '
+        'If you agree to do something for them (more than just handing over one thing), list it in "will_do", '
         'one {"do": verb, "what": place or thing} per deed, e.g. [{"do":"read","what":"letter"}] or '
         '[{"do":"go","what":"old ruin"}, {"do":"read","what":"cookbook"}]; otherwise []. '
         "List the deeds they asked for, in the order they said them: you do them one after another, in that order. "
         "Only what was actually said in this talk; don't add steps of your own. "
+        'Getting them a thing in the middle of an errand (bring, fetch, buy) is a deed in its place too: '
+        '{"do":"give","what":"<thing>"}, e.g. "go to the market, then bring me water" = '
+        '[{"do":"go","what":"market"}, {"do":"give","what":"water"}]. '
         'Coming back to tell them something is a deed too: {"do":"tell","what":"<their name>","about":"<what>"}, '
         'e.g. "read the letter and come tell me" = [{"do":"read","what":"letter"}, '
         '{"do":"tell","what":"<their name>","about":"what the letter says"}]. '
@@ -2263,12 +2271,38 @@ def reply_terms(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str,
     price = promise_price(dialogue.get("price"))
     step = 2 if price else 1
     terms = [deals.term("pay", speaker_a, speaker_b, cash=price, step=1)] if price else []
+    seq = will_do_list(dialogue.get("will_do")) if deeds else []
+    # will_do 里点到的东西（{"do":"give"}）按它在差事里的位置办；promise 里另外的才排在最前
+    in_seq = [_thing_key(d["what"]) for d in seq if d["do"] in GIVE_VERBS]
     for what in promised_things(dialogue.get("promise")) if things else []:
-        terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
-    # 答应做的几件按说的先后一件接一件（第 2 件等第 1 件办成才进待办）；同一句里答应给的东西排在最前
-    for i, deed in enumerate(will_do_list(dialogue.get("will_do")) if deeds else []):
-        terms.append(deals.term("do", speaker_b, speaker_a, do=deed, step=step + i))
+        if not any(_same_thing(what, x) for x in in_seq):
+            terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
+    # 答应做的几件按说的先后一件接一件（第 2 件等第 1 件办成才进待办）
+    for i, deed in enumerate(seq):
+        terms.append(deed_term(speaker_b, speaker_a, deed, step=step + i, things=things))
+    terms = [t for t in terms if t]
     return terms if len(terms) > (1 if price else 0) else []
+
+
+def _thing_key(what: Any) -> str:
+    got = promised_things(what)
+    return got[0] if got else ""
+
+
+def _same_thing(a: Any, b: Any) -> bool:
+    """同一样东西的两种说法："water" / "bottle_of_water"（一个是另一个的末尾那个词）。"""
+    a, b = _thing_key(a), _thing_key(b)
+    return bool(a and b) and (a == b or a.endswith("_" + b) or b.endswith("_" + a))
+
+
+def deed_term(by: str, for_whom: str, deed: Dict[str, str], *, step: int, things: bool = True) -> Optional[Dict[str, Any]]:
+    """will_do 里的一件 → 条款：给对方弄来一样东西（give / bring ……）是 give，其余是 do。"""
+    import deals
+
+    if deed.get("do") in GIVE_VERBS:
+        what = _thing_key(deed.get("what"))
+        return deals.term("give", by, for_whom, what=what, step=step) if what and things else None
+    return deals.term("do", by, for_whom, do=deed, step=step)
 
 
 def _handed_item(world, dialogue: Dict[str, Any], to: str, kind: str) -> str:
@@ -2339,6 +2373,92 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
     return deal
 
 
+def _same_deed(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
+    dx, dy = x.get("do") or {}, y.get("do") or {}
+    do = str(dx.get("do") or "")
+    if do != str(dy.get("do") or ""):
+        return False
+    return do == "tell" or _same_thing(dx.get("what"), dy.get("what"))  # 回去说：一笔里只有一回
+
+
+def _same_term(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
+    if x["kind"] != y["kind"]:
+        return False
+    if x["kind"] == "do":
+        return _same_deed(x, y)
+    return _same_thing(x.get("what"), y.get("what"))
+
+
+def _fetches(t: Dict[str, Any], what: Any) -> bool:
+    """旁人转述成「去水龙头（about: get water）」的一步，说的其实就是给她弄来 what。"""
+    d = t.get("do") or {}
+    word = _thing_key(what).rsplit("_", 1)[-1]
+    text = f"{d.get('what') or ''} {d.get('about') or ''}".lower()
+    return t["kind"] == "do" and len(word) >= 3 and re.search(rf"(?<![a-z]){re.escape(word)}", text) is not None
+
+
+def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], speaker_a: str,
+               speaker_b: str) -> List[Dict[str, Any]]:
+    """大模型列出的整笔条款，用回话那方自己填的（will_do / promise / price）补齐，两份合起来：
+    - 旁人把她答应的事记到了托她的人头上：改回她；
+    - 她答应的、旁人那份里没有的：排在她回话里前一件之后（后面的往后挪一步）；
+      旁人转述成「去某处弄 X」而她答应给 X 的，就换成给 X；
+    - 漏了价钱的补上。对不上世界的那几件不往里加（deals.make 本来也会丢）。"""
+    import deals
+
+    def ok(t):
+        try:
+            return deals._translate(world, dict(t)) is not None  # noqa: SLF001
+        except Exception:  # noqa: BLE001
+            return False
+
+    mine = [t for t in own if t["by"] == speaker_b and t["kind"] in ("give", "do")]
+    out = [dict(t) for t in found]
+    for t in out:  # 记错了人
+        if t["by"] == speaker_a and t["kind"] == "do" and any(_same_deed(t, m) for m in mine):
+            t["by"], t["for"] = speaker_b, speaker_a
+
+    def hers():
+        return [t for t in out if t["by"] == speaker_b and t["kind"] in ("give", "do")]
+
+    def shift(from_step: int) -> None:
+        for t in hers():
+            if int(t.get("step") or 1) >= from_step:
+                t["step"] = int(t.get("step") or 1) + 1
+
+    anchor = None  # 她回话里前一件在合起来那份里的步数
+    for m in mine:
+        hit = next((t for t in hers() if _same_term(t, m)), None)
+        if hit is None and m["kind"] == "give":
+            stand_in = next((t for t in hers() if _fetches(t, m.get("what")) and not any(
+                _same_term(t, x) for x in mine)), None)
+            if stand_in is not None:
+                step = int(stand_in.get("step") or 1)
+                stand_in.clear()
+                stand_in.update(dict(m, step=step))
+                hit = stand_in
+        if hit is None and ok(m):
+            steps = [int(t.get("step") or 1) for t in hers()]
+            first = min(steps) if steps else 1 + max([int(t.get("step") or 1) for t in out if t["by"] == speaker_a] or [0])
+            at = anchor + 1 if anchor is not None else first
+            shift(at)
+            hit = dict(m, step=at)
+            out.append(hit)
+        if hit is not None:
+            anchor = int(hit.get("step") or 1)
+    price = next((t for t in own if t["kind"] == "pay"), None)
+    if price:  # 她说了价钱：是对方付她。旁人记成她付对方的同一笔，记反了
+        out = [t for t in out if not (t["kind"] == "pay" and t["by"] == speaker_b
+                                      and int(t.get("cash") or 0) == int(price.get("cash") or 0))]
+        if not any(t["kind"] == "pay" and t["by"] == speaker_a for t in out):
+            out.insert(0, dict(price, step=1))
+    # 「去水龙头弄水」跟「给他水」是一件事：弄水的路规划器自己找，去那儿这一步不另算
+    gives = [t for t in out if t["by"] == speaker_b and t["kind"] == "give"]
+    out = [t for t in out if not (t["by"] == speaker_b and t["kind"] == "do" and (t.get("do") or {}).get("do") == "go"
+                                  and any(_fetches(t, g.get("what")) for g in gives))]
+    return sorted(out, key=lambda t: int(t.get("step") or 1))
+
+
 def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
     """这次对话里谈成的约定，一律记成约定（deals.py）：谁答应谁、给东西还是做事、借出 / 准拿、要不要钱、
     谁先谁后都写在条款里。像是谈成了什么（或回话填了 promise / will_do），再问一次大模型把整笔条款列出来
@@ -2351,9 +2471,11 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     if (dialogue.get("source") == "llm" and os.getenv("AGREEMENT_EXTRACT", "1").strip().lower() not in ("0", "false", "no")
             and agreements.need_extract(talk, speaker_a, speaker_b)):
         found = agreements.extract(talk, speaker_a, speaker_b, location)
+    own = reply_terms(world, dialogue, speaker_a, speaker_b)
     if not found:
-        own = reply_terms(world, dialogue, speaker_a, speaker_b)
         found = [own] if own else []
+    elif own:
+        found = [with_reply(world, found[0], own, speaker_a, speaker_b)] + found[1:]
     for terms in found:
         _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
 
