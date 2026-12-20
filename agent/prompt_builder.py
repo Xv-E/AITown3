@@ -664,9 +664,9 @@ Respond with a JSON object:
             except Exception:
                 pass
             try:
-                from item_chain import describe_recipes, load_world_view
+                from item_chain import describe_recipes, load_recipe_view
 
-                recipes = describe_recipes(load_world_view(self.world))
+                recipes = describe_recipes(load_recipe_view(self.world))  # 只读配方点名的那几样，不读整个世界
                 if recipes:
                     text += (
                         "\nKnown ways to make things (Use the tool on the target; "

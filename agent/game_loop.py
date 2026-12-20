@@ -988,6 +988,42 @@ class GameLoop:
         state.asked_no[(other, got["ask"])] = f"{other} didn't agree to get you {kind}"
         self._log(state, "decision", f"{other} didn't agree to get you {kind}")
 
+    def _look_again(self, state: AgentState) -> bool:
+        """计划只排到走到远处那个地方（engine 以 goal_planner.LOOK 结尾：远处的东西是信念、不一定还在）：
+        到了。目标还没办成，记成打算，下次决策前 _resume_intent 按亲眼看到的接着规划（东西不在了就另想办法）。
+        不当作做完了（不 complete_current_goal、不放下打算）。返回是不是这样收的尾。"""
+        from goal_planner import LOOK
+
+        if not str(state.plan_engine or "").endswith(LOOK):
+            return False
+        import intents
+
+        name = state.agent.name
+        goal = dict(state.last_goal or {})
+        here = (state.current_plan or [((), [""])])[-1][1][-1] if state.current_plan else ""
+        if self._routine_only(state) or self._is_player(state):
+            parked = True  # 日程会再给出同一件事，那时从这里重新规划
+        else:
+            try:
+                intents.park(self.world, name, goal, missing=f"went to look around {here}; go on from what is here",
+                             now=self.sim_time)
+                k = intents.key({k: goal[k] for k in intents.KEYS if goal.get(k)})
+                parked = any(intents.key(it["goal_data"]) == k for it in intents.load(self.world, name))
+            except Exception as e:  # noqa: BLE001
+                if self.verbose:
+                    print(f"[WARN] look again {name}: {e}")
+                parked = False
+        if not parked:
+            return False  # 记不成打算（目标不该记）：照做完了收尾
+        self._log(state, "intent", f"Here now: {here}. Looking around before going on", reason=_goal_text(goal))
+        state.current_plan = None
+        state.plan_index = 0
+        state.status = "idle"
+        state.decision_cooldown_until = self.sim_time  # 马上接着想，不等冷却
+        state.replan_reason = f"arrived at {here}"
+        self._sync_quest_ui(state)
+        return True
+
     def _plan_finished(self, state: AgentState, said: str) -> None:
         """计划到此为止（等着的约定接手了后面的事）：同做完一份计划那样收尾。"""
         if self.verbose:
@@ -2206,7 +2242,10 @@ class GameLoop:
                 state.made_deals[(str(args[1]), str(args[2]))] = made
             if made:
                 self._link_deal(state, made)
-        if action_result.success and state.current_plan and state.plan_index >= len(state.current_plan):
+        if action_result.success and state.current_plan and state.plan_index >= len(state.current_plan) \
+                and self._look_again(state):
+            pass  # 先去看看的那段路走完了：目标还没办，下次决策按眼前看到的接着规划
+        elif action_result.success and state.current_plan and state.plan_index >= len(state.current_plan):
             if self.verbose:
                 print(f"[DONE] [{agent.name}] plan complete")
             agent.complete_current_goal()

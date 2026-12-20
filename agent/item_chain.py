@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from registry import act
 
@@ -97,21 +97,30 @@ class WorldView:
     items: Dict[str, ItemInfo] = field(default_factory=dict)
     person_loc: Dict[str, str] = field(default_factory=dict)
     recipes: List[Recipe] = field(default_factory=list)
+    # 按范围读的视图（_load_known_view）没把每个人都读进来：不在 person_loc 里的人，问到时再单查一次（走名字索引）
+    lookup: Optional[Callable[[str], Optional[str]]] = field(default=None, repr=False, compare=False)
 
     def kind_of(self, name: str) -> str:
         info = self.items.get(name)
         return info.kind if info else (parse_kind_ref(name) or "")
+
+    def _person_at(self, name: str) -> Optional[str]:
+        if name not in self.person_loc and self.lookup is not None:
+            got = self.lookup(name)
+            if got:
+                self.person_loc[name] = got
+        return self.person_loc.get(name)
 
     def location_of(self, entity: str) -> Optional[str]:
         if entity in self.person_loc:
             return self.person_loc[entity]
         info = self.items.get(entity)
         if not info:
-            return None
+            return self._person_at(entity) if self.lookup is not None else None
         if info.location:
             return info.location
         if info.holder:
-            return self.person_loc.get(info.holder)
+            return self._person_at(info.holder)
         return None
 
     def producers_of(self, kind: str) -> List[Recipe]:
@@ -144,40 +153,29 @@ def recipe_from_interaction(inter: Any) -> Recipe:
 
 
 def load_world_view(world: "Neo4jWorld", viewer: Optional[str] = None) -> WorldView:
-    """viewer 给定时只保留他知道的地点 / 物品（knowledge.py）。"""
-    view = _load_true_view(world)
+    """viewer 给定时只保留他知道的地点 / 物品（knowledge.py）：按范围读（_load_known_view），不读整个世界，
+    结果跟读整个再过滤（filter_view）一样。不给 viewer 是全知的视图（整个世界）。"""
     if viewer:
         from knowledge import filter_view, load_knowledge
 
-        view = filter_view(view, viewer, load_knowledge(world, viewer))
-    return view
+        k = load_knowledge(world, viewer)
+        if k.omniscient:
+            return _load_true_view(world)
+        return filter_view(_load_known_view(world, viewer, k), viewer, k)
+    return _load_true_view(world)
 
 
-def _load_true_view(world: "Neo4jWorld") -> WorldView:
-    view = WorldView()
-    for r in world.run_query(
-        "MATCH (a:Location)-[:ADJACENT_TO]->(b:Location) RETURN a.name AS a, b.name AS b"
-    ) or []:
-        if r.get("a") and r.get("b"):
-            view.adjacency.setdefault(r["a"], []).append(r["b"])
-    for r in world.run_query(
-        """
-        MATCH (p:Person)-[:LOCATED_AT]->(l:Location)
-        RETURN p.name AS name, l.name AS loc
-        """
-    ) or []:
-        if r.get("name"):
-            view.person_loc[r["name"]] = r.get("loc")
-    for r in world.run_query(
-        """
-        MATCH (i:Item)
+_ITEM_ROWS = """
         OPTIONAL MATCH (i)-[:LOCATED_AT]->(l:Location)
         OPTIONAL MATCH (p:Person)-[:HAS_ITEM]->(i)
         RETURN i.name AS name, coalesce(i.item_kind, '') AS kind,
                coalesce(i.portable, true) AS portable,
                l.name AS loc, p.name AS holder, properties(i) AS props
-        """
-    ) or []:
+"""
+
+
+def _add_items(view: WorldView, rows: Any) -> None:
+    for r in rows or []:
         name = r.get("name")
         if not name:
             continue
@@ -189,12 +187,95 @@ def _load_true_view(world: "Neo4jWorld") -> WorldView:
             holder=r.get("holder"),
             props=dict(r.get("props") or {}),
         )
+
+
+def _add_recipes(view: WorldView) -> None:
     try:
         from world_interactions import list_interactions
 
         view.recipes = [recipe_from_interaction(it) for it in list_interactions()]
     except Exception:
         view.recipes = []
+
+
+def _person_lookup(world: "Neo4jWorld") -> Callable[[str], Optional[str]]:
+    def find(name: str) -> Optional[str]:
+        rows = world.run_query(
+            "MATCH (p:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS loc LIMIT 1", n=name) or []
+        return rows[0].get("loc") if rows else None
+
+    return find
+
+
+def _load_known_view(world: "Neo4jWorld", me: str, k: Any) -> WorldView:
+    """filter_view 会留下的那些（和它判断时要看的）：她知道的地点、她在的地方和隔壁、这些地方之间的路；
+    她手上的、这些地方的固定设施、信念里的东西；她自己和这些地方的人在哪（别人问到再单查）。"""
+    view = WorldView(lookup=_person_lookup(world))
+    row = (world.run_query(
+        """
+        MATCH (me:Person {name: $me})
+        OPTIONAL MATCH (me)-[:LOCATED_AT]->(h:Location)
+        OPTIONAL MATCH (h)-[:ADJACENT_TO]->(n:Location)
+        RETURN h.name AS here, collect(DISTINCT n.name) AS near
+        """, me=me) or [{}])[0]
+    places = sorted(set(k.places) | {p for p in [row.get("here")] + list(row.get("near") or []) if p})
+    for r in world.run_query(  # 出路通到她不知道的地方也读（filter_view 留下键、去掉那些邻居）
+        "MATCH (a:Location)-[:ADJACENT_TO]->(b:Location) WHERE a.name IN $places "
+        "RETURN a.name AS a, b.name AS b", places=places) or []:
+        if r.get("a") and r.get("b"):
+            view.adjacency.setdefault(r["a"], []).append(r["b"])
+    for nbrs in view.adjacency.values():
+        nbrs.sort()
+    for r in world.run_query(
+        """
+        MATCH (p:Person {name: $me})-[:LOCATED_AT]->(l:Location) RETURN p.name AS name, l.name AS loc
+        UNION
+        MATCH (p:Person)-[:LOCATED_AT]->(l:Location) WHERE l.name IN $places RETURN p.name AS name, l.name AS loc
+        """, me=me, places=places) or []:
+        if r.get("name"):
+            view.person_loc[r["name"]] = r.get("loc")
+    _add_items(view, world.run_query(
+        """
+        CALL {
+          MATCH (:Person {name: $me})-[:HAS_ITEM]->(i:Item) RETURN i
+          UNION
+          MATCH (l:Location)<-[:LOCATED_AT]-(i:Item) WHERE l.name IN $places AND i.portable = false RETURN i
+          UNION
+          MATCH (i:Item) WHERE i.name IN $believed RETURN i
+        }
+        WITH i""" + _ITEM_ROWS, me=me, places=places, believed=sorted(k.items)))
+    _add_recipes(view)
+    return view
+
+
+def load_recipe_view(world: "Neo4jWorld") -> WorldView:
+    """只给 describe_recipes 用：配方点名的那几样东西（工具、对象）在哪，不读整个世界。"""
+    view = WorldView(lookup=_person_lookup(world))
+    _add_recipes(view)
+    names = sorted({n for r in view.recipes for n in (r.tool, r.target) if n})
+    _add_items(view, world.run_query("MATCH (i:Item) WHERE i.name IN $names WITH i" + _ITEM_ROWS, names=names))
+    return view
+
+
+def _load_true_view(world: "Neo4jWorld") -> WorldView:
+    view = WorldView()
+    for r in world.run_query(
+        "MATCH (a:Location)-[:ADJACENT_TO]->(b:Location) RETURN a.name AS a, b.name AS b"
+    ) or []:
+        if r.get("a") and r.get("b"):
+            view.adjacency.setdefault(r["a"], []).append(r["b"])
+    for nbrs in view.adjacency.values():
+        nbrs.sort()  # 一样近的几条路挑哪条：不看库里读出来的先后
+    for r in world.run_query(
+        """
+        MATCH (p:Person)-[:LOCATED_AT]->(l:Location)
+        RETURN p.name AS name, l.name AS loc
+        """
+    ) or []:
+        if r.get("name"):
+            view.person_loc[r["name"]] = r.get("loc")
+    _add_items(view, world.run_query("MATCH (i:Item)" + _ITEM_ROWS))
+    _add_recipes(view)
     return view
 
 

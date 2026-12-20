@@ -127,3 +127,26 @@ def test_a_way_that_couldnt_finish_it_is_said_in_her_words():
 
     assert intents.short({"gaps": [{"kind": "method", "what": "pick up then use on"}]}) == \
         "the way I picked (pick up then use on) can't get it all done"
+
+
+# ---------- 先去远处看看：到了不算做完，记成打算接着规划 ----------
+
+def test_arriving_after_a_look_first_plan_keeps_the_goal_open(loop):
+    import intents
+    from goal_planner import LOOK
+
+    lp, state = loop
+    lp._routine_only = lambda s: False
+    lp._is_player = lambda s: False
+    lp._sync_quest_ui = lambda s: None
+    state.last_goal = dict(AXE)
+    state.current_plan = [("move", ["Ada", "Square", "Road1"]), ("move", ["Ada", "Road1", "Shed"])]
+    state.plan_index = 2
+    state.plan_engine = "two-level" + LOOK
+    assert lp._look_again(state)
+    [it] = intents.load(lp.world, "Ada")
+    assert it["goal_data"]["target_entity"] == "kind:axe" and "Shed" in it["missing"]
+    assert state.current_plan is None and state.status == "idle" and state.decision_cooldown_until == lp.sim_time
+    # 一般的计划做完了：不归它管
+    state.plan_engine = "two-level"
+    assert not lp._look_again(state)

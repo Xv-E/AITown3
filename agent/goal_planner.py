@@ -235,6 +235,8 @@ def _plan_use_on_compiled(
         if not got.success:
             errors.append(f"{ref}: {got.error}")
             continue
+        if got.engine.endswith(LOOK):
+            return got  # 先去远处看看：到了整件事（拿到再用）重新规划，后面那段不接
         tail = ChainPlanner(view, character)
         tail.loc = _end_location(list(got.plan), tail.loc)
         tail.held.append((ref, parse_kind_ref(ref) or view.kind_of(ref)))
@@ -1091,6 +1093,9 @@ def _method_action(goal_data: Optional[Dict[str, Any]]) -> str:
     return name if name in content.actions else ""
 
 
+LOOK = ":look"  # 计划的 engine 以它结尾：只排到走到远处那个地方，到了看清楚再接着规划
+
+
 def _plan_compiled_once(
     world: "Neo4jWorld",
     character: str,
@@ -1103,15 +1108,19 @@ def _plan_compiled_once(
 
     只按她知道的规划：地方、东西用信念（filter_snapshot），没读过的书里的配方不给规划器。
     连不通就如实说缺什么；去读、去找、去问由她自己（决策的大模型）决定，规划器不替她选。"""
-    from compiler import load_config, load_snapshot, plan_compiled
+    from compiler import load_config, plan_compiled
     from content import get_content
-    from knowledge import filter_snapshot, load_knowledge, news_for, unknown_actions
+    from knowledge import filter_snapshot, load_knowledge, load_known_snapshot, news_for, rule_scope, unknown_actions
 
     import money
 
     know = load_knowledge(world, character)
     # 钱数（手上几张钞票）在过滤前算：别人有没有钱买得起，和以前看得到的一样
-    snap = filter_snapshot(money.with_cash_counts(load_snapshot(world)), character, know)
+    # 按范围读（她知道的那些），不读整个世界：结果跟读整个再过滤一样（knowledge.load_known_snapshot）
+    raw = load_known_snapshot(world, character, know)
+    snap = filter_snapshot(money.with_cash_counts(raw), character, know)
+    # 问规则（能做哪几笔交易）也只看这个范围：范围外的人在她不知道的地方，在那里成交本来就排不进计划
+    scope = None if know.omniscient else rule_scope(world, raw)
     props = (snap.objects.get(character) or ("", {}))[1]
     hidden = set() if know.omniscient else unknown_actions(props, get_content())
     # 钱单独算（agent/money.py）：主规划去掉 coins、不带挣钱的动作；规划完再算账，不够再挑挣钱的办法
@@ -1130,11 +1139,14 @@ def _plan_compiled_once(
     try:
         import asking
 
+        import rulebook
+
         gd = goal_data or {}
-        offered, offer_costs = contract_types.planning_actions(
-            world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
-            ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world),
-            todo_key=str(gd.get("todo_key") or ""))
+        with rulebook.scoped(scope):
+            offered, offer_costs = contract_types.planning_actions(
+                world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
+                ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world),
+                todo_key=str(gd.get("todo_key") or ""))
     except Exception:  # noqa: BLE001
         offered, offer_costs = [], {}
     if offered:
@@ -1163,7 +1175,8 @@ def _plan_compiled_once(
                                        pay=pay, coin_weight=weight, extra=extra)
         if two is not None and two.success:
             buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
-            done = PlanResult(success=True, plan=list(two.plan), engine="two-level",
+            # 视野外的一步（planner/hierarchy.py _look_first）：计划只排到走过去，到了再规划（game_loop._look_again）
+            done = PlanResult(success=True, plan=list(two.plan), engine="two-level" + (LOOK if two.lookahead else ""),
                               domain_str=two.lower_domain, problem_str=two.lower_problem,
                               ledger=money.settle_ledger(two.ledger, two.plan, snap, spend, earn))
             return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf, extra) \
@@ -1268,6 +1281,7 @@ def _cheaper_without(world, character: str, conditions: List[Dict[str, Any]],
 
 
 LEAD_PLACES = 4  # 没去看过的地方最多提几个
+LEAD_HOPS = 12  # "照实情做得成"只看她附近这么多步以内（和她知道的地方）的真实情况，不读整个世界
 
 
 def _lead_text(gap: Dict[str, Any]) -> str:
@@ -1285,9 +1299,11 @@ def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]]
     out: List[Dict[str, Any]] = []
     if not hidden:
         try:
-            from compiler import load_snapshot, plan_compiled
+            from compiler import plan_compiled
+            from knowledge import area_places, load_area_snapshot
 
-            truth = load_snapshot(world)
+            known = [n for n, (label, _) in snap.objects.items() if label == "Location"]
+            truth = load_area_snapshot(world, character, area_places(world, character, LEAD_HOPS, known))
             res = plan_compiled(world, character, conditions, overrides=overrides, snapshot=truth)
             kinds: List[str] = []
             for _, args in (res.get("plan") or []) if res.get("success") else []:
@@ -1498,7 +1514,8 @@ def _plan_for_goal_impl(
             if gather or goal_term in load_config().fallback:
                 got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": str(ref)}], buf)
                 if got.success:
-                    got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
+                    if not got.engine.endswith(LOOK):  # 先去远处看看的那段：到了再规划，吃 / 用那步不接
+                        got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
                     return _finalize(got)
                 err = f"{err}; {got.error}"
         if steps is None:

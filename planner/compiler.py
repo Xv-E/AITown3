@@ -125,6 +125,9 @@ class PlanningConfig:
     prune_objects: bool = True
     max_hops: Optional[int] = None
     max_per_kind: Optional[int] = None
+    # 视野（跳数）：这么近的地方按她知道的排到每一步；更远的只当"大概在那里"，计划排到走过去为止，
+    # 到了看清楚再接着规划（hierarchy._look_first）。None = 不分远近，整件事一次排完
+    horizon: Optional[int] = None
     # 这次规划临时加的动作（同内容包格式；可带 decode_as = {"action", "args"} 还原成哪个游戏动作），
     # 如委托板上的委托（agent/contract_types.py 的 planning_actions）
     extra_actions: List[Dict[str, Any]] = field(default_factory=list)
@@ -164,6 +167,7 @@ class PlanningConfig:
             prune_objects=bool(d.get("prune_objects", True)),
             max_hops=None if d.get("max_hops") is None else int(d["max_hops"]),
             max_per_kind=None if d.get("max_per_kind") is None else int(d["max_per_kind"]),
+            horizon=None if d.get("horizon") is None else int(d["horizon"]),
             extra_actions=[dict(a) for a in d.get("extra_actions") or [] if isinstance(a, dict) and a.get("name")],
         )
 
@@ -681,10 +685,15 @@ class Compiler:
     def _add_obj(self, name: str, typ: str, props: Dict[str, Any], pool: str = "") -> str:
         base = _ident(name)
         oid, n = base, 1
-        taken = {o.lower() for o in self.objs}
+        # 用过的 id（小写）：一路记着，不是每加一个都把全部对象过一遍（上万件东西时那是平方级）。
+        # objs 在别处增删过（剪枝、数量档位）就重建一次，跟每次现算的结果一样
+        taken = self.__dict__.get("_taken")
+        if taken is None or len(taken) != len(self.objs):
+            taken = self._taken = {o.lower() for o in self.objs}
         while oid.lower() in taken:
             n += 1
             oid = f"{base}_{n}"
+        taken.add(oid.lower())
         kind = str(props.get("item_kind") or "").strip().lower() if typ == "item" else ""
         ptype = _ident(f"k-{kind}").lower() if kind else typ
         self.objs[oid] = Obj(oid, name, typ, props, pool, ptype)
@@ -1723,6 +1732,7 @@ class Compiler:
         self._count_classes = {cls: members for cls, members in classes.items()}
         self._count_cap = self._levels_needed(classes, out_schemas + out_goals)
         self._count_start = self._count_places(classes)
+        self._taken = None  # objs 下面要改（_add_obj 的 id 集重建）
         for cls, members in classes.items():
             for m in members:
                 self.objs.pop(m.id, None)
@@ -2451,6 +2461,10 @@ class Compiler:
             return dist.get(loc, far)
 
         limit = far if cfg.max_hops is None else cfg.max_hops
+        # 没有哪个动作 / 目标能把别人当参数（交给谁、跟谁买……都剪掉了）：别人跟这次规划无关。
+        # 不去掉的话，她们在哪（located-at）还写进问题，每个人站的地方都成了上层停得着的地方（hierarchy._stops），
+        # 认识的人一多，两地代价表按停得着的地方两两展开，问题大小随人数平方涨
+        takes_people = any(t in ("person", "thing", "object") for s in schemas for _, t in s.params)
         drop: Dict[str, str] = {}
         for o in self.objs.values():
             if o.id in consts:
@@ -2459,7 +2473,9 @@ class Compiler:
                 if dist.get(o.name, far) > limit:
                     drop[o.id] = "range"
             elif o.type == "person":
-                if dist.get(snap.location.get(o.name), far) > limit:
+                if not takes_people:
+                    drop[o.id] = "kind"
+                elif dist.get(snap.location.get(o.name), far) > limit:
                     drop[o.id] = "range"
             elif o.ptype not in kinds:
                 drop[o.id] = "kind"
@@ -2476,6 +2492,7 @@ class Compiler:
                     drop[o.id] = "cap"
         self._fact_cache.clear()  # 上面看关系时记下的事实里还有要去掉的东西
         before = len(self.objs)
+        self._taken = None  # objs 下面要改（_add_obj 的 id 集重建）
         for oid in drop:
             obj = self.objs.pop(oid)
             if not obj.pool:

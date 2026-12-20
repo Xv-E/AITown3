@@ -137,11 +137,25 @@ class Neo4jWorld:
         self._tok_gen: Dict[str, int] = {}
         self._global_gen = 0
 
+        self._ensure_name_indexes()
+
         # 保存单例实例
         Neo4jWorld._instance = self
         
         logger.info(f"Neo4jWorld initialized: {self.uri}" + (f" (database {self.database})" if self.database else ""))
     
+    NAME_INDEXED = ("Person", "Item", "Location", "Fact")
+
+    def _ensure_name_indexes(self) -> None:
+        """按名字找人 / 东西 / 地点 / 事实（几乎每条查询都是 {name: $n}）走索引：没有索引就是整个标签扫一遍，
+        世界越大每条查询越慢。IF NOT EXISTS：已有的不动；建不了（权限……）只记一笔，不影响连接。"""
+        for label in self.NAME_INDEXED:
+            try:
+                with self.driver.session(database=self.database) as s:
+                    s.run(f"CREATE INDEX {label.lower()}_name IF NOT EXISTS FOR (n:{label}) ON (n.name)").consume()
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"name index on {label}: {e}")
+
     @staticmethod
     def get_instance(uri: Optional[str] = None, user: Optional[str] = None, 
                      password: Optional[str] = None) -> 'Neo4jWorld':

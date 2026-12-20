@@ -88,6 +88,10 @@ class TwoLevelResult:
     lower_problem: str = ""
     ledger: Optional[Ledger] = None  # 下层计划的得失（ledger.py；钱由调用方补）
     refined: bool = False  # 下层是照上层计划补走路得来的（没有再求解）
+    # 先去看看（视野外的一步，_look_first）：plan 只排到走到 lookahead 这个地方为止，
+    # later 是上层计划剩下的（到了那里按亲眼看到的再规划）
+    lookahead: str = ""
+    later: List[PlanStep] = field(default_factory=list)
 
 
 # ---------- 抽象 ----------
@@ -100,32 +104,47 @@ def _atom(text: str) -> Tuple[str, List[str]]:
     return (parts[0], parts[1:]) if parts else ("", [])
 
 
-def _hops(snap: Snapshot, start: Optional[str], rels: Tuple[str, ...] = ("ADJACENT_TO",)) -> Dict[str, int]:
+def _adjacency(snap: Snapshot, rels: Tuple[str, ...] = ("ADJACENT_TO",)) -> Dict[str, Set[str]]:
     adj: Dict[str, Set[str]] = {}
     for rel in rels:
         for a, b in snap.edges.get(rel, ()):
             adj.setdefault(a, set()).add(b)
+    return adj
+
+
+def _bfs(adj: Dict[str, Set[str]], start: Optional[str]) -> Dict[str, int]:
     if not start:
         return {}
-    dist, todo = {start: 0}, [start]
+    dist, todo = {start: 0}, deque([start])
     while todo:
-        cur = todo.pop(0)
-        for n in sorted(adj.get(cur, ())):
+        cur = todo.popleft()
+        d = dist[cur] + 1
+        for n in adj.get(cur, ()):
             if n not in dist:
-                dist[n] = dist[cur] + 1
+                dist[n] = d
                 todo.append(n)
     return dist
 
 
-def travel_table(snap: Snapshot, places: Iterable[str]) -> Tuple[Dict[Tuple[str, str], int], Set[Tuple[str, str]]]:
+def _hops(snap: Snapshot, start: Optional[str], rels: Tuple[str, ...] = ("ADJACENT_TO",)) -> Dict[str, int]:
+    return _bfs(_adjacency(snap, rels), start)
+
+
+def travel_table(snap: Snapshot, places: Iterable[str], sources: Optional[Iterable[str]] = None,
+                 ) -> Tuple[Dict[Tuple[str, str], int], Set[Tuple[str, str]]]:
     """两地之间的代价表：(从, 到) -> 步数（地点名）。同一个地方 0；走得到的按跳数；
-    只有穿过锁着的门才到得了的，跳数 + DOOR_COST（那一对另记进第二个返回值）；走不到 UNREACHABLE。"""
+    只有穿过锁着的门才到得了的，跳数 + DOOR_COST（那一对另记进第二个返回值）；走不到 UNREACHABLE。
+    sources：只从这几处出发算（默认 places 每一处）。大地图上只要从停得着的地方算：
+    每一处一次广度优先，是 停得着的地方数 ×（地点 + 边），不是 地点数²。"""
     places = list(dict.fromkeys(places))
+    sources = places if sources is None else list(dict.fromkeys(sources))
+    adj_open = _adjacency(snap)
+    adj_thru = _adjacency(snap, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
     table: Dict[Tuple[str, str], int] = {}
     locked: Set[Tuple[str, str]] = set()
-    for a in places:
-        open_ = _hops(snap, a)
-        thru = _hops(snap, a, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
+    for a in sources:
+        open_ = _bfs(adj_open, a)
+        thru = _bfs(adj_thru, a)
         for b in places:
             if b in open_:
                 table[(a, b)] = open_[b]
@@ -221,12 +240,13 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     if here_id is None:
         return None  # 不知道她在哪：没法按两地算代价，走原来的路
     # 两地的代价表（锁着的门后面：上层当作走得到、多算开门的代价；拿钥匙、开锁由下层单独规划，_refine）
-    by_name, locked_pairs = travel_table(snap, loc_name.values())
-    travel = {(a, b): by_name[(loc_name[a], loc_name[b])] for a in loc_name for b in loc_name}
-    dist = {oid: min(UNREACHABLE, travel[(here_id, oid)] + 1) for oid in loc_name}
+    # 只从停得着的地方算（她在的、有东西的、点名的）：上层的代价只用到这几处之间的路程，
+    # 找缺口（dist、behind_lock）只看从她这里到每一处
+    stops = _stops(comp, me, here_id) & set(loc_name)
+    by_name, locked_pairs = travel_table(snap, loc_name.values(), [loc_name[s] for s in sorted(stops)])
+    travel = {(a, b): by_name[(loc_name[a], loc_name[b])] for a in stops for b in stops}
+    dist = {oid: min(UNREACHABLE, by_name[(here, loc_name[oid])] + 1) for oid in loc_name}
     behind_lock = {oid for oid in loc_name if (here, loc_name[oid]) in locked_pairs}
-
-    stops = _stops(comp, me, here_id)
 
     def leg(a: str, b: str) -> int:
         """从 a 到 b 再做一步的代价。"""
@@ -570,15 +590,56 @@ class _Sim:
         self.ids = {oid.lower(): oid for oid in comp.objs}
         self.types: Dict[str, List[str]] = {}  # 类型 -> 对象（小写），按需算
         self._indexed: Tuple[Optional[frozenset], Dict[str, List[Tuple[str, ...]]]] = (None, {})
+        # 状态 -> (谓词 -> 排好序的 (事实, 参数组))：走路的广度优先每一步只差她在哪，
+        # 子状态从父状态的索引改几个谓词就是（_parent 记着 apply 是从哪个状态、删了加了什么），
+        # 不用每个状态把几千条事实重新排一遍（大地图上那是下层的大头）
+        self._full: Dict[frozenset, Dict[str, Tuple[List[str], List[Tuple[str, ...]]]]] = {}
+        self._parent: Dict[frozenset, Tuple[frozenset, frozenset]] = {}
+
+    def _full_index(self, state: frozenset) -> Dict[str, Tuple[List[str], List[Tuple[str, ...]]]]:
+        """谓词 -> (排好序的事实, 对应的参数组)。"""
+        got = self._full.get(state)
+        if got is not None:
+            return got
+        link = self._parent.get(state)
+        base = self._full.get(link[0]) if link else None
+        if base is not None:
+            full = dict(base)  # 没改到的谓词共用父状态的列表
+            for p in {_fact(f)[0] for f in link[1]}:
+                facts = {f for f in base.get(p, ((), ()))[0] if f in state}
+                facts |= {f for f in link[1] if f in state and _fact(f)[0] == p}
+                if facts:
+                    ordered = sorted(facts)
+                    full[p] = (ordered, [_fact(f)[1] for f in ordered])
+                else:
+                    full.pop(p, None)
+        else:
+            full = {}
+            for f in sorted(state):
+                p, a = _fact(f)
+                row = full.setdefault(p, ([], []))
+                row[0].append(f)
+                row[1].append(a)
+        if len(self._full) < 4 * REFINE_MAX_STATES:
+            self._full[state] = full
+        return full
+
+    def _by_first(self, rows: List[Tuple[str, ...]]) -> Dict[str, List[Tuple[str, ...]]]:
+        """参数组按第一个参数分好（顺序不变）；同一张列表（没改到的谓词各状态共用）只分一次。"""
+        cache = self.__dict__.setdefault("_first", {})
+        got = cache.get(id(rows))
+        if got is None or got[0] is not rows:
+            out: Dict[str, List[Tuple[str, ...]]] = {}
+            for a in rows:
+                if a:
+                    out.setdefault(a[0], []).append(a)
+            got = cache[id(rows)] = (rows, out)
+        return got[1]
 
     def _index(self, state: frozenset) -> Dict[str, List[Tuple[str, ...]]]:
         """谓词 -> 成立的参数组（排好序，结果每次一样）；同一个状态连着问只算一次。"""
         if self._indexed[0] is not state:
-            index: Dict[str, List[Tuple[str, ...]]] = {}
-            for f in sorted(state):
-                p, a = _fact(f)
-                index.setdefault(p, []).append(a)
-            self._indexed = (state, index)
+            self._indexed = (state, {p: rows[1] for p, rows in self._full_index(state).items()})
         return self._indexed[1]
 
     def initial(self, problem: str) -> frozenset:
@@ -635,7 +696,10 @@ class _Sim:
                         yield full
                 return
             p, want = _fact(_ground(pos[i].text, b))
-            for args in index.get(p, ()):
+            rows = index.get(p, ())
+            if want and not want[0].startswith("?"):
+                rows = self._by_first(rows).get(want[0], ())  # 第一个参数已定（她在的地方的相邻地点）：不扫整张表
+            for args in rows:
                 if len(args) != len(want):
                     continue
                 nb = dict(b)
@@ -653,8 +717,7 @@ class _Sim:
 
         yield from match(0, {k.lower(): v.lower() for k, v in bind.items()})
 
-    @staticmethod
-    def apply(s: Schema, b: Dict[str, str], state: frozenset) -> frozenset:
+    def apply(self, s: Schema, b: Dict[str, str], state: frozenset) -> frozenset:
         dels, adds = set(), set()
         for e in s.eff:
             g = _ground(e.text, b)
@@ -664,7 +727,10 @@ class _Sim:
                 raise _NoRefine("effect")
             else:
                 adds.add(g)
-        return frozenset((state - dels) | adds)
+        nxt = frozenset((state - dels) | adds)
+        if nxt not in self._parent and len(self._parent) < 4 * REFINE_MAX_STATES:
+            self._parent[nxt] = (state, frozenset(dels | adds))  # 改到的事实：子状态的索引只重排这几个谓词
+        return nxt
 
     def step(self, s: Schema, b: Dict[str, str]) -> PlanStep:
         args = []
@@ -679,7 +745,8 @@ MAX_REPAIRS = 3  # 一份计划最多单独补几段（再多不如整个求一�
 
 
 def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
-            blocked: Optional[List[str]] = None, allowed: Optional[Set[str]] = None) -> Optional[List[PlanStep]]:
+            blocked: Optional[List[str]] = None, allowed: Optional[Set[str]] = None,
+            prefix: bool = False, end: Optional[List[str]] = None) -> Optional[List[PlanStep]]:
     """上层计划 → 完整 domain 上的原始计划（schema 名 + 对象 id），补上走路；补不出来 None。
 
     某一步走路也做不了（门锁着、缺一样东西……）：单独规划"让这一步做得了"（_enable），接在它前面，
@@ -757,6 +824,10 @@ def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
                 return out
             out.append(sim.step(s, b))
             state = sim.apply(s, b, state)
+        if prefix:  # 只要前面这几步（往后的到了远处再规划）：记下做完时她在哪
+            if end is not None:
+                end += [_fact(f)[1][1] for f in state if f.startswith(f"(located-at {me} ")][:1]
+            return out
         # 上层计划里没写到达目标那一步：目标要是还没达成，也单独补一段
         for g in comp.goals:
             got = doable(state, g, {}, "")
@@ -768,15 +839,9 @@ def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
         return None
 
 
-def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanStep]) -> Optional[List[PlanStep]]:
-    """不排走路的计划 → 完整 domain 上的原始计划：每一步前按地图补上走路（最短的路，只走开着的路）。
-    不模拟状态（数值的计划也行）：不排走路的计划除了"她在哪"跟完整 domain 一样，每一步在哪做、从哪来都写在参数里。
-    走路的动作对不上、要穿过锁着的门（拿钥匙开门要规划）、参数补不全：返回 None。"""
-    comp = compiled.compiler
+def _walker(comp: Any, ab: "_Abstract") -> Optional[Tuple[Schema, str, str]]:
+    """走路的动作：条件里 (located-at 她 ?a) (adjacent-to ?a ?b)，效果 (located-at 她 ?b)。返回 (动作, ?a, ?b)。"""
     me = comp.by_name.get(comp.character, comp.character)
-    by_name = {s.name.lower(): s for s in comp.all_schemas()}
-    # 走路的动作：条件里 (located-at 她 ?a) (adjacent-to ?a ?b)，效果 (located-at 她 ?b)
-    walk: Optional[Tuple[Schema, str, str]] = None
     for s in comp.schemas:
         if _exclude_name(s) not in ab.spatial_only:
             continue
@@ -784,8 +849,90 @@ def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanSt
         adj = [a for p, a in pre if p == "adjacent-to" and len(a) == 2]
         at = [a[1] for p, a in pre if p == "located-at" and a[:1] == [me]]
         if len(s.pre) == 2 and adj and at and adj[0][0] == at[0]:
-            walk = (s, adj[0][0], adj[0][1])
-            break
+            return s, adj[0][0], adj[0][1]
+    return None
+
+
+def _route(snap: Snapshot, a: str, b: str) -> Optional[List[str]]:
+    """她知道的开着的路上从 a 到 b 最短的一条（地点名，含两头）；走不到 None。"""
+    adj = _adjacency(snap)
+    prev: Dict[str, Optional[str]] = {a: None}
+    todo = deque([a])
+    while todo:
+        cur = todo.popleft()
+        if cur == b:
+            out = []
+            while cur is not None:
+                out.append(cur)
+                cur = prev[cur]
+            return out[::-1]
+        for n in sorted(adj.get(cur, ())):
+            if n not in prev:
+                prev[n] = cur
+                todo.append(n)
+    return None
+
+
+def _look_first(compiled: Compiled, ab: _Abstract, snap: Snapshot, character: str, upper: List[PlanStep],
+                horizon: Optional[int], allowed: Set[str], first_only: bool = False,
+                ) -> Optional[Tuple[List[PlanStep], str, List[PlanStep]]]:
+    """近处确定、远处不确定：上层计划里第一件要在视野（horizon 跳）以外做的事，计划就排到"走到那里"为止。
+    远处的东西是信念（knowledge.py：上次看到 / 听说在那里），可能早就不在了；到了亲眼看过再接着规划，
+    下层也不用在整张大地图上补走路、开锁。返回 (原始计划, 那个地方, 上层计划剩下的)；不用分（都在近处、
+    路走不通……）返回 None，照原来整件事一次排完。
+    first_only（计数类：上层只排了一件）：只有第一件就在远处才先过去；已经在做了就不在半路截断，
+    不然一趟只拿上层排的那一件（那里有两根木头也只拿一根就往回走）。"""
+    if horizon is None or horizon < 0:
+        return None
+    here = snap.location.get(character)
+    if not here:
+        return None
+    hops = _hops(snap, here, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
+    comp = compiled.compiler
+    by_name = {s.name.lower(): s for s in comp.all_schemas()}
+    loc = {oid.lower(): name for oid, name in ab.loc_name.items()}
+    for i, (name, args) in enumerate(upper):
+        key = str(name).lower()
+        if key == JUMP:
+            continue
+        s = by_name.get(key)
+        if s is None or s.goal:
+            return None
+        pos, const = ab.site.get(key, (-1, ""))
+        site = loc.get(str(const or (args[pos] if 0 <= pos < len(args) else "")).lower(), "")
+        if not site or hops.get(site, UNREACHABLE) <= horizon:
+            if first_only:
+                return None
+            continue
+        end: List[str] = []
+        raw = _refine(compiled, ab, upper[:i], allowed=allowed, prefix=True, end=end) if i else []
+        if raw is None:
+            return None
+        start = loc.get(end[0], here) if end else here
+        way = _route(snap, start, site)  # 只走她知道开着的路；路上有没见过的锁，走到跟前会发现、再规划
+        walk = _walker(comp, ab)
+        ids = {o.name: oid for oid, o in comp.objs.items() if o.type == "location"}
+        if not way or len(way) < 2 or walk is None or any(p not in ids for p in way):
+            return None
+        sch, a_var, b_var = walk
+        for a, b in zip(way, way[1:]):
+            bind = {a_var: ids[a], b_var: ids[b]}
+            names = list(dict.fromkeys(v for v, _ in sch.params))
+            if any(v not in bind for v in names):
+                return None
+            raw.append((sch.name, [bind[v] for v in names]))
+        return raw, site, list(upper[i:])
+    return None
+
+
+def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanStep]) -> Optional[List[PlanStep]]:
+    """不排走路的计划 → 完整 domain 上的原始计划：每一步前按地图补上走路（最短的路，只走开着的路）。
+    不模拟状态（数值的计划也行）：不排走路的计划除了"她在哪"跟完整 domain 一样，每一步在哪做、从哪来都写在参数里。
+    走路的动作对不上、要穿过锁着的门（拿钥匙开门要规划）、参数补不全：返回 None。"""
+    comp = compiled.compiler
+    me = comp.by_name.get(comp.character, comp.character)
+    by_name = {s.name.lower(): s for s in comp.all_schemas()}
+    walk = _walker(comp, ab)
     if walk is None:
         return None
     ids = {o.name: oid for oid, o in comp.objs.items() if o.type == "location"}
@@ -1097,6 +1244,20 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
     # 开路的动作（开锁）跟走路一样留给下层：上层看不见路，挑不中它
     unused = sorted(({b for b in ab.base.values() if b not in used} | ab.skipped) - ab.spatial_only - ab.opens_way)
     out.excluded = unused
+    look = _look_first(compiled, ab, snap, character, out.upper, load_config(overrides).horizon,
+                       (set(used) | ab.spatial_only | ab.opens_way) - hidden,
+                       first_only=one_step(goal, snap, character) != _goal_list(goal))
+    if look is not None:
+        raw, out.lookahead, out.later = look
+        comp = compiled.compiler
+        out.lower_domain, out.lower_problem = compiled.domain, compiled.problem
+        out.success, out.refined, out.plan = True, True, comp.decode(raw)
+        try:
+            out.ledger = trace(comp, raw, character)
+        except Exception:  # noqa: BLE001  （算不出账不影响计划）
+            out.ledger = None
+        out.timings["lower"] = (time.perf_counter() - t1) * 1000
+        return out
     # 上层解的就是整个目标（不是计数类只迈一步）：照上层计划补上走路就是下层，不用再求一次
     if REFINE and one_step(goal, snap, character) == _goal_list(goal):
         blocked: List[str] = []
