@@ -2459,6 +2459,92 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
     return sorted(out, key=lambda t: int(t.get("step") or 1))
 
 
+# ---------- 开口的人自己说的价钱、数量：核对抽出来的条款 ----------
+
+_CN_NUM = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_EN_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+           "ten": 10, "a couple of": 2}
+_NUM = r"(\d+|[一两二三四五六七八九十]+)"
+_PAY_RES = [
+    re.compile(r"(?:付|给|赏|算)(?:你|您)\s*" + _NUM + r"\s*(?:块|元|个?铜板|文|钱|张钞票)"),
+    re.compile(r"(?i)\b(?:pay|give|tip)\s+you\s+(\d+|" + "|".join(_EN_NUM) + r")\b"),
+]
+_COUNT_RES = [
+    re.compile(_NUM + r"\s*(?:筐|碗|瓶|个|把|份|袋|条|只|根|杯|张|本|件|块(?!钱)|篮|捆|锅|斤)"),
+    re.compile(r"(?i)\b(\d+|" + "|".join(_EN_NUM) + r")\s+(?!bucks?\b|cash\b|coins?\b|dollars?\b|notes?\b)"
+               r"(?:baskets?|bowls?|bottles?|cups?|loaves|pieces?|pots?|bags?|fish|logs?|apples?|carrots?)\b"),
+]
+
+
+def _num(word: str) -> int:
+    w = str(word or "").strip().lower()
+    if w.isdigit():
+        return int(w)
+    if w in _EN_NUM:
+        return _EN_NUM[w]
+    if w == "十":
+        return 10
+    if len(w) == 2 and w[0] == "十":
+        return 10 + _CN_NUM.get(w[1], 0)
+    if len(w) == 2 and w[1] == "十":
+        return _CN_NUM.get(w[0], 0) * 10
+    return _CN_NUM.get(w, 0) if len(w) == 1 else 0
+
+
+def asker_words(dialogue: Dict[str, Any], speaker_a: str) -> str:
+    """开口那方自己说的话（玩家打的字；NPC 之间就是她那几句）。"""
+    said = [str(dialogue.get("player_message") or "")]
+    said += [str(ln.get("text") or "") for ln in dialogue.get("lines") or []
+             if isinstance(ln, dict) and ln.get("speaker") == speaker_a]
+    return " ".join(x for x in said if x).strip()
+
+
+def offered_pay(words: str) -> int:
+    """她说她付多少（"我付你3块钱" / "I'll pay you 3"）；没说就是 0。"""
+    for r in _PAY_RES:
+        m = r.search(words or "")
+        if m:
+            return _num(m.group(1))
+    return 0
+
+
+def asked_count(words: str) -> int:
+    """她要几件（"两筐菜" / "two bowls"）：只说了一个数才算；没说 / 说了好几个数就是 0。"""
+    found = [_num(m.group(1)) for r in _COUNT_RES for m in r.finditer(words or "")]
+    found = [n for n in found if n > 0]
+    return found[0] if len(set(found)) == 1 else 0
+
+
+def as_asker_said(terms: List[Dict[str, Any]], speaker_a: str, speaker_b: str, words: str) -> List[Dict[str, Any]]:
+    """按开口那方（speaker_a）自己说的核对条款（抽出来的常把方向弄反）：
+      她说了"我付你 N"：要有一条她付对方 N；记成对方付她 N 的那笔是反的，拿掉。
+      她付钱，活却全记在她头上、对方什么都不用办：办事的人记反了，换成对方替她办。
+      她要的东西只说了一个数（两筐菜）：对方给她的那一样（只有一样时）照这个数。"""
+    if not words:
+        return terms
+    out = [dict(t) for t in terms]
+    pay = offered_pay(words)
+    if pay > 0:
+        out = [t for t in out if not (t.get("kind") == "pay" and t.get("by") == speaker_b and t.get("for") == speaker_a)]
+        mine = [t for t in out if t.get("kind") == "pay" and t.get("by") == speaker_a and t.get("for") == speaker_b]
+        if mine:
+            mine[0]["cash"] = pay
+            out = [t for t in out if t is mine[0] or t not in mine[1:]]
+        else:
+            out.insert(0, {"kind": "pay", "by": speaker_a, "for": speaker_b, "cash": pay, "step": 1})
+        work = [t for t in out if t.get("kind") in ("give", "do")]
+        if work and all(t.get("by") == speaker_a for t in work):
+            for t in work:
+                t["by"], t["for"] = speaker_b, speaker_a
+                if t.get("kind") == "do" and (t.get("do") or {}).get("what") == speaker_b:
+                    t["do"] = dict(t["do"], what=speaker_a)
+    n = asked_count(words)
+    gets = [t for t in out if t.get("kind") == "give" and t.get("by") == speaker_b and t.get("for") == speaker_a]
+    if n > 0 and len(gets) == 1:
+        gets[0]["count"] = n
+    return out
+
+
 def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
     """这次对话里谈成的约定，一律记成约定（deals.py）：谁答应谁、给东西还是做事、借出 / 准拿、要不要钱、
     谁先谁后都写在条款里。像是谈成了什么（或回话填了 promise / will_do），再问一次大模型把整笔条款列出来
@@ -2476,6 +2562,9 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
         found = [own] if own else []
     elif own:
         found = [with_reply(world, found[0], own, speaker_a, speaker_b)] + found[1:]
+    words = asker_words(dialogue, speaker_a)
+    if found and words:  # 开口那方自己说的价钱、数量为准（第一笔是她跟对方谈的那笔）
+        found = [as_asker_said(found[0], speaker_a, speaker_b, words)] + found[1:]
     for terms in found:
         _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
 
