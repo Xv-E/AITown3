@@ -925,10 +925,125 @@ def _age(since: Any, now: Optional[float]) -> str:
     return f"on {day}, {ago}" if day else ago
 
 
+# ---------- 日程：班 + 约了几点的事；时间重叠、地点不同的算冲突 ----------
+
+BOOKED_HOURS = 1.0  # 约了几点的一件事占多久（9 点去集市 = 9:00–10:00）
+
+
+def _place(world: Any, who: str, t: Dict[str, Any]) -> str:
+    """一件事在哪儿办：走去某处的是那儿；用某件东西的是它所在的地方；交东西（看对方在哪）说不准，是 ""。"""
+    g = t.get("goal") or {}
+    if is_shift(t):
+        return str(t.get("location") or "")
+    if g.get("goal") in _PLACE_GOALS:
+        return str(g.get("target_entity") or "")
+    if g.get("at_location"):
+        return str(g["at_location"])
+    for a in g.get("args") or []:
+        try:
+            rows = world.run_query("MATCH (:Item {name: $i})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l LIMIT 1",
+                                   i=str(a)) or []
+        except Exception:  # noqa: BLE001
+            rows = []
+        if rows and rows[0].get("l"):
+            return str(rows[0]["l"])
+    return ""
+
+
+def _booked(t: Dict[str, Any]) -> bool:
+    """约了几点、还作数的一件（没办成、没说不办）。"""
+    return due_at(t) is not None and not t.get("done") and not t.get("dropped") and not is_shift(t)
+
+
+def commitments(world: Any, who: str, *, now: float, until: float,
+                items: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """[now, until) 里她占着的时段，按开始时间排：
+    日程上的班（还没上清单的也算，说了不去的不算）、约了几点的事。
+    每项 {start, end, place, label, key, kind: shift|booked}；key 是清单上那条的 key（班没上清单时是将来的 key）。"""
+    import contracts
+    from routine import day_index, load_person_routine, sim_time_of, stamp
+
+    items = load(world, who) if items is None else items
+    out: List[Dict[str, Any]] = []
+    try:
+        slots = load_person_routine(world, who)
+    except Exception:  # noqa: BLE001
+        slots = []
+    found = []
+    for d in range(max(1, day_index(now) - 1), day_index(until) + 1):
+        for slot in slots:
+            start = sim_time_of(d, float(slot.start) % 24)
+            end = start + _hours(_span(slot))
+            if end > now and start < until:
+                found.append((slot, start, end, f"shift|{slot.key}|day{day_index(start)}"))
+    # 还没收工的班：有过契约、却不在清单上 = 说了不去（到了岗的留在清单上直到收工）
+    on_list = {key(t) for t in items if not t.get("dropped")}
+    try:
+        gone = contracts.known_keys(world, who, [k for *_, k in found]) - on_list
+    except Exception:  # noqa: BLE001
+        gone = set()
+    gone |= {key(t) for t in items if is_shift(t) and t.get("dropped")}
+    for slot, start, end, k in found:
+        if k in gone:
+            continue
+        what = slot.activity or slot.action or ""
+        out.append({"start": start, "end": end, "place": slot.location, "key": k, "kind": "shift",
+                    "label": f"your shift at {slot.location}" + (f" ({what})" if what else "")
+                             + f", {stamp(start)}–{_clock(end)}"})
+    for t in items:
+        if not _booked(t):
+            continue
+        at = due_at(t)
+        end = at + _hours(BOOKED_HOURS)
+        if end <= now or at >= until:
+            continue
+        out.append({"start": at, "end": end, "place": _place(world, who, t), "key": key(t), "kind": "booked",
+                    "label": f"{text(t)} at {stamp(at)}"})
+    return sorted(out, key=lambda c: c["start"])
+
+
+def clashes(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """两段时间重叠、又在不同的地方（地方说不准的不算）。"""
+    return (a["key"] != b["key"] and a["start"] < b["end"] and b["start"] < a["end"]
+            and bool(a["place"]) and bool(b["place"]) and a["place"] != b["place"])
+
+
+def _clash_text(world: Any, who: str, t: Dict[str, Any], shown: List[Dict[str, Any]],
+                now: Optional[float], items: List[Dict[str, Any]]) -> str:
+    """清单上一条（班或约了几点的）跟别的哪些冲突：清单上的写序号，还没上清单的班写出来。"""
+    if now is None or not (is_shift(t) or _booked(t)):
+        return ""
+    span = _hours(48)
+    mine = commitments(world, who, now=float(now), until=float(now) + span, items=items)
+    me = next((c for c in mine if c["key"] == key(t)), None)
+    if me is None:
+        return ""
+    nums = {key(x): n for n, x in enumerate(shown, 1)}
+    hits = [f"#{nums[c['key']]}" if c["key"] in nums else c["label"] for c in mine if clashes(me, c)]
+    return f" — clashes with {', '.join(hits)}" if hits else ""
+
+
+def schedule_lines(world: Any, who: str, *, now: float, until: Optional[float] = None) -> List[str]:
+    """对话里给她看的日程（今天剩下的 + 明天，或者到 until）：一段一行，冲突的标出来。"""
+    from routine import day_index, sim_time_of, stamp
+
+    if until is None:
+        until = sim_time_of(day_index(now) + 2, 0)
+    mine = commitments(world, who, now=now, until=until)
+    out = []
+    for c in mine:
+        head = c["label"] if c["kind"] == "shift" else f"{stamp(c['start'])}: {c['label'].rsplit(' at Day ', 1)[0]}"
+        bad = [x["label"] for x in mine if clashes(c, x)]
+        out.append(f"- {head}" + (f" — clashes with {'; '.join(bad)}" if bad else ""))
+    return out
+
+
 def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
     """决策提示词：清单上的事，带序号；答应别人的写上答应了多久（放不放弃她自己看着办）。"""
     out = []
-    for n, t in enumerate(listed(load(world, who)), 1):
+    items = load(world, who)
+    shown = listed(items)
+    for n, t in enumerate(shown, 1):
         label = text(t)
         head = f"{n}. {label[0].upper()}{label[1:]}"
         if is_shift(t):
@@ -949,6 +1064,7 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
                 tail = f" (you promised {t['for']}{' ' + age if age else ''}{pay})"
             if due_at(t) is not None:
                 tail += f" — booked {when_text(t, now)}" + _booked_note(world, who, t, now)
+        tail += _clash_text(world, who, t, shown, now, items)
         if t.get("blocked_by"):
             import deps
 

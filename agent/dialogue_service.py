@@ -1147,6 +1147,40 @@ def earlier_block(speaker: str, listener: str, world=None) -> str:
     )
 
 
+_TIME_TALK = re.compile(
+    r"\b(when|what time|today|tonight|tomorrow|morning|afternoon|evening|noon|midnight|o'clock|"
+    r"\d{1,2}(:\d{2})?\s*(am|pm)|\d{1,2}:\d{2}|day\s*\d+|free|busy|schedule|shift)\b|"
+    r"今天|今晚|明天|后天|几点|点钟|第\s*\d+\s*[天日]", re.I)
+
+
+def schedule_brief(world, name: str, topic: str, now: float) -> List[str]:
+    """答应「几日几点」之前先看看自己那时候有没有空：对方说到时间，或者她手上已经约了几点的事时，
+    把今天剩下的、明天（说到第几天就到那天）的班和约好的事列出来，冲突的标出来。"""
+    import todos
+    from routine import day_index, parse_when, sim_time_of
+
+    topic = str(topic or "")
+    try:
+        booked = any(todos._booked(t) for t in todos.load(world, name))
+    except Exception:  # noqa: BLE001
+        booked = False
+    if not booked and not _TIME_TALK.search(topic):
+        return []
+    until = sim_time_of(day_index(now) + 2, 0)
+    try:
+        asked = parse_when(topic, now)
+    except Exception:  # noqa: BLE001
+        asked = None
+    if asked is not None:
+        until = max(until, sim_time_of(day_index(asked) + 1, 0))
+    rows = todos.schedule_lines(world, name, now=now, until=until)
+    if not rows:
+        return ["Your schedule: nothing booked, no shifts until the end of tomorrow."]
+    return (["Your schedule (shifts and what you've agreed to do at set times):"] + rows
+            + ["If they want something at a set time that clashes with this, say so and offer a time that suits "
+               "you; don't agree to be in two places at once."])
+
+
 def situation_brief(world, name: str, topic: str = "") -> str:
     """说话的人此刻的处境：在忙什么、缺什么、挂着什么委托、店里卖什么缺什么。
     topic：在聊什么（对方刚说的话）；连同她在忙的、要的东西一起，用来挑提哪些没读的东西。"""
@@ -1169,6 +1203,7 @@ def situation_brief(world, name: str, topic: str = "") -> str:
         from routine import format_clock
 
         lines.append(f"It is now {format_clock(_now(world))}.")  # 记忆、约定上的「几日几点」对着它看
+        lines.extend(schedule_brief(world, name, topic, _now(world)))
     except Exception:  # noqa: BLE001
         pass
     if rows:

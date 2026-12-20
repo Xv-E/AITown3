@@ -44,10 +44,13 @@ class Clocked(Town):
     def __init__(self):
         super().__init__()
         self.sim_time = 0.0
+        self.routines = {}
 
     def run_query(self, q, **k):
         if "WorldMeta" in q and "sim_time" in q:
             return [{"t": self.sim_time}]
+        if "RETURN p.routine AS routine" in q:
+            return [{"routine": self.routines.get(k["n"])}]
         return super().run_query(q, **k)
 
 
@@ -135,3 +138,74 @@ def test_a_handover_deed_keeps_its_time_into_the_deal_term():
 
     t = deed_term("Ada", "Bea", {"do": "give", "what": "bread", "at": "tonight"}, step=1)
     assert t["kind"] == "give" and t["at"] == "tonight"
+
+
+TAVERN = [{"start": 8, "end": 17, "location": "Tavern", "activity": "run the tavern"}]
+
+
+def _go(town, at, place="Market", who="Bea"):
+    import todos
+
+    return todos.add_task(town, "Ada", who, {"goal": "Go to location", "target_entity": place},
+                          now=town.sim_time, text_=f"go to {place}", extra={"at_t": at})
+
+
+def test_a_booked_errand_during_her_shift_is_marked_as_a_clash(town):
+    import todos
+
+    town.routines["Ada"] = TAVERN
+    town.sim_time = sim_time_of(1, 18)
+    _go(town, sim_time_of(2, 9))  # 第 2 天 9 点去集市：她 8–17 点在酒馆上班
+    line = todos.lines(town, "Ada", now=town.sim_time)[0]
+    assert "clashes with your shift at Tavern (run the tavern), Day 2 08:00–17:00" in line
+
+
+def test_two_bookings_at_once_in_different_places_point_at_each_other(town):
+    import todos
+
+    town.sim_time = sim_time_of(1, 18)
+    _go(town, sim_time_of(2, 9))
+    _go(town, sim_time_of(2, 9.5), place="Well", who="Cid")
+    _go(town, sim_time_of(2, 12), place="Well", who="Dee")  # 不重叠
+    got = todos.lines(town, "Ada", now=town.sim_time)
+    assert got[0].endswith("— clashes with #2") and got[1].endswith("— clashes with #1")
+    assert "clashes" not in got[2]
+
+
+def test_same_place_or_unknown_place_is_no_clash(town):
+    import todos
+
+    town.routines["Ada"] = [{"start": 8, "end": 17, "location": "Market"}]
+    town.sim_time = sim_time_of(1, 18)
+    _go(town, sim_time_of(2, 9))  # 本来就在集市上班
+    todos.add_task(town, "Ada", "Bea", HANDOVER, now=town.sim_time, text_="see that Bea has 2 bread",
+                   extra={"at_t": sim_time_of(2, 9)})  # 交东西：在哪儿交说不准
+    assert not any("clashes" in x for x in todos.lines(town, "Ada", now=town.sim_time))
+
+
+def test_in_talk_she_sees_her_schedule_when_a_time_comes_up(town):
+    from dialogue_service import schedule_brief
+
+    town.routines["Ada"] = TAVERN
+    town.sim_time = sim_time_of(1, 18)
+    assert schedule_brief(town, "Ada", "Nice weather.", town.sim_time) == []  # 没说到时间、也没约过：不列
+    got = schedule_brief(town, "Ada", "Can you meet me at the market tomorrow at 9?", town.sim_time)
+    assert got[0].startswith("Your schedule") and "- your shift at Tavern (run the tavern), Day 2 08:00–17:00" in got
+    assert "offer a time that suits you" in got[-1]
+
+    _go(town, sim_time_of(2, 9))  # 约过了：不说时间也列，冲突标出来
+    got = schedule_brief(town, "Ada", "Nice weather.", town.sim_time)
+    assert any(x.startswith("- Day 2 09:00: go to Market for Bea — clashes with your shift at Tavern") for x in got)
+
+
+def test_a_shift_she_said_she_would_skip_is_free_time(town):
+    import todos
+
+    town.routines["Ada"] = TAVERN
+    town.sim_time = sim_time_of(2, 7.5)
+    from routine import parse_routine
+
+    todos.sync_shifts(town, "Ada", parse_routine(TAVERN), now=town.sim_time, here="Home")
+    todos.drop(town, "Ada", ["1"], why="day off")
+    _go(town, sim_time_of(2, 9))
+    assert not any("clashes" in x for x in todos.lines(town, "Ada", now=town.sim_time))
