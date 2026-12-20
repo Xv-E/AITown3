@@ -146,6 +146,40 @@ def test_a_step_that_gets_stuck_has_what_it_needs_planned_in_front_of_it(every_p
     assert h._refine(compiled, ab, [("no_such_action", [])]) is None
 
 
+# ---------- 上层不走路：两地的代价查表，按上一步在哪算 ----------
+
+def test_travel_table_has_the_cost_between_every_two_places():
+    import hierarchy as h
+    from compiler import Snapshot
+
+    snap = Snapshot()
+    snap.edges["ADJACENT_TO"] = {("A", "B"), ("B", "A"), ("B", "C"), ("C", "B")}
+    snap.edges["LOCKED_ADJACENT_TO"] = {("C", "D")}
+    table, locked = h.travel_table(snap, ["A", "B", "C", "D", "E"])
+    assert table[("A", "A")] == 0 and table[("A", "B")] == 1 and table[("C", "A")] == 2
+    assert table[("A", "D")] == 3 + h.DOOR_COST and ("A", "D") in locked
+    assert table[("D", "A")] == h.UNREACHABLE and table[("A", "E")] == h.UNREACHABLE
+
+
+def test_the_upper_level_has_no_walking_and_counts_the_way_from_the_last_place(every_pack):
+    import hierarchy as h
+    from test_pddl_compiler import _item, _village
+
+    snap = _village()
+    compiled, ab, res, _ = h._upper(snap, "Kai", PLANK, set(), None)
+    assert res["success"] and "(:action move" not in ab.domain
+    # 先从 Village 到 Forest 捡木头，再从 Forest 回 Village 做木板
+    assert [(n.split("--")[0], a[-1]) for n, a in res["plan"] if not n.startswith("reach-goal")] == \
+        [("pick_up", "Village"), ("use_on", "Forest")]
+    # 森林里也有一张工作台：捡完就地做（只算一次路），不再回村子
+    snap.objects["Bench2"] = _item("workbench")
+    snap.location["Bench2"] = "Forest"
+    res = h.plan_two_level(snap, "Kai", PLANK)
+    assert res.success and res.refined, res.error
+    assert [(n, a[-1]) for n, a in res.plan] == [("move", "Forest"), ("pick_up", "Forest"), ("use_on", "Forest")]
+    assert "Bench2" in res.plan[-1][1]
+
+
 # ---------- 锁着的门：上层当它走得到，下层单独规划开锁，再接着做 ----------
 
 @pytest.fixture
@@ -177,7 +211,7 @@ def test_behind_a_locked_door_she_fetches_the_key_and_carries_on(diner_pack, mon
     monkeypatch.setattr(h, "REFINE", refine)
     res = h.plan_two_level(_locked_vault(), "Ada", GOLD)
     assert res.success and res.refined == refine, res.error
-    assert res.upper[0] == ("pick_up", ["Gold", "Vault"])  # 上层只管拿金子；开锁是下层的事
+    assert res.upper[0] == ("pick_up", ["Gold", "Vault", "Yard"])  # 上层只管拿金子（从 Yard 直接到 Vault）；开锁是下层的事
     assert res.plan == [("pick_up", ["Ada", "Key1", "Yard"]), ("move", ["Ada", "Yard", "Hall"]),
                         ("use_on", ["Ada", "Key1", "VaultDoor", "Hall", "Hall"]), ("move", ["Ada", "Hall", "Vault"]),
                         ("pick_up", ["Ada", "Gold", "Vault"])]
