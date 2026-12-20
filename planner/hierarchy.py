@@ -13,15 +13,21 @@
   - 没学会的动作：编译时不排除、照样编进来，编译器自己的相关性剪枝（_prune）会把跟目标无关的剪掉，
     剩下的就是链条上的；上层代价 + LEARN_COST。用到了 = "你不会做 X"（只说做出什么，不说配方）。
   - 到不了的地方：她的地图上走不到的地点 dist = UNREACHABLE。用到了 = "你去不了 L"。
+  - 锁着的门后面（她知道锁着）：上层当作走得到，代价多加 DOOR_COST；拿钥匙、开锁由下层单独补一段
+    （跟别的卡住的步骤一样，_enable），开不了才是"你去不了 L"。开路的动作（开锁）跟走路一样不排除。
 
-下层：上层没用到的办法（别的配方、买卖……）用 exclude_actions 排除，按完整 domain 再求一次；
+下层：上层解的是整个目标时（不是计数类只迈一步），上层计划就是答案，只差走路：在完整 schema 上
+照着模拟、每一步前广度优先补上走路（_refine），不再求解（省掉几百毫秒）；AITOWN3_REFINE=0 关掉。
+补不出来（或计数类），上层没用到的办法（别的配方、买卖……）用 exclude_actions 排除，按完整 domain 再求一次；
 只剩空间的动作（move 等）永远保留。上层有数值（:numeric-fluents）的问题这一版不处理，返回 None 让调用方走原来的路。
 """
 
 from __future__ import annotations
 
+import os
 import re
 import time
+from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -33,6 +39,7 @@ PlanStep = Tuple[str, List[str]]
 
 LEARN_COST = 100  # 用一个还没学会的动作
 UNREACHABLE = 99  # 她知道的路走不到的地方
+DOOR_COST = 5  # 要穿过她知道锁着的门才到得了：另加的代价（去拿钥匙、开锁，大概几步）
 MAX_COST_ROWS = 4096  # 一个代价函数最多写几行取值；交出的东西组合太多就不按件区分（省掉这一项）
 
 
@@ -64,6 +71,7 @@ class TwoLevelResult:
     lower_domain: str = ""
     lower_problem: str = ""
     ledger: Optional[Ledger] = None  # 下层计划的得失（ledger.py；钱由调用方补）
+    refined: bool = False  # 下层是照上层计划补走路得来的（没有再求解）
 
 
 # ---------- 抽象 ----------
@@ -76,10 +84,11 @@ def _atom(text: str) -> Tuple[str, List[str]]:
     return (parts[0], parts[1:]) if parts else ("", [])
 
 
-def _hops(snap: Snapshot, start: Optional[str]) -> Dict[str, int]:
+def _hops(snap: Snapshot, start: Optional[str], rels: Tuple[str, ...] = ("ADJACENT_TO",)) -> Dict[str, int]:
     adj: Dict[str, Set[str]] = {}
-    for a, b in snap.edges.get("ADJACENT_TO", ()):
-        adj.setdefault(a, set()).add(b)
+    for rel in rels:
+        for a, b in snap.edges.get(rel, ()):
+            adj.setdefault(a, set()).add(b)
     if not start:
         return {}
     dist, todo = {start: 0}, [start]
@@ -102,6 +111,9 @@ class _Abstract:
     spatial_only: Set[str]  # 只剩空间的动作（排除用的名字）
     dist: Dict[str, int]  # 地点 id -> 代价
     loc_name: Dict[str, str]  # 地点 id -> 地点名
+    params: Dict[str, List[str]] = field(default_factory=dict)  # 上层 schema 名（小写）-> 参数（上层计划的参数按这个顺序）
+    behind_lock: Set[str] = field(default_factory=set)  # 只有穿过锁着的门才到得了的地点 id
+    opens_way: Set[str] = field(default_factory=set)  # 会开出路来的动作（开锁：效果里有 adjacent-to；排除用的名字）
 
 
 def _exclude_name(s: Schema) -> str:
@@ -128,9 +140,21 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     if any(spatial(*_atom(l.text)) for g in comp.goals for l in g.pre):
         return None  # 目标本身就是"走到某处"：分层没意义，走原来的路
 
-    hops = _hops(snap, snap.location.get(character))
+    here = snap.location.get(character)
+    hops = _hops(snap, here)
+    # 锁着的门后面：上层当作走得到、多算开门的代价（拿钥匙、开锁由下层单独规划，_refine）
+    locked = _hops(snap, here, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
     loc_name = {o.id: o.name for o in comp.objs.values() if o.type == "location"}
-    dist = {oid: (hops[n] + 1 if n in hops else UNREACHABLE) for oid, n in loc_name.items()}
+    dist: Dict[str, int] = {}
+    behind_lock: Set[str] = set()
+    for oid, n in loc_name.items():
+        if n in hops:
+            dist[oid] = hops[n] + 1
+        elif n in locked:
+            dist[oid] = locked[n] + 1 + DOOR_COST
+            behind_lock.add(oid)
+        else:
+            dist[oid] = UNREACHABLE
 
     def price(oid: str) -> float:
         o = comp.objs.get(oid)
@@ -145,6 +169,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     source: Dict[str, str] = {}
     base: Dict[str, str] = {}
     spatial_only: Set[str] = set()
+    upper_params: Dict[str, List[str]] = {}
     funcs: List[str] = []  # 每个动作一个代价函数的声明
     values: List[str] = []  # 以及它在 problem 里的取值
     own = owned_at_start(comp, character)
@@ -153,6 +178,8 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         """交出 / 用掉这件的代价：她自己本来的东西按价格；路上捡的、做出来的不算（ledger.py）。"""
         return price(oid) if oid in own else 0.0
 
+    opens_way = {_exclude_name(s) for s in comp.schemas
+                 if any(_atom(e.text)[0] == "adjacent-to" and not e.text.startswith("(not") for e in s.eff)}
     for s in comp.schemas:
         pre = [l for l in s.pre if not spatial(*_atom(l.text))]
         eff = [e for e in s.eff if not spatial(*_atom(e.text))]
@@ -229,6 +256,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         eff = eff + [Eff(f"(increase (total-cost) {cost})", "total-cost")]
         key = s.name.lower()
         site[key], source[key], base[key] = (pos, const), s.source, _exclude_name(s)
+        upper_params[key] = names
         schemas.append(replace(s, params=params, pre=pre, eff=eff))
 
     old = comp.schemas, comp.goals
@@ -249,7 +277,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     init = "\n    ".join(["(= (total-cost) 0)"] + values)
     prob = "\n".join(lines).replace("  (:init\n", f"  (:init\n    {init}\n", 1)
     prob = prob.replace("  (:goal (goal-reached)))", "  (:goal (goal-reached))\n  (:metric minimize (total-cost)))")
-    return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name)
+    return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name, upper_params, behind_lock, opens_way)
 
 
 def _method_gap(ab: "_Abstract", upper: List[PlanStep], progress: Optional[Tuple[int, int]] = None) -> Gap:
@@ -331,7 +359,10 @@ def _made_by(compiled: Compiled, action: str) -> str:
     return str(what or re.sub(r"^craft_", "", action)).replace("_", " ")
 
 
-def _gaps(compiled: Compiled, ab: _Abstract, upper: List[PlanStep], hidden: Set[str]) -> List[Gap]:
+def _gaps(compiled: Compiled, ab: _Abstract, upper: List[PlanStep], hidden: Set[str],
+          past_locks: bool = False) -> List[Gap]:
+    """past_locks：锁着的门后面的地方先不算缺口（两层规划：下层会去拿钥匙开门，开不了再说）。
+    diagnose 时平面规划已经失败（能开的门它会开），锁门后面的地方就是去不了。"""
     out: List[Gap] = []
     for name, args in upper:
         key = name.lower()
@@ -345,14 +376,309 @@ def _gaps(compiled: Compiled, ab: _Abstract, upper: List[PlanStep], hidden: Set[
         pos, const = ab.site[key]
         loc = const or (args[pos] if 0 <= pos < len(args) else "")
         loc = next((l for l in ab.dist if l.lower() == str(loc).lower()), loc)
-        if loc and ab.dist.get(loc, 0) >= UNREACHABLE:
+        if loc and (ab.dist.get(loc, 0) >= UNREACHABLE or (loc in ab.behind_lock and not past_locks)):
             where = ab.loc_name.get(loc, loc)
             if all(not (g.kind == "reach" and g.what == where) for g in out):
                 out.append(Gap("reach", where))
     return out
 
 
+# ---------- 下层：照上层计划补走路（不再求解） ----------
+#
+# 上层只去掉了"她在哪"，别的都在：上层计划本身就是答案，缺的只是每一步前走过去。
+# 走路（只剩空间的动作：move、开锁门……）在编译好的完整 schema 上按状态广度优先搜，到"这一步做得了"为止。
+# 某一步走路也做不了（门锁着、缺一样东西……）：单独规划一段"让这一步做得了"接在前面，再接着照上层计划做；
+# 最后目标没达成也这样补。整个计划在完整 schema 上模拟一遍，每一步的条件都成立、最后目标成立才算数；
+# 补不出来就返回 None，调用方照原来那样按完整 domain 再求一次。
+# 省掉的是下层那次求解（ENHSP / Fast Downward，几百毫秒）；卡住要补的时候补一段也是一次求解，问题小一些。
+
+REFINE = os.environ.get("AITOWN3_REFINE", "1") != "0"
+REFINE_MAX_STATES = 5000  # 走路的广度优先搜最多看几个状态
+
+
+class _NoRefine(Exception):
+    """这一份计划补不出来（有数值、条件不成立、走不到……）：退回求解。"""
+
+
+_TOK = re.compile(r"[^\s()]+")
+
+
+def _ground(text: str, bind: Dict[str, str]) -> str:
+    return _TOK.sub(lambda m: bind.get(m.group(0), m.group(0)), text.lower())
+
+
+def _fact(text: str) -> Tuple[str, Tuple[str, ...]]:
+    parts = text.strip("()").split()
+    return parts[0], tuple(parts[1:])
+
+
+class _Sim:
+    """编译好的完整 schema 上的经典状态：事实的集合（一律小写）。"""
+
+    def __init__(self, comp: Any) -> None:
+        self.comp = comp
+        self.ids = {oid.lower(): oid for oid in comp.objs}
+        self.types: Dict[str, List[str]] = {}  # 类型 -> 对象（小写），按需算
+        self._indexed: Tuple[Optional[frozenset], Dict[str, List[Tuple[str, ...]]]] = (None, {})
+
+    def _index(self, state: frozenset) -> Dict[str, List[Tuple[str, ...]]]:
+        """谓词 -> 成立的参数组（排好序，结果每次一样）；同一个状态连着问只算一次。"""
+        if self._indexed[0] is not state:
+            index: Dict[str, List[Tuple[str, ...]]] = {}
+            for f in sorted(state):
+                p, a = _fact(f)
+                index.setdefault(p, []).append(a)
+            self._indexed = (state, index)
+        return self._indexed[1]
+
+    def initial(self, problem: str) -> frozenset:
+        m = re.search(r"\(:init(.*?)\)\s*\(:goal", problem, re.S)
+        if not m:
+            raise _NoRefine("no init")
+        facts = set()
+        for line in m.group(1).splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("(="):
+                raise _NoRefine("numeric")
+            facts.add(line.lower())
+        return frozenset(facts)
+
+    def _of_type(self, typ: str) -> List[str]:
+        if typ not in self.types:
+            self.types[typ] = sorted(o.id.lower() for o in self.comp.objs.values() if self.comp._fits(o, typ))
+        return self.types[typ]
+
+    def groundings(self, s: Schema, bind: Dict[str, str], state: frozenset):
+        """s 在 state 里做得了的参数取值（变量 -> 对象，小写）：按正的条件去对事实，剩下的按类型枚举。"""
+        lits = []
+        for l in s.pre:
+            if l.numeric:
+                raise _NoRefine("numeric")
+            lits.append(l)
+        pos = [l for l in lits if not l.neg and l.sym != "=" and not l.text.startswith("(not")]
+        rest = [l for l in lits if l not in pos]
+        index = self._index(state)
+        types: Dict[str, str] = {}
+        for v, t in s.params:
+            types.setdefault(v.lower(), t)
+
+        def holds(l: Lit, b: Dict[str, str]) -> bool:
+            g = _ground(l.text, b)
+            if l.sym == "=":
+                neg = l.neg
+                if g.startswith("(not "):
+                    g, neg = g[5:-1].strip(), not neg
+                a = _fact(g)[1]
+                return len(a) == 2 and (a[0] == a[1]) != neg
+            if g.startswith("(not "):  # 写成 (not (p ...)) 的条件
+                return (g[5:-1].strip() in state) == l.neg
+            return (g in state) != l.neg
+
+        def match(i: int, b: Dict[str, str]):
+            if i == len(pos):
+                free = [v for v in types if v not in b]
+                for combo in _product([self._of_type(types[v]) for v in free]):
+                    full = dict(b, **dict(zip(free, combo)))
+                    if all(holds(l, full) for l in rest):
+                        yield full
+                return
+            p, want = _fact(_ground(pos[i].text, b))
+            for args in index.get(p, ()):
+                if len(args) != len(want):
+                    continue
+                nb = dict(b)
+                ok = True
+                for w, a in zip(want, args):
+                    if w.startswith("?"):
+                        if nb.setdefault(w, a) != a:
+                            ok = False
+                            break
+                    elif w != a:
+                        ok = False
+                        break
+                if ok:
+                    yield from match(i + 1, nb)
+
+        yield from match(0, {k.lower(): v.lower() for k, v in bind.items()})
+
+    @staticmethod
+    def apply(s: Schema, b: Dict[str, str], state: frozenset) -> frozenset:
+        dels, adds = set(), set()
+        for e in s.eff:
+            g = _ground(e.text, b)
+            if g.startswith("(not "):
+                dels.add(g[5:-1].strip())
+            elif g.startswith(("(increase", "(decrease", "(assign", "(when", "(forall")):
+                raise _NoRefine("effect")
+            else:
+                adds.add(g)
+        return frozenset((state - dels) | adds)
+
+    def step(self, s: Schema, b: Dict[str, str]) -> PlanStep:
+        args = []
+        for v in dict.fromkeys(v.lower() for v, _ in s.params):
+            if v not in b:
+                raise _NoRefine("unbound")
+            args.append(self.ids.get(b[v], b[v]))
+        return s.name, args
+
+
+MAX_REPAIRS = 3  # 一份计划最多单独补几段（再多不如整个求一次）
+
+
+def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
+            blocked: Optional[List[str]] = None, allowed: Optional[Set[str]] = None) -> Optional[List[PlanStep]]:
+    """上层计划 → 完整 domain 上的原始计划（schema 名 + 对象 id），补上走路；补不出来 None。
+
+    某一步走路也做不了（门锁着、缺一样东西……）：单独规划"让这一步做得了"（_enable），接在它前面，
+    再接着照上层计划做；最后目标还没达成，同样单独补一段。单独规划只用 allowed 里的动作
+    （排除用的名字；下层能用的那些：上层挑中的办法、走路、开路），不给就都能用。
+    要去的地方怎么都到不了，地点 id 记进 blocked（调用方说"你去不了 L"）。"""
+    comp = compiled.compiler
+    by_name = {s.name.lower(): s for s in comp.all_schemas()}
+    walk = [s for s in comp.schemas if _exclude_name(s) in ab.spatial_only]
+    usable = [s for s in comp.schemas if allowed is None or _exclude_name(s) in allowed]
+    sim = _Sim(comp)
+    me = comp.by_name.get(comp.character, comp.character).lower()
+    repairs = 0
+
+    def walk_to(state: frozenset, s: Schema, bind: Dict[str, str], target: str):
+        """广度优先：走到 s 做得了为止（原地做得了就不走）。返回 ((状态, 走的路, 参数) 或 None, 走没走到过 target)。"""
+        at = f"(located-at {me} {target})" if target else ""
+        seen, frontier, reached = {state}, deque([(state, [])]), False
+        while frontier:
+            cur, path = frontier.popleft()
+            reached = reached or (bool(at) and at in cur)
+            b = next(sim.groundings(s, bind, cur), None)
+            if b is not None:
+                return (cur, path, b), True
+            for w in walk:
+                for wb in sim.groundings(w, {}, cur):
+                    nxt = sim.apply(w, wb, cur)
+                    if nxt not in seen:
+                        if len(seen) >= REFINE_MAX_STATES:
+                            raise _NoRefine("too many states")
+                        seen.add(nxt)
+                        frontier.append((nxt, path + [(w, wb)]))
+        return None, reached
+
+    def doable(state: frozenset, s: Schema, bind: Dict[str, str], target: str):
+        """走过去就做得了 → 那样；不然单独规划一段让它做得了，接在前面。返回 (补上的步骤, (状态, 走的路, 参数)) 或 None。"""
+        nonlocal repairs
+        hit, reached = walk_to(state, s, bind, target)
+        if hit is not None:
+            return [], hit
+        if repairs >= MAX_REPAIRS:
+            return None
+        repairs += 1
+        got = _enable(compiled, sim, by_name, usable, state, s, bind)
+        if got is None:
+            if target and not reached and blocked is not None:
+                blocked.append(sim.ids.get(target, target))
+            return None
+        steps, state = got
+        hit, _ = walk_to(state, s, bind, target)
+        return (steps, hit) if hit is not None else None
+
+    try:
+        state = sim.initial(compiled.problem)
+        out: List[PlanStep] = []
+        for name, args in upper:
+            key = str(name).lower()
+            s = by_name.get(key)
+            if s is None:
+                return None
+            names = ab.params.get(key) if not s.goal else list(dict.fromkeys(v for v, _ in s.params))
+            if names is None or len(names) != len(args):
+                return None
+            bind = {v: str(a) for v, a in zip(names, args)}
+            pos, const = ab.site.get(key, (-1, ""))
+            target = (const or (str(args[pos]) if 0 <= pos < len(args) else "")).lower()
+            got = doable(state, s, bind, target)
+            if got is None:
+                return None
+            steps, (state, path, b) = got
+            out += steps + [sim.step(w, wb) for w, wb in path]
+            if s.goal:
+                return out
+            out.append(sim.step(s, b))
+            state = sim.apply(s, b, state)
+        # 上层计划里没写到达目标那一步：目标要是还没达成，也单独补一段
+        for g in comp.goals:
+            got = doable(state, g, {}, "")
+            if got is not None:
+                steps, (state, path, _) = got
+                return out + steps + [sim.step(w, wb) for w, wb in path]
+        return None
+    except _NoRefine:
+        return None
+
+
+def _bind_text(text: str, bind: Dict[str, str]) -> str:
+    return _TOK.sub(lambda m: bind.get(m.group(0), m.group(0)), text)
+
+
+def _enable(compiled: Compiled, sim: "_Sim", by_name: Dict[str, Schema], usable: List[Schema],
+            state: frozenset, s: Schema, bind: Dict[str, str]) -> Optional[Tuple[List[PlanStep], frozenset]]:
+    """单独规划"从这个状态到 s 做得了"：用编译器同一套 schema（只留 usable），初始状态换成模拟到这里的，
+    目标换成一个临时的到达动作，条件就是 s 的条件（上层定了的参数代进去，没定的留作参数）。
+    计划在模拟里照做一遍核对。规划不出来 None。"""
+    from solver import solve_pddl
+
+    comp = compiled.compiler
+    orig = {k: sim.ids.get(str(v).lower(), str(v)) for k, v in bind.items()}  # 变量 -> 对象 id（原来的写法）
+    params, seen = [], set()
+    for v, t in s.params:
+        if v not in orig and v not in seen:
+            seen.add(v)
+            params.append((v, t))
+    goal = Schema("enable-step", "", params, [],
+                  [replace(l, text=_bind_text(l.text, orig)) for l in s.pre],
+                  [Eff("(goal-reached)", "goal-reached")], goal=True)
+    old = comp.schemas, comp.goals
+    comp.schemas, comp.goals = usable, [goal]
+    try:
+        domain = comp.domain()
+        used = {pred.lower(): pred for pred in comp._used() if pred in comp.preds}  # 子 domain 里声明了的谓词
+    finally:
+        comp.schemas, comp.goals = old
+    head = re.match(r"\(define \(domain (\S+)\)", domain)
+    facts = []
+    for f in sorted(state):
+        p, a = _fact(f)
+        if p in used and p != "goal-reached":
+            facts.append("(" + " ".join([used[p]] + [sim.ids.get(x, x) for x in a]) + ")")
+    problem = (f"(define (problem enable-{s.name.lower()})\n  (:domain {head.group(1) if head else 'aitown3-compiled'})\n"
+               "  (:init\n    " + "\n    ".join(facts) + ")\n"
+               "  (:goal (goal-reached)))\n")
+    res = solve_pddl(domain, problem, engines=["unified_planning"])
+    if not res.get("success"):
+        return None
+    steps: List[PlanStep] = []
+    for name, args in res.get("plan") or []:
+        if str(name).lower() == "enable-step":
+            break
+        sch = by_name.get(str(name).lower())
+        if sch is None:
+            raise _NoRefine("unknown step")
+        names = list(dict.fromkeys(v.lower() for v, _ in sch.params))
+        if len(names) != len(args):
+            raise _NoRefine("arity")
+        b = next(sim.groundings(sch, dict(zip(names, (str(a).lower() for a in args))), state), None)
+        if b is None:
+            raise _NoRefine("sub-plan doesn't hold")
+        steps.append(sim.step(sch, b))
+        state = sim.apply(sch, b, state)
+    return steps, state
+
+
 # ---------- 入口 ----------
+
+def _goal_list(goal: Any) -> List[Dict[str, Any]]:
+    return [dict(c) for c in ([goal] if isinstance(goal, dict) else list(goal or []))]
+
 
 def one_step(goal: Any, snap: Snapshot, character: str) -> List[Dict[str, Any]]:
     """上层只往目标迈一步：计数类的条件（工地还缺 6 根，目标缺 ≤ 0）放宽成"缺 ≤ 5"。
@@ -434,15 +760,37 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
         out.error = f"upper: {res.get('error') or 'no plan'}"
         return out
     out.upper = list(res.get("plan") or [])
-    out.gaps = _gaps(compiled, ab, out.upper, hidden)
+    out.gaps = _gaps(compiled, ab, out.upper, hidden, past_locks=True)
     if out.gaps:
         out.error = "; ".join(g.text() for g in out.gaps)
         return out
 
     # 下层：上层没用到的办法都排除（只剩空间的动作永远保留），按完整 domain 求一次
     used = {ab.base[n.lower()] for n, _ in out.upper if n.lower() in ab.base}
-    unused = sorted({b for b in ab.base.values() if b not in used} - ab.spatial_only)
+    # 开路的动作（开锁）跟走路一样留给下层：上层看不见路，挑不中它
+    unused = sorted({b for b in ab.base.values() if b not in used} - ab.spatial_only - ab.opens_way)
     out.excluded = unused
+    # 上层解的就是整个目标（不是计数类只迈一步）：照上层计划补上走路就是下层，不用再求一次
+    if REFINE and one_step(goal, snap, character) == _goal_list(goal):
+        blocked: List[str] = []
+        allowed = (set(used) | ab.spatial_only | ab.opens_way) - hidden  # 跟下面按完整 domain 求解时能用的一样
+        raw = _refine(compiled, ab, out.upper, blocked, allowed)
+        if raw is None and blocked:
+            # 锁着的门开不了（没有钥匙……）：跟以前一样说去不了那里
+            out.gaps = [Gap("reach", ab.loc_name.get(blocked[0], blocked[0]))]
+            out.error = out.gaps[0].text()
+            out.timings["lower"] = (time.perf_counter() - t1) * 1000
+            return out
+        if raw is not None:
+            comp = compiled.compiler
+            out.lower_domain, out.lower_problem = compiled.domain, compiled.problem
+            out.success, out.refined, out.plan = True, True, comp.decode(raw)
+            try:
+                out.ledger = trace(comp, raw, character)
+            except Exception:  # noqa: BLE001  （算不出账不影响计划）
+                out.ledger = None
+            out.timings["lower"] = (time.perf_counter() - t1) * 1000
+            return out
     low_cfg = load_config(overrides)
     low_cfg.exclude_actions = low_cfg.exclude_actions | hidden | set(unused)
     # 下层不看代价：她自己值钱的东西、上层没挑中的，先不给下层用（不然它照样就近交出口袋里那碗）；
