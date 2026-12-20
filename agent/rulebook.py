@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -108,6 +110,22 @@ def _value(v: Any) -> Optional[str]:
 _parts_memo: Dict[Any, Tuple[Any, List[str]]] = {}
 
 
+# 按范围问规则（规划时：knowledge.rule_scope）：这些名字之外的人、东西、地点不读进事实，
+# 只碰到范围外一头的边照读（谁拥有她看得到的东西）；别的标签（约定、阵营……）照旧整个读
+SCOPED_LABELS = ("Person", "Item", "Location")
+_scope: "contextvars.ContextVar[Optional[frozenset]]" = contextvars.ContextVar("rule_scope", default=None)
+
+
+@contextlib.contextmanager
+def scoped(names: Optional[Iterable[str]]):
+    """这段里的 ask 只看 names 这些人、东西、地点（None：照旧整个世界）。"""
+    token = _scope.set(frozenset(names) if names is not None else None)
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
 def world_facts(world, files: Tuple[str, ...], *, at: Optional[float] = None,
                 sees: Iterable[Tuple[str, str]] = (), extra: Iterable[str] = ()) -> List[str]:
     return _graph_facts(world, files, at) + [fact("g_sees", w, p) for w, p in sees] + list(extra)
@@ -134,6 +152,9 @@ def _part(world, key: Tuple[str, str], build) -> List[str]:
 
 def _graph_facts(world, files: Tuple[str, ...], at: Optional[float]) -> List[str]:
     labels, partial, rels = _reads(files)
+    scope = _scope.get()
+    if scope is not None:
+        return _scoped_facts(world, labels, partial, rels, scope) + _clock_facts(world, at)
     facts: List[str] = []
     for lab, keys in partial.items():
         facts += _part(world, ("some", lab), lambda lab=lab, keys=keys: _some_facts(world, lab, keys))
@@ -141,6 +162,11 @@ def _graph_facts(world, files: Tuple[str, ...], at: Optional[float]) -> List[str
         facts += _part(world, ("label", lab), lambda lab=lab: _label_facts(world, lab, labels))
     for t, to in rels:
         facts += _part(world, ("rel", t), lambda t=t, to=to: _rel_facts(world, t, to))
+    return facts + _clock_facts(world, at)
+
+
+def _clock_facts(world, at: Optional[float]) -> List[str]:
+    facts: List[str] = []
     if at is None:
         rows = world.run_query("MATCH (m:WorldMeta {name: 'WorldMeta'}) RETURN m.sim_time AS t LIMIT 1") or []
         at = rows[0]["t"] if rows and rows[0].get("t") is not None else None
@@ -150,10 +176,28 @@ def _graph_facts(world, files: Tuple[str, ...], at: Optional[float]) -> List[str
     return facts
 
 
-def _some_facts(world, lab: str, keys: List[str]) -> List[str]:
+def _scoped_facts(world, labels: List[str], partial: Dict[str, List[str]], rels, scope: frozenset) -> List[str]:
+    """同 _graph_facts 的那几份，只是人、东西、地点只读范围里的（不进缓存：范围每次不一样）。"""
+    names = sorted(scope)
+    facts: List[str] = []
+    for lab, keys in partial.items():
+        facts += _some_facts(world, lab, keys, names if lab in SCOPED_LABELS else None)
+    for lab in labels:
+        facts += _label_facts(world, lab, labels, names if lab in SCOPED_LABELS else None)
+    for t, to in rels:
+        facts += _rel_facts(world, t, to, names)
+    return facts
+
+
+def _in_scope(var: str, scope: Optional[List[str]]) -> str:
+    return f" AND {var}.name IN $scope" if scope is not None else ""
+
+
+def _some_facts(world, lab: str, keys: List[str], scope: Optional[List[str]] = None) -> List[str]:
     out: List[str] = []
     for r in world.run_query(
-        f"MATCH (n:`{lab}`) WHERE n.name IS NOT NULL RETURN n.name AS id, [k IN $keys | [k, n[k]]] AS kv", keys=keys,
+        f"MATCH (n:`{lab}`) WHERE n.name IS NOT NULL{_in_scope('n', scope)} "
+        "RETURN n.name AS id, [k IN $keys | [k, n[k]]] AS kv", keys=keys, scope=scope,
     ) or []:
         out.append(fact("g_node", lab, r["id"]))
         for k, v in r["kv"] or []:
@@ -163,11 +207,12 @@ def _some_facts(world, lab: str, keys: List[str]) -> List[str]:
     return out
 
 
-def _label_facts(world, lab: str, labels: List[str]) -> List[str]:
+def _label_facts(world, lab: str, labels: List[str], scope: Optional[List[str]] = None) -> List[str]:
     """整个读的标签：节点和全部属性（一个节点有好几个要读的标签时，属性只在排第一的标签下记一次）。"""
     out: List[str] = []
     for r in world.run_query(
-        f"MATCH (n:`{lab}`) WHERE n.name IS NOT NULL RETURN labels(n) AS ls, n.name AS id, properties(n) AS props"
+        f"MATCH (n:`{lab}`) WHERE n.name IS NOT NULL{_in_scope('n', scope)} "
+        "RETURN labels(n) AS ls, n.name AS id, properties(n) AS props", scope=scope,
     ) or []:
         out.append(fact("g_node", lab, r["id"]))
         if min(x for x in r["ls"] if x in labels) != lab:
@@ -179,14 +224,25 @@ def _label_facts(world, lab: str, labels: List[str]) -> List[str]:
     return out
 
 
-def _rel_facts(world, t: str, to: Tuple[str, ...] = ()) -> List[str]:
-    """这种关系的边；to 不空就只要指向这些标签的（缓存仍按关系类型失效：宁可多读）。"""
+def _rel_facts(world, t: str, to: Tuple[str, ...] = (), scope: Optional[List[str]] = None) -> List[str]:
+    """这种关系的边；to 不空就只要指向这些标签的（缓存仍按关系类型失效：宁可多读）。
+    scope：只要至少一头在范围里的边，或两头都不是人、东西、地点的（约定、阵营之间的）。"""
     out: List[str] = []
     where = f" AND ({' OR '.join(f'b:`{lab}`' for lab in to)})" if to else ""
-    for r in world.run_query(
-        f"MATCH (a)-[r:`{t}`]->(b) WHERE a.name IS NOT NULL AND b.name IS NOT NULL{where} "
-        "RETURN a.name AS a, b.name AS b, properties(r) AS props"
-    ) or []:
+    if scope is None:
+        query = (f"MATCH (a)-[r:`{t}`]->(b) WHERE a.name IS NOT NULL AND b.name IS NOT NULL{where} "
+                 "RETURN a.name AS a, b.name AS b, properties(r) AS props")
+    else:  # 从范围里的名字出发（按标签的名字索引），不扫这种关系的全部边
+        ret = " RETURN a.name AS a, b.name AS b, properties(r) AS props"
+        parts = [f"MATCH (a:`{lab}`)-[r:`{t}`]->(b) WHERE a.name IN $scope AND b.name IS NOT NULL{where}{ret}"
+                 for lab in SCOPED_LABELS]
+        parts += [f"MATCH (a)-[r:`{t}`]->(b:`{lab}`) WHERE b.name IN $scope AND a.name IS NOT NULL{where}{ret}"
+                  for lab in SCOPED_LABELS]
+        pil = lambda v: " OR ".join(f"{v}:`{lab}`" for lab in SCOPED_LABELS)  # noqa: E731
+        parts.append(f"MATCH (a)-[r:`{t}`]->(b) WHERE a.name IS NOT NULL AND b.name IS NOT NULL{where} "
+                     f"AND NOT ({pil('a')}) AND NOT ({pil('b')}){ret}")
+        query = " UNION ".join(parts)
+    for r in world.run_query(query, scope=scope) or []:
         pairs = [f"{atom(k)}-{_value(v)}" for k, v in (r["props"] or {}).items() if _value(v) is not None]
         out.append(f"g_rel({atom(t)}, {atom(r['a'])}, {atom(r['b'])}, [{', '.join(pairs)}])")
     return out

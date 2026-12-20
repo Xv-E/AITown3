@@ -230,17 +230,177 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
             out.objects[name] = (label, props)
     # 箱子里的东西：箱子在她知道的地方，而且是她的或没主的，就知道里面有什么（自己家的箱子心里有数）。
     # 别人的箱子不算：里面有什么她不知道，也不该去翻。店面容器（shop: true，diner 柜台）例外：东西摆在外面卖。
+    # 箱子里的箱子：一层一层往里，直到没有新的（以前只过一遍，里层的进不进得来看集合的遍历顺序，每次运行可能不一样）
     owner = {b: a for a, b in snap.edges.get("OWNS", ())}
-    for box, name in snap.edges.get("CONTAINS", ()):
-        shop = bool(((out.objects.get(box) or ("", {}))[1] or {}).get("shop"))
-        if box in out.objects and name in snap.objects and (shop or owner.get(box, me) == me):
-            out.objects[name] = snap.objects[name]
+    pairs = sorted(snap.edges.get("CONTAINS", ()))
+    grew = True
+    while grew:
+        grew = False
+        for box, name in pairs:
+            if name in out.objects or box not in out.objects or name not in snap.objects:
+                continue
+            shop = bool(((out.objects.get(box) or ("", {}))[1] or {}).get("shop"))
+            if shop or owner.get(box, me) == me:
+                out.objects[name] = snap.objects[name]
+                grew = True
     for rel, pairs in snap.edges.items():
         kept = {(a, b) for a, b in pairs if a in out.objects and b in out.objects}
         if kept:
             out.edges[rel] = kept
     _believed_doors(snap, out, k)
     return out
+
+
+CONTAINER_DEPTH = 64  # 箱子里的箱子往里读到底（filter_snapshot 也是一层层到底）；只是防环的上限
+
+
+def load_known_snapshot(world: Any, me: str, k: Knowledge) -> Any:
+    """按范围从图里读规划快照：只读 filter_snapshot 会留下的（和它判断时要看的），不读整个世界。
+    filter_snapshot(load_known_snapshot(...)) 跟 filter_snapshot(load_snapshot(...)) 一样，
+    读的量只跟她知道多少有关（知道的地点、在那里的人、信念里的东西），跟世界多大无关。
+    全知的人照旧读整个世界（compiler.load_snapshot）。
+
+    读的是：她知道的地点、她在的地方和隔壁；这些地方的人（和她自己）；他们手上的东西（算钱、她自己的）；
+    这些地方的固定设施；信念里的东西；以上东西里装的（一层层往里到底）；
+    这些东西之间的关系边，和谁拥有它们（OWNS：主人不在范围里也要读，不然别人的箱子会被当成她的）。"""
+    from compiler import load_snapshot
+
+    if k.omniscient:
+        return load_snapshot(world)
+    row = (world.run_query(
+        """
+        MATCH (me:Person {name: $me})
+        OPTIONAL MATCH (me)-[:LOCATED_AT]->(h:Location)
+        OPTIONAL MATCH (h)-[:ADJACENT_TO]->(n)
+        WHERE n:Person OR n:Item OR n:Location
+        RETURN h.name AS here, collect(DISTINCT n.name) AS near
+        """, me=me) or [{}])[0]
+    places = set(k.places) | {p for p in [row.get("here")] + list(row.get("near") or []) if p}
+    return _read_range(world, me, places, k.items, every_item=False)
+
+
+def area_places(world: Any, me: str, hops: int, also: Iterable[str] = ()) -> Set[str]:
+    """她所在的地方往外 hops 步以内的地点（真实的连通，不看信念），加上 also。"""
+    here = current_location(world, me)
+    out = set(also)
+    frontier = {here} if here else set()
+    seen = set(frontier)
+    for _ in range(max(0, hops)):
+        if not frontier:
+            break
+        nxt = {r["n"] for r in world.run_query(
+            "MATCH (l:Location)-[:ADJACENT_TO]-(n:Location) WHERE l.name IN $ls RETURN DISTINCT n.name AS n",
+            ls=sorted(frontier)) or [] if r.get("n")}
+        frontier = nxt - seen
+        seen |= nxt
+    return out | seen
+
+
+def load_area_snapshot(world: Any, me: str, places: Iterable[str]) -> Any:
+    """这几个地方的真实情况（和 compiler.load_snapshot 一样不看信念）：地点、在那里的人、
+    那里的东西（全部，不只是固定设施）、人手上的、里面装的。按范围读，跟世界多大无关。"""
+    return _read_range(world, me, set(places), {}, every_item=True)
+
+
+def _read_range(world: Any, me: str, places: Set[str], believed: Any, *, every_item: bool) -> Any:
+    from compiler import Snapshot
+
+    snap = Snapshot()
+    for r in world.run_query(
+        "MATCH (l:Location) WHERE l.name IN $places RETURN l.name AS name, properties(l) AS props",
+        places=sorted(places)) or []:
+        snap.objects[r["name"]] = ("Location", dict(r["props"] or {}))
+    people = world.run_query(
+        """
+        MATCH (p:Person) WHERE p.name = $me
+        RETURN p.name AS name, properties(p) AS props
+        UNION
+        MATCH (l:Location)<-[:LOCATED_AT]-(p:Person) WHERE l.name IN $places
+        RETURN p.name AS name, properties(p) AS props
+        """, me=me, places=sorted(places)) or []
+    for r in people:
+        if r.get("name"):
+            snap.objects[r["name"]] = ("Person", dict(r["props"] or {}))
+    names = sorted(n for n, (lab, _) in snap.objects.items() if lab == "Person")
+    seed = world.run_query(
+        """
+        MATCH (p:Person)-[:HAS_ITEM]->(i:Item) WHERE p.name IN $people RETURN i.name AS name
+        UNION
+        MATCH (l:Location)<-[:LOCATED_AT]-(i:Item) WHERE l.name IN $places AND ($every OR i.portable = false)
+        RETURN i.name AS name
+        UNION
+        MATCH (i:Item) WHERE i.name IN $believed RETURN i.name AS name
+        """, people=names, places=sorted(places), believed=sorted(believed), every=every_item) or []
+    items = {r["name"] for r in seed if r.get("name")}
+    frontier = set(items)
+    for _ in range(CONTAINER_DEPTH):
+        if not frontier:
+            break
+        inner = {r["name"] for r in world.run_query(
+            "MATCH (b:Item)-[:CONTAINS]->(i:Item) WHERE b.name IN $boxes RETURN DISTINCT i.name AS name",
+            boxes=sorted(frontier)) or [] if r.get("name")}
+        frontier = inner - items
+        items |= inner
+    items_l = sorted(items)
+    for r in world.run_query(
+        "MATCH (i:Item) WHERE i.name IN $items RETURN i.name AS name, properties(i) AS props", items=items_l) or []:
+        snap.objects[r["name"]] = ("Item", dict(r["props"] or {}))
+    for r in world.run_query(
+        """
+        MATCH (n:Person)-[:LOCATED_AT]->(l:Location) WHERE n.name IN $people RETURN n.name AS n, l.name AS l
+        UNION ALL
+        MATCH (n:Item)-[:LOCATED_AT]->(l:Location) WHERE n.name IN $items RETURN n.name AS n, l.name AS l
+        """, people=names, items=items_l) or []:
+        snap.location[r["n"]] = r["l"]
+    for r in world.run_query(
+        "MATCH (p:Person)-[:HAS_ITEM]->(i:Item) WHERE i.name IN $items RETURN p.name AS p, i.name AS i",
+        items=items_l) or []:
+        snap.holder[r["i"]] = r["p"]
+    every = sorted(snap.objects)
+    for lab in ("Location", "Person", "Item"):
+        for r in world.run_query(
+            f"""
+            MATCH (a:{lab}) WHERE a.name IN $names
+            MATCH (a)-[r]->(b) WHERE (b:Person OR b:Item OR b:Location) AND b.name IN $names
+              AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'KNOWS', 'READ']
+            RETURN type(r) AS t, a.name AS a, b.name AS b
+            """, names=every) or []:
+            snap.edges.setdefault(str(r["t"]), set()).add((r["a"], r["b"]))
+    for r in world.run_query(
+        """
+        MATCH (o)-[:OWNS]->(i:Item) WHERE i.name IN $items AND (o:Person OR o:Item OR o:Location)
+        RETURN o.name AS a, i.name AS b
+        """, items=items_l) or []:
+        snap.edges.setdefault("OWNS", set()).add((r["a"], r["b"]))
+    return snap
+
+
+def rule_scope(world: Any, raw: Any) -> Set[str]:
+    """规划时问规则（交易：谁卖什么、在哪成交）的范围：load_known_snapshot 读到的那些名字，
+    加上这些人拥有的东西（店面容器）、里面装的、和它们所在的地方——卖家的货可能摆在别处的柜台上，
+    规则挑哪一件、在哪成交要和读整个世界时一样。范围外的人和东西规则看不见（她不知道的地方成交不了）。"""
+    names = set(raw.objects)
+    people = sorted(n for n, (lab, _) in raw.objects.items() if lab == "Person")
+    owned = {r["name"] for r in world.run_query(
+        "MATCH (p:Person)-[:OWNS]->(i:Item) WHERE p.name IN $people RETURN DISTINCT i.name AS name",
+        people=people) or [] if r.get("name")} - names
+    frontier, items = set(owned), set(owned)
+    for _ in range(CONTAINER_DEPTH):
+        if not frontier:
+            break
+        inner = {r["name"] for r in world.run_query(
+            "MATCH (b:Item)-[:CONTAINS]->(i:Item) WHERE b.name IN $boxes RETURN DISTINCT i.name AS name",
+            boxes=sorted(frontier)) or [] if r.get("name")}
+        frontier = inner - items - names
+        items |= inner
+    names |= items
+    if items:
+        for r in world.run_query(
+            "MATCH (i:Item)-[:LOCATED_AT]->(l:Location) WHERE i.name IN $items RETURN DISTINCT l.name AS l",
+            items=sorted(items)) or []:
+            if r.get("l"):
+                names.add(r["l"])
+    return names
 
 
 def _door_sides(snap: Any, name: str, props: Dict[str, Any]) -> Optional[Tuple[str, str]]:
@@ -252,7 +412,8 @@ def _believed_doors(snap: Any, out: Any, k: Knowledge) -> None:
     """门按她的信念：上次看到锁着就当锁着（两边不通），没见过 / 看到开着就当开着（两边通）。
     规划器看到的 is-locked（门的 locked）和 ADJACENT_TO 都换成信念；真相要走到门前才知道。"""
     adj = set(out.edges.get("ADJACENT_TO", set()))
-    for name, (label, props) in list(out.objects.items()):
+    # 按名字排：同一对地方有好几扇门时，结果不看对象读进来的先后
+    for name, (label, props) in sorted(out.objects.items()):
         if label != "Item" or str((props or {}).get("item_kind") or "").lower() != "door":
             continue
         sides = _door_sides(snap, name, props or {})

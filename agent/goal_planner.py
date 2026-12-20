@@ -1108,15 +1108,19 @@ def _plan_compiled_once(
 
     只按她知道的规划：地方、东西用信念（filter_snapshot），没读过的书里的配方不给规划器。
     连不通就如实说缺什么；去读、去找、去问由她自己（决策的大模型）决定，规划器不替她选。"""
-    from compiler import load_config, load_snapshot, plan_compiled
+    from compiler import load_config, plan_compiled
     from content import get_content
-    from knowledge import filter_snapshot, load_knowledge, news_for, unknown_actions
+    from knowledge import filter_snapshot, load_knowledge, load_known_snapshot, news_for, rule_scope, unknown_actions
 
     import money
 
     know = load_knowledge(world, character)
     # 钱数（手上几张钞票）在过滤前算：别人有没有钱买得起，和以前看得到的一样
-    snap = filter_snapshot(money.with_cash_counts(load_snapshot(world)), character, know)
+    # 按范围读（她知道的那些），不读整个世界：结果跟读整个再过滤一样（knowledge.load_known_snapshot）
+    raw = load_known_snapshot(world, character, know)
+    snap = filter_snapshot(money.with_cash_counts(raw), character, know)
+    # 问规则（能做哪几笔交易）也只看这个范围：范围外的人在她不知道的地方，在那里成交本来就排不进计划
+    scope = None if know.omniscient else rule_scope(world, raw)
     props = (snap.objects.get(character) or ("", {}))[1]
     hidden = set() if know.omniscient else unknown_actions(props, get_content())
     # 钱单独算（agent/money.py）：主规划去掉 coins、不带挣钱的动作；规划完再算账，不够再挑挣钱的办法
@@ -1135,11 +1139,14 @@ def _plan_compiled_once(
     try:
         import asking
 
+        import rulebook
+
         gd = goal_data or {}
-        offered, offer_costs = contract_types.planning_actions(
-            world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
-            ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world),
-            todo_key=str(gd.get("todo_key") or ""))
+        with rulebook.scoped(scope):
+            offered, offer_costs = contract_types.planning_actions(
+                world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
+                ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world),
+                todo_key=str(gd.get("todo_key") or ""))
     except Exception:  # noqa: BLE001
         offered, offer_costs = [], {}
     if offered:
@@ -1274,6 +1281,7 @@ def _cheaper_without(world, character: str, conditions: List[Dict[str, Any]],
 
 
 LEAD_PLACES = 4  # 没去看过的地方最多提几个
+LEAD_HOPS = 12  # "照实情做得成"只看她附近这么多步以内（和她知道的地方）的真实情况，不读整个世界
 
 
 def _lead_text(gap: Dict[str, Any]) -> str:
@@ -1291,9 +1299,11 @@ def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]]
     out: List[Dict[str, Any]] = []
     if not hidden:
         try:
-            from compiler import load_snapshot, plan_compiled
+            from compiler import plan_compiled
+            from knowledge import area_places, load_area_snapshot
 
-            truth = load_snapshot(world)
+            known = [n for n, (label, _) in snap.objects.items() if label == "Location"]
+            truth = load_area_snapshot(world, character, area_places(world, character, LEAD_HOPS, known))
             res = plan_compiled(world, character, conditions, overrides=overrides, snapshot=truth)
             kinds: List[str] = []
             for _, args in (res.get("plan") or []) if res.get("success") else []:
