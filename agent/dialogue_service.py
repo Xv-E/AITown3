@@ -374,49 +374,45 @@ def _invoke_dialogue_primary(prompt: str) -> tuple[str, Dict[str, Any]]:
     return (raw if isinstance(raw, str) else str(raw)), info
 
 
-def npc_tools_enabled() -> bool:
-    return os.getenv("NPC_TOOLS", "0").strip().lower() in ("1", "true", "yes")
-
-
-def _invoke_dialogue_agentic(
-    prompt: str, world, me: str, other: str, location: str, *, memory=None, answer_to: str = ""
-) -> tuple[str, Dict[str, Any]]:
-    """开了 NPC_TOOLS：说话前可以先调工具查（物品 / 记忆 / 关系……）；出错退回单次调用。"""
-    if not npc_tools_enabled() or world is None or not me or _is_player_name(world, me):
-        return _invoke_dialogue_primary(prompt)
-    from npc_lookup import TOOL_HINT, build_npc_tools
-    from tool_loop import run_tool_loop
-
+def _tool_turn(
+    world,
+    me: str,
+    other: str,
+    prompt: str,
+    *,
+    phase: str,
+    memory=None,
+    loop=None,
+    can_act: bool = False,
+    answer_to: str = "",
+):
+    """me 说话前先用工具查（npc_tools，开口那句 phase="open"、回话 phase="talk"）；回话时还能动手。
+    me 没开工具（npc_tools.tools_wanted）、是玩家、出错：返回 None，调用方走单次调用。"""
+    if world is None or not me:
+        return None
     try:
-        result = run_tool_loop(
-            f"{prompt}\n\n{TOOL_HINT}",
-            build_npc_tools(world, me, other, memory=memory, location=location),
-            max_rounds=int(os.getenv("DIALOGUE_TOOL_ROUNDS", "1")),
-            time_budget=float(os.getenv("DIALOGUE_TOOL_BUDGET", "15")),
+        from npc_tools import TALK_CALLS, NpcToolbox, run_tool_loop, tools_wanted
+
+        if not tools_wanted(world, me, "talk"):
+            return None
+        box = NpcToolbox(world, me, phase=phase, memory=memory, loop=loop, partner=other, can_act=can_act)
+        return run_tool_loop(
+            prompt,
+            box,
+            meta={"speaker_a": other if phase == "talk" else me, "speaker_b": me if phase == "talk" else other,
+                  "step": "reply" if phase == "talk" else "utterance"},
+            max_calls=TALK_CALLS,
             max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
             timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
             final_note=(
-                f'Now answer what {other} just said to you: "{answer_to}". Use what you looked up '
-                "when it helps; don't change the subject to your own needs unless they asked."
+                f'Now answer what {other} just said to you: "{answer_to}". Use what you looked up when it helps; '
+                "don't change the subject to your own needs unless they asked."
                 if answer_to else f"Now say your line to {other}, using what you looked up when it helps."
             ),
         )
     except Exception as e:  # noqa: BLE001
-        logger.warning("dialogue tool loop failed, falling back: %s", e)
-        text, info = _invoke_dialogue_primary(prompt)
-        info["tool_error"] = str(e)
-        return text, info
-    info: Dict[str, Any] = {
-        "used": False,
-        "error": "",
-        "grammar_preview": "",
-        "provider": "qwen+tools",
-        "fallback_used": False,
-        "tools": result.steps,
-        "tool_rounds": result.rounds,
-        "tool_forced_final": result.forced_final,
-    }
-    return result.text, info
+        logger.warning("dialogue tools failed for %s: %s", me, e)
+        return None
 
 
 def _repair_dialogue_local_gbnf(
@@ -769,10 +765,17 @@ def _llm_speaker_utterance(
     t0 = _time.perf_counter()
     raw = ""
     try:
-        raw, ginfo = _invoke_dialogue_agentic(prompt, world, speaker_a, speaker_b, location, memory=memory)
-        meta["provider"] = ginfo.get("provider", "qwen")
-        if ginfo.get("tools"):
-            meta["tools"] = ginfo["tools"]
+        tool_run = _tool_turn(world, speaker_a, speaker_b, prompt, phase="open", memory=memory)
+        if tool_run is not None and tool_run.final:
+            raw = tool_run.final
+            meta["provider"] = f"tools:{tool_run.mode}"
+        else:
+            raw, ginfo = _invoke_dialogue_primary(prompt)
+            meta["provider"] = ginfo.get("provider", "qwen")
+        if tool_run is not None and tool_run.calls:
+            meta["tools"] = tool_run.calls
+            if tool_run.trace_id:
+                meta["tool_trace_id"] = tool_run.trace_id
     except Exception as e:
         logger.warning("speaker utterance LLM failed: %s", e)
         _record_dialogue_trace(
@@ -1643,9 +1646,10 @@ def _llm_dialogue(
     text = ""
     last_raw = ""
     primary_failed = False
-    # 工具模式（npc_tools）：先自己查包、查记忆，必要时把东西递过去，再说话
-    tool_run = _run_talk_tools(
-        world, speaker_a, speaker_b, prompt, memory=memory, loop=loop, can_act=tool_actions
+    # 工具（npc_tools）：先自己查记忆、查东西在哪，必要时把东西递过去，再说话
+    tool_run = _tool_turn(
+        world, speaker_b, speaker_a, prompt, phase="talk", memory=memory, loop=loop, can_act=tool_actions,
+        answer_to=safe_msg,
     )
     done_note = ""
     if tool_run is not None and tool_run.done:
@@ -1681,10 +1685,7 @@ def _llm_dialogue(
         if tool_run is not None and tool_run.final:
             text, gbnf_info = tool_run.final, {**gbnf_info, "provider": f"tools:{tool_run.mode}"}
         else:
-            text, gbnf_info = _invoke_dialogue_agentic(
-                prompt + (f"\n{done_note}" if done_note else ""), world, speaker_b, speaker_a, location,
-                memory=memory, answer_to=safe_msg,
-            )
+            text, gbnf_info = _invoke_dialogue_primary(prompt + (f"\n{done_note}" if done_note else ""))
         last_raw = text or ""
         if not (text or "").strip():
             primary_failed = True
@@ -1954,40 +1955,6 @@ def _llm_dialogue(
         elapsed_ms=(_time.perf_counter() - t0) * 1000,
     )
     return _with_tools(soft)
-
-
-def _run_talk_tools(
-    world,
-    speaker_a: str,
-    speaker_b: str,
-    prompt: str,
-    *,
-    memory=None,
-    loop=None,
-    can_act: bool = True,
-):
-    """speaker_b 开了工具（npc_tools.tools_wanted）就跑一轮工具循环；没开 / 出错返回 None，走原路径。"""
-    if world is None:
-        return None
-    try:
-        from npc_tools import TALK_CALLS, NpcToolbox, run_tool_loop, tools_wanted
-
-        if not tools_wanted(world, speaker_b, "talk"):
-            return None
-        box = NpcToolbox(
-            world, speaker_b, phase="talk", memory=memory, loop=loop, partner=speaker_a, can_act=can_act
-        )
-        return run_tool_loop(
-            prompt,
-            box,
-            meta={"speaker_a": speaker_a, "speaker_b": speaker_b, "step": "reply"},
-            max_calls=TALK_CALLS,
-            max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
-            timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("talk tools failed for %s: %s", speaker_b, e)
-        return None
 
 
 def _llm_unavailable_result(

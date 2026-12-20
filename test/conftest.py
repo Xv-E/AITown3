@@ -55,6 +55,13 @@ def _no_decision_model(monkeypatch):
     monkeypatch.setenv("DECISION_MODEL", "0")
 
 
+@pytest.fixture(autouse=True)
+def _no_npc_tools(monkeypatch):
+    """游戏里 NPC 工具默认开（agent/npc_tools.py）；测试默认关，免得每次说话都多一轮模型调用。
+    要测它的自己 setenv("AITOWN3_NPC_TOOLS", ...)。"""
+    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "off")
+
+
 @pytest.fixture(scope="session")
 def neo4j_world():
     """测试库（TEST_DATABASE，不是游戏用的库）；连不上 / 建不了就跳过。图测试会清空并重建它。"""

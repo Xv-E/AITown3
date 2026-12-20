@@ -924,7 +924,7 @@ def api_character_memories(name: str, limit: int = 50, query: Optional[str] = No
 
 class BrainRequest(BaseModel):
     brain: str  # llm | routine
-    # 工具调用（agent/npc_tools.py）：on | off | talk | decide；不给就不改（默认看 AITOWN3_NPC_TOOLS）
+    # 工具调用（agent/npc_tools.py）：on | off | talk | decide；不给就不改（默认看 AITOWN3_NPC_TOOLS，它默认 on）
     tools: Optional[str] = None
 
 
