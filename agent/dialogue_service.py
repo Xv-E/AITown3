@@ -2459,6 +2459,115 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
     return sorted(out, key=lambda t: int(t.get("step") or 1))
 
 
+def _thing_ids(world, what: Any) -> Dict[str, str]:
+    """一样东西的说法 → {"arch": 原型（点名了哪种才有）, "kind": 大类}。"""
+    import todos
+    from goal_planner import named_archetype
+
+    word = str(what or "").strip().lower().removeprefix("kind:").replace("_", " ")
+    if not word:
+        return {"arch": "", "kind": ""}
+    arch = named_archetype(world, word)
+    kind = ""
+    if arch:
+        try:
+            from content import get_content
+
+            kind = str((get_content().archetypes.get(arch) or {}).get("item_kind") or "").lower()
+        except Exception:  # noqa: BLE001
+            kind = ""
+    if not kind:
+        try:
+            kind = str(todos._kind(world, word) or "").lower()  # noqa: SLF001
+        except Exception:  # noqa: BLE001
+            kind = ""
+    return {"arch": arch, "kind": kind or _thing_key(word)}
+
+
+PART_DEPTH = 3  # 原料的原料（斧头 → 木头 → 木板）往下看几层
+
+
+def thing_parts(want: Dict[str, str]) -> set:
+    """做出 want 要用到的东西（类别名或原型名）：配方的材料、灶台这类站点、采集用的工具，往下看 PART_DEPTH 层。"""
+    try:
+        from content import get_content
+
+        content = get_content()
+        actions, archetypes = content.actions or {}, content.archetypes or {}
+    except Exception:  # noqa: BLE001
+        return set()
+
+    def makes(rpg: Dict[str, Any], names: set) -> bool:
+        out = (rpg.get("output") if rpg.get("system") == "craft" else rpg.get("yield")) or {}
+        arch = str(out.get("archetype") or "").lower()
+        kind = str(out.get("item_kind") or (archetypes.get(arch) or {}).get("item_kind") or "").lower()
+        return bool(names & {arch, kind} - {""})
+
+    parts: set = set()
+    frontier = {want["arch"]} if want.get("arch") else {want.get("kind") or ""}
+    frontier.discard("")
+    for _ in range(PART_DEPTH):
+        found: set = set()
+        for spec in actions.values():
+            rpg = spec.get("rpg") or {}
+            if rpg.get("system") not in ("craft", "gather") or not makes(rpg, frontier):
+                continue
+            from rpg_content import kind_options
+
+            for k in list(rpg.get("inputs") or []) + [rpg.get("station") or "", rpg.get("tool") or ""]:
+                found.update(kind_options(str(k).lower()))
+        found -= parts
+        if not found:
+            break
+        parts |= found
+        frontier = found
+    return parts
+
+
+def _asked_for(dialogue: Dict[str, Any], who: str, what: Any, ids: Dict[str, str]) -> bool:
+    """who 自己在这几句里点名要过这样东西（说出了它的名字）。"""
+    rows = [ln for ln in list(dialogue.get("_history") or []) + list(dialogue.get("lines") or [])
+            if isinstance(ln, dict) and str(ln.get("speaker") or "") == who]
+    text = " ".join(str(ln.get("text") or "") for ln in rows).lower()
+    if not text:
+        return False
+    names = {str(what or "").lower().removeprefix("kind:").replace("_", " "), ids.get("arch", "").replace("_", " ")}
+    try:
+        from content import get_content
+
+        spec = get_content().archetypes.get(ids.get("arch") or "") or {}
+        names.add(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(spec.get("name") or "")).lower())
+    except Exception:  # noqa: BLE001
+        pass
+    names = {n.strip() for n in names if len(n.strip()) >= 3}
+    return any(re.search(rf"(?<![a-z]){re.escape(n)}", text) for n in names)
+
+
+def without_parts(world, terms: List[Dict[str, Any]], dialogue: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """同一笔里，同一个人给同一个人的东西里有一样是另一样的原料或工具（菜之于一碗炖菜、灶台、斧头），
+    就是把"怎么做出来"错记成了"也要给"：去掉它；要东西的那方自己点名要了的留着。"""
+    gives = [t for t in terms if t.get("kind") == "give" and not t.get("item")]
+    if len(gives) < 2:
+        return terms
+    ids = {id(t): _thing_ids(world, t.get("what")) for t in gives}
+    drop = set()
+    for b in gives:
+        parts = thing_parts(ids[id(b)])
+        if not parts:
+            continue
+        for a in gives:
+            if a is b or id(a) in drop or a["by"] != b["by"] or a["for"] != b["for"]:
+                continue
+            mine = {ids[id(a)]["arch"], ids[id(a)]["kind"]} - {""}
+            theirs = {ids[id(b)]["arch"], ids[id(b)]["kind"]} - {""}
+            if mine & theirs or not mine & parts:  # 同一样东西 / 不是它的原料
+                continue
+            if not _asked_for(dialogue, str(a["for"]), a.get("what"), ids[id(a)]):
+                logger.info("deal: dropped %r (a part of %r, not asked for)", a.get("what"), b.get("what"))
+                drop.add(id(a))
+    return [t for t in terms if id(t) not in drop]
+
+
 def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
     """这次对话里谈成的约定，一律记成约定（deals.py）：谁答应谁、给东西还是做事、借出 / 准拿、要不要钱、
     谁先谁后都写在条款里。像是谈成了什么（或回话填了 promise / will_do），再问一次大模型把整笔条款列出来
@@ -2477,7 +2586,7 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     elif own:
         found = [with_reply(world, found[0], own, speaker_a, speaker_b)] + found[1:]
     for terms in found:
-        _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
+        _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, without_parts(world, terms, talk))
 
 
 def _apply_heart_outcomes(
