@@ -22,6 +22,6 @@
   "max_hops": null,
   "max_per_kind": 12,
   "knowledge": "belief",
-  "hierarchy": "diagnose",
+  "hierarchy": "plan",
   "count_items": true
 }
