@@ -1039,14 +1039,15 @@ class GameLoop:
         if self._is_player(state) or not self.trigger_driven:
             return []
         try:
-            items = [t for t in todos.load(self.world, state.agent.name) if t.get("for") and todos.doable_now(t)]
+            items = [t for t in todos.load(self.world, state.agent.name) if t.get("for")]
         except Exception:  # noqa: BLE001
             return []
         keys = {todos.key(t) for t in items}
         if state.seen_todos is None:  # 第一次看：开局就在清单上的不算新来的
             state.seen_todos = keys
             return []
-        fresh = [t for t in items if todos.key(t) not in state.seen_todos]
+        # 新记上的、现在就能办的（还没轮到 / 在等东西的那条记作见过了：轮到时另有叫醒）
+        fresh = [t for t in items if todos.key(t) not in state.seen_todos and todos.doable_now(t)]
         state.seen_todos = keys
         return [Trigger("event", "todo_new", f"{clock}: {t['for']} is counting on you: {todos.text(t)} "
                         f"(now on your to-do list).", 0.85, self.sim_time, data={"todo": todos.key(t)})
