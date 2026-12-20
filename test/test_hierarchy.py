@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -199,6 +200,32 @@ def test_the_upper_level_has_no_walking_and_counts_the_way_from_the_last_place(e
     assert res.success and res.refined, res.error
     assert [(n, a[-1]) for n, a in res.plan] == [("move", "Forest"), ("pick_up", "Forest"), ("use_on", "Forest")]
     assert "Bench2" in res.plan[-1][1]
+
+
+def test_empty_places_dont_blow_up_the_upper_level(every_pack):
+    import hierarchy as h
+
+    # 村子到森林中间一条路、路边一堆空地方：代价表还是按整张地图算路程，
+    # 但"从哪来、到哪去"只在她停得着的地方（她在的、有东西的）之间取，空地方不用两两展开
+    snap = _village_needing(6, logs=8)
+    road = ["Village", "R1", "R2", "R3", "Forest"]
+    edges = set()
+    for a, b in zip(road, road[1:]):
+        edges |= {(a, b), (b, a)}
+    for i, r in enumerate(road):
+        snap.objects.setdefault(r, ("Location", {}))
+        for j in range(4):
+            snap.objects[f"S{i}_{j}"] = ("Location", {})
+            edges |= {(r, f"S{i}_{j}"), (f"S{i}_{j}", r)}
+    snap.edges["ADJACENT_TO"] = edges
+    compiled, ab, res, _ = h._upper(snap, "Kai", NEED_NO_LOGS, set(), None)
+    assert res["success"]
+    assert ab.travel[("Village", "Forest")] == 4  # 路程按整张地图
+    rows = [ln for ln in ab.problem.splitlines() if "(= (cost-" in ln]
+    assert rows and not any(re.search(r"\bS\d+_\d+\b", ln) for ln in rows)  # 空地方不进代价表
+    assert len(rows) <= 60  # 25 个地点两两展开要上千行
+    res = h.plan_two_level(snap, "Kai", NEED_NO_LOGS)
+    assert res.success and len(res.plan) == 6 + 6 + 8  # 一趟：走 4 步过去、捡 6 根、走 4 步回来、交 6 根
 
 
 # ---------- 锁着的门：上层当它走得到，下层单独规划开锁，再接着做 ----------

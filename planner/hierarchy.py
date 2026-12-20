@@ -127,6 +127,41 @@ def travel_table(snap: Snapshot, places: Iterable[str]) -> Tuple[Dict[Tuple[str,
     return table, locked
 
 
+def _stops(comp: Any, me: str, here_id: str) -> Set[str]:
+    """上层她会停的地方（地点 id）：她现在在的地方、有东西的地方（谁 / 什么在那里，按数量算的东西数量不是 0），
+    动作和目标里点名的地方。不排走路的上层用不着停在空地方（在哪放下东西也只放在这几处），
+    所以"从哪来、到哪去"只在这几处之间取：两地的代价还是按整张地图算，但动作不用对每两个空地方都展开一遍。"""
+    locs = {oid for oid, o in comp.objs.items() if o.type == "location"}
+    prob = comp.problem()
+    m = re.search(r"\(:init(.*?)\)\s*\(:goal", prob, re.S)
+    lines = [ln.strip() for ln in (m.group(1) if m else "").splitlines() if ln.strip()]
+    succ = [tuple(ln.strip("()").split()[1:3]) for ln in lines if ln.startswith("(succ ")]
+    zero = {a for a, _ in succ} - {b for _, b in succ}  # 档位的 0
+    stops = {here_id}
+    for ln in lines:
+        if ln.startswith(("(adjacent-to ", f"(located-at {me} ", "(succ ")):
+            continue
+        if ln.startswith("(="):
+            mm = re.match(r"\(=\s*\((.*?)\)\s*(\S+)\)$", ln)
+            if not mm:
+                continue
+            try:
+                if float(mm.group(2)) == 0:
+                    continue
+            except ValueError:
+                pass
+            toks = mm.group(1).split()
+        else:
+            toks = ln.strip("()").split()
+        if any(t in zero for t in toks):
+            continue
+        stops |= {t for t in toks[1:] if t in locs}
+    for sch in comp.all_schemas():
+        for text in [l.text for l in sch.pre] + [e.text for e in sch.eff]:
+            stops |= {t for t in _TOK.findall(text) if t in locs}
+    return stops
+
+
 @dataclass
 class _Abstract:
     domain: str
@@ -179,6 +214,8 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     travel = {(a, b): by_name[(loc_name[a], loc_name[b])] for a in loc_name for b in loc_name}
     dist = {oid: min(UNREACHABLE, travel[(here_id, oid)] + 1) for oid in loc_name}
     behind_lock = {oid for oid in loc_name if (here, loc_name[oid]) in locked_pairs}
+
+    stops = _stops(comp, me, here_id)
 
     def leg(a: str, b: str) -> int:
         """从 a 到 b 再做一步的代价。"""
@@ -264,7 +301,9 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
                 else:
                     const = where[0]
                     to = const
-                pre = pre + [Lit(f"(located-at {me} {frm})", "located-at")]
+                pre = pre + [Lit(f"(located-at {me} {frm})", "located-at"), Lit(f"(stop {frm})", "stop")]
+                if site_var:
+                    pre.append(Lit(f"(stop {site_var})", "stop"))
                 if len(modes) > 1:
                     pre.append(Lit(f"(= {frm} {to})", "=", neg=True))
                 eff = eff + [Eff(f"(not (located-at {me} {frm}))", "located-at"), Eff(f"(located-at {me} {to})", "located-at")]
@@ -298,7 +337,8 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
             if args:
                 fn = f"cost-{len(funcs)}"
                 funcs.append(f"({fn}" + "".join(f" ?x{i} - {t}" for i, (_, t, _) in enumerate(args)) + ") - number")
-                pools = [[o.id for o in comp.objs.values() if comp._fits(o, t)] for _, t, _ in args]
+                pools = [[o.id for o in comp.objs.values() if comp._fits(o, t) and (use not in ("from", "site") or o.id in stops)]
+                         for _, t, use in args]
                 for combo in _product(pools):
                     v = fixed
                     frm_at = to_at = ""
@@ -336,6 +376,8 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     if ":numeric-fluents" in dom and not numeric:
         return None  # 数值（金币、库存……）还没换成档位：这一版不分层
     dom = dom.replace("(:requirements ", "(:requirements :action-costs ", 1)
+    if "(stop " in dom:
+        dom = dom.replace("  (:predicates\n", "  (:predicates\n    (stop ?a0 - location)\n", 1)
     decl = " ".join(["(total-cost) - number"] + funcs)
     if "  (:functions" in dom:  # 编译器已经有数值函数（数量）：代价函数并进去
         dom = dom.replace("  (:functions", f"  (:functions {decl}", 1)
@@ -345,7 +387,8 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     # 她在哪（上层"上一步在哪"的起点）：编译器剪枝掉了就补上
     me_at = [] if any(re.match(rf"\s*\(located-at {re.escape(me)} ", ln) for ln in lines) \
         else [f"(located-at {me} {here_id})"]
-    init = "\n    ".join(["(= (total-cost) 0)"] + me_at + values)
+    stop_facts = [f"(stop {l})" for l in sorted(stops)] if "(stop " in dom else []
+    init = "\n    ".join(["(= (total-cost) 0)"] + me_at + stop_facts + values)
     prob = "\n".join(lines).replace("  (:init\n", f"  (:init\n    {init}\n", 1)
     prob = prob.replace("  (:goal (goal-reached)))", "  (:goal (goal-reached))\n  (:metric minimize (total-cost)))")
     return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name, upper_params, behind_lock, opens_way,
