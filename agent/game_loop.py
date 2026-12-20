@@ -1043,15 +1043,22 @@ class GameLoop:
         except Exception:  # noqa: BLE001
             return []
         # 约了几日几点、还没到点的不算见过：快到点时当新来的叫醒她一次
-        keys = {todos.key(t) for t in items if not todos.too_early(t, self.sim_time)}
+        # 约好几点交东西、该先去备的：另记一个「|prep」，进备货的时段时也叫醒一次
+        name = state.agent.name
+        prep = {todos.key(t) + "|prep": t for t in items if todos.prep_now(self.world, name, t, self.sim_time)}
+        keys = {todos.key(t) for t in items if not todos.too_early(t, self.sim_time)} | set(prep)
         if state.seen_todos is None:  # 第一次看：开局就在清单上的不算新来的
             state.seen_todos = keys
             return []
         # 新记上的、现在就能办的（还没轮到 / 在等东西的那条记作见过了：轮到时另有叫醒）
         fresh = [t for t in items if todos.key(t) not in state.seen_todos and todos.doable_now(t, self.sim_time)]
+        fresh += [dict(t, _prep=True) for k, t in prep.items() if k not in state.seen_todos]
         state.seen_todos = keys
 
         def _say(t: Dict[str, Any]) -> str:
+            if t.get("_prep"):
+                return (f"{clock}: get it ready — you told {t['for']} you would {todos.text(t)}, "
+                        f"{todos.when_text(t, self.sim_time)}.")
             if todos.due_at(t) is not None:
                 return (f"{clock}: time to {todos.text(t)} — you told {t['for']} you would, "
                         f"{todos.when_text(t, self.sim_time)}.")
@@ -1077,6 +1084,9 @@ class GameLoop:
         if t.get("waiting"):
             return f"To-do {args[0]} isn't up yet: {t['waiting']}"
         if todos.too_early(t, self.sim_time):
+            if todos.prep_goal(t, state.agent.name) is not None:
+                return (f"To-do {args[0]} is booked {todos.when_text(t, self.sim_time)}: "
+                        "you have it ready, or it is too early to get it ready")
             return f"To-do {args[0]} is booked {todos.when_text(t, self.sim_time)}: not yet"
         return ""
 

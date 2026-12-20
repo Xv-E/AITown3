@@ -120,17 +120,17 @@ def describe(t: Dict[str, Any]) -> str:
     if k == "right":
         thing = t.get("item") or f"{t.get('count', 1)} {str(t.get('what') or '').replace('_', ' ')}"
         return f"{to} may use {by}'s {thing}"
+    at = ""
+    if t.get("at_t") is not None:
+        from routine import stamp
+
+        at = f" at {stamp(t['at_t'])}"
     if t.get("task"):
         said = str(t.get("said") or t["task"].get("target_entity"))
-        at = ""
-        if t.get("at_t") is not None:
-            from routine import stamp
-
-            at = f" at {stamp(t['at_t'])}"
         if said.startswith(f"tell {to} "):
             return f"{by} will {said}{at}"  # 回去告诉他：不说两遍他
         return f"{by} will {said} for {to}{at}"
-    return f"{by} will see that {_conds_text(t.get('conditions') or [])}"
+    return f"{by} will see that {_conds_text(t.get('conditions') or [])}{at}"
 
 
 def _conds_text(conds: List[Dict[str, Any]]) -> str:
@@ -258,6 +258,9 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             conds = [{"op": "has_item", "person": to, "item": f"kind:{k}", "count": base + n, "base": base}]
         g = goal(by, to, conds, step=step)
         g["what"] = str(t.get("what") or item)
+        at = _when(world, t.get("at"))
+        if at is not None:  # 约好几日几点交：之前先把东西备在自己手上，到点再交（todos.prep_goal）
+            g["at_t"] = at
         for k2 in ("state", "given"):
             if t.get(k2):
                 g[k2] = t[k2]

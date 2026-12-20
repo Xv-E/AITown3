@@ -77,3 +77,61 @@ def test_a_booked_errand_waits_until_near_the_time(town):
     assert todos.on_action(town, "Ada", "move", ["Market"], capability="travel")
     t = todos.load(town, "Ada")[0]
     assert todos.memory_note(t, done=True) == "I did what I told Bea I would: go to Market (booked for Day 2 09:00)."
+
+
+def test_a_booked_visit_is_not_done_by_already_being_there_early(town, monkeypatch):
+    import todos
+
+    town.sim_time = sim_time_of(1, 10)
+    todos.add_task(town, "Ada", "Bea", {"goal": "Go to location", "target_entity": "Market"}, now=town.sim_time,
+                   text_="go to Market", extra={"at_t": sim_time_of(2, 9)})
+    monkeypatch.setattr(todos, "_already_there", lambda *a, **k: True)
+    assert todos.review(town, "Ada") == []
+
+
+HANDOVER = {"goal": "Achieve", "conditions": [
+    {"op": "has_item", "person": "Bea", "item": "kind:bread", "count": 3, "base": 1}]}
+
+
+def test_a_booked_handover_is_got_ready_first_then_handed_over(town, monkeypatch):
+    """约好第 2 天 9 点给 Bea 两个面包：之前 6 小时内先备在自己手上，到点前一小时再交。"""
+    import todos
+
+    ready = {"Ada": False}
+    monkeypatch.setattr(todos, "_conditions_hold",
+                        lambda world, conds: conds[0]["person"] == "Ada" and ready["Ada"])
+    town.sim_time = sim_time_of(1, 10)
+    todos.add_task(town, "Ada", "Bea", HANDOVER, now=town.sim_time, text_="see that Bea has 2 bread",
+                   extra={"at_t": sim_time_of(2, 9)})
+    t = todos.load(town, "Ada")[0]
+    assert todos.prep_goal(t, "Ada") == {"goal": "Achieve", "conditions": [
+        {"op": "has_item", "person": "Ada", "item": "kind:bread", "count": 2}]}
+
+    # 还早：不备也不交
+    assert todos.candidates(town, "Ada") == [] and todos.pick(town, "Ada", ["1"]) is None
+    assert "not yet, get it ready nearer the time" in todos.lines(town, "Ada", now=town.sim_time)[0]
+
+    # 交之前 6 小时内：先去备
+    town.sim_time = sim_time_of(2, 4)
+    got = todos.candidates(town, "Ada")
+    assert len(got) == 1 and got[0]["prep"] and got[0]["conditions"][0]["person"] == "Ada"
+    assert "Get it ready" in got[0]["reason"] and "at Day 2 09:00" in got[0]["reason"]
+    assert todos.pick(town, "Ada", ["1"])["conditions"][0]["person"] == "Ada"
+    assert "get it ready first" in todos.lines(town, "Ada", now=town.sim_time)[0]
+
+    # 备好了：等到点
+    ready["Ada"] = True
+    assert todos.candidates(town, "Ada") == [] and todos.pick(town, "Ada", ["1"]) is None
+    assert "you have it ready, hand it over nearer the time" in todos.lines(town, "Ada", now=town.sim_time)[0]
+
+    # 到点前一小时：交
+    town.sim_time = sim_time_of(2, 8.25)
+    got = todos.candidates(town, "Ada")
+    assert len(got) == 1 and not got[0].get("prep") and got[0]["conditions"][0]["person"] == "Bea"
+
+
+def test_a_handover_deed_keeps_its_time_into_the_deal_term():
+    from dialogue_service import deed_term
+
+    t = deed_term("Ada", "Bea", {"do": "give", "what": "bread", "at": "tonight"}, step=1)
+    assert t["kind"] == "give" and t["at"] == "tonight"

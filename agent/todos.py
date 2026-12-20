@@ -568,6 +568,9 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     items = load(world, who)
     if not items:
         return []
+    from combat import now as _now
+
+    now = _now(world)
     keep, done = [], []
     for t in items:
         if is_chore(t):
@@ -575,7 +578,8 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
         elif is_task(t):
             if not t.get("done") and not t.get("deal") and (t.get("goal") or {}).get("conditions"):
                 t["done"] = _conditions_hold(world, t["goal"]["conditions"])  # 还东西这类：条件成立就办成了
-            if not t.get("done") and not t.get("waiting") and _already_there(world, who, t.get("goal") or {}):
+            if not t.get("done") and not t.get("waiting") and not too_early(t, now) \
+                    and _already_there(world, who, t.get("goal") or {}):
                 t["done"] = True  # 轮到「去某处」时人已经在那儿：不用走，算办成（不然没有走路这一步，永远核销不了）
             (done if t.get("done") else keep).append(t)
         elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
@@ -808,6 +812,42 @@ def when_text(todo: Dict[str, Any], now: Optional[float]) -> str:
     return f"at {stamp(at)}" + (f", {rel}" if rel else "")
 
 
+PREP_HOURS = 6.0  # 约好几点交东西：提前多久开始备（去拿、去买、去做）
+
+
+def is_handover(todo: Dict[str, Any]) -> bool:
+    """约定里「给他一样东西」那一条（目标是对方手上有）：办成看的是结果，不是动作。"""
+    g = todo.get("goal") or {}
+    conds = g.get("conditions") or []
+    return (is_task(todo) and g.get("goal") == "Achieve" and bool(conds)
+            and all(c.get("op") == "has_item" and c.get("person") == todo.get("for") for c in conds))
+
+
+def prep_goal(todo: Dict[str, Any], who: str) -> Optional[Dict[str, Any]]:
+    """约好几日几点交的东西，到点前该做的：先备在自己手上（自己手上有那么多件）。不是约了时间的交东西返回 None。"""
+    if due_at(todo) is None or not is_handover(todo):
+        return None
+    mine = []
+    for c in todo["goal"]["conditions"]:
+        item = str(c.get("item") or "")
+        want = {"op": "has_item", "person": who, "item": item}
+        if item.lower().startswith("kind:"):
+            want["count"] = max(1, int(c.get("count") or 1) - int(c.get("base") or 0))
+        mine.append(want)
+    return {"goal": "Achieve", "conditions": mine}
+
+
+def prep_now(world: Any, who: str, todo: Dict[str, Any], now: Optional[float]) -> Optional[Dict[str, Any]]:
+    """现在该去备的那件（还没到交的时候、离交不到 PREP_HOURS、手上还没备齐）；不用备返回 None。"""
+    goal = prep_goal(todo, who)
+    at = due_at(todo)
+    if goal is None or now is None or not too_early(todo, now) or float(now) < at - _hours(PREP_HOURS):
+        return None
+    if todo.get("waiting") or todo.get("blocked_by") or _conditions_hold(world, goal["conditions"]):
+        return None
+    return goal
+
+
 def doable_now(todo: Dict[str, Any], now: Optional[float] = None) -> bool:
     if too_early(todo, now):
         return False  # 约好了几点办的，还没到点
@@ -827,6 +867,11 @@ def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
     now = _now(world)
     items = [t for t in load(world, who) if doable_now(t, now)]
     out = []
+    for t in load(world, who):  # 约好几点交的东西：还没到点，先去备
+        prep = prep_now(world, who, t, now)
+        if prep is not None:
+            why = f"Get it ready: I said I'd {text(t)} {when_text(t, now)}"
+            out.append(dict(prep, reason=why[:240], confidence=0.85, source="todo", todo_key=key(t), prep=True))
     for t in items:
         if is_chore(t) or is_shift(t):
             why = f"To do: {text(t)}"
@@ -853,8 +898,11 @@ def pick(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str
     from combat import now as _now
 
     if t is None or not any(key(x) == key(t) for x in listed(load(world, who))) or t.get("waiting") \
-            or t.get("blocked_by") or too_early(t, _now(world)):
+            or t.get("blocked_by"):
         return None
+    if too_early(t, _now(world)):
+        prep = prep_now(world, who, t, _now(world))  # 交的时候还没到：能做的是先备好
+        return dict(prep, todo_key=key(t), prep=True, reason=f"Get it ready: {text(t)}") if prep else None
     return dict(goal_of(t), todo_key=key(t), reason=f"To do: {text(t)}")
 
 
@@ -900,7 +948,7 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
             else:
                 tail = f" (you promised {t['for']}{' ' + age if age else ''}{pay})"
             if due_at(t) is not None:
-                tail += f" — booked {when_text(t, now)}" + (": not yet, go nearer the time" if too_early(t, now) else "")
+                tail += f" — booked {when_text(t, now)}" + _booked_note(world, who, t, now)
         if t.get("blocked_by"):
             import deps
 
@@ -909,6 +957,19 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
                 tail += f" (tried {t['bridge_fails']} ways that fell through)"
         out.append(head + tail)
     return out
+
+
+def _booked_note(world: Any, who: str, t: Dict[str, Any], now: Optional[float]) -> str:
+    """约了时间的那条现在怎么样：还早 / 先备着 / 备好了等到点交。"""
+    if not too_early(t, now):
+        return ""
+    if prep_goal(t, who) is None:
+        return ": not yet, go nearer the time"
+    if now is not None and due_at(t) is not None and float(now) < due_at(t) - _hours(PREP_HOURS):
+        return ": not yet, get it ready nearer the time"
+    if prep_now(world, who, t, now) is None:
+        return ": you have it ready, hand it over nearer the time"
+    return ": get it ready first (fetch, buy or make it), hand it over nearer the time"
 
 
 def drop(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str, Any]]] = None,

@@ -318,6 +318,7 @@ def will_do_note() -> str:
         f"Verbs: {deed_verbs()}. "
         'If they want a deed done at a set day and time ("meet me at the market tomorrow at 9", "day 3 at 14:00"), '
         'add "at": the day and time as they said it, e.g. {"do":"go","what":"market","at":"day 3 09:00"}; '
+        'a thing to hand over at a set time goes here too: {"do":"give","what":"bread","at":"tonight"}; '
         "leave it out when any time will do. "
         "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "
         'If they pay you for it, put the cash in "price" too; they pay you first.'
@@ -2282,7 +2283,12 @@ def deed_term(by: str, for_whom: str, deed: Dict[str, str], *, step: int, things
 
     if deed.get("do") in GIVE_VERBS:
         what = _thing_key(deed.get("what"))
-        return deals.term("give", by, for_whom, what=what, step=step) if what and things else None
+        if not (what and things):
+            return None
+        t = deals.term("give", by, for_whom, what=what, step=step)
+        if deed.get("at"):
+            t["at"] = deed["at"]  # 约好几日几点交：到点前先备好
+        return t
     return deals.term("do", by, for_whom, do=deed, step=step)
 
 
