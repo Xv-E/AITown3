@@ -3,10 +3,14 @@
     plan_two_level(snap, "Ada", goal, hidden={"craft_kale_stew", ...}) -> TwoLevelResult
     diagnose(snap, "Ada", goal, hidden=...) -> [Gap(...)]
 
-上层 domain 不另写：拿编译器（compiler.py）已经编好的 schema，去掉"她自己在哪"——
-  - 删掉 (located-at <她> ?l)、adjacent-to 这两类条件和效果；只剩这些的动作（move、开门……）整个留给下层；
-  - 别的东西在哪（甘蓝在 Yard、灶台在 Cottage、Keeper 在 Yard）保留，用来算代价；
-  - 每个动作加代价：她现在的位置走到要做的地方的跳数 + 1（problem 里的 (dist ?l)）。
+上层 domain 不另写：拿编译器（compiler.py）已经编好的 schema，上层不排走路——
+  - 走路的动作（move、开门……：只剩 adjacent-to / 她自己的 located-at 的）整个留给下层，执行时再接上；
+  - adjacent-to 条件和效果删掉（不按相邻一步一步走）；别的东西在哪（甘蓝在 Yard、灶台在 Cottage）保留；
+  - 两地之间的代价是一张表（travel_table：每两个地点之间的跳数，锁着的门后面另加 DOOR_COST，
+    走不到 UNREACHABLE）；只在她停得着的地方（她在的、有东西的、点名的：_stops）之间用。
+  - TRAVEL=jump（默认）：一个 travel-jump 动作，停得着的两处之间直接过去一步，代价查表；别的动作只要她在那里、代价 1。
+    TRAVEL=from：没有改变她位置的单独动作，每个动作带上"上一步在哪"，代价 = 表里 (从哪来 → 这里) + 1（慢，见 TRAVEL）。
+    两种都是：别处的东西 = 那里的动作代价 + 两地的代价，连着几步在不同地方按实际顺路算。
   - 规划器按代价求最省的计划（fast-downward-opt），几种办法（做 / 买 / 捡……）自然在这里比。
 
 借口（只在目标链条上生成，规划器别无办法时才会用，用到哪个就缺哪个）：
@@ -18,12 +22,14 @@
 
 下层：上层解的是整个目标时（不是计数类只迈一步），上层计划就是答案，只差走路：在完整 schema 上
 照着模拟、每一步前广度优先补上走路（_refine），不再求解（省掉几百毫秒）；AITOWN3_REFINE=0 关掉。
-补不出来（或计数类），上层没用到的办法（别的配方、买卖……）用 exclude_actions 排除，按完整 domain 再求一次；
+计数类：上层没用到的办法排除，整个目标也不排走路求一次（交常驻 ENHSP），再按地图补走路（_lower_no_walk）。
+都补不出来，上层没用到的办法（别的配方、买卖……）用 exclude_actions 排除，按完整 domain 再求一次；
 只剩空间的动作（move 等）永远保留。上层有数值（:numeric-fluents）的问题这一版不处理，返回 None 让调用方走原来的路。
 """
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import time
@@ -37,7 +43,17 @@ from ledger import value as ledger_value
 
 PlanStep = Tuple[str, List[str]]
 
+# 上层先不带这些动作求（放下东西：不排走路时放下再捡回来从来不省，只在有东西要摆在某处时才用得着）；
+# 求不出来再带上求一次。不带 drop，每件东西只在它原来在的地方捡得起：上层的动作少一半多，翻译快一倍（计划一样）。
+UPPER_TRY_WITHOUT = {a for a in os.environ.get("AITOWN3_UPPER_TRY_WITHOUT", "drop").split(",") if a.strip()}
 LEARN_COST = 100  # 用一个还没学会的动作
+# 上层（和不排走路的下层）怎么算两地的代价：
+#   jump：一个"直接过去"的动作 travel-jump（任意两处停得着的地方之间一步，代价查表），别的动作只要她在那里；
+#   from：每个动作带上"上一步在哪"，代价 = 表里 (从哪来 → 这里) + 1，没有任何改变她位置的单独动作。
+# 默认 jump：量过（26 个地点的镇子，真实内容），from 让每个动作都按"每两处停得着的地方"展开一遍（13 处 → 每个动作 169 种），
+# 上层比原来慢 3–5 倍；jump 只展开那一个动作，跟原来一样快、小地图上还快一些。计划一样。
+TRAVEL = os.environ.get("AITOWN3_TRAVEL", "jump")
+JUMP = "travel-jump"
 UNREACHABLE = 99  # 她知道的路走不到的地方
 DOOR_COST = 5  # 要穿过她知道锁着的门才到得了：另加的代价（去拿钥匙、开锁，大概几步）
 MAX_COST_ROWS = 4096  # 一个代价函数最多写几行取值；交出的东西组合太多就不按件区分（省掉这一项）
@@ -101,6 +117,61 @@ def _hops(snap: Snapshot, start: Optional[str], rels: Tuple[str, ...] = ("ADJACE
     return dist
 
 
+def travel_table(snap: Snapshot, places: Iterable[str]) -> Tuple[Dict[Tuple[str, str], int], Set[Tuple[str, str]]]:
+    """两地之间的代价表：(从, 到) -> 步数（地点名）。同一个地方 0；走得到的按跳数；
+    只有穿过锁着的门才到得了的，跳数 + DOOR_COST（那一对另记进第二个返回值）；走不到 UNREACHABLE。"""
+    places = list(dict.fromkeys(places))
+    table: Dict[Tuple[str, str], int] = {}
+    locked: Set[Tuple[str, str]] = set()
+    for a in places:
+        open_ = _hops(snap, a)
+        thru = _hops(snap, a, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
+        for b in places:
+            if b in open_:
+                table[(a, b)] = open_[b]
+            elif b in thru:
+                table[(a, b)] = thru[b] + DOOR_COST
+                locked.add((a, b))
+            else:
+                table[(a, b)] = UNREACHABLE
+    return table, locked
+
+
+def _stops(comp: Any, me: str, here_id: str) -> Set[str]:
+    """上层她会停的地方（地点 id）：她现在在的地方、有东西的地方（谁 / 什么在那里，按数量算的东西数量不是 0），
+    动作和目标里点名的地方。不排走路的上层用不着停在空地方（在哪放下东西也只放在这几处），
+    所以"从哪来、到哪去"只在这几处之间取：两地的代价还是按整张地图算，但动作不用对每两个空地方都展开一遍。"""
+    locs = {oid for oid, o in comp.objs.items() if o.type == "location"}
+    prob = comp.problem()
+    m = re.search(r"\(:init(.*?)\)\s*\(:goal", prob, re.S)
+    lines = [ln.strip() for ln in (m.group(1) if m else "").splitlines() if ln.strip()]
+    succ = [tuple(ln.strip("()").split()[1:3]) for ln in lines if ln.startswith("(succ ")]
+    zero = {a for a, _ in succ} - {b for _, b in succ}  # 档位的 0
+    stops = {here_id}
+    for ln in lines:
+        if ln.startswith(("(adjacent-to ", f"(located-at {me} ", "(succ ")):
+            continue
+        if ln.startswith("(="):
+            mm = re.match(r"\(=\s*\((.*?)\)\s*(\S+)\)$", ln)
+            if not mm:
+                continue
+            try:
+                if float(mm.group(2)) == 0:
+                    continue
+            except ValueError:
+                pass
+            toks = mm.group(1).split()
+        else:
+            toks = ln.strip("()").split()
+        if any(t in zero for t in toks):
+            continue
+        stops |= {t for t in toks[1:] if t in locs}
+    for sch in comp.all_schemas():
+        for text in [l.text for l in sch.pre] + [e.text for e in sch.eff]:
+            stops |= {t for t in _TOK.findall(text) if t in locs}
+    return stops
+
+
 @dataclass
 class _Abstract:
     domain: str
@@ -109,11 +180,14 @@ class _Abstract:
     source: Dict[str, str]  # 上层 schema 名（小写）-> 内容动作名
     base: Dict[str, str]  # 上层 schema 名（小写）-> 排除用的名字
     spatial_only: Set[str]  # 只剩空间的动作（排除用的名字）
-    dist: Dict[str, int]  # 地点 id -> 代价
+    dist: Dict[str, int]  # 地点 id -> 从她现在的位置过去再做一步的代价（找缺口用）
     loc_name: Dict[str, str]  # 地点 id -> 地点名
     params: Dict[str, List[str]] = field(default_factory=dict)  # 上层 schema 名（小写）-> 参数（上层计划的参数按这个顺序）
     behind_lock: Set[str] = field(default_factory=set)  # 只有穿过锁着的门才到得了的地点 id
     opens_way: Set[str] = field(default_factory=set)  # 会开出路来的动作（开锁：效果里有 adjacent-to；排除用的名字）
+    travel: Dict[Tuple[str, str], int] = field(default_factory=dict)  # 两地的代价表：(地点 id, 地点 id) -> 步数
+    orig: Dict[str, str] = field(default_factory=dict)  # 上层 schema 名（小写）-> 编译器里的 schema 名
+    skipped: Set[str] = field(default_factory=set)  # 上层没带的动作（UPPER_TRY_WITHOUT，上层不带它们也排出来了）
 
 
 def _exclude_name(s: Schema) -> str:
@@ -124,8 +198,9 @@ def _exclude_name(s: Schema) -> str:
 
 def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[str],
               pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0,
-              extra: Optional[Dict[str, float]] = None) -> Optional[_Abstract]:
-    """pay：花钱的动作 -> (付钱的那件东西是第几个参数, 付价格的几倍)；代价里再加 价格 × 倍数 × coin_weight。
+              extra: Optional[Dict[str, float]] = None, numeric: bool = False) -> Optional[_Abstract]:
+    """numeric：带数值（数量是数值变量）也照样写（交常驻 ENHSP）；不给就遇到数值返回 None（上层交 Fast Downward）。
+    pay：花钱的动作 -> (付钱的那件东西是第几个参数, 付价格的几倍)；代价里再加 价格 × 倍数 × coin_weight。
     extra：动作 -> 另加的代价（已折成步数），如固定价的点菜：她这一单净付的钱 × coin_weight + 她要转交的几步。"""
     comp = compiled.compiler
     me = comp.by_name.get(character)
@@ -141,20 +216,21 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         return None  # 目标本身就是"走到某处"：分层没意义，走原来的路
 
     here = snap.location.get(character)
-    hops = _hops(snap, here)
-    # 锁着的门后面：上层当作走得到、多算开门的代价（拿钥匙、开锁由下层单独规划，_refine）
-    locked = _hops(snap, here, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
     loc_name = {o.id: o.name for o in comp.objs.values() if o.type == "location"}
-    dist: Dict[str, int] = {}
-    behind_lock: Set[str] = set()
-    for oid, n in loc_name.items():
-        if n in hops:
-            dist[oid] = hops[n] + 1
-        elif n in locked:
-            dist[oid] = locked[n] + 1 + DOOR_COST
-            behind_lock.add(oid)
-        else:
-            dist[oid] = UNREACHABLE
+    here_id = next((oid for oid, n in loc_name.items() if n == here), None)
+    if here_id is None:
+        return None  # 不知道她在哪：没法按两地算代价，走原来的路
+    # 两地的代价表（锁着的门后面：上层当作走得到、多算开门的代价；拿钥匙、开锁由下层单独规划，_refine）
+    by_name, locked_pairs = travel_table(snap, loc_name.values())
+    travel = {(a, b): by_name[(loc_name[a], loc_name[b])] for a in loc_name for b in loc_name}
+    dist = {oid: min(UNREACHABLE, travel[(here_id, oid)] + 1) for oid in loc_name}
+    behind_lock = {oid for oid in loc_name if (here, loc_name[oid]) in locked_pairs}
+
+    stops = _stops(comp, me, here_id)
+
+    def leg(a: str, b: str) -> int:
+        """从 a 到 b 再做一步的代价。"""
+        return min(UNREACHABLE, travel.get((a, b), UNREACHABLE)) + 1
 
     def price(oid: str) -> float:
         o = comp.objs.get(oid)
@@ -170,6 +246,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     base: Dict[str, str] = {}
     spatial_only: Set[str] = set()
     upper_params: Dict[str, List[str]] = {}
+    orig: Dict[str, str] = {}  # 上层 schema 名（小写）-> 编译器里的 schema 名（拆出来的 --here 对回原来那个）
     funcs: List[str] = []  # 每个动作一个代价函数的声明
     values: List[str] = []  # 以及它在 problem 里的取值
     own = owned_at_start(comp, character)
@@ -186,7 +263,9 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         if not eff:
             spatial_only.add(_exclude_name(s))
             continue
-        where = [_atom(l.text)[1][1] for l in s.pre if spatial(*_atom(l.text)) and _atom(l.text)[0] == "located-at"]
+        where = [_atom(l.text)[1][1] for l in s.pre
+                 if not l.neg and not l.text.startswith("(not") and spatial(*_atom(l.text))
+                 and _atom(l.text)[0] == "located-at"]
         used = " ".join([l.text for l in pre] + [e.text for e in eff])
 
         def mentioned(var: str) -> bool:
@@ -195,70 +274,126 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         seen: Dict[str, str] = {}
         for v, t in s.params:
             seen.setdefault(v, t)
-        params = [(v, t) for v, t in seen.items() if t != "location" or mentioned(v)]
+        site_var = where[0] if where and where[0].startswith("?") and where[0] in seen else ""
+        params = [(v, t) for v, t in seen.items() if t != "location" or mentioned(v) or v == site_var]
         names = [v for v, _ in params]
-        # 代价 = 走过去（跳数 + 1）+ 没学会的加价 + (付的钱 + 交出 / 用掉的自己的东西) × coin_weight；
+        # 代价 = 两地的代价（上一步在哪 → 这里）+ 1 + 没学会的加价 + (付的钱 + 交出 / 用掉的自己的东西) × coin_weight；
         # 变量参数进代价函数，常量直接算
         pos, const = -1, ""
-        args: List[Tuple[str, str, str]] = []  # (变量, 类型, 用途 site / pay)
+        args: List[Tuple[str, str, str]] = []  # (变量, 类型, 用途 from / site / pay)
         # 另加的代价按动作名找（临时加的交易 deal--buy--…：每一笔不一样），没有再按还原成的动作名
         fixed = float(LEARN_COST if s.source in hidden else 0) + float(extra.get(_exclude_name(s), extra.get(s.source, 0.0)))
-        if where and where[0].startswith("?") and where[0] in names:
-            pos = names.index(where[0])
-            args.append((where[0], seen[where[0]], "site"))
-        elif where and not where[0].startswith("?"):
-            const = where[0]
-            fixed += dist.get(const, UNREACHABLE)
-        else:  # 在哪做都行（比如放下东西）
-            fixed += 1
-        if s.source in pay:
-            idx, scale = pay[s.source]
-            tok = s.decode[idx] if idx < len(s.decode) else ""
-            if tok in names:
-                args.append((tok, seen[tok], "pay"))
-            elif tok in comp.objs:
-                fixed += price(tok) * scale * coin_weight
-        lose: List[Tuple[str, str, str]] = []
-        for tok in outflow(eff, me):
-            if tok in names:
-                pool = [o.id for o in comp.objs.values() if comp._fits(o, seen[tok])]
-                worth = {kept(oid) for oid in pool}
-                if len(worth) > 1:
-                    lose.append((tok, seen[tok], "lose"))
-                else:  # 每一件都一样（多半都是 0：不是她的）：直接算进常量
-                    fixed += (worth.pop() if worth else 0.0) * coin_weight
-            elif tok in comp.objs:
-                fixed += kept(tok) * coin_weight
-        if lose:
-            sizes = [sum(1 for o in comp.objs.values() if comp._fits(o, t)) for _, t, _ in args + lose]
-            total = 1
-            for n in sizes:
-                total *= max(1, n)
-            if total <= MAX_COST_ROWS:
-                args += [a for a in lose if a[0] not in {v for v, _, _ in args}]
-        if args:
-            fn = f"cost-{len(funcs)}"
-            funcs.append(f"({fn}" + "".join(f" ?x{i} - {t}" for i, (_, t, _) in enumerate(args)) + ") - number")
-            pools = [[o.id for o in comp.objs.values() if comp._fits(o, t)] for _, t, _ in args]
-            for combo in _product(pools):
-                v = fixed
-                for (_, _, use), oid in zip(args, combo):
-                    if use == "site":
-                        v += dist.get(oid, UNREACHABLE)
-                    elif use == "pay":
-                        v += price(oid) * pay[s.source][1] * coin_weight
-                    else:
-                        v += kept(oid) * coin_weight
-                values.append(f"(= ({fn} {' '.join(combo)}) {_num(v)})")
-            cost = f"({fn} {' '.join(v for v, _, _ in args)})"
-        else:
-            cost = _num(fixed)
-        eff = eff + [Eff(f"(increase (total-cost) {cost})", "total-cost")]
-        key = s.name.lower()
-        site[key], source[key], base[key] = (pos, const), s.source, _exclude_name(s)
-        upper_params[key] = names
-        schemas.append(replace(s, params=params, pre=pre, eff=eff))
+        # ENHSP 先加后删（同一个事实又删又加，结果是删掉）：原地做的时候 (located-at 她 ?from) 被删掉、她就"不在哪"了。
+        # 交给它时拆成两个：原地做（--here，不动、代价 1），从别处来（?from 不等于这里、代价查表）
+        jump = TRAVEL == "jump"
+        modes = ["jump"] if jump else (["here", "go"] if (numeric and where) else ["go"])
+        params0, names0, args0, fixed0, pre0, eff0 = params, names, args, fixed, pre, eff
+        for mode in modes:
+            params, names, args, fixed, pre, eff = list(params0), list(names0), list(args0), fixed0, list(pre0), list(eff0)
+            pos, const = -1, ""
+            if where and mode == "jump":  # 只要她在那里（过去由 travel-jump 负责）
+                if site_var:
+                    pos = names.index(site_var)
+                    pre = pre + [Lit(f"(located-at {me} {site_var})", "located-at"), Lit(f"(stop {site_var})", "stop")]
+                else:
+                    const = where[0]
+                    pre = pre + [Lit(f"(located-at {me} {const})", "located-at")]
+                fixed += 1
+            elif where and mode == "here":
+                if site_var:
+                    pos = names.index(site_var)
+                else:
+                    const = where[0]
+                pre = pre + [Lit(f"(located-at {me} {site_var or const})", "located-at")]
+                fixed += 1
+            elif where:
+                # 她得在那里做：不走路，从上一步在的地方（?from）直接到这里，代价查表
+                frm = "?at-from"
+                while frm in seen:
+                    frm += "_"
+                params.append((frm, "location"))
+                names.append(frm)
+                args.append((frm, "location", "from"))
+                if site_var:
+                    pos = names.index(site_var)
+                    args.append((site_var, "location", "site"))
+                    to = site_var
+                else:
+                    const = where[0]
+                    to = const
+                pre = pre + [Lit(f"(located-at {me} {frm})", "located-at"), Lit(f"(stop {frm})", "stop")]
+                if site_var:
+                    pre.append(Lit(f"(stop {site_var})", "stop"))
+                if len(modes) > 1:
+                    pre.append(Lit(f"(= {frm} {to})", "=", neg=True))
+                eff = eff + [Eff(f"(not (located-at {me} {frm}))", "located-at"), Eff(f"(located-at {me} {to})", "located-at")]
+            else:  # 在哪做都行（比如放下东西）
+                fixed += 1
+            if s.source in pay:
+                idx, scale = pay[s.source]
+                tok = s.decode[idx] if idx < len(s.decode) else ""
+                if tok in names:
+                    args.append((tok, seen[tok], "pay"))
+                elif tok in comp.objs:
+                    fixed += price(tok) * scale * coin_weight
+            lose: List[Tuple[str, str, str]] = []
+            for tok in outflow(eff, me):
+                if tok in names:
+                    pool = [o.id for o in comp.objs.values() if comp._fits(o, seen[tok])]
+                    worth = {kept(oid) for oid in pool}
+                    if len(worth) > 1:
+                        lose.append((tok, seen[tok], "lose"))
+                    else:  # 每一件都一样（多半都是 0：不是她的）：直接算进常量
+                        fixed += (worth.pop() if worth else 0.0) * coin_weight
+                elif tok in comp.objs:
+                    fixed += kept(tok) * coin_weight
+            if lose:
+                sizes = [sum(1 for o in comp.objs.values() if comp._fits(o, t)) for _, t, _ in args + lose]
+                total = 1
+                for n in sizes:
+                    total *= max(1, n)
+                if total <= MAX_COST_ROWS:
+                    args += [a for a in lose if a[0] not in {v for v, _, _ in args}]
+            if args:
+                fn = f"cost-{len(funcs)}"
+                funcs.append(f"({fn}" + "".join(f" ?x{i} - {t}" for i, (_, t, _) in enumerate(args)) + ") - number")
+                pools = [[o.id for o in comp.objs.values() if comp._fits(o, t) and (use not in ("from", "site") or o.id in stops)]
+                         for _, t, use in args]
+                for combo in _product(pools):
+                    v = fixed
+                    frm_at = to_at = ""
+                    for (_, _, use), oid in zip(args, combo):
+                        if use == "from":
+                            frm_at = oid
+                        elif use == "site":
+                            to_at = oid
+                        elif use == "pay":
+                            v += price(oid) * pay[s.source][1] * coin_weight
+                        else:
+                            v += kept(oid) * coin_weight
+                    if frm_at:
+                        v += leg(frm_at, to_at or const)
+                    values.append(f"(= ({fn} {' '.join(combo)}) {_num(v)})")
+                cost = f"({fn} {' '.join(v for v, _, _ in args)})"
+            else:
+                cost = _num(fixed)
+            eff = eff + [Eff(f"(increase (total-cost) {cost})", "total-cost")]
+            name = s.name + ("--here" if mode == "here" and len(modes) > 1 else "")
+            key = name.lower()
+            orig[key] = s.name
+            site[key], source[key], base[key] = (pos, const), s.source, _exclude_name(s)
+            upper_params[key] = names
+            schemas.append(replace(s, name=name, params=params, pre=pre, eff=eff))
 
+    if TRAVEL == "jump":  # 两处停得着的地方之间直接过去，代价查表（不按相邻一步一步走）
+        funcs.append("(travel-cost ?x0 - location ?x1 - location) - number")
+        values += [f"(= (travel-cost {a} {b}) {_num(min(UNREACHABLE, travel.get((a, b), UNREACHABLE)))})"
+                   for a in sorted(stops) for b in sorted(stops) if a != b]
+        schemas.append(Schema(JUMP, "", [("?a", "location"), ("?b", "location")], [],
+                              [Lit(f"(located-at {me} ?a)", "located-at"), Lit("(stop ?a)", "stop"),
+                               Lit("(stop ?b)", "stop"), Lit("(= ?a ?b)", "=", neg=True)],
+                              [Eff(f"(not (located-at {me} ?a))", "located-at"), Eff(f"(located-at {me} ?b)", "located-at"),
+                               Eff("(increase (total-cost) (travel-cost ?a ?b))", "total-cost")]))
     old = comp.schemas, comp.goals
     comp.schemas = schemas
     comp.goals = [replace(g, pre=[l for l in g.pre if not spatial(*_atom(l.text))]) for g in old[1]]
@@ -267,17 +402,26 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         prob = comp.problem("upper")
     finally:
         comp.schemas, comp.goals = old
-    if ":numeric-fluents" in dom:
+    if ":numeric-fluents" in dom and not numeric:
         return None  # 数值（金币、库存……）还没换成档位：这一版不分层
     dom = dom.replace("(:requirements ", "(:requirements :action-costs ", 1)
+    if "(stop " in dom:
+        dom = dom.replace("  (:predicates\n", "  (:predicates\n    (stop ?a0 - location)\n", 1)
     decl = " ".join(["(total-cost) - number"] + funcs)
-    dom = dom.replace("  (:action", f"  (:functions {decl})\n  (:action", 1)
-    lines = [ln for ln in prob.splitlines()
-             if not re.match(rf"\s*\((adjacent-to |located-at {re.escape(me)} )", ln)]
-    init = "\n    ".join(["(= (total-cost) 0)"] + values)
+    if "  (:functions" in dom:  # 编译器已经有数值函数（数量）：代价函数并进去
+        dom = dom.replace("  (:functions", f"  (:functions {decl}", 1)
+    else:
+        dom = dom.replace("  (:action", f"  (:functions {decl})\n  (:action", 1)
+    lines = [ln for ln in prob.splitlines() if not re.match(r"\s*\(adjacent-to ", ln)]
+    # 她在哪（上层"上一步在哪"的起点）：编译器剪枝掉了就补上
+    me_at = [] if any(re.match(rf"\s*\(located-at {re.escape(me)} ", ln) for ln in lines) \
+        else [f"(located-at {me} {here_id})"]
+    stop_facts = [f"(stop {l})" for l in sorted(stops)] if "(stop " in dom else []
+    init = "\n    ".join(["(= (total-cost) 0)"] + me_at + stop_facts + values)
     prob = "\n".join(lines).replace("  (:init\n", f"  (:init\n    {init}\n", 1)
     prob = prob.replace("  (:goal (goal-reached)))", "  (:goal (goal-reached))\n  (:metric minimize (total-cost)))")
-    return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name, upper_params, behind_lock, opens_way)
+    return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name, upper_params, behind_lock, opens_way,
+                     travel, orig)
 
 
 def _method_gap(ab: "_Abstract", upper: List[PlanStep], progress: Optional[Tuple[int, int]] = None) -> Gap:
@@ -323,6 +467,12 @@ def _progress(snap: Snapshot, character: str, goal: Any, cfg: Any, content=None)
     def can(k: int) -> bool:
         trial = [dict(c) for c in conds]
         trial[i]["value"] = cur + step * k
+        if LOWER_NO_WALK:  # 只问做不做得到：不排走路的问题有解 = 真的有解（开着的路；锁着的门当作走得到）
+            try:
+                if _lower_no_walk(snap, character, trial, copy.deepcopy(cfg), set(), content) is not None:
+                    return True
+            except _NoPlan:
+                return False
         try:
             c = compile_pddl(snap, character, trial, config=cfg, content=content)
         except ValueError:
@@ -587,6 +737,8 @@ def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
         out: List[PlanStep] = []
         for name, args in upper:
             key = str(name).lower()
+            if key == JUMP:  # 直接过去：走路下面照样补
+                continue
             s = by_name.get(key)
             if s is None:
                 return None
@@ -614,6 +766,99 @@ def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
         return None
     except _NoRefine:
         return None
+
+
+def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanStep]) -> Optional[List[PlanStep]]:
+    """不排走路的计划 → 完整 domain 上的原始计划：每一步前按地图补上走路（最短的路，只走开着的路）。
+    不模拟状态（数值的计划也行）：不排走路的计划除了"她在哪"跟完整 domain 一样，每一步在哪做、从哪来都写在参数里。
+    走路的动作对不上、要穿过锁着的门（拿钥匙开门要规划）、参数补不全：返回 None。"""
+    comp = compiled.compiler
+    me = comp.by_name.get(comp.character, comp.character)
+    by_name = {s.name.lower(): s for s in comp.all_schemas()}
+    # 走路的动作：条件里 (located-at 她 ?a) (adjacent-to ?a ?b)，效果 (located-at 她 ?b)
+    walk: Optional[Tuple[Schema, str, str]] = None
+    for s in comp.schemas:
+        if _exclude_name(s) not in ab.spatial_only:
+            continue
+        pre = [_atom(l.text) for l in s.pre if not l.neg and not l.text.startswith("(not")]
+        adj = [a for p, a in pre if p == "adjacent-to" and len(a) == 2]
+        at = [a[1] for p, a in pre if p == "located-at" and a[:1] == [me]]
+        if len(s.pre) == 2 and adj and at and adj[0][0] == at[0]:
+            walk = (s, adj[0][0], adj[0][1])
+            break
+    if walk is None:
+        return None
+    ids = {o.name: oid for oid, o in comp.objs.items() if o.type == "location"}
+    names = {oid: o.name for oid, o in comp.objs.items()}
+    adj: Dict[str, Set[str]] = {}
+    for a, b in snap.edges.get("ADJACENT_TO", ()):
+        adj.setdefault(a, set()).add(b)
+
+    def path(a: str, b: str) -> Optional[List[str]]:
+        prev: Dict[str, Optional[str]] = {a: None}
+        todo = deque([a])
+        while todo:
+            cur = todo.popleft()
+            if cur == b:
+                out = []
+                while cur is not None:
+                    out.append(cur)
+                    cur = prev[cur]
+                return out[::-1]
+            for n in sorted(adj.get(cur, ())):
+                if n not in prev:
+                    prev[n] = cur
+                    todo.append(n)
+        return None
+
+    def step(s: Schema, bind: Dict[str, str]) -> Optional[PlanStep]:
+        args = []
+        for v in dict.fromkeys(v for v, _ in s.params):
+            if v not in bind:
+                return None
+            args.append(bind[v])
+        return s.name, args
+
+    here = snap.location.get(comp.character)
+    canon = {oid.lower(): oid for oid in comp.objs}
+    out: List[PlanStep] = []
+    for name, args in plan:
+        key = str(name).lower()
+        if key == JUMP:  # 直接过去：走路按地图补
+            continue
+        s = by_name.get(ab.orig.get(key, key).lower())
+        if s is None:
+            return None
+        if s.goal:
+            break
+        upper = ab.params.get(key)
+        if upper is None or len(upper) != len(args):
+            return None
+        bind = {v: canon.get(str(a).lower(), str(a)) for v, a in zip(upper, args)}
+        pos, const = ab.site.get(key, (-1, ""))
+        site = const or (bind.get(upper[pos], "") if 0 <= pos < len(upper) else "")
+        if site:
+            # 她得在那里的条件里没写进上层参数的地点变量（同一个地方写了两遍）：就是那里
+            for l in s.pre:
+                p, a = _atom(l.text)
+                if p == "located-at" and a[:1] == [me] and len(a) == 2 and a[1].startswith("?"):
+                    bind.setdefault(a[1], site)
+            to = names.get(site, site)
+            if to != here:
+                way = path(here, to) if here else None
+                if way is None:
+                    return None
+                for a, b in zip(way, way[1:]):
+                    st = step(walk[0], {walk[1]: ids.get(a, a), walk[2]: ids.get(b, b)})
+                    if st is None:
+                        return None
+                    out.append(st)
+                here = to
+        st = step(s, bind)
+        if st is None:
+            return None
+        out.append(st)
+    return out
 
 
 def _bind_text(text: str, bind: Dict[str, str]) -> str:
@@ -674,10 +919,86 @@ def _enable(compiled: Compiled, sim: "_Sim", by_name: Dict[str, Schema], usable:
     return steps, state
 
 
+# ---------- 下层也不走路：按完整目标求一次（没有 move、两地的代价查表），再补走路 ----------
+#
+# 计数类目标（还缺 6 根）上层只迈了一步，照上层计划补不出整件事。以前按完整 domain（带 move）再求一次；
+# 现在下层用上层同一套写法（_abstract）：完整目标、只留上层挑中的办法，没有 move，两地的代价查表；
+# 交给常驻 ENHSP（数量按数值，不展开档位），求出来按地图补走路（_stitch：每一步在哪、从哪来都在参数里）。
+# ENHSP 同一个事实又删又加时结果是删掉，所以每个要在某处做的动作拆成"原地做"和"从别处来"两个（_abstract numeric）。
+# 不排走路是放宽（真计划去掉走路就是它的解）：它说没有解（不是超时、出错），真的也没有，不再按完整 domain 求。
+# 补不出来（要穿过锁着的门、参数对不上……）就照原来按完整 domain 求。
+# 量过（村子交木头，下层，热的，中位数）：跟原来（带 move）计划一样（6 根 14 步一趟拿完），时间也差不多：
+#   6 根 107 / 111 ms，20 根 173 / 148 ms，40 根 228 / 225 ms；办法做不完的 235–326 ms，跟原来一样。
+# AITOWN3_LOWER_NO_WALK=0 关掉；AITOWN3_LOWER_ENGINE=fd 改交 Fast Downward（数量展开成档位，20 根约 380 ms，慢）。
+
+LOWER_NO_WALK = os.environ.get("AITOWN3_LOWER_NO_WALK", "1") != "0"
+# fd 用的搜索：w=1 跟最优搜索计划一样短、快一些（交 10 根 331 / 534 ms）；w=3 / greedy 会一根一根来回跑
+LOWER_SEARCH = os.environ.get("AITOWN3_LOWER_SEARCH", "eager_wastar([ff()],w=1)")
+# 交给谁：auto（默认：要的数量不超过 LOWER_FD_MAX 用 fd，多了用 enhsp）/ enhsp（常驻 ENHSP，数量按数值）/
+# fd（Fast Downward，本进程翻译，数量展开成档位）。量过（26 个地点的镇子 / 村子，下层）：
+#   交 4–10 根 fd 约 160–330 ms、enhsp 约 310–715 ms；交 40 根 fd 734 ms（档位越多越慢）、enhsp 444 ms。
+LOWER_ENGINE = os.environ.get("AITOWN3_LOWER_ENGINE", "auto")
+LOWER_FD_MAX = int(os.environ.get("AITOWN3_LOWER_FD_MAX", "20"))
+LOWER_ENHSP_PARAMS = os.environ.get("AITOWN3_LOWER_ENHSP_PARAMS", "-h hadd -s WAStar")
+
+
+class _NoPlan(Exception):
+    """不排走路的问题确定没有解：真的问题也没有（不排走路是放宽：真计划去掉走路就是它的一个解）。"""
+
+
+def _lower_no_walk(snap: Snapshot, character: str, goal: Any, cfg: Any, hidden: Set[str], content=None,
+                   pay: Optional[Dict[str, Tuple[int, float]]] = None, coin_weight: float = 1.0,
+                   extra: Optional[Dict[str, float]] = None
+                   ) -> Optional[Tuple[Compiled, _Abstract, List[PlanStep]]]:
+    """完整目标、不排走路求一次，再补走路。返回 (编译结果, 抽象, 原始计划)；做不了 None（调用方照原来求）；
+    规划器确定说没有解（不是超时、出错）就抛 _NoPlan，调用方不用再按完整 domain 求一次。"""
+    from solver import solve_cheapest, solve_numeric_cheapest
+
+    engine = LOWER_ENGINE
+    if engine == "auto":
+        engine = "fd" if _count_size(goal, snap, character) <= LOWER_FD_MAX else "enhsp"
+    enhsp = engine == "enhsp"
+    if not enhsp:
+        cfg.count_as = "levels"  # 交 Fast Downward（经典规划 + 代价）
+    try:
+        compiled = compile_pddl(snap, character, goal, config=cfg, content=content)
+    except ValueError:
+        return None
+    ab = _abstract(compiled, snap, character, hidden, pay, coin_weight, extra, numeric=enhsp)
+    if ab is None:
+        return None
+    if enhsp:
+        res = solve_numeric_cheapest(ab.domain, ab.problem, params=LOWER_ENHSP_PARAMS)
+    else:
+        res = solve_cheapest(ab.domain, ab.problem, search=LOWER_SEARCH)
+    if not res.get("success"):
+        if res.get("error") == "no plan found":
+            raise _NoPlan()
+        return None
+    plan = list(res.get("plan") or [])
+    raw = _stitch(compiled, ab, snap, plan) if enhsp else _refine(compiled, ab, plan)
+    return (compiled, ab, raw) if raw is not None else None
+
+
 # ---------- 入口 ----------
 
 def _goal_list(goal: Any) -> List[Dict[str, Any]]:
     return [dict(c) for c in ([goal] if isinstance(goal, dict) else list(goal or []))]
+
+
+def _count_size(goal: Any, snap: Snapshot, character: str) -> int:
+    """计数类目标还差几个（工地缺 6 根 → 6）；好几个计数条件取最大，没有就 0。"""
+    most = 0
+    for c in _goal_list(goal):
+        if c.get("op") not in ("prop_lte", "prop_gte"):
+            continue
+        who = character if c.get("entity") in ("@self", "@actor") else str(c.get("entity") or "")
+        props = (snap.objects.get(who) or ("", {}))[1] or {}
+        try:
+            most = max(most, int(abs(float(props.get(c.get("prop")) or 0) - float(c.get("value")))))
+        except (TypeError, ValueError):
+            continue
+    return most
 
 
 def one_step(goal: Any, snap: Snapshot, character: str) -> List[Dict[str, Any]]:
@@ -712,17 +1033,23 @@ def _upper(snap: Snapshot, character: str, goal: Any, hidden: Set[str],
     """编译（没学会的动作也编进来）→ 抽象 → 求最省的上层计划。"""
     from solver import solve_cheapest
 
-    cfg = load_config(overrides)
-    cfg.exclude_actions = {p for p in cfg.exclude_actions if p not in hidden}
-    cfg.count_as = "levels"  # 上层要经典规划（Fast Downward 按代价求最省）：数量用档位，计数器展开
-    try:
-        compiled = compile_pddl(snap, character, one_step(goal, snap, character), config=cfg, content=content)
-    except ValueError as e:
-        return None, None, {}, str(e)
-    ab = _abstract(compiled, snap, character, hidden, pay, coin_weight, extra)
-    if ab is None:
-        return compiled, None, {}, ""
-    return compiled, ab, solve_cheapest(ab.domain, ab.problem), ""
+    got: Tuple[Optional[Compiled], Optional[_Abstract], Dict[str, Any], str] = (None, None, {}, "")
+    for skip in ([UPPER_TRY_WITHOUT, set()] if UPPER_TRY_WITHOUT else [set()]):
+        cfg = load_config(overrides)
+        cfg.exclude_actions = {p for p in cfg.exclude_actions if p not in hidden} | skip
+        cfg.count_as = "levels"  # 上层要经典规划（Fast Downward 按代价求最省）：数量用档位，计数器展开
+        try:
+            compiled = compile_pddl(snap, character, one_step(goal, snap, character), config=cfg, content=content)
+        except ValueError as e:
+            got = (None, None, {}, str(e))
+        else:
+            ab = _abstract(compiled, snap, character, hidden, pay, coin_weight, extra)
+            if ab is not None:
+                ab.skipped = set(skip)  # 下层也不用（上层没它们就排出来了）
+            got = (compiled, ab, solve_cheapest(ab.domain, ab.problem) if ab is not None else {}, "")
+            if ab is None or got[2].get("success"):
+                return got
+    return got  # 带上全部动作那一次的结果（失败的原因、找缺口都按它）
 
 
 def diagnose(snap: Snapshot, character: str, goal: Any, *, hidden: Iterable[str] = (),
@@ -768,7 +1095,7 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
     # 下层：上层没用到的办法都排除（只剩空间的动作永远保留），按完整 domain 求一次
     used = {ab.base[n.lower()] for n, _ in out.upper if n.lower() in ab.base}
     # 开路的动作（开锁）跟走路一样留给下层：上层看不见路，挑不中它
-    unused = sorted({b for b in ab.base.values() if b not in used} - ab.spatial_only - ab.opens_way)
+    unused = sorted(({b for b in ab.base.values() if b not in used} | ab.skipped) - ab.spatial_only - ab.opens_way)
     out.excluded = unused
     # 上层解的就是整个目标（不是计数类只迈一步）：照上层计划补上走路就是下层，不用再求一次
     if REFINE and one_step(goal, snap, character) == _goal_list(goal):
@@ -793,6 +1120,27 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
             return out
     low_cfg = load_config(overrides)
     low_cfg.exclude_actions = low_cfg.exclude_actions | hidden | set(unused)
+    if LOWER_NO_WALK and REFINE:
+        cfg = load_config(overrides)
+        cfg.exclude_actions = set(low_cfg.exclude_actions)
+        try:
+            got = _lower_no_walk(snap, character, goal, cfg, hidden, content, pay, coin_weight, extra)
+        except _NoPlan:
+            out.error = "lower: no plan found"
+            out.gaps = [_method_gap(ab, out.upper, _progress(snap, character, goal, low_cfg, content))]
+            out.timings["lower"] = (time.perf_counter() - t1) * 1000
+            return out
+        if got is not None:
+            low_c, _, raw = got
+            comp = low_c.compiler
+            out.lower_domain, out.lower_problem = low_c.domain, low_c.problem
+            out.success, out.refined, out.plan = True, True, comp.decode(raw)
+            try:
+                out.ledger = trace(comp, raw, character)
+            except Exception:  # noqa: BLE001  （算不出账不影响计划）
+                out.ledger = None
+            out.timings["lower"] = (time.perf_counter() - t1) * 1000
+            return out
     # 下层不看代价：她自己值钱的东西、上层没挑中的，先不给下层用（不然它照样就近交出口袋里那碗）；
     # 这样排不出来（计数类的目标上层只排了一步……）再照原样求一次
     comp = compiled.compiler

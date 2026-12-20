@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -119,10 +120,37 @@ def test_the_lower_level_is_the_upper_plan_with_the_walking_filled_in(every_pack
     assert solved.success and not solved.refined and solved.plan == res.plan
 
 
-def test_a_count_goal_still_has_its_lower_level_solved(every_pack):
+@pytest.mark.parametrize("engine", ["fd", "enhsp"])
+def test_the_lower_level_can_also_leave_the_walking_out(every_pack, monkeypatch, engine):
+    import hierarchy as h
+    import solver
+
+    # 下层也不排走路（默认）：完整目标按两地的代价查表求，再补走路；跟带 move 求出来的一样短（一趟拿完）。
+    # 数量不多交 Fast Downward（本进程翻译），多了交常驻 ENHSP
+    monkeypatch.setattr(h, "LOWER_NO_WALK", True)
+    monkeypatch.setattr(h, "LOWER_ENGINE", engine)
+    solver._UP_CACHE.clear()
+    sent = []
+    name = "solve_numeric_cheapest" if engine == "enhsp" else "solve_cheapest"
+    real = getattr(solver, name)
+    monkeypatch.setattr(solver, name, lambda d, p, **k: sent.append(d) or real(d, p, **k))
+    res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
+    assert res.success and res.refined, res.error
+    assert len(sent) == (1 if engine == "enhsp" else 2)  # fd：上层一次、下层一次
+    assert all("(:action move" not in d for d in sent)  # 交出去的问题里没有走路
+    assert [a for a, _ in res.plan].count("use_on") == 6 and len(res.plan) == 14
+    assert [a for a, _ in res.plan].count("move") == 2
+    # 办法做不完照样说出来（还差多少也一样算得出）
+    solver._UP_CACHE.clear()
+    res = h.plan_two_level(_village_needing(4, tree=3, axe_on_ground=True), "Kai", NEED_NO_LOGS)
+    assert not res.success and [g.what for g in res.gaps] == ["pick up then use on, enough for 2 of 4"]
+
+
+def test_a_count_goal_still_has_its_lower_level_solved(every_pack, monkeypatch):
     import hierarchy as h
 
-    # 计数类的目标上层只迈一步，补不出整件事：照旧求一次
+    # 计数类的目标上层只迈一步，补不出整件事；下层不排走路关掉时：照旧按完整 domain 求一次
+    monkeypatch.setattr(h, "LOWER_NO_WALK", False)
     res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
     assert res.success and not res.refined
 
@@ -133,7 +161,7 @@ def test_a_step_that_gets_stuck_has_what_it_needs_planned_in_front_of_it(every_p
 
     snap = _village()
     compiled, ab, res, _ = h._upper(snap, "Kai", PLANK, set(), None)
-    upper = list(res["plan"])
+    upper = [st for st in res["plan"] if st[0] != h.JUMP]  # 直接过去的那几步不要：走路本来就由下面补
     whole = h._refine(compiled, ab, upper)
     assert whole is not None
     # 上层计划漏了"捡木头"：做木板那一步卡住，单独规划一段（去森林捡一根回来）接在前面
@@ -144,6 +172,72 @@ def test_a_step_that_gets_stuck_has_what_it_needs_planned_in_front_of_it(every_p
     allowed = {"move", "use_on--log--workbench"}
     assert h._refine(compiled, ab, upper[1:], allowed=allowed) is None
     assert h._refine(compiled, ab, [("no_such_action", [])]) is None
+
+
+# ---------- 上层不走路：两地的代价查表，按上一步在哪算 ----------
+
+def test_travel_table_has_the_cost_between_every_two_places():
+    import hierarchy as h
+    from compiler import Snapshot
+
+    snap = Snapshot()
+    snap.edges["ADJACENT_TO"] = {("A", "B"), ("B", "A"), ("B", "C"), ("C", "B")}
+    snap.edges["LOCKED_ADJACENT_TO"] = {("C", "D")}
+    table, locked = h.travel_table(snap, ["A", "B", "C", "D", "E"])
+    assert table[("A", "A")] == 0 and table[("A", "B")] == 1 and table[("C", "A")] == 2
+    assert table[("A", "D")] == 3 + h.DOOR_COST and ("A", "D") in locked
+    assert table[("D", "A")] == h.UNREACHABLE and table[("A", "E")] == h.UNREACHABLE
+
+
+@pytest.mark.parametrize("travel", ["jump", "from"])
+def test_the_upper_level_has_no_walking_and_counts_the_way_from_the_last_place(every_pack, monkeypatch, travel):
+    import hierarchy as h
+    from test_pddl_compiler import _item, _village
+
+    monkeypatch.setattr(h, "TRAVEL", travel)
+    snap = _village()
+    compiled, ab, res, _ = h._upper(snap, "Kai", PLANK, set(), None)
+    assert res["success"] and "(:action move" not in ab.domain and "adjacent-to" not in ab.domain
+    steps = [(n.split("--")[0], a) for n, a in res["plan"] if not n.startswith("reach-goal")]
+    # 先从 Village 到 Forest 捡木头，再从 Forest 回 Village 做木板
+    if travel == "jump":  # 两处之间直接过去一步，代价查表
+        assert [(n, a) for n, a in steps if n == h.JUMP] == [(h.JUMP, ["Village", "Forest"]), (h.JUMP, ["Forest", "Village"])]
+        assert [n for n, _ in steps if n != h.JUMP] == ["pick_up", "use_on"]
+    else:  # 每个动作带上从哪来
+        assert [(n, a[-1]) for n, a in steps] == [("pick_up", "Village"), ("use_on", "Forest")]
+    # 森林里也有一张工作台：捡完就地做（只算一次路），不再回村子
+    snap.objects["Bench2"] = _item("workbench")
+    snap.location["Bench2"] = "Forest"
+    res = h.plan_two_level(snap, "Kai", PLANK)
+    assert res.success and res.refined, res.error
+    assert [(n, a[-1]) for n, a in res.plan] == [("move", "Forest"), ("pick_up", "Forest"), ("use_on", "Forest")]
+    assert "Bench2" in res.plan[-1][1]
+
+
+def test_empty_places_dont_blow_up_the_upper_level(every_pack):
+    import hierarchy as h
+
+    # 村子到森林中间一条路、路边一堆空地方：代价表还是按整张地图算路程，
+    # 但"从哪来、到哪去"只在她停得着的地方（她在的、有东西的）之间取，空地方不用两两展开
+    snap = _village_needing(6, logs=8)
+    road = ["Village", "R1", "R2", "R3", "Forest"]
+    edges = set()
+    for a, b in zip(road, road[1:]):
+        edges |= {(a, b), (b, a)}
+    for i, r in enumerate(road):
+        snap.objects.setdefault(r, ("Location", {}))
+        for j in range(4):
+            snap.objects[f"S{i}_{j}"] = ("Location", {})
+            edges |= {(r, f"S{i}_{j}"), (f"S{i}_{j}", r)}
+    snap.edges["ADJACENT_TO"] = edges
+    compiled, ab, res, _ = h._upper(snap, "Kai", NEED_NO_LOGS, set(), None)
+    assert res["success"]
+    assert ab.travel[("Village", "Forest")] == 4  # 路程按整张地图
+    rows = [ln for ln in ab.problem.splitlines() if "(= (cost-" in ln or "(= (travel-cost" in ln]
+    assert rows and not any(re.search(r"\bS\d+_\d+\b", ln) for ln in rows)  # 空地方不进代价表
+    assert len(rows) <= 60  # 25 个地点两两展开要上千行
+    res = h.plan_two_level(snap, "Kai", NEED_NO_LOGS)
+    assert res.success and len(res.plan) == 6 + 6 + 8  # 一趟：走 4 步过去、捡 6 根、走 4 步回来、交 6 根
 
 
 # ---------- 锁着的门：上层当它走得到，下层单独规划开锁，再接着做 ----------
@@ -177,7 +271,8 @@ def test_behind_a_locked_door_she_fetches_the_key_and_carries_on(diner_pack, mon
     monkeypatch.setattr(h, "REFINE", refine)
     res = h.plan_two_level(_locked_vault(), "Ada", GOLD)
     assert res.success and res.refined == refine, res.error
-    assert res.upper[0] == ("pick_up", ["Gold", "Vault"])  # 上层只管拿金子；开锁是下层的事
+    # 上层只管拿金子（从 Yard 直接到 Vault）；开锁是下层的事
+    assert [st for st in res.upper if st[0] != h.JUMP][0] == ("pick_up", ["Gold", "Vault"])
     assert res.plan == [("pick_up", ["Ada", "Key1", "Yard"]), ("move", ["Ada", "Yard", "Hall"]),
                         ("use_on", ["Ada", "Key1", "VaultDoor", "Hall", "Hall"]), ("move", ["Ada", "Hall", "Vault"]),
                         ("pick_up", ["Ada", "Gold", "Vault"])]
@@ -191,3 +286,41 @@ def test_with_no_key_she_is_told_she_cant_get_there(diner_pack):
     assert [(g.kind, g.what) for g in res.gaps] == [("reach", "Vault")]
     # diagnose（平面规划已经失败）：锁门后面的地方照旧是去不了
     assert [(g.kind, g.what) for g in h.diagnose(_locked_vault(), "Ada", GOLD)] == [("reach", "Vault")]
+
+
+def test_the_upper_level_tries_without_drop_first_and_still_puts_things_down_when_asked(every_pack):
+    import hierarchy as h
+    import solver
+    from test_pddl_compiler import _village
+
+    assert "drop" in h.UPPER_TRY_WITHOUT
+    # 平常不用放下东西：上层的问题里没有 drop（动作少一半多）
+    _, ab, res, _ = h._upper(_village(), "Kai", PLANK, set(), None)
+    assert res["success"] and "(:action drop" not in ab.domain
+    # 目标就是把木头摆到村子里：不带 drop 求不出来，带上再求一次
+    solver._UP_CACHE.clear()
+    goal = [{"op": "item_at", "entity": "Log1", "location": "Village"}]
+    res = h.plan_two_level(_village(), "Kai", goal)
+    assert res.success, res.error
+    assert [a for a, _ in res.plan] == ["move", "pick_up", "move", "drop"]
+
+
+# ---------- 一个大一点的镇子（26 个地点，真实内容：餐厅、村子、钓鱼、锁着的金库） ----------
+
+@pytest.mark.parametrize("scenario, steps", [
+    ("site needs 6 (2 Sawmill+4 Forest)", 22),  # 计数类：下层不排走路（常驻 ENHSP），一趟两处拿齐
+    ("stew pot (pantry + garden)", 9),
+    ("gold in locked vault (key at Pier)", 12),  # 锁着的门：拿钥匙、开锁由下层补
+])
+def test_a_bigger_town_plans_as_short_as_before_and_the_upper_level_stays_small(every_pack, scenario, steps):
+    import hierarchy as h
+    from big_town import SCENARIOS, town
+
+    name, who, goal, kw = next(sc for sc in SCENARIOS if sc[0] == scenario)
+    _, ab, res, _ = h._upper(town(**kw), who, goal, set(), None)
+    assert res["success"]
+    # 两地的代价只在一个动作上（不是每个动作都按"每两处"展开：那样这里是几千行，上层慢好几倍）
+    assert ab.problem.count("(= (") <= 400
+    out = h.plan_two_level(town(**kw), who, goal)
+    assert out.success, out.error
+    assert len(out.plan) == steps
