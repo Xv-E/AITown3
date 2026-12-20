@@ -694,8 +694,9 @@ def _maybe_append_give(
     keep = {
         r["n"] for r in rows
         if r.get("kind") in tool_kinds or (r.get("damage") or 0) > 0 or (r.get("armor") or 0) > 0
-        or r.get("sustains")
+        or r.get("sustains") or r.get("kind") == "cash"
     }
+    # 钱不当随手礼物（跑出来的毛病：聊完一句就把自己的一叠钞票送掉）；
     # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活；
     # 吃的、喝的、药也不送：她自己要靠它活（跑出来的毛病：每聊一次就把自己的水送掉一瓶）
     # 内容包规则也能说哪些还有用（keeps/2：种地的人留着种子……）
@@ -1593,7 +1594,11 @@ def _plan_for_goal_impl(
         if target and goal_data.get("source") != "story":
             from inner_life import is_player_name, knows_player
 
-            if is_player_name(world, str(target)) and not knows_player(world, character, str(target)):
+            import todos
+
+            # 不主动去缠不熟的玩家；答应过回去跟他说的（约定里的 tell）不算缠
+            if (is_player_name(world, str(target)) and not knows_player(world, character, str(target))
+                    and not todos.owes_talk(world, character, str(target))):
                 return PlanResult(
                     success=False,
                     error=f"{target} is still a stranger; wait for them to come and talk",
