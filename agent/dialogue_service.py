@@ -1174,11 +1174,30 @@ def schedule_brief(world, name: str, topic: str, now: float) -> List[str]:
     if asked is not None:
         until = max(until, sim_time_of(day_index(asked) + 1, 0))
     rows = todos.schedule_lines(world, name, now=now, until=until)
-    if not rows:
-        return ["Your schedule: nothing booked, no shifts until the end of tomorrow."]
-    return (["Your schedule (shifts and what you've agreed to do at set times):"] + rows
-            + ["If they want something at a set time that clashes with this, say so and offer a time that suits "
-               "you; don't agree to be in two places at once."])
+    out = (["Your schedule (shifts and what you've agreed to do at set times):"] + rows) if rows else \
+        ["Your schedule: nothing booked, no shifts until the end of tomorrow."]
+    if asked is not None:  # 对方说到的那个钟点她在干什么：代码对好了直接告诉她，不靠她自己去对日程
+        out.append(busy_at_line(world, name, asked, now))
+    if rows:
+        out.append("If they want something at a set time that clashes with this, say so and offer a time that "
+                   "suits you; don't agree to be in two places at once.")
+    return out
+
+
+def busy_at_line(world, name: str, at: float, now: float) -> str:
+    """「他们问的是 Day 3 09:00：那时你在 Tavern 上班（08:00–17:00）」或者「那时你有空」。"""
+    import todos
+    from routine import stamp
+
+    hour = todos._hours(todos.BOOKED_HOURS)
+    busy = [c for c in todos.commitments(world, name, now=min(now, at), until=at + hour)
+            if c["start"] < at + hour and at < c["end"]]
+    if not busy:
+        return f"They are asking about {stamp(at)}: you have nothing on then, so you are free to say yes."
+    what = "; ".join(c["label"] + (f" (at {c['place']})" if c["place"] and c["kind"] == "booked" else "")
+                     for c in busy)
+    return (f"They are asking about {stamp(at)}: you are busy then — {what}. Unless it's at that same place, "
+            "you can't do both: turn it down or offer another time, or say you'll give that up for them.")
 
 
 def situation_brief(world, name: str, topic: str = "") -> str:

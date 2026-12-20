@@ -191,7 +191,10 @@ def test_in_talk_she_sees_her_schedule_when_a_time_comes_up(town):
     assert schedule_brief(town, "Ada", "Nice weather.", town.sim_time) == []  # 没说到时间、也没约过：不列
     got = schedule_brief(town, "Ada", "Can you meet me at the market tomorrow at 9?", town.sim_time)
     assert got[0].startswith("Your schedule") and "- your shift at Tavern (run the tavern), Day 2 08:00–17:00" in got
+    assert "They are asking about Day 2 09:00: you are busy then — your shift at Tavern" in " ".join(got)
     assert "offer a time that suits you" in got[-1]
+    got = schedule_brief(town, "Ada", "How about tomorrow at 6pm then?", town.sim_time)
+    assert "They are asking about Day 2 18:00: you have nothing on then" in " ".join(got)
 
     _go(town, sim_time_of(2, 9))  # 约过了：不说时间也列，冲突标出来
     got = schedule_brief(town, "Ada", "Nice weather.", town.sim_time)
