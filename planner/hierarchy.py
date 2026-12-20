@@ -43,6 +43,9 @@ from ledger import value as ledger_value
 
 PlanStep = Tuple[str, List[str]]
 
+# 上层先不带这些动作求（放下东西：不排走路时放下再捡回来从来不省，只在有东西要摆在某处时才用得着）；
+# 求不出来再带上求一次。不带 drop，每件东西只在它原来在的地方捡得起：上层的动作少一半多，翻译快一倍（计划一样）。
+UPPER_TRY_WITHOUT = {a for a in os.environ.get("AITOWN3_UPPER_TRY_WITHOUT", "drop").split(",") if a.strip()}
 LEARN_COST = 100  # 用一个还没学会的动作
 # 上层（和不排走路的下层）怎么算两地的代价：
 #   jump：一个"直接过去"的动作 travel-jump（任意两处停得着的地方之间一步，代价查表），别的动作只要她在那里；
@@ -184,6 +187,7 @@ class _Abstract:
     opens_way: Set[str] = field(default_factory=set)  # 会开出路来的动作（开锁：效果里有 adjacent-to；排除用的名字）
     travel: Dict[Tuple[str, str], int] = field(default_factory=dict)  # 两地的代价表：(地点 id, 地点 id) -> 步数
     orig: Dict[str, str] = field(default_factory=dict)  # 上层 schema 名（小写）-> 编译器里的 schema 名
+    skipped: Set[str] = field(default_factory=set)  # 上层没带的动作（UPPER_TRY_WITHOUT，上层不带它们也排出来了）
 
 
 def _exclude_name(s: Schema) -> str:
@@ -1029,17 +1033,23 @@ def _upper(snap: Snapshot, character: str, goal: Any, hidden: Set[str],
     """编译（没学会的动作也编进来）→ 抽象 → 求最省的上层计划。"""
     from solver import solve_cheapest
 
-    cfg = load_config(overrides)
-    cfg.exclude_actions = {p for p in cfg.exclude_actions if p not in hidden}
-    cfg.count_as = "levels"  # 上层要经典规划（Fast Downward 按代价求最省）：数量用档位，计数器展开
-    try:
-        compiled = compile_pddl(snap, character, one_step(goal, snap, character), config=cfg, content=content)
-    except ValueError as e:
-        return None, None, {}, str(e)
-    ab = _abstract(compiled, snap, character, hidden, pay, coin_weight, extra)
-    if ab is None:
-        return compiled, None, {}, ""
-    return compiled, ab, solve_cheapest(ab.domain, ab.problem), ""
+    got: Tuple[Optional[Compiled], Optional[_Abstract], Dict[str, Any], str] = (None, None, {}, "")
+    for skip in ([UPPER_TRY_WITHOUT, set()] if UPPER_TRY_WITHOUT else [set()]):
+        cfg = load_config(overrides)
+        cfg.exclude_actions = {p for p in cfg.exclude_actions if p not in hidden} | skip
+        cfg.count_as = "levels"  # 上层要经典规划（Fast Downward 按代价求最省）：数量用档位，计数器展开
+        try:
+            compiled = compile_pddl(snap, character, one_step(goal, snap, character), config=cfg, content=content)
+        except ValueError as e:
+            got = (None, None, {}, str(e))
+        else:
+            ab = _abstract(compiled, snap, character, hidden, pay, coin_weight, extra)
+            if ab is not None:
+                ab.skipped = set(skip)  # 下层也不用（上层没它们就排出来了）
+            got = (compiled, ab, solve_cheapest(ab.domain, ab.problem) if ab is not None else {}, "")
+            if ab is None or got[2].get("success"):
+                return got
+    return got  # 带上全部动作那一次的结果（失败的原因、找缺口都按它）
 
 
 def diagnose(snap: Snapshot, character: str, goal: Any, *, hidden: Iterable[str] = (),
@@ -1085,7 +1095,7 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
     # 下层：上层没用到的办法都排除（只剩空间的动作永远保留），按完整 domain 求一次
     used = {ab.base[n.lower()] for n, _ in out.upper if n.lower() in ab.base}
     # 开路的动作（开锁）跟走路一样留给下层：上层看不见路，挑不中它
-    unused = sorted({b for b in ab.base.values() if b not in used} - ab.spatial_only - ab.opens_way)
+    unused = sorted(({b for b in ab.base.values() if b not in used} | ab.skipped) - ab.spatial_only - ab.opens_way)
     out.excluded = unused
     # 上层解的就是整个目标（不是计数类只迈一步）：照上层计划补上走路就是下层，不用再求一次
     if REFINE and one_step(goal, snap, character) == _goal_list(goal):

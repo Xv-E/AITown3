@@ -288,6 +288,23 @@ def test_with_no_key_she_is_told_she_cant_get_there(diner_pack):
     assert [(g.kind, g.what) for g in h.diagnose(_locked_vault(), "Ada", GOLD)] == [("reach", "Vault")]
 
 
+def test_the_upper_level_tries_without_drop_first_and_still_puts_things_down_when_asked(every_pack):
+    import hierarchy as h
+    import solver
+    from test_pddl_compiler import _village
+
+    assert "drop" in h.UPPER_TRY_WITHOUT
+    # 平常不用放下东西：上层的问题里没有 drop（动作少一半多）
+    _, ab, res, _ = h._upper(_village(), "Kai", PLANK, set(), None)
+    assert res["success"] and "(:action drop" not in ab.domain
+    # 目标就是把木头摆到村子里：不带 drop 求不出来，带上再求一次
+    solver._UP_CACHE.clear()
+    goal = [{"op": "item_at", "entity": "Log1", "location": "Village"}]
+    res = h.plan_two_level(_village(), "Kai", goal)
+    assert res.success, res.error
+    assert [a for a, _ in res.plan] == ["move", "pick_up", "move", "drop"]
+
+
 # ---------- 一个大一点的镇子（26 个地点，真实内容：餐厅、村子、钓鱼、锁着的金库） ----------
 
 @pytest.mark.parametrize("scenario, steps", [

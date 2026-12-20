@@ -25,7 +25,7 @@ import itertools
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 PlanStep = Tuple[str, List[str]]
 
@@ -390,6 +390,42 @@ def _selected(selectors: Any, idx: int, spec: Dict[str, Any]) -> bool:
 def _kind_cond(kind: str) -> Dict[str, Any]:
     """kind:<x>：item_kind（大类）或 archetype（具体是什么）是 x。"""
     return {"op": "any", "of": [{"op": "prop_in", "prop": p, "values": [kind]} for p in ("item_kind", "archetype")]}
+
+
+def _static_test(cond: Dict[str, Any]) -> Callable[[str, Dict[str, Any]], bool]:
+    """把属性条件预先变成判断函数，和 _eval_static 同义：编译时一个条件要对每个对象判断一遍，
+    prop_in（物品类别 / 原型名）先把取值转成小写集合，any 先把子条件都变好。其余照旧交给 _eval_static。"""
+    op = cond.get("op")
+    if op == "any":
+        tests = [_static_test(c) for c in cond.get("of") or []]
+        return lambda name, props: any(t(name, props) for t in tests)
+    if op == "prop_in" and not cond.get("prefix"):
+        prop = cond.get("prop")
+        values = frozenset(str(v).lower() for v in cond.get("values") or [])
+        if prop == "name":
+            return lambda name, props: str(name or "").lower() in values
+        return lambda name, props: str(props.get(prop) or "").lower() in values
+    if op in ("prop_eq", "prop_neq"):
+        prop, want = cond.get("prop"), cond.get("value")
+
+        def get(name: str, props: Dict[str, Any]) -> Any:
+            return name if prop == "name" else props.get(prop)
+
+        if isinstance(want, bool) and (op == "prop_eq" or not cond.get("strict")):
+            if op == "prop_eq":
+                return lambda name, props: bool(get(name, props)) == want
+            return lambda name, props: bool(get(name, props)) != want
+        if _is_number(want):
+            w = float(want)
+
+            def same(name: str, props: Dict[str, Any]) -> bool:
+                got = get(name, props)
+                return float(got) == w if _is_number(got) else got == want
+        else:
+            def same(name: str, props: Dict[str, Any]) -> bool:
+                return get(name, props) == want
+        return same if op == "prop_eq" else (lambda name, props: not same(name, props))
+    return lambda name, props: _eval_static(cond, name, props)
 
 
 def _eval_static(cond: Dict[str, Any], name: str, props: Dict[str, Any]) -> bool:
@@ -1351,7 +1387,8 @@ class Compiler:
                 tgt = Term("?target", "item")
                 params.append(("?target", "item"))
                 extra += self._static(_kind_cond(kind), tgt)[0]
-                targets = [o for o in self.objs.values() if o.type == "item" and _eval_static(_kind_cond(kind), o.name, o.props)]
+                is_kind = _static_test(_kind_cond(kind))
+                targets = [o for o in self.objs.values() if o.type == "item" and is_kind(o.name, o.props)]
                 label = kind
             else:
                 oid = self.by_name.get(target)
@@ -2248,7 +2285,8 @@ class Compiler:
         out: Optional[Set[str]] = None
         if src and len(types) == 1:
             if src[0] == "static":
-                out = {o.id for o in self._of_type(types[0]) if _eval_static(src[1], o.name, o.props)}
+                test = _static_test(src[1])
+                out = {o.id for o in self._of_type(types[0]) if test(o.name, o.props)}
             elif src[0] == "tools":
                 out = set(src[1])
             elif src[0] == "pool":
@@ -2273,6 +2311,7 @@ class Compiler:
 
     def _narrow(self) -> None:
         """静态一元条件 → 收窄参数类型（物品类别）/ 只剩一个对象就代入常量 / 删掉恒真条件。"""
+        self._fitting: Dict[str, FrozenSet[str]] = {}
         kept: List[Schema] = []
         for s in self.schemas:
             n = self._narrow_schema(s)
@@ -2285,6 +2324,13 @@ class Compiler:
         if not goals:
             raise ValueError("Goal is impossible in this world")
         self.goals = goals
+
+    def _ids_fitting(self, typ: str) -> FrozenSet[str]:
+        """属于这个类型的对象。收窄时每个动作的每个参数都要问一遍：_narrow 期间对象表不变，按类型缓存。"""
+        hit = self._fitting.get(typ)
+        if hit is None:
+            hit = self._fitting[typ] = frozenset(o.id for o in self.objs.values() if self._fits(o, typ))
+        return hit
 
     def _narrow_schema(self, s: Schema) -> Optional[Schema]:
         types: Dict[str, str] = {}
@@ -2303,7 +2349,7 @@ class Compiler:
                 static_on.setdefault(args[0], []).append((lit, members))
         subst: Dict[str, str] = {}
         for var, lits in static_on.items():
-            allowed = {o.id for o in self.objs.values() if self._fits(o, types[var])}
+            allowed = set(self._ids_fitting(types[var]))
             for _, members in lits:
                 allowed &= members
             if not allowed:
@@ -2314,7 +2360,7 @@ class Compiler:
             ptypes = {self.objs[i].ptype for i in allowed}
             if len(ptypes) == 1 and self._narrower(next(iter(ptypes)), types[var]):
                 types[var] = ptypes.pop()
-            fitting = {o.id for o in self.objs.values() if self._fits(o, types[var])}
+            fitting = self._ids_fitting(types[var])
             rest += [lit for lit, members in lits if not fitting <= members]
 
         def sub(text: str) -> str:
@@ -2520,7 +2566,8 @@ class Compiler:
         elif kind == "sym":
             out = [(o.id,) for o in self._of_type(typ) if str(o.props.get(src[1]) or "").lower() == str(src[2]).lower()]
         elif kind == "static":
-            out = [(o.id,) for o in self._of_type(typ) if _eval_static(src[1], o.name, o.props)]
+            test = _static_test(src[1])
+            out = [(o.id,) for o in self._of_type(typ) if test(o.name, o.props)]
         elif kind == "tools":
             out = [(i,) for i in sorted(src[1]) if i in self.objs]
         elif kind == "pool":
