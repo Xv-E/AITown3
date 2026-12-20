@@ -180,9 +180,11 @@ def _wanted_kinds(who: str, conditions: List[Dict[str, Any]]) -> List[Tuple[str,
 
 
 def planning_specs(world: Any, who: str, conditions: List[Dict[str, Any]], *, now: Optional[float] = None,
-                   ask_from: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
+                   ask_from: Optional[str] = None, todo_key: str = "") -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
     """这次规划能用的托人办法：每个能托的人一个 ask_help，再加一个 post_request；各带一步"等它办成"。
-    ask_from：只托这个人（"" = 只挂委托板，None = 都行）。"""
+    ask_from：只托这个人（"" = 只挂委托板，None = 都行）。todo_key：在替清单上哪一条办（托回给委托人、托得太深的不给）。"""
+    import deps
+
     from contract_types import AWAIT, FREE_STEP, _promised, goal_text, thing_goal
     from content import get_content
 
@@ -208,6 +210,8 @@ def planning_specs(world: Any, who: str, conditions: List[Dict[str, Any]], *, no
         goal = thing_goal(who, kind, n)
         if ASK in actions and ask_from != "":
             for person, where in askable(world, who, kind, now=now, only=ask_from or ""):
+                if deps.would_refuse(world, who, todo_key, person, goal):
+                    continue
                 add(f"{ASK}--{_ident(person)}--{_ident(kind)}", {"action": ASK, "args": ["@c", person]},
                     [{"op": "person_at", "person": "@c", "location": where}], goal, person, ASK_COST)
         if POST in actions and not ask_from:

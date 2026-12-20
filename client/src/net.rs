@@ -2887,6 +2887,9 @@ pub struct QuestStep {
     /// For a waiting step: what has to happen first.
     #[serde(default, deserialize_with = "lenient_string")]
     pub waiting: String,
+    /// What the one doing this step set going for it: deals made with others, a step of their own first.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub subs: Vec<String>,
 }
 
 /// A deal or commission the player is part of, with its steps.

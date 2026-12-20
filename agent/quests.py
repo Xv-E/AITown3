@@ -36,10 +36,37 @@ def _step_state(deal: Dict[str, Any], t: Dict[str, Any]) -> str:
     return "current" if deals._ready(deal, t) else "waiting"
 
 
-def deal_view(deal: Dict[str, Any], player: str) -> Dict[str, Any]:
-    """一笔约定 → {id, with, status, title, terms, steps:[{n, text, by, for, state, mine, waiting}]}。"""
+def _subs(world: Any, deal: Dict[str, Any], t: Dict[str, Any], kids: List[Dict[str, Any]]) -> List[str]:
+    """这一步下面挂着的：办的人为它托出去的约定（deps.children），他自己先补的那一步（还在等的）。"""
+    out = []
+    n = (deal.get("terms") or []).index(t) if t in (deal.get("terms") or []) else -1
+    for k in kids:
+        if int((k.get("parent") or {}).get("term", -1)) != n:
+            continue
+        st = str(k.get("status") or deals.OPEN)
+        out.append(deals.summary(k) + ("" if st == deals.DONE else f" ({STATUS_WORDS.get(st, st)})"))
+    if world is not None and t.get("todo") and t.get("state") == deals.OPEN:
+        import todos
+
+        mine = next((x for x in todos.load(world, str(t.get("by"))) if todos.key(x) == t["todo"]), None)
+        for r in (mine or {}).get("blocked_by") or []:
+            if r.get("todo"):
+                import deps
+
+                out.append(deps.text(world, str(t.get("by")), r).removeprefix("first "))
+    return out
+
+
+def deal_view(deal: Dict[str, Any], player: str, world: Any = None) -> Dict[str, Any]:
+    """一笔约定 → {id, with, status, title, terms, steps:[{n, text, by, for, state, mine, waiting, subs}]}。
+    subs：办这一步的人为它托出去的约定、他自己先补的那一步（给了 world 才查）。"""
     parties = [p for p in deal.get("parties") or [] if p != player]
     steps = []
+    kids: List[Dict[str, Any]] = []
+    if world is not None:
+        import deps
+
+        kids = deps.children(world, str(deal.get("id") or ""))
     for t in sorted(deals._goals(deal), key=lambda x: int(x.get("step") or 1)):
         state = _step_state(deal, t)
         steps.append({
@@ -51,6 +78,7 @@ def deal_view(deal: Dict[str, Any], player: str) -> Dict[str, Any]:
             "mine": t.get("by") == player,
             # 还没轮到：先要办完的那几步（"; " 隔开，每一步是一句 describe，客户端逐句翻译）
             "waiting": deals.waiting_text(deal, t).removeprefix("first ") if state == "waiting" else "",
+            "subs": _subs(world, deal, t, kids),
         })
     # 步骤号挤成 1、2、3（有价钱时目标从 2 开始）
     order = {n: i + 1 for i, n in enumerate(sorted({s["n"] for s in steps}))}
@@ -114,7 +142,7 @@ def for_player(world: Any, player: str) -> List[Dict[str, Any]]:
     """玩家的任务：还开着的全列（玩家要办的在前），了结了的列最近几笔。"""
     if not player:
         return []
-    views = [deal_view(d, player) for d in _deals_of(world, player)]
+    views = [deal_view(d, player, world) for d in _deals_of(world, player)]
     # 不在约定里的单件委托：别人欠玩家的，玩家欠别人的
     for c in contracts.owed_to(world, player):
         if not c.get("deal"):

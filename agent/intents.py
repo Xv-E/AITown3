@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 MAX_INTENTS = 3
 KEEP_HOURS = 36.0
 MISSING_CHARS = 400  # 卡在哪（规划失败原因）存多长；开头是没读的东西和说明，后面的 PDDL 错误先被截
-KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions")
+KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions", "todo_key")
 SKIP_GOALS = frozenset({"", "Gain information"})  # 去找人聊不算打算：聊天本身就是找线索
 
 
