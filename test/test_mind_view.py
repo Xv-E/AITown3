@@ -111,7 +111,7 @@ def test_agenda_lists_todos_and_contracts_both_ways(monkeypatch):
     assert view["todos"][0]["text"] == "Cook for the household" and view["todos"][0]["detail"] == "their work"
     assert view["todos"][1]["text"] == "Get kale for Bo" and "promised Bo" in view["todos"][1]["detail"]
     assert "pays 3 cash" in view["todos"][1]["detail"]
-    assert view["todos"][2]["detail"] == "16:00–20:00, started 16 h ago"  # 只有时段：不写给谁、多少钱
+    assert view["todos"][2]["detail"] == "Day 1 16:00–20:00, started 16 h ago"  # 只有时段：不写给谁、多少钱
     assert view["owed"] == ["Lin promised to get you eggs — not brought yet"]
     assert "works_for" not in view and "employs" not in view
 

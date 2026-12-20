@@ -215,13 +215,16 @@ class AgentProfile:
         if self._memory is None:
             return []
         try:
+            from routine import memory_line
+
             items = self._memory.list(self.name)
             out = []
             for item in items[-limit:]:
                 meta = item.get("metadata") or {}
                 out.append(
                     {
-                        "description": item.get("text", ""),
+                        "description": memory_line(item),
+                        "t": meta.get("t"),
                         "action": meta.get("type", "unknown"),
                         "result": meta.get("result", ""),
                     }
@@ -238,8 +241,10 @@ class AgentProfile:
         if self._memory is None or not (query or "").strip():
             return []
         try:
+            from routine import memory_line
+
             hits = self._memory.search(self.name, query.strip(), top_k=top_k)
-            return [h.get("text", "") for h in hits if h.get("text")]
+            return [memory_line(h) for h in hits if h.get("text")]
         except Exception:
             return [m.get("description", "") for m in self.get_recent_memories(top_k) if m.get("description")]
 

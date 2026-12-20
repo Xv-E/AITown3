@@ -76,7 +76,7 @@ def test_a_shift_goes_on_the_list_an_hour_before_it_starts(world):
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.25), here="Home")
     assert [t["location"] for t in got["new"]] == ["Tavern"]
     lines = todos.lines(world, "Ada", now=at(7.25))
-    assert lines == ["1. Be at Tavern (run the tavern) (08:00–17:00, starts in 45 min)"]
+    assert lines == ["1. Be at Tavern (run the tavern) (Day 1 08:00–17:00, starts in 45 min)"]
     # 再过一遍不重复记
     assert todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5), here="Home")["new"] == []
     assert len(_items(world)) == 1
@@ -175,10 +175,10 @@ def test_a_promise_shows_on_the_side_of_whoever_was_promised(world):
 
     goal = {"goal": "Go to location", "target_entity": "Ford"}
     todos.add_task(world, "Ada", "Keeper", goal, now=at(9), text_="go Ford")
-    assert todos.owed_lines(world, "Keeper", now=at(11)) == ["- Ada promised to go Ford (2 hours ago) — not done yet"]
+    assert todos.owed_lines(world, "Keeper", now=at(11)) == ["- Ada promised to go Ford (on Day 1 09:00, 2 hours ago) — not done yet"]
     todos.on_action(world, "Ada", "move", ["Ada", "Lane", "Ford"], capability="travel")
     assert todos.review(world, "Ada")  # 她这边记了「办成」
-    assert todos.owed_lines(world, "Keeper", now=at(12)) == ["- Ada promised to go Ford (3 hours ago) — done"]
+    assert todos.owed_lines(world, "Keeper", now=at(12)) == ["- Ada promised to go Ford (on Day 1 09:00, 3 hours ago) — done"]
     assert _statuses(world) == ["done"]
 
 
