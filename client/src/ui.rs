@@ -3820,6 +3820,9 @@ fn quest_text(q: &QuestView) -> String {
             format!("\n        {} {}", tr("not yet:"), first.join("; "))
         };
         out.push(format!("{mark} {}. {}{you}{wait}", s.n, tr(&s.text)));
+        for sub in &s.subs {
+            out.push(format!("        -> {}", tr(sub)));
+        }
     }
     if !q.why.is_empty() {
         out.push(tr(&format!("Why it ended: {}", q.why)));

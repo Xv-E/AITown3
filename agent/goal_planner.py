@@ -1133,7 +1133,8 @@ def _plan_compiled_once(
         gd = goal_data or {}
         offered, offer_costs = contract_types.planning_actions(
             world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
-            ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world))
+            ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world),
+            todo_key=str(gd.get("todo_key") or ""))
     except Exception:  # noqa: BLE001
         offered, offer_costs = [], {}
     if offered:
