@@ -3,14 +3,14 @@
     plan_two_level(snap, "Ada", goal, hidden={"craft_kale_stew", ...}) -> TwoLevelResult
     diagnose(snap, "Ada", goal, hidden=...) -> [Gap(...)]
 
-上层 domain 不另写：拿编译器（compiler.py）已经编好的 schema，上层不考虑走路——
+上层 domain 不另写：拿编译器（compiler.py）已经编好的 schema，上层不排走路——
   - 走路的动作（move、开门……：只剩 adjacent-to / 她自己的 located-at 的）整个留给下层，执行时再接上；
-  - adjacent-to 条件和效果删掉；她自己的 (located-at <她> ?l) 换成"上一步在哪"：
-    条件 (located-at <她> ?from)，效果搬到 ?l（同一个地方就是原地做）；
-  - 别的东西在哪（甘蓝在 Yard、灶台在 Cottage、Keeper 在 Yard）保留；
+  - adjacent-to 条件和效果删掉（不按相邻一步一步走）；别的东西在哪（甘蓝在 Yard、灶台在 Cottage）保留；
   - 两地之间的代价是一张表（travel_table：每两个地点之间的跳数，锁着的门后面另加 DOOR_COST，
-    走不到 UNREACHABLE）。每个动作的代价 = 表里 (上一步在哪 → 这一步在哪) + 1；
-    所以别处的东西 = 那里的动作代价 + 两地的代价，连着几步在不同地方也按实际顺路算。
+    走不到 UNREACHABLE）；只在她停得着的地方（她在的、有东西的、点名的：_stops）之间用。
+  - TRAVEL=jump（默认）：一个 travel-jump 动作，停得着的两处之间直接过去一步，代价查表；别的动作只要她在那里、代价 1。
+    TRAVEL=from：没有改变她位置的单独动作，每个动作带上"上一步在哪"，代价 = 表里 (从哪来 → 这里) + 1（慢，见 TRAVEL）。
+    两种都是：别处的东西 = 那里的动作代价 + 两地的代价，连着几步在不同地方按实际顺路算。
   - 规划器按代价求最省的计划（fast-downward-opt），几种办法（做 / 买 / 捡……）自然在这里比。
 
 借口（只在目标链条上生成，规划器别无办法时才会用，用到哪个就缺哪个）：
@@ -44,6 +44,13 @@ from ledger import value as ledger_value
 PlanStep = Tuple[str, List[str]]
 
 LEARN_COST = 100  # 用一个还没学会的动作
+# 上层（和不排走路的下层）怎么算两地的代价：
+#   jump：一个"直接过去"的动作 travel-jump（任意两处停得着的地方之间一步，代价查表），别的动作只要她在那里；
+#   from：每个动作带上"上一步在哪"，代价 = 表里 (从哪来 → 这里) + 1，没有任何改变她位置的单独动作。
+# 默认 jump：量过（26 个地点的镇子，真实内容），from 让每个动作都按"每两处停得着的地方"展开一遍（13 处 → 每个动作 169 种），
+# 上层比原来慢 3–5 倍；jump 只展开那一个动作，跟原来一样快、小地图上还快一些。计划一样。
+TRAVEL = os.environ.get("AITOWN3_TRAVEL", "jump")
+JUMP = "travel-jump"
 UNREACHABLE = 99  # 她知道的路走不到的地方
 DOOR_COST = 5  # 要穿过她知道锁着的门才到得了：另加的代价（去拿钥匙、开锁，大概几步）
 MAX_COST_ROWS = 4096  # 一个代价函数最多写几行取值；交出的东西组合太多就不按件区分（省掉这一项）
@@ -274,12 +281,21 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         fixed = float(LEARN_COST if s.source in hidden else 0) + float(extra.get(_exclude_name(s), extra.get(s.source, 0.0)))
         # ENHSP 先加后删（同一个事实又删又加，结果是删掉）：原地做的时候 (located-at 她 ?from) 被删掉、她就"不在哪"了。
         # 交给它时拆成两个：原地做（--here，不动、代价 1），从别处来（?from 不等于这里、代价查表）
-        modes = ["here", "go"] if (numeric and where) else ["go"]
+        jump = TRAVEL == "jump"
+        modes = ["jump"] if jump else (["here", "go"] if (numeric and where) else ["go"])
         params0, names0, args0, fixed0, pre0, eff0 = params, names, args, fixed, pre, eff
         for mode in modes:
             params, names, args, fixed, pre, eff = list(params0), list(names0), list(args0), fixed0, list(pre0), list(eff0)
             pos, const = -1, ""
-            if where and mode == "here":
+            if where and mode == "jump":  # 只要她在那里（过去由 travel-jump 负责）
+                if site_var:
+                    pos = names.index(site_var)
+                    pre = pre + [Lit(f"(located-at {me} {site_var})", "located-at"), Lit(f"(stop {site_var})", "stop")]
+                else:
+                    const = where[0]
+                    pre = pre + [Lit(f"(located-at {me} {const})", "located-at")]
+                fixed += 1
+            elif where and mode == "here":
                 if site_var:
                     pos = names.index(site_var)
                 else:
@@ -365,6 +381,15 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
             upper_params[key] = names
             schemas.append(replace(s, name=name, params=params, pre=pre, eff=eff))
 
+    if TRAVEL == "jump":  # 两处停得着的地方之间直接过去，代价查表（不按相邻一步一步走）
+        funcs.append("(travel-cost ?x0 - location ?x1 - location) - number")
+        values += [f"(= (travel-cost {a} {b}) {_num(min(UNREACHABLE, travel.get((a, b), UNREACHABLE)))})"
+                   for a in sorted(stops) for b in sorted(stops) if a != b]
+        schemas.append(Schema(JUMP, "", [("?a", "location"), ("?b", "location")], [],
+                              [Lit(f"(located-at {me} ?a)", "located-at"), Lit("(stop ?a)", "stop"),
+                               Lit("(stop ?b)", "stop"), Lit("(= ?a ?b)", "=", neg=True)],
+                              [Eff(f"(not (located-at {me} ?a))", "located-at"), Eff(f"(located-at {me} ?b)", "located-at"),
+                               Eff("(increase (total-cost) (travel-cost ?a ?b))", "total-cost")]))
     old = comp.schemas, comp.goals
     comp.schemas = schemas
     comp.goals = [replace(g, pre=[l for l in g.pre if not spatial(*_atom(l.text))]) for g in old[1]]
@@ -708,6 +733,8 @@ def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
         out: List[PlanStep] = []
         for name, args in upper:
             key = str(name).lower()
+            if key == JUMP:  # 直接过去：走路下面照样补
+                continue
             s = by_name.get(key)
             if s is None:
                 return None
@@ -793,6 +820,8 @@ def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanSt
     out: List[PlanStep] = []
     for name, args in plan:
         key = str(name).lower()
+        if key == JUMP:  # 直接过去：走路按地图补
+            continue
         s = by_name.get(ab.orig.get(key, key).lower())
         if s is None:
             return None
