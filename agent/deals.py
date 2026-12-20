@@ -242,10 +242,12 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if item:
             conds = [{"op": "has_item", "person": to, "item": item}]
         else:
+            from goal_planner import named_archetype
             from todos import _kind
 
             what = str(t.get("what") or "")
-            k = _kind(world, what) or what.lower().removeprefix("kind:")
+            # 点名了哪种（一碗炖菜）就按那种比，不放宽到大类（food：面包也算）；说得笼统的才按大类
+            k = named_archetype(world, what) or _kind(world, what) or what.lower().removeprefix("kind:")
             if not k:
                 return None
             n = max(1, int(t.get("count") or 1))

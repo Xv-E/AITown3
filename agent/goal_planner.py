@@ -793,6 +793,40 @@ def resolve_item_kind(world: Optional["Neo4jWorld"], word: str) -> str:
     return item_kind_of(world, word) or word
 
 
+def named_archetype(world: Optional["Neo4jWorld"], word: str) -> str:
+    """说法正好是一种原型（"bowl of stew" / BowlOfStew / bowl_of_stew）就返回那个原型，否则 ""。
+    约定里要的东西（deals 的 give）按它比：一碗炖菜不是随便哪份 food；说得笼统（"some food"、"stew"）才按大类。"""
+    import re as _re
+
+    word = str(word or "").strip().lower().removeprefix("kind:")
+    joined = "_".join(_re.split(r"[^a-z0-9]+", word)).strip("_")
+    squashed = joined.replace("_", "")
+    if not joined:
+        return ""
+    found = set()
+    if world is not None:
+        try:
+            rows = world.run_query(
+                "MATCH (i:Item) WHERE coalesce(i.archetype, '') <> '' "
+                "RETURN i.name AS name, i.archetype AS archetype"
+            ) or []
+            found |= {str(r.get("archetype") or "").lower() for r in rows
+                      if str(r.get("archetype") or "").lower() == joined
+                      or _re.sub(r"[^a-z0-9]", "", str(r.get("name") or "").lower()) == squashed}
+        except Exception:
+            pass
+    try:
+        from content import get_content
+
+        for key, spec in (get_content().archetypes or {}).items():
+            if str(key).lower() == joined or _re.sub(r"[^a-z0-9]", "", str(spec.get("name") or "").lower()) == squashed:
+                found.add(str(key).lower())
+    except Exception:
+        pass
+    found.discard("")
+    return found.pop() if len(found) == 1 else ""
+
+
 def item_kind_of(world: Optional["Neo4jWorld"], word: str, *, descriptions: bool = True) -> Optional[str]:
     """一个说法确定是哪种物品就返回那个 item_kind，对不上或有歧义返回 None。
     descriptions=False：只认种类名、物品名、原型名，不看描述（查台词里"我有 X"时用，宁可漏不可错）。"""

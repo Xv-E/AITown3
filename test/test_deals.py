@@ -240,3 +240,32 @@ def test_only_the_owner_gives_a_right_to_use_it(store):
     g = deals.goal("Ren", "Traveller", [{"op": "has_item", "person": "Kai", "item": "Letter1"}])
     deal, _ = _make([T("pay", "Traveller", "Ren", cash=2), g])
     assert not [t for t in deal["terms"] if t["kind"] == "right"], "Bea isn't in the deal: nobody can lend her letter"
+
+
+def test_a_named_dish_is_kept_as_that_dish_not_its_class(store, monkeypatch):
+    """"一碗炖菜"记成原型 bowl_of_stew：给一块面包（也是 food）不算办成；说得笼统的才按大类。"""
+    import goal_planner
+
+    monkeypatch.setattr(goal_planner, "named_archetype",
+                        lambda world, w: "bowl_of_stew" if str(w).lower() in ("bowl of stew", "bowl_of_stew") else "")
+    stew = deals._translate(None, T("give", "Ren", "Traveller", what="bowl of stew"))
+    assert stew["conditions"][0]["item"] == "kind:bowl_of_stew"
+    food = deals._translate(None, T("give", "Ren", "Traveller", what="food"))
+    assert food["conditions"][0]["item"] == "kind:food"
+
+
+def test_named_archetype_only_answers_for_one_whole_name(monkeypatch):
+    import types
+
+    import content
+    import goal_planner
+
+    packs = {"bowl_of_stew": {"name": "BowlOfStew", "item_kind": "food"},
+             "stew_pot": {"name": "StewPot", "item_kind": "dish"},
+             "bread": {"name": "Bread", "item_kind": "food"}}
+    monkeypatch.setattr(content, "get_content", lambda: types.SimpleNamespace(archetypes=packs))
+    assert goal_planner.named_archetype(None, "bowl of stew") == "bowl_of_stew"
+    assert goal_planner.named_archetype(None, "BowlOfStew") == "bowl_of_stew"
+    assert goal_planner.named_archetype(None, "kind:bowl_of_stew") == "bowl_of_stew"
+    assert goal_planner.named_archetype(None, "stew") == ""
+    assert goal_planner.named_archetype(None, "some food") == ""
