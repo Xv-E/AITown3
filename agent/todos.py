@@ -144,6 +144,10 @@ def memory_note(todo: Dict[str, Any], *, done: bool, why: str = "") -> str:
     else:
         what = todo.get("what") or todo.get("kind")
         line = f"I got {who} the {what} I said I would." if done else f"I gave up on getting {who} the {what} I said I would."
+    if due_at(todo) is not None and not is_shift(todo):
+        from routine import stamp
+
+        line = f"{line[:-1]} (booked for {stamp(due_at(todo))})."
     why = str(why or "").strip().rstrip(".")
     return f"{line[:-1]}, because {why}." if why and not done else line
 
@@ -516,11 +520,15 @@ def _matches(goal: Dict[str, Any], action: str, args: List[str], capability: str
 
 def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capability: str = "") -> List[Dict[str, Any]]:
     """who 做成了 action(args)：对得上的 task 记成办成（下次 review 时拿掉）。"""
+    from combat import now as _now
+
     items = load(world, who)
     args = [str(a) for a in args or []]
     done = []
+    now = _now(world)
     for t in items:
-        if is_task(t) and not t.get("done") and _matches(t["goal"], str(action or ""), args, capability):
+        if is_task(t) and not t.get("done") and not too_early(t, now) \
+                and _matches(t["goal"], str(action or ""), args, capability):
             t["done"] = True
             done.append(t)
     if done:
@@ -560,6 +568,9 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     items = load(world, who)
     if not items:
         return []
+    from combat import now as _now
+
+    now = _now(world)
     keep, done = [], []
     for t in items:
         if is_chore(t):
@@ -567,7 +578,8 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
         elif is_task(t):
             if not t.get("done") and not t.get("deal") and (t.get("goal") or {}).get("conditions"):
                 t["done"] = _conditions_hold(world, t["goal"]["conditions"])  # 还东西这类：条件成立就办成了
-            if not t.get("done") and not t.get("waiting") and _already_there(world, who, t.get("goal") or {}):
+            if not t.get("done") and not t.get("waiting") and not too_early(t, now) \
+                    and _already_there(world, who, t.get("goal") or {}):
                 t["done"] = True  # 轮到「去某处」时人已经在那儿：不用走，算办成（不然没有走路这一步，永远核销不了）
             (done if t.get("done") else keep).append(t)
         elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
@@ -660,8 +672,10 @@ def shift_goal(slot: Any) -> Dict[str, Any]:
 
 def shift_when(todo: Dict[str, Any], now: Optional[float]) -> str:
     """几点到几点，以及离开工还有多久 / 开工多久了。"""
+    from routine import day_index
+
     start, end = float(todo["start_t"]), float(todo["end_t"])
-    out = f"{_clock(start)}–{_clock(end)}"
+    out = f"Day {day_index(start)} {_clock(start)}–{_clock(end)}"
     if now is None:
         return out
     gap = (float(now) - start) / _hours(1)
@@ -773,7 +787,70 @@ def goal_of(todo: Dict[str, Any]) -> Dict[str, Any]:
     return {"goal": GOAL, "target_entity": todo["for"], "args": [todo["kind"]]}
 
 
-def doable_now(todo: Dict[str, Any]) -> bool:
+def due_at(todo: Dict[str, Any]) -> Optional[float]:
+    """约好了几日几点办的（at_t，如「第 3 天 14 点去集市」）：那个时刻；没约时间的是 None。"""
+    try:
+        return float(todo["at_t"]) if todo.get("at_t") is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def too_early(todo: Dict[str, Any], now: Optional[float]) -> bool:
+    """约了时间、离那时还早（开始前 SHIFT_LEAD_HOURS 以外）：先不办，到点前才进候选。"""
+    at = due_at(todo)
+    return at is not None and now is not None and float(now) < at - _hours(SHIFT_LEAD_HOURS)
+
+
+def when_text(todo: Dict[str, Any], now: Optional[float]) -> str:
+    """约的几日几点，和离那时还有多久：「at Day 3 14:00, in 3 h」。"""
+    from routine import stamp, until_text
+
+    at = due_at(todo)
+    if at is None:
+        return ""
+    rel = until_text(at, now)
+    return f"at {stamp(at)}" + (f", {rel}" if rel else "")
+
+
+PREP_HOURS = 6.0  # 约好几点交东西：提前多久开始备（去拿、去买、去做）
+
+
+def is_handover(todo: Dict[str, Any]) -> bool:
+    """约定里「给他一样东西」那一条（目标是对方手上有）：办成看的是结果，不是动作。"""
+    g = todo.get("goal") or {}
+    conds = g.get("conditions") or []
+    return (is_task(todo) and g.get("goal") == "Achieve" and bool(conds)
+            and all(c.get("op") == "has_item" and c.get("person") == todo.get("for") for c in conds))
+
+
+def prep_goal(todo: Dict[str, Any], who: str) -> Optional[Dict[str, Any]]:
+    """约好几日几点交的东西，到点前该做的：先备在自己手上（自己手上有那么多件）。不是约了时间的交东西返回 None。"""
+    if due_at(todo) is None or not is_handover(todo):
+        return None
+    mine = []
+    for c in todo["goal"]["conditions"]:
+        item = str(c.get("item") or "")
+        want = {"op": "has_item", "person": who, "item": item}
+        if item.lower().startswith("kind:"):
+            want["count"] = max(1, int(c.get("count") or 1) - int(c.get("base") or 0))
+        mine.append(want)
+    return {"goal": "Achieve", "conditions": mine}
+
+
+def prep_now(world: Any, who: str, todo: Dict[str, Any], now: Optional[float]) -> Optional[Dict[str, Any]]:
+    """现在该去备的那件（还没到交的时候、离交不到 PREP_HOURS、手上还没备齐）；不用备返回 None。"""
+    goal = prep_goal(todo, who)
+    at = due_at(todo)
+    if goal is None or now is None or not too_early(todo, now) or float(now) < at - _hours(PREP_HOURS):
+        return None
+    if todo.get("waiting") or todo.get("blocked_by") or _conditions_hold(world, goal["conditions"]):
+        return None
+    return goal
+
+
+def doable_now(todo: Dict[str, Any], now: Optional[float] = None) -> bool:
+    if too_early(todo, now):
+        return False  # 约好了几点办的，还没到点
     if todo.get("waiting") or todo.get("blocked_by"):
         return False  # 约定里还没轮到的一条（对方那几条先办）；在等托出去的 / 别人答应的 / 自己先补的那一步
     if is_task(todo):
@@ -785,13 +862,22 @@ def doable_now(todo: Dict[str, Any]) -> bool:
 
 def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
     """现在能办的待办当候选目标（按记下的先后）。大模型这拍选了别的、而那件办不成时，代码兜底接着办清单上的事。"""
-    items = [t for t in load(world, who) if doable_now(t)]
+    from combat import now as _now
+
+    now = _now(world)
+    items = [t for t in load(world, who) if doable_now(t, now)]
     out = []
+    for t in load(world, who):  # 约好几点交的东西：还没到点，先去备
+        prep = prep_now(world, who, t, now)
+        if prep is not None:
+            why = f"Get it ready: I said I'd {text(t)} {when_text(t, now)}"
+            out.append(dict(prep, reason=why[:240], confidence=0.85, source="todo", todo_key=key(t), prep=True))
     for t in items:
         if is_chore(t) or is_shift(t):
             why = f"To do: {text(t)}"
         else:
-            why = f"I said I'd {text(t)}" + (f" ({t['why']})" if t.get("why") else "")
+            why = f"I said I'd {text(t)}" + (f" {when_text(t, now)}" if due_at(t) is not None else "") \
+                + (f" ({t['why']})" if t.get("why") else "")
         out.append(dict(goal_of(t), reason=why[:240], confidence=0.9, source="todo", todo_key=key(t)))
     return out
 
@@ -809,36 +895,163 @@ def pick(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str
     """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。
     shown：大模型看到的那份清单（序号按它算；同一拍里先放下了一条，后面的序号也不会错位）。"""
     t = _numbered(shown if shown is not None else listed(load(world, who)), args)
+    from combat import now as _now
+
     if t is None or not any(key(x) == key(t) for x in listed(load(world, who))) or t.get("waiting") \
             or t.get("blocked_by"):
         return None
+    if too_early(t, _now(world)):
+        prep = prep_now(world, who, t, _now(world))  # 交的时候还没到：能做的是先备好
+        return dict(prep, todo_key=key(t), prep=True, reason=f"Get it ready: {text(t)}") if prep else None
     return dict(goal_of(t), todo_key=key(t), reason=f"To do: {text(t)}")
 
 
 def _age(since: Any, now: Optional[float]) -> str:
-    """答应了多久（模拟时间）：just now / 3 hours ago / 2 days ago。"""
+    """什么时候答应的（模拟时间）：on Day 2 09:00, 3 hours ago / just now / 2 days ago。"""
     if since is None or now is None:
         return ""
+    from routine import stamp
+
     hours = max(0.0, float(now) - float(since)) / _hours(1)
     if hours < 1:
-        return "just now"
-    if hours < 24:
+        ago = "just now"
+    elif hours < 24:
         n = int(hours)
-        return f"{n} hour{'s' if n > 1 else ''} ago"
-    n = int(hours // 24)
-    return f"{n} day{'s' if n > 1 else ''} ago"
+        ago = f"{n} hour{'s' if n > 1 else ''} ago"
+    else:
+        n = int(hours // 24)
+        ago = f"{n} day{'s' if n > 1 else ''} ago"
+    day = stamp(since)
+    return f"on {day}, {ago}" if day else ago
+
+
+# ---------- 日程：班 + 约了几点的事；时间重叠、地点不同的算冲突 ----------
+
+BOOKED_HOURS = 1.0  # 约了几点的一件事占多久（9 点去集市 = 9:00–10:00）
+
+
+def _place(world: Any, who: str, t: Dict[str, Any]) -> str:
+    """一件事在哪儿办：走去某处的是那儿；用某件东西的是它所在的地方；交东西（看对方在哪）说不准，是 ""。"""
+    g = t.get("goal") or {}
+    if is_shift(t):
+        return str(t.get("location") or "")
+    if g.get("goal") in _PLACE_GOALS:
+        return str(g.get("target_entity") or "")
+    if g.get("at_location"):
+        return str(g["at_location"])
+    for a in g.get("args") or []:
+        try:
+            rows = world.run_query("MATCH (:Item {name: $i})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l LIMIT 1",
+                                   i=str(a)) or []
+        except Exception:  # noqa: BLE001
+            rows = []
+        if rows and rows[0].get("l"):
+            return str(rows[0]["l"])
+    return ""
+
+
+def _booked(t: Dict[str, Any]) -> bool:
+    """约了几点、还作数的一件（没办成、没说不办）。"""
+    return due_at(t) is not None and not t.get("done") and not t.get("dropped") and not is_shift(t)
+
+
+def commitments(world: Any, who: str, *, now: float, until: float,
+                items: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """[now, until) 里她占着的时段，按开始时间排：
+    日程上的班（还没上清单的也算，说了不去的不算）、约了几点的事。
+    每项 {start, end, place, label, key, kind: shift|booked}；key 是清单上那条的 key（班没上清单时是将来的 key）。"""
+    import contracts
+    from routine import day_index, load_person_routine, sim_time_of, stamp
+
+    items = load(world, who) if items is None else items
+    out: List[Dict[str, Any]] = []
+    try:
+        slots = load_person_routine(world, who)
+    except Exception:  # noqa: BLE001
+        slots = []
+    found = []
+    for d in range(max(1, day_index(now) - 1), day_index(until) + 1):
+        for slot in slots:
+            start = sim_time_of(d, float(slot.start) % 24)
+            end = start + _hours(_span(slot))
+            if end > now and start < until:
+                found.append((slot, start, end, f"shift|{slot.key}|day{day_index(start)}"))
+    # 还没收工的班：有过契约、却不在清单上 = 说了不去（到了岗的留在清单上直到收工）
+    on_list = {key(t) for t in items if not t.get("dropped")}
+    try:
+        gone = contracts.known_keys(world, who, [k for *_, k in found]) - on_list
+    except Exception:  # noqa: BLE001
+        gone = set()
+    gone |= {key(t) for t in items if is_shift(t) and t.get("dropped")}
+    for slot, start, end, k in found:
+        if k in gone:
+            continue
+        what = slot.activity or slot.action or ""
+        out.append({"start": start, "end": end, "place": slot.location, "key": k, "kind": "shift",
+                    "label": f"your shift at {slot.location}" + (f" ({what})" if what else "")
+                             + f", {stamp(start)}–{_clock(end)}"})
+    for t in items:
+        if not _booked(t):
+            continue
+        at = due_at(t)
+        end = at + _hours(BOOKED_HOURS)
+        if end <= now or at >= until:
+            continue
+        out.append({"start": at, "end": end, "place": _place(world, who, t), "key": key(t), "kind": "booked",
+                    "label": f"{text(t)} at {stamp(at)}"})
+    return sorted(out, key=lambda c: c["start"])
+
+
+def clashes(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """两段时间重叠、又在不同的地方（地方说不准的不算）。"""
+    return (a["key"] != b["key"] and a["start"] < b["end"] and b["start"] < a["end"]
+            and bool(a["place"]) and bool(b["place"]) and a["place"] != b["place"])
+
+
+def _clash_text(world: Any, who: str, t: Dict[str, Any], shown: List[Dict[str, Any]],
+                now: Optional[float], items: List[Dict[str, Any]]) -> str:
+    """清单上一条（班或约了几点的）跟别的哪些冲突：清单上的写序号，还没上清单的班写出来。"""
+    if now is None or not (is_shift(t) or _booked(t)):
+        return ""
+    span = _hours(48)
+    mine = commitments(world, who, now=float(now), until=float(now) + span, items=items)
+    me = next((c for c in mine if c["key"] == key(t)), None)
+    if me is None:
+        return ""
+    nums = {key(x): n for n, x in enumerate(shown, 1)}
+    hits = [f"#{nums[c['key']]}" if c["key"] in nums else c["label"] for c in mine if clashes(me, c)]
+    return f" — clashes with {', '.join(hits)}" if hits else ""
+
+
+def schedule_lines(world: Any, who: str, *, now: float, until: Optional[float] = None) -> List[str]:
+    """对话里给她看的日程（今天剩下的 + 明天，或者到 until）：一段一行，冲突的标出来。"""
+    from routine import day_index, sim_time_of, stamp
+
+    if until is None:
+        until = sim_time_of(day_index(now) + 2, 0)
+    mine = commitments(world, who, now=now, until=until)
+    out = []
+    for c in mine:
+        head = c["label"] if c["kind"] == "shift" else f"{stamp(c['start'])}: {c['label'].rsplit(' at Day ', 1)[0]}"
+        bad = [x["label"] for x in mine if clashes(c, x)]
+        out.append(f"- {head}" + (f" — clashes with {'; '.join(bad)}" if bad else ""))
+    return out
 
 
 def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
     """决策提示词：清单上的事，带序号；答应别人的写上答应了多久（放不放弃她自己看着办）。"""
     out = []
-    for n, t in enumerate(listed(load(world, who)), 1):
+    items = load(world, who)
+    shown = listed(items)
+    for n, t in enumerate(shown, 1):
         label = text(t)
         head = f"{n}. {label[0].upper()}{label[1:]}"
         if is_shift(t):
             tail = f" ({shift_when(t, now)})"
         elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
+        elif due_at(t) is not None and not t.get("for"):
+            tail = f" ({when_text(t, now)})"
         elif not t.get("for"):
             tail = " (a step you set yourself, so you can get on with another to-do)"
         else:
@@ -846,9 +1059,14 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
             pay = f"; pays {t['pay']} cash" if t.get("pay") else ""
             if t.get("deal"):
                 wait = f"; not yet: {t['waiting']}" if t.get("waiting") else ""
-                tail = f" (your part of a deal with {t['for']}{', ' + age if age else ''}{wait})"
+                tail = f" (your part of a deal with {t['for']}{', made ' + age if age else ''}{wait})"
             else:
-                tail = f" (you promised {t['for']}{', ' + age if age else ''}{pay})"
+                tail = f" (you promised {t['for']}{' ' + age if age else ''}{pay})"
+            if due_at(t) is not None:
+                tail += f" — booked {when_text(t, now)}" + _booked_note(world, who, t, now)
+            elif t.get("at_said"):
+                tail += f" — they wanted it \"{t['at_said']}\" (no clock time set: judge it yourself)"
+        tail += _clash_text(world, who, t, shown, now, items)
         if t.get("blocked_by"):
             import deps
 
@@ -857,6 +1075,19 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
                 tail += f" (tried {t['bridge_fails']} ways that fell through)"
         out.append(head + tail)
     return out
+
+
+def _booked_note(world: Any, who: str, t: Dict[str, Any], now: Optional[float]) -> str:
+    """约了时间的那条现在怎么样：还早 / 先备着 / 备好了等到点交。"""
+    if not too_early(t, now):
+        return ""
+    if prep_goal(t, who) is None:
+        return ": not yet, go nearer the time"
+    if now is not None and due_at(t) is not None and float(now) < due_at(t) - _hours(PREP_HOURS):
+        return ": not yet, get it ready nearer the time"
+    if prep_now(world, who, t, now) is None:
+        return ": you have it ready, hand it over nearer the time"
+    return ": get it ready first (fetch, buy or make it), hand it over nearer the time"
 
 
 def drop(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str, Any]]] = None,
@@ -955,7 +1186,8 @@ def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]
         who = t.get("owed_by") or "someone"
         if is_task(t):
             age = _age(t.get("since"), now)
-            what = f"{who} promised to {t.get('text') or goal_key(t['goal'])}" + (f" ({age})" if age else "")
+            booked = f" {when_text(t, now)}" if due_at(t) is not None else ""
+            what = f"{who} promised to {t.get('text') or goal_key(t['goal'])}{booked}" + (f" ({age})" if age else "")
             out.append(f"- {what} — {_task_progress(t)}")
         elif is_deliver(t):
             age = _age(t.get("since"), now)

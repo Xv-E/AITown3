@@ -74,8 +74,8 @@ List every deal they actually agreed on (said yes, took an order, struck a barga
 questions, refusals, or things already done in these lines.
 A deal is its terms, in the order they happen. Each term is one of:
   {{"step": 1, "by": "<who>", "pays": <cash, a whole number>}}
-  {{"step": 1, "by": "<who>", "gives": "<thing>", "count": 1}}      (hand over a thing they have or will get/make)
-  {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place, thing or person>", "about": "<for tell: what>"}}}}   verbs: {verbs}
+  {{"step": 1, "by": "<who>", "gives": "<thing>", "count": 1, "at": "<only if a day/time was set>"}}      (hand over a thing they have or will get/make)
+  {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place, thing or person>", "about": "<for tell: what>", "at": "<only if a day/time was set, e.g. day 3 09:00>"}}}}   verbs: {verbs}
   {{"step": 1, "by": "<who>", "lends": "<their own thing>", "count": 1}}   (handed over, to be given back after)
   {{"step": 1, "by": "<who>", "lets_take": "<their own thing>", "count": 1}}   (the other may take it themselves)
 "by" is {a} or {b}: the one who will do or hand over that term, not the one who asked for it (an errand
@@ -88,6 +88,8 @@ Getting someone a thing (bring, fetch, buy, make it for them) is "gives", in its
 (not "go" to where it is): "go to the tap and bring me water" = [{{"step":1,"by":"<helper>","gives":"water"}}].
 Several deeds asked for one after another are separate terms with growing steps, in the order they were said:
 "read the letter and come tell me" = [{{"step":1,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}, {{"step":2,"by":"<reader>","does":{{"do":"tell","what":"<asker>","about":"what the letter says"}}}}].
+A deed or a hand-over set for a day and time ("meet me at the market tomorrow at 9", "bring me bread tonight")
+keeps it in "at", as they said it.
 Only steps that were actually said.
 Return ONLY JSON: {{"deals": [{{"terms": [...]}}]}}  ({{"deals": []}} if nothing was agreed)
 JSON:"""
@@ -142,7 +144,12 @@ def _one_term(r: Dict[str, Any], a: str, b: str) -> Optional[Dict[str, Any]]:
     for key, kind in (("gives", "give"), ("lends", "lend"), ("lets_take", "let_take")):
         if r.get(key):
             things = promised_things(r.get(key))
-            return deals.term(kind, by, to, what=things[0], count=_count(r.get("count")), step=step) if things else None
+            if not things:
+                return None
+            t = deals.term(kind, by, to, what=things[0], count=_count(r.get("count")), step=step)
+            if kind == "give" and str(r.get("at") or "").strip():
+                t["at"] = str(r["at"]).strip()[:40]  # 约好几日几点交
+            return t
     if r.get("does"):
         from dialogue_service import deed_term
 

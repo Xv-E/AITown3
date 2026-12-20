@@ -316,6 +316,10 @@ def will_do_note() -> str:
         'e.g. "read the letter and come tell me" = [{"do":"read","what":"letter"}, '
         '{"do":"tell","what":"<their name>","about":"what the letter says"}]. '
         f"Verbs: {deed_verbs()}. "
+        'If they want a deed done at a set day and time ("meet me at the market tomorrow at 9", "day 3 at 14:00"), '
+        'add "at": the day and time as they said it, e.g. {"do":"go","what":"market","at":"day 3 09:00"}; '
+        'a thing to hand over at a set time goes here too: {"do":"give","what":"bread","at":"tonight"}; '
+        "leave it out when any time will do. "
         "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "
         'If they pay you for it, put the cash in "price" too; they pay you first.'
     )
@@ -331,14 +335,15 @@ def will_do_list(raw: Any) -> List[Dict[str, str]]:
         raw = [raw]
     out: List[Dict[str, str]] = []
     for x in raw if isinstance(raw, list) else []:
-        about = ""
+        about = at = ""
         if isinstance(x, dict):
             do, what = str(x.get("do") or x.get("action") or "").strip(), str(x.get("what") or x.get("target") or "")
             about = str(x.get("about") or x.get("topic") or "").strip()[:160]
+            at = str(x.get("at") or x.get("when") or "").strip()[:40]
         else:
             do, _, what = str(x or "").strip().partition(" ")
         do, what = do.lower()[:24], what.strip()[:60]
-        deed = {"do": do, "what": what, **({"about": about} if about else {})}
+        deed = {"do": do, "what": what, **({"about": about} if about else {}), **({"at": at} if at else {})}
         if re.fullmatch(r"[a-z][a-z _]{0,23}", do) and deed not in out:
             out.append(deed)
     return out[:WILL_DO_MAX]
@@ -633,11 +638,14 @@ def _shared_history(memory, me: str, other: str, top_k: int = 2) -> List[str]:
         hits = memory.search(me, f"{other} talked together", top_k=top_k + 3) or []
     except Exception:
         return []
+    from routine import memory_line
+
     out: List[str] = []
     for h in hits:
         t = str(h.get("text") or "").strip()
-        if t and other in t and t not in out:
-            out.append(t[:160])
+        line = memory_line(dict(h, text=t[:160]))
+        if t and other in t and line not in out:
+            out.append(line)
         if len(out) >= top_k:
             break
     return out
@@ -1139,6 +1147,59 @@ def earlier_block(speaker: str, listener: str, world=None) -> str:
     )
 
 
+_TIME_TALK = re.compile(
+    r"\b(when|what time|today|tonight|tomorrow|morning|afternoon|evening|noon|midnight|o'clock|"
+    r"\d{1,2}(:\d{2})?\s*(am|pm)|\d{1,2}:\d{2}|day\s*\d+|free|busy|schedule|shift)\b|"
+    r"今天|今晚|明天|后天|几点|点钟|第\s*\d+\s*[天日]", re.I)
+
+
+def schedule_brief(world, name: str, topic: str, now: float) -> List[str]:
+    """答应「几日几点」之前先看看自己那时候有没有空：对方说到时间，或者她手上已经约了几点的事时，
+    把今天剩下的、明天（说到第几天就到那天）的班和约好的事列出来，冲突的标出来。"""
+    import todos
+    from routine import day_index, parse_when, sim_time_of
+
+    topic = str(topic or "")
+    try:
+        booked = any(todos._booked(t) for t in todos.load(world, name))
+    except Exception:  # noqa: BLE001
+        booked = False
+    if not booked and not _TIME_TALK.search(topic):
+        return []
+    until = sim_time_of(day_index(now) + 2, 0)
+    try:
+        asked = parse_when(topic, now)
+    except Exception:  # noqa: BLE001
+        asked = None
+    if asked is not None:
+        until = max(until, sim_time_of(day_index(asked) + 1, 0))
+    rows = todos.schedule_lines(world, name, now=now, until=until)
+    out = (["Your schedule (shifts and what you've agreed to do at set times):"] + rows) if rows else \
+        ["Your schedule: nothing booked, no shifts until the end of tomorrow."]
+    if asked is not None:  # 对方说到的那个钟点她在干什么：代码对好了直接告诉她，不靠她自己去对日程
+        out.append(busy_at_line(world, name, asked, now))
+    if rows:
+        out.append("If they want something at a set time that clashes with this, say so and offer a time that "
+                   "suits you; don't agree to be in two places at once.")
+    return out
+
+
+def busy_at_line(world, name: str, at: float, now: float) -> str:
+    """「他们问的是 Day 3 09:00：那时你在 Tavern 上班（08:00–17:00）」或者「那时你有空」。"""
+    import todos
+    from routine import stamp
+
+    hour = todos._hours(todos.BOOKED_HOURS)
+    busy = [c for c in todos.commitments(world, name, now=min(now, at), until=at + hour)
+            if c["start"] < at + hour and at < c["end"]]
+    if not busy:
+        return f"They are asking about {stamp(at)}: you have nothing on then, so you are free to say yes."
+    what = "; ".join(c["label"] + (f" (at {c['place']})" if c["place"] and c["kind"] == "booked" else "")
+                     for c in busy)
+    return (f"They are asking about {stamp(at)}: you are busy then — {what}. Unless it's at that same place, "
+            "you can't do both: turn it down or offer another time, or say you'll give that up for them.")
+
+
 def situation_brief(world, name: str, topic: str = "") -> str:
     """说话的人此刻的处境：在忙什么、缺什么、挂着什么委托、店里卖什么缺什么。
     topic：在聊什么（对方刚说的话）；连同她在忙的、要的东西一起，用来挑提哪些没读的东西。"""
@@ -1156,6 +1217,14 @@ def situation_brief(world, name: str, topic: str = "") -> str:
     except Exception:
         rows = []
     about = [topic]
+    try:
+        from combat import now as _now
+        from routine import format_clock
+
+        lines.append(f"It is now {format_clock(_now(world))}.")  # 记忆、约定上的「几日几点」对着它看
+        lines.extend(schedule_brief(world, name, topic, _now(world)))
+    except Exception:  # noqa: BLE001
+        pass
     if rows:
         about.append(str(rows[0].get("doing") or ""))
         if rows[0].get("doing"):
@@ -2268,7 +2337,12 @@ def deed_term(by: str, for_whom: str, deed: Dict[str, str], *, step: int, things
 
     if deed.get("do") in GIVE_VERBS:
         what = _thing_key(deed.get("what"))
-        return deals.term("give", by, for_whom, what=what, step=step) if what and things else None
+        if not (what and things):
+            return None
+        t = deals.term("give", by, for_whom, what=what, step=step)
+        if deed.get("at"):
+            t["at"] = deed["at"]  # 约好几日几点交：到点前先备好
+        return t
     return deals.term("do", by, for_whom, do=deed, step=step)
 
 

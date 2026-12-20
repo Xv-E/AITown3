@@ -106,9 +106,9 @@ def test_nothing_lapses_by_itself_the_list_says_how_long_ago(town):
 
     todos.add(town, "Ada", "Keeper", "beans", now=0)
     assert todos.review(town, "Ada") == []  # 多久都不会自己过期：放不放弃由大模型定
-    assert todos.lines(town, "Ada", now=todos._hours(3.5)) == ["1. Get beans for Keeper (you promised Keeper, 3 hours ago)"]
-    assert todos.lines(town, "Ada", now=todos._hours(50)) == ["1. Get beans for Keeper (you promised Keeper, 2 days ago)"]
-    assert todos.lines(town, "Ada", now=1) == ["1. Get beans for Keeper (you promised Keeper, just now)"]
+    assert todos.lines(town, "Ada", now=todos._hours(3.5)) == ["1. Get beans for Keeper (you promised Keeper on Day 1 06:00, 3 hours ago)"]
+    assert todos.lines(town, "Ada", now=todos._hours(50)) == ["1. Get beans for Keeper (you promised Keeper on Day 1 06:00, 2 days ago)"]
+    assert todos.lines(town, "Ada", now=1) == ["1. Get beans for Keeper (you promised Keeper on Day 1 06:00, just now)"]
 
 
 def test_drop_takes_a_promise_off_but_not_her_work(town):
