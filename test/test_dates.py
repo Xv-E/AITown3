@@ -221,3 +221,18 @@ def test_a_time_that_cant_be_read_is_still_shown_not_taken_as_any_time(town):
     todos.add_task(town, "Ada", "Bea", {"goal": "Go to location", "target_entity": "Market"}, now=town.sim_time,
                    text_="go to Market", extra={"at_said": "after work"})
     assert 'they wanted it "after work" (no clock time set' in todos.lines(town, "Ada", now=town.sim_time)[0]
+
+
+def test_she_can_look_up_her_schedule_with_a_tool(town):
+    from npc_tools import NpcToolbox
+
+    town.routines["Ada"] = TAVERN
+    town.sim_time = sim_time_of(1, 18)
+    box = NpcToolbox(town, "Ada", phase="talk", can_act=False)
+    got = box.call("check_schedule", {"when": "tomorrow at 9"})
+    assert got.get("ok", True) is not False, got
+    res = got.get("result", got)
+    assert "your shift at Tavern (run the tavern), Day 2 08:00–17:00" in res["schedule"]
+    assert res["at_that_time"].startswith("Day 2 09:00: you are busy then")
+    res = box.call("check_schedule", {"when": "tomorrow 7pm"})
+    assert "you have nothing on then" in res.get("result", res)["at_that_time"]

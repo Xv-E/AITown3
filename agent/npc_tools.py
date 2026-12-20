@@ -327,6 +327,11 @@ class NpcToolbox:
             Tool("faction_standing", "Which groups you belong to, and how your groups incline you toward someone.",
                  self.faction_standing, {"person": dict(s, description="exact name, or omit")}),
             Tool("open_favors", "Open favors, requests, errands and tasks that involve you.", self.open_favors),
+            Tool("check_schedule", "Your shifts and what you've agreed to do at set times (today and tomorrow, "
+                 "clashes marked). Give a time to ask whether you are free then, before you agree to it.",
+                 self.check_schedule,
+                 {"when": dict(s, description="optional: a day and time, e.g. 'day 3 09:00', 'tomorrow 9am', "
+                                              "'tonight'")}),
         ]
         tools[3:3] = [
             Tool("where_is", "Where a thing, place or person is, as far as you know (items: where you last saw "
@@ -814,10 +819,35 @@ class NpcToolbox:
             pass
         return out
 
+    def check_schedule(self, when: str = "") -> Dict[str, Any]:
+        """日程：今天剩下的和明天（问到更远的那天就到那天）的班和约好的事；给了时间就答那时有没有空。"""
+        import todos
+        from dialogue_service import busy_at_line
+        from routine import day_index, format_clock, parse_when, sim_time_of
+
+        now = self._sim_time()
+        at = parse_when(when, now) if str(when or "").strip() else None
+        until = sim_time_of(day_index(now) + 2, 0)
+        if at is not None:
+            until = max(until, sim_time_of(day_index(at) + 1, 0))
+        out: Dict[str, Any] = {"now": format_clock(now),
+                               "schedule": [x[2:] for x in todos.schedule_lines(self.world, self.me, now=now, until=until)]
+                               or ["nothing booked, no shifts"]}
+        if at is not None:
+            out["at_that_time"] = busy_at_line(self.world, self.me, at, now).replace("They are asking about ", "")
+        elif str(when or "").strip():
+            out["note"] = f"couldn't tell what time {when!r} is; try 'day 3 09:00' or 'tomorrow 9am'"
+        return out
+
     # ----- 做 -----
 
     def _sim_time(self) -> float:
-        return float(getattr(self.loop, "sim_time", 0.0) or 0.0)
+        t = getattr(self.loop, "sim_time", None)
+        if t is None:  # 说话时没带游戏循环：读世界的钟
+            from combat import now
+
+            return now(self.world)
+        return float(t or 0.0)
 
     def _give(self, item: str, to: str) -> Tuple[bool, str, List[str]]:
         from registry import act
