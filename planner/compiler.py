@@ -208,7 +208,7 @@ def load_snapshot(world) -> Snapshot:
         """
         MATCH (a)-[r]->(b)
         WHERE (a:Person OR a:Item OR a:Location) AND (b:Person OR b:Item OR b:Location)
-          AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'SAW', 'KNOWS_PLACE', 'READ']
+          AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'KNOWS', 'READ']
         RETURN type(r) AS t, a.name AS a, b.name AS b
         """
     ) or []:

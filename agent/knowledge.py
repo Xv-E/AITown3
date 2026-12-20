@@ -1,10 +1,13 @@
 """
-人物知识：知道哪些地点、以为哪些物品在哪。
+人物知识：一个人知道什么——哪些地点、以为哪些物品在哪、知道哪些事（Fact，传言也是 Fact）。
 
-图里两种关系（只是信念，可能过时）：
-  (:Person)-[:KNOWS_PLACE]->(:Location)
-  (:Person)-[:SAW {loc, holder, t, source}]->(:Item)   最后一次看到 / 听说它在 loc 的地上或 holder 手里
-  门（item_kind = door）的 SAW 还带 locked：上次看到时锁没锁
+图里只有一种关系：(:Person)-[:KNOWS {...}]->(x)，x 是什么就知道什么：
+  -> (:Location)   知道有这个地方；seen = true：到过、亲眼看过（只听说 / 读到的没有）
+  -> (:Item)       以为它在哪：{loc, holder, t, source}，最后一次看到 / 听说它在 loc 的地上或 holder 手里；
+                   门（item_kind = door）还带 locked：上次看到时锁没锁
+  -> (:Fact)       知道这件事 {source}。传言（Fact.rumor = true）也是 Fact：说的未必是真的，
+                   可以 -[:ABOUT_FACT]-> 它说的那件真事
+地点、物品是信念，可能过时（看一眼就更新：observe）；事实不会过时，只会多（听人说、读到、偷听到）。
 
 规划时用信念代替真相（filter_view / filter_snapshot）：
   - 只用知道的地点；物品只用有信念的，位置取信念里的位置；
@@ -15,6 +18,9 @@
 所以锁着的门要走到跟前才发现；看到了（observe 看两边的门）记下来，再规划时就绕开、或者先去拿钥匙开。
 
 planning.json 的 "knowledge": "belief"（默认）| "omniscient"；Person.knows_all = true 的人全知。
+全知只管地点和物品在哪；知道哪些事（Fact）谁都一样，要学。
+
+旧世界 / 旧存档的 KNOWS_PLACE、SAW、KNOWS_FACT、BELIEVES 和 :Rumor 由 migrate 换成上面这套。
 """
 
 from __future__ import annotations
@@ -98,7 +104,7 @@ def filter_view(view: Any, me: str, k: Knowledge) -> Any:
 # 任何物品（书、信、地图、告示……）都可以带知识：原型或物品自己的 "teaches"
 #   {"actions": ["craft_kale_stew", ...], "places": ["Cave"], "facts": ["CookbookInCottage"]}
 # 被某样东西教的动作要学过才会（Person.known_actions，学会的动作名列表）；没有这个属性的人
-# （玩家、没设过的旧世界）什么都会，跟以前一样。地点、事实学到了就是 KNOWS_PLACE / KNOWS_FACT。
+# （玩家、没设过的旧世界）什么都会，跟以前一样。地点、事实学到了就是 KNOWS。
 # 动作 learn 效果（graph_ops）把一样东西教的全学会；规划器只用学会的动作，不预知读了能学到什么。
 
 TEACH_KEYS = ("actions", "places", "facts")
@@ -330,9 +336,9 @@ def load_knowledge(world: Any, me: str, *, _seed_missing: bool = True) -> Knowle
     rows = world.run_query(
         """
         MATCH (p:Person {name: $me})
-        OPTIONAL MATCH (p)-[:KNOWS_PLACE]->(l:Location)
+        OPTIONAL MATCH (p)-[:KNOWS]->(l:Location)
         WITH p, collect(l.name) AS places
-        OPTIONAL MATCH (p)-[s:SAW]->(i:Item)
+        OPTIONAL MATCH (p)-[s:KNOWS]->(i:Item)
         RETURN coalesce(p.knows_all, false) AS all, places,
                collect({item: i.name, loc: s.loc, holder: s.holder, t: s.t, kind: i.item_kind,
                         locked: s.locked}) AS seen
@@ -377,7 +383,7 @@ def know_places(world: Any, me: str, places: Iterable[str], *, with_neighbors: b
     known = {
         r["name"]
         for r in world.run_query(
-            "MATCH (:Person {name: $me})-[:KNOWS_PLACE]->(l:Location) RETURN l.name AS name",
+            "MATCH (:Person {name: $me})-[:KNOWS]->(l:Location) RETURN l.name AS name",
             me=me,
         )
     }
@@ -389,21 +395,21 @@ def know_places(world: Any, me: str, places: Iterable[str], *, with_neighbors: b
         MATCH (p:Person {name: $me})
         UNWIND $names AS n
         MATCH (l:Location {name: n})
-        MERGE (p)-[:KNOWS_PLACE]->(l)
+        MERGE (p)-[:KNOWS]->(l)
         """,
         me=me, names=missing,
     )
 
 
 def _mark_looked(world: Any, me: str, loc: str) -> None:
-    """她到过、亲眼看过这个地方（KNOWS_PLACE.seen）。只听说过 / 读到过的地方没有这个标记。"""
+    """她到过、亲眼看过这个地方（KNOWS.seen）。只听说过 / 读到过的地方没有这个标记。"""
     rows = world.run_query(
-        "MATCH (:Person {name: $me})-[r:KNOWS_PLACE]->(:Location {name: $loc}) RETURN r.seen AS seen",
+        "MATCH (:Person {name: $me})-[r:KNOWS]->(:Location {name: $loc}) RETURN r.seen AS seen",
         me=me, loc=loc,
     ) or []
     if rows and not rows[0].get("seen"):  # 只在第一次写：每拍都会调用，写会让 tick 读缓存失效
         world.run_query(
-            "MATCH (:Person {name: $me})-[r:KNOWS_PLACE]->(:Location {name: $loc}) SET r.seen = true",
+            "MATCH (:Person {name: $me})-[r:KNOWS]->(:Location {name: $loc}) SET r.seen = true",
             me=me, loc=loc,
         )
 
@@ -411,7 +417,7 @@ def _mark_looked(world: Any, me: str, loc: str) -> None:
 def unlooked_places(world: Any, me: str) -> List[str]:
     """知道有、但还没去看过的地方（听说的、读到的、只在路过时望见的）。"""
     rows = world.run_query(
-        "MATCH (:Person {name: $me})-[r:KNOWS_PLACE]->(l:Location) WHERE r.seen IS NULL OR r.seen = false "
+        "MATCH (:Person {name: $me})-[r:KNOWS]->(l:Location) WHERE r.seen IS NULL OR r.seen = false "
         "RETURN l.name AS name ORDER BY name",
         me=me,
     ) or []
@@ -424,7 +430,7 @@ def mark(world: Any, me: str) -> str:
     rows = world.run_query(
         """
         MATCH (p:Person {name: $me})
-        OPTIONAL MATCH (p)-[r:KNOWS_PLACE]->(:Location)
+        OPTIONAL MATCH (p)-[r:KNOWS]->(:Location)
         RETURN count(r) AS places, sum(CASE WHEN r.seen THEN 1 ELSE 0 END) AS looked, p.known_actions AS acts
         """,
         me=me,
@@ -449,7 +455,7 @@ def learn(world: Any, me: str, beliefs: Dict[str, Belief], *, t: float = 0.0,
         MATCH (p:Person {name: $me})
         UNWIND $rows AS r
         MATCH (i:Item {name: r.item})
-        MERGE (p)-[s:SAW]->(i)
+        MERGE (p)-[s:KNOWS]->(i)
         SET s.loc = coalesce(r.loc, ''), s.holder = coalesce(r.holder, ''), s.t = r.t, s.source = $source
         """,
         me=me, rows=rows, source=source,
@@ -461,7 +467,7 @@ def forget(world: Any, me: str, items: Iterable[str]) -> None:
     names = list(items)
     if names:
         world.run_query(
-            "MATCH (:Person {name: $me})-[s:SAW]->(i:Item) WHERE i.name IN $names DELETE s",
+            "MATCH (:Person {name: $me})-[s:KNOWS]->(i:Item) WHERE i.name IN $names DELETE s",
             me=me, names=names,
         )
 
@@ -505,7 +511,7 @@ def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: 
     believed: Dict[str, Belief] = {}
     for r in world.run_query(
         """
-        MATCH (:Person {name: $me})-[s:SAW]->(i:Item)
+        MATCH (:Person {name: $me})-[s:KNOWS]->(i:Item)
         WHERE s.loc = $loc OR s.holder IN $present OR i.name IN $seen
         RETURN i.name AS item, s.loc AS loc, s.holder AS holder, i.item_kind AS kind
         """,
@@ -526,7 +532,7 @@ def see_doors(world: Any, me: str, loc: str, *, t: float = 0.0) -> List[str]:
         """
         MATCH (d:Item)-[:LOCATED_AT]->(here:Location)
         WHERE toLower(coalesce(d.item_kind, '')) = 'door' AND (here.name = $loc OR d.connects_to = $loc)
-        OPTIONAL MATCH (:Person {name: $me})-[s:SAW]->(d)
+        OPTIONAL MATCH (:Person {name: $me})-[s:KNOWS]->(d)
         RETURN d.name AS door, here.name AS here, coalesce(d.connects_to, '') AS there,
                coalesce(d.locked, false) AS locked, s.locked AS believed
         """,
@@ -550,7 +556,7 @@ def see_doors(world: Any, me: str, loc: str, *, t: float = 0.0) -> List[str]:
             MATCH (p:Person {name: $me})
             UNWIND $rows AS r
             MATCH (d:Item {name: r.door})
-            MERGE (p)-[s:SAW]->(d)
+            MERGE (p)-[s:KNOWS]->(d)
             SET s.locked = r.locked, s.t = $t, s.loc = coalesce(s.loc, r.loc), s.holder = coalesce(s.holder, ''),
                 s.source = coalesce(s.source, 'seen')
             """,
@@ -660,3 +666,135 @@ def share_from_dialogue(world: Any, lines: List[Dict[str, str]], a: str, b: str)
             notes += [f"{p} exists" for p in places]
             gained.setdefault(listener, []).extend(notes)
     return gained
+
+
+# ---------- 事实（Fact）：知道的事、听来的传言 ----------
+#
+# 一件事是一个 :Fact 节点 {text, secret_level, faction, rumor}；知道它 = (:Person)-[:KNOWS]->(:Fact)。
+# 传言就是 rumor = true 的 Fact：听说的，未必是真的（可以 -[:ABOUT_FACT]-> 它说的那件真事）。
+# 给提示词 / 界面用的种类：kind = "rumor" | "fact"。
+
+FACT_FIELDS = (
+    "f.name AS name, coalesce(f.text, f.name) AS text, coalesce(f.secret_level, 0) AS secret_level, "
+    "CASE WHEN coalesce(f.rumor, false) THEN 'rumor' ELSE 'fact' END AS kind, coalesce(f.faction, '') AS faction"
+)
+
+
+def facts_of(world: Any, me: str, *, kind: Optional[str] = None, names: Optional[Iterable[str]] = None,
+             limit: int = 0) -> List[Dict[str, Any]]:
+    """她知道的事：[{name, text, secret_level, kind, faction}]，按名字排。
+    kind = "fact" / "rumor" 只要一种；names 只看这几件；limit > 0 最多这么多条。"""
+    where = []
+    if kind == "rumor":
+        where.append("coalesce(f.rumor, false)")
+    elif kind == "fact":
+        where.append("NOT coalesce(f.rumor, false)")
+    if names is not None:
+        where.append("f.name IN $names")
+    rows = world.run_query(
+        "MATCH (:Person {name: $me})-[:KNOWS]->(f:Fact) "
+        + (f"WHERE {' AND '.join(where)} " if where else "")
+        + f"RETURN {FACT_FIELDS} ORDER BY name" + (" LIMIT $lim" if limit > 0 else ""),
+        me=me, names=sorted(set(names or [])), lim=int(limit),
+    ) or []
+    return [dict(r) for r in rows if r.get("name")]
+
+
+def knows_fact(world: Any, me: str, fact: str) -> bool:
+    if not me or not fact:
+        return False
+    return bool(world.run_query(
+        "MATCH (:Person {name: $me})-[:KNOWS]->(:Fact {name: $f}) RETURN 1 AS ok LIMIT 1", me=me, f=fact,
+    ))
+
+
+def learn_facts(world: Any, me: str, facts: Iterable[str], *, source: str = "") -> List[str]:
+    """她知道了这几件事（Fact 得已经在图里）。返回原来不知道、这次才知道的。"""
+    names = sorted({str(f) for f in facts if f})
+    if not me or not names:
+        return []
+    rows = world.run_query(
+        """
+        MATCH (p:Person {name: $me})
+        UNWIND $names AS n
+        MATCH (f:Fact {name: n})
+        OPTIONAL MATCH (p)-[old:KNOWS]->(f)
+        WITH p, f, old WHERE old IS NULL
+        CREATE (p)-[:KNOWS {source: $source}]->(f)
+        RETURN f.name AS name
+        """,
+        me=me, names=names, source=source,
+    ) or []
+    return sorted(r["name"] for r in rows if r.get("name"))
+
+
+def knowers(world: Any, fact: str, *, besides: str = "") -> List[Dict[str, str]]:
+    """知道这件事的人（besides 那个人除外）：[{person, text}]，按名字排。"""
+    rows = world.run_query(
+        """
+        MATCH (p:Person)-[:KNOWS]->(f:Fact {name: $f})
+        WHERE p.name <> $besides
+        RETURN p.name AS person, coalesce(f.text, '') AS text ORDER BY person
+        """,
+        f=fact, besides=besides,
+    ) or []
+    return [dict(r) for r in rows]
+
+
+def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: bool = False,
+             faction: Optional[str] = None, about: Optional[str] = None,
+             known_by: Iterable[str] = ()) -> None:
+    """往世界里放一件事（建世界、剧情补丁用）；known_by 的人一开始就知道。"""
+    props: Dict[str, Any] = {"text": text, "secret_level": int(secret_level or 0), "rumor": bool(rumor)}
+    if faction:
+        props["faction"] = faction
+    world.run_query("MERGE (f:Fact {name: $n}) SET f += $props", n=name, props=props)
+    if about:
+        world.run_query(
+            "MATCH (f:Fact {name: $n}), (t:Fact {name: $about}) WHERE f <> t MERGE (f)-[:ABOUT_FACT]->(t)",
+            n=name, about=about,
+        )
+    people = [p for p in known_by if p]
+    if people:
+        world.run_query(
+            """
+            UNWIND $people AS who
+            MATCH (p:Person {name: who}), (f:Fact {name: $n})
+            MERGE (p)-[:KNOWS]->(f)
+            """,
+            people=people, n=name,
+        )
+
+
+# ---------- 旧世界 / 旧存档 ----------
+
+_LEGACY = (("KNOWS_PLACE", "Location"), ("SAW", "Item"), ("KNOWS_FACT", "Fact"), ("BELIEVES", "Fact"))
+
+
+def migrate(world: Any) -> Dict[str, int]:
+    """旧的四种关系（KNOWS_PLACE / SAW / KNOWS_FACT / BELIEVES）和 :Rumor 节点换成一种 KNOWS 和 :Fact。
+    可以反复调用；什么旧的都没有时只读不写。"""
+    out: Dict[str, int] = {}
+    rows = world.run_query(
+        "MATCH (r:Rumor) SET r:Fact, r.rumor = true REMOVE r:Rumor RETURN count(r) AS n"
+    ) if _any(world, "MATCH (r:Rumor) RETURN 1 AS ok LIMIT 1") else []
+    out["rumors"] = int((rows or [{}])[0].get("n") or 0)
+    for rel, label in _LEGACY:
+        if not _any(world, f"MATCH ()-[:{rel}]->() RETURN 1 AS ok LIMIT 1"):
+            out[rel] = 0
+            continue
+        rows = world.run_query(
+            f"""
+            MATCH (p:Person)-[old:{rel}]->(x:{label})
+            MERGE (p)-[k:KNOWS]->(x)
+            SET k += properties(old)
+            DELETE old
+            RETURN count(*) AS n
+            """
+        ) or []
+        out[rel] = int((rows or [{}])[0].get("n") or 0)
+    return out
+
+
+def _any(world: Any, cypher: str) -> bool:
+    return bool(world.run_query(cypher))

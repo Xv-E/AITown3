@@ -116,7 +116,7 @@ base 包的动作 `put_in`（放进去）/ `take_out`（拿出来）/ `loot`（�
 | `enter_state` | 执行后让执行者进入该状态（只能用于单参数动作） |
 | `planning` | 写 `false` 时自动编译的 PDDL 规划不用这个动作（玩家、LLM、routine 照常能用；如 `loot`：免得 NPC 为了搜身去杀人；`put_in` 也不进规划；`take_out` 进：自己的或没主的箱子在她知道的地方，她就知道里面有什么（`knowledge.filter_snapshot`）） |
 | `narrative` | 可选，执行成功时的叙述文本，支持 `@` 占位符 |
-| `talk` | 可选，`true`：开了工具的 LLM NPC（`AITOWN3_NPC_TOOLS`，见 `agent/npc_tools.py`）在对话里回话时可以亲手做这个动作，工具名 `do_<name>`。`self` / `here` 参数自动填，唯一的 `Person` 参数不给就是正在说话的人，其余参数由模型给名字。照常过 `requires` 和规则检查，后果同计划里执行（`after/2`、委托）。只标做起来快、在聊天当中做也说得通的动作 |
+| `talk` | 可选，`true`：LLM NPC（工具默认开，`AITOWN3_NPC_TOOLS`，见 `agent/npc_tools.py`）在对话里回话时可以亲手做这个动作，工具名 `do_<name>`。`self` / `here` 参数自动填，唯一的 `Person` 参数不给就是正在说话的人，其余参数由模型给名字。照常过 `requires` 和规则检查，后果同计划里执行（`after/2`、委托）。只标做起来快、在聊天当中做也说得通的动作 |
 | `pddl_*` | 可选，只给旧的寻路规划用；新的规划从 `requires` / `effects` 自动编译（见第 5 节） |
 
 ### 占位符
@@ -494,8 +494,15 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 
 ### 人物知识（`knowledge: "belief"`）
 
-每个人在图里有两类信念：`(Person)-[:KNOWS_PLACE]->(Location)`（知道的地点），
-以及 `(Person)-[:SAW {loc, holder, t, source}]->(Item)`（最后一次看到或听说某个物品在哪）。
+一个人知道的一切都是同一种关系 `(Person)-[:KNOWS]->(x)`，看指向什么（`agent/knowledge.py`）：
+
+- `-> (Location)`：知道的地点（`seen = true`：到过、亲眼看过）；
+- `-> (Item)` `{loc, holder, t, source, locked}`：最后一次看到或听说某个物品在哪（门还记着锁没锁）；
+- `-> (Fact)`：知道的事。传言也是 Fact（`rumor: true`，未必是真的，可以 `ABOUT_FACT` 它说的那件真事）。
+  世界文件里照旧写 `facts` / `rumors`，建世界时都变成 Fact。
+
+地点、物品是信念，会过时，看一眼就更新；事实只会多。规则里用 `reads(rel('KNOWS', 'Fact'))` 只读指向 Fact 的那些。
+旧世界 / 旧存档里的 `KNOWS_PLACE`、`SAW`、`KNOWS_FACT`、`BELIEVES` 和 `:Rumor` 在读档、服务器启动时换成这套（`knowledge.migrate`）。
 
 - **开局**：知道起始地点及相邻地点，以及那里的东西。世界文件里可以按人物补充：
   `"knows": { "places": ["Market", "Farm"], "items": ["SecretKey"] }`，或者 `"knows": { "all": true }` 表示全知。

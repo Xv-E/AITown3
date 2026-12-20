@@ -37,9 +37,12 @@ class FakeWorld:
                 return []
             return [{"name": "Q", "state": "dormant", "stages": "[]", "current": 0,
                      "start": json.dumps({"hear": self.dormant_hear})}]
-        if "KNOWS_FACT|BELIEVES]->(c)" in cypher:
-            return [{"name": c, "text": t, "labels": ["Fact"]}
-                    for c, t in self.knows.get(p["n"], {}).items() if c in p["wanted"]]
+        if "MATCH (:Person {name: $me})-[:KNOWS]->(f:Fact)" in cypher:
+            return [{"name": c, "text": t, "kind": "fact"}
+                    for c, t in self.knows.get(p["me"], {}).items() if c in p["names"]]
+        if "CREATE (p)-[:KNOWS {source: $source}]->(f)" in cypher:
+            self.links += [(p["me"], n, "KNOWS") for n in p["names"]]
+            return [{"name": n} for n in p["names"]]
         if "<-[:LOCATED_AT]-(p:Person)" in cypher:
             return [{"player": "Ash", "nx": 3, "ny": 3, "px": 4 if self.player_near else 40, "py": 3}]
         raise AssertionError(cypher)
@@ -120,7 +123,7 @@ def test_a_secret_slips_out_and_the_player_nearby_hears_it(monkeypatch):
     Mutterer(rng=random.Random(3), use_llm=False, clock=Clock()).on_tick(loop)
     (entry,) = loop.mutters
     assert entry["important"] and entry["overheard"] and "old mine" in entry["text"]
-    assert world.links == [("Ash", "MineSmoke", "KNOWS_FACT")], "the player now knows it -> the questline can start"
+    assert world.links == [("Ash", "MineSmoke", "KNOWS")], "the player now knows it -> the questline can start"
 
 
 def test_nobody_hears_a_secret_muttered_far_away(monkeypatch):

@@ -54,7 +54,7 @@ def test_the_observer_sees_npcs_time_and_news():
             self.rows = [{"who": "Reed", "loc": "Camp", "items": []}, {"who": "Traveler", "loc": "Camp", "items": []}]
 
         def run_query(self, cypher, **p):
-            return [{"names": []}] if "KNOWS_FACT" in cypher else self.rows
+            return [{"names": []}] if "-[:KNOWS]->(c:Fact)" in cypher else self.rows
 
     w = World()
     reed = SimpleNamespace(agent=SimpleNamespace(name="Reed"), history=[{"kind": "done", "action": "chop", "args": ["Reed", "Tree"]}])

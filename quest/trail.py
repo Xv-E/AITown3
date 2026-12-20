@@ -7,7 +7,7 @@
   pick_up/drop  某人拿到 / 放下某样东西    （每拍对比所有人的背包）
   talk          某人和 what 说上了话       （从 loop.conversations 里看，两边各一条）
   do            某人做了某个动作           （NPC 从 GameLoop 的历史里看；玩家由服务端执行动作后 note）
-  learn         玩家知道了某条线索 / 传闻  （每拍对比玩家的 KNOWS_FACT / BELIEVES）
+  learn         玩家知道了某条线索 / 传闻  （每拍对比玩家 KNOWS 的 Fact）
   time          进入某个时段（what = night / dawn / ……，见 spec.TIMES_OF_DAY）
   hour          整点（what = "0".."23"）    new_day  新的一天（what = 第几天）
   news          大事记里多了一条（what = 原文）
@@ -192,7 +192,7 @@ class Observer:
 
     def _learned(self, world, player: str, now: float, first: bool) -> None:
         rows = world.run_query(
-            "MATCH (:Person {name: $p})-[:KNOWS_FACT|BELIEVES]->(c) RETURN collect(c.name) AS names", p=player,
+            "MATCH (:Person {name: $p})-[:KNOWS]->(c:Fact) RETURN collect(c.name) AS names", p=player,
         ) or []
         known = set((rows[0].get("names") if rows else None) or [])
         if self.known is not None and not first:

@@ -130,6 +130,12 @@ def restore_graph(world, graph: Dict[str, Any]) -> Dict[str, int]:
         dossier.migrate(world)
     except Exception:  # noqa: BLE001
         pass
+    try:  # 旧存档里的 KNOWS_PLACE / SAW / KNOWS_FACT / BELIEVES / :Rumor：换成一种 KNOWS（agent/knowledge.py）
+        import knowledge
+
+        knowledge.migrate(world)
+    except Exception:  # noqa: BLE001
+        pass
     return {"nodes": len(graph.get("nodes") or []), "rels": len(graph.get("rels") or [])}
 
 

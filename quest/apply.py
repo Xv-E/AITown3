@@ -45,11 +45,10 @@ def apply_questline(world, patch: QuestlinePatch) -> Dict[str, Any]:
         else:
             world.link_entities(it.name, "Item", it.located_at, "Location", "LOCATED_AT")
 
-    for c in patch.clues:
-        label, rel = ("Fact", "KNOWS_FACT") if c.kind == "fact" else ("Rumor", "BELIEVES")
-        world.add_entity(c.name, entity_type=label, text=c.text, secret_level=1)
-        for who in c.known_by:
-            world.link_entities(who, "Person", c.name, label, rel)
+    from knowledge import add_fact
+
+    for c in patch.clues:  # 线索都是 Fact；传言是 rumor 的 Fact
+        add_fact(world, c.name, c.text, secret_level=1, rumor=c.kind != "fact", known_by=c.known_by)
 
     # 新区域落到地图上，再摆物品、给新人落脚点（已有的都不动）
     layout_regions(world)

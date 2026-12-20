@@ -132,10 +132,15 @@
       text = JSON.stringify(current.gbnf ?? {}, null, 2);
     else if (tab === "tools") {
       // NPC 说话前调用过的工具：第几轮 / 工具(参数) / 结果
-      const steps = (current.gbnf || {}).tools || (current.meta || {}).tools || [];
+      const steps = (current.gbnf || {}).tools || (current.meta || {}).tools || (current.parsed || {}).calls || [];
       text = steps.length
         ? steps
-            .map((s) => `[round ${s.round}] ${s.name}(${s.args}) · ${s.ms}ms\n${s.result}`)
+            .map((s, i) => {
+              // npc_tools 的调用：{tool, args, result}（对象）
+              const args = typeof s.args === "string" ? s.args : JSON.stringify(s.args ?? {});
+              const result = typeof s.result === "string" ? s.result : JSON.stringify(s.result ?? null, null, 2);
+              return `[${i + 1}] ${s.tool || s.name}(${args})\n${result}`;
+            })
             .join("\n\n")
         : "(no tool calls)";
     }

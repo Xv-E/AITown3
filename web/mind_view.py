@@ -60,13 +60,11 @@ def memories_view(memory, name: str, *, query: str = "", kind: str = "", limit: 
 def knows_view(world, name: str) -> Dict[str, Any]:
     from narration import pretty
 
-    facts: List[Dict[str, str]] = []
-    for kind, rel, label in (("fact", "KNOWS_FACT", "Fact"), ("rumor", "BELIEVES", "Rumor")):
-        rows = world.run_query(
-            f"MATCH (:Person {{name: $n}})-[:{rel}]->(f:{label}) RETURN f.name AS name, coalesce(f.text, '') AS text ORDER BY name",
-            n=name,
-        ) or []
-        facts += [{"kind": kind, "text": r.get("text") or r.get("name") or ""} for r in rows]
+    from knowledge import facts_of
+
+    known = facts_of(world, name)
+    facts: List[Dict[str, str]] = [{"kind": k, "text": f["text"]} for k in ("fact", "rumor")
+                                   for f in known if f["kind"] == k]
 
     places: List[str] = []
     seen: List[str] = []

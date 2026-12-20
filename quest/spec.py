@@ -114,7 +114,7 @@ class StartSpec:
     都不写 = 一写进世界就开始（旧行为）。
     """
 
-    hear: List[str] = field(default_factory=list)   # 线索：玩家听说了（KNOWS_FACT / BELIEVES）
+    hear: List[str] = field(default_factory=list)   # 线索：玩家听说了（KNOWS 这条 Fact）
     find: List[str] = field(default_factory=list)   # 物品：玩家拿到了（小纸条、信物……）
     visit: List[str] = field(default_factory=list)  # 地点：玩家走到了
     when: List[Dict[str, Any]] = field(default_factory=list)     # 条件（同阶段 complete_when），全部成立

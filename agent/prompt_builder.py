@@ -592,28 +592,11 @@ Respond with a JSON object:
         name = agent.name
         lines: List[str] = []
         try:
-            facts = self.world.run_query(
-                """
-                MATCH (p:Person {name: $n})-[:KNOWS_FACT]->(f:Fact)
-                RETURN f.name AS name, coalesce(f.text, '') AS text
-                ORDER BY name
-                """,
-                n=name,
-            ) or []
-            for r in facts:
-                if r.get("text") or r.get("name"):
-                    lines.append(f"- [fact] {r.get('text') or r.get('name')}")
-            rumors = self.world.run_query(
-                """
-                MATCH (p:Person {name: $n})-[:BELIEVES]->(r:Rumor)
-                RETURN r.name AS name, coalesce(r.text, '') AS text
-                ORDER BY name
-                """,
-                n=name,
-            ) or []
-            for r in rumors:
-                if r.get("text") or r.get("name"):
-                    lines.append(f"- [rumor] {r.get('text') or r.get('name')}")
+            from knowledge import facts_of
+
+            known = facts_of(self.world, name)
+            for kind in ("fact", "rumor"):  # 先事实、后传言
+                lines += [f"- [{kind}] {r['text']}" for r in known if r["kind"] == kind and r.get("text")]
         except Exception as e:
             return f"(could not load clues: {e})"
         if not lines:

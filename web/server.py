@@ -924,7 +924,7 @@ def api_character_memories(name: str, limit: int = 50, query: Optional[str] = No
 
 class BrainRequest(BaseModel):
     brain: str  # llm | routine
-    # 工具调用（agent/npc_tools.py）：on | off | talk | decide；不给就不改（默认看 AITOWN3_NPC_TOOLS）
+    # 工具调用（agent/npc_tools.py）：on | off | talk | decide；不给就不改（默认看 AITOWN3_NPC_TOOLS，它默认 on）
     tools: Optional[str] = None
 
 
@@ -1348,6 +1348,12 @@ def _resume_last_session() -> None:
             dossier.migrate(world)
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] relationship migration failed: {e}")
+        try:  # 旧世界里的 KNOWS_PLACE / SAW / KNOWS_FACT / BELIEVES / :Rumor 换成一种 KNOWS（agent/knowledge.py）
+            import knowledge
+
+            knowledge.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] knowledge migration failed: {e}")
         body = matching_save(world)
         if body is None:
             return
