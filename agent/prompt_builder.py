@@ -76,7 +76,11 @@ class PromptBuilder:
                 "won't keep a promise any more (too long ago, it no longer matters, it can't be done), choose "
                 "\"Drop to-do\" with args [its number] and say why in reason. Your work can't be dropped. "
                 "A shift (where your day says to be, and when) leaves the list once you are there; "
-                "it is up to you whether you go.",
+                "it is up to you whether you go. "
+                "A to-do \"booked at\" a day and time is to be done then, not before: until it says otherwise, "
+                "leave it (or, for a thing to hand over, get it ready first). "
+                "When one says \"clashes with\" another, you can't be in both places: keep the one that matters "
+                "more to you and drop the other, saying why.",
                 "",
             ]
         owed = self._get_owed_text(agent, sim_time=sim_time)

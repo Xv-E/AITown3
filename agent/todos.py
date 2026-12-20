@@ -1064,6 +1064,8 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
                 tail = f" (you promised {t['for']}{' ' + age if age else ''}{pay})"
             if due_at(t) is not None:
                 tail += f" — booked {when_text(t, now)}" + _booked_note(world, who, t, now)
+            elif t.get("at_said"):
+                tail += f" — they wanted it \"{t['at_said']}\" (no clock time set: judge it yourself)"
         tail += _clash_text(world, who, t, shown, now, items)
         if t.get("blocked_by"):
             import deps

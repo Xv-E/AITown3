@@ -209,3 +209,12 @@ def test_a_shift_she_said_she_would_skip_is_free_time(town):
     todos.drop(town, "Ada", ["1"], why="day off")
     _go(town, sim_time_of(2, 9))
     assert not any("clashes" in x for x in todos.lines(town, "Ada", now=town.sim_time))
+
+
+def test_a_time_that_cant_be_read_is_still_shown_not_taken_as_any_time(town):
+    import todos
+
+    town.sim_time = sim_time_of(1, 10)
+    todos.add_task(town, "Ada", "Bea", {"goal": "Go to location", "target_entity": "Market"}, now=town.sim_time,
+                   text_="go to Market", extra={"at_said": "after work"})
+    assert 'they wanted it "after work" (no clock time set' in todos.lines(town, "Ada", now=town.sim_time)[0]

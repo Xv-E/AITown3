@@ -120,7 +120,7 @@ def describe(t: Dict[str, Any]) -> str:
     if k == "right":
         thing = t.get("item") or f"{t.get('count', 1)} {str(t.get('what') or '').replace('_', ' ')}"
         return f"{to} may use {by}'s {thing}"
-    at = ""
+    at = f" ({t['at_said']})" if t.get("at_said") else ""
     if t.get("at_t") is not None:
         from routine import stamp
 
@@ -258,9 +258,7 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             conds = [{"op": "has_item", "person": to, "item": f"kind:{k}", "count": base + n, "base": base}]
         g = goal(by, to, conds, step=step)
         g["what"] = str(t.get("what") or item)
-        at = _when(world, t.get("at"))
-        if at is not None:  # 约好几日几点交：之前先把东西备在自己手上，到点再交（todos.prep_goal）
-            g["at_t"] = at
+        _book(world, g, t.get("at"))  # 约好几日几点交：之前先把东西备在自己手上，到点再交（todos.prep_goal）
         for k2 in ("state", "given"):
             if t.get(k2):
                 g[k2] = t[k2]
@@ -280,9 +278,7 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return None
         g = goal(by, to, [], step=step)
         g.update(task=task, said=said)
-        at = _when(world, d.get("at"))
-        if at is not None:  # 约了几日几点办（「第 3 天 9 点去集市」）：进待办时带上，到点前不办
-            g["at_t"] = at
+        _book(world, g, d.get("at"))  # 约了几日几点办（「第 3 天 9 点去集市」）：进待办时带上，到点前不办
         return g
     return None
 
@@ -298,6 +294,18 @@ def _when(world: Any, said: Any) -> Optional[float]:
         return parse_when(said, now(world))
     except Exception:  # noqa: BLE001
         return None
+
+
+def _book(world: Any, g: Dict[str, Any], said: Any) -> None:
+    """约的时间记到目标上：认得出的是 at_t；说了却认不出钟点的（"after work"）原话记成 at_said，
+    清单上照样写出来，免得当成随时都行。"""
+    if said in (None, ""):
+        return
+    at = _when(world, said)
+    if at is not None:
+        g["at_t"] = at
+    else:
+        g["at_said"] = str(said)[:40]
 
 
 def _held(world: Any, who: str, kind: str) -> int:
@@ -503,6 +511,8 @@ def _add_todo(world: Any, deal: Dict[str, Any], t: Dict[str, Any], *, now: float
     tag = {"deal": deal["id"], "term": t["n"]}
     if t.get("at_t") is not None:
         tag["at_t"] = float(t["at_t"])  # 约好的几日几点
+    elif t.get("at_said"):
+        tag["at_said"] = t["at_said"]
     why = f"our deal: {summary(deal)}"[:200]
     if t.get("task"):
         task, text_ = t["task"], t.get("said") or ""
