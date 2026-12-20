@@ -62,6 +62,13 @@ class Subgraph:
         if cur is None or score < cur.score:
             keys = {norm(v) for v in (name, row.get("archetype"), row.get("kind")) if v}
             self.things[name] = Thing(str(label), score, bool(row.get("portable", True)), keys)
+        # 采集点（水龙头、浆果丛）够得着，它采出来的东西也就够得着：「从水龙头打水」不算凭空要水
+        got = _yields().get(str(row.get("kind") or "").lower()) if not row.get("portable", True) else None
+        if got:
+            key = f"{name}>{got}"
+            cur = self.things.get(key)
+            if cur is None or score < cur.score:
+                self.things[key] = Thing(got, score, True, {norm(got)})
 
     def options(self, limit: int = OPTIONS_LIMIT) -> List[str]:
         """可开口要的东西（可携带物品的叫法），近的在前，去重。"""
@@ -97,6 +104,24 @@ class Subgraph:
             return True
         # 「water」对上 dirty_water：词是某个叫法的末尾（够长才算，免得 ny 之类误中）
         return len(k) >= 4 and any(tk.endswith(k) for t in self.things.values() for tk in t.keys)
+
+
+_yield_cache: Dict[int, Dict[str, str]] = {}
+
+
+def _yields() -> Dict[str, str]:
+    """采集点种类 → 采出来的种类；按当前内容包记一份（换了内容包重新算）。"""
+    try:
+        from content import get_content
+        from rpg_content import gather_yields
+
+        key = id(get_content())
+        if key not in _yield_cache:
+            _yield_cache.clear()
+            _yield_cache[key] = gather_yields()
+        return _yield_cache[key]
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 _cache: Dict[Tuple, Tuple[float, Subgraph]] = {}

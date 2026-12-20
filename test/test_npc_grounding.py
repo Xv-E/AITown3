@@ -101,3 +101,20 @@ def test_food_and_drink_are_not_chat_gifts(monkeypatch):
     talk = [(act("converse"), ["Ada", "Keeper", "Yard"])]
     monkeypatch.setattr(rulebook, "keeps", lambda world, me: set())
     assert goal_planner._maybe_append_give(Thirsty(held=[{"n": "Water", "k": "water"}]), "Ada", "Keeper", talk) == talk
+
+
+def test_money_is_not_a_chat_gift(monkeypatch):
+    """跑出来的毛病：Oskar 跟玩家说完话，计划后面接了一步把自己那叠钞票送给玩家。"""
+    import goal_planner
+    import rulebook
+    from registry import act
+
+    class Broke(World):
+        def run_query(self, q, **k):
+            if "-[:HAS_ITEM]->(i:Item)" in q and "AS sustains" in q:
+                return [{"n": "Cash_6", "kind": "cash", "damage": 0, "armor": 0, "sustains": False}]
+            return super().run_query(q, **k)
+
+    talk = [(act("converse"), ["Oskar", "Traveller", "Square"])]
+    monkeypatch.setattr(rulebook, "keeps", lambda world, me: set())
+    assert goal_planner._maybe_append_give(Broke(held=[{"n": "Cash_6", "k": "cash"}]), "Oskar", "Traveller", talk) == talk

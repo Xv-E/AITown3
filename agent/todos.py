@@ -400,6 +400,19 @@ _TELL_WORDS = frozenset({"tell", "report", "report to", "inform", "let know", "c
 _YOU = frozenset({"", "you", "me", "him", "her", "them", "back"})
 
 
+def _place_of_thing(world: Any, who: str, what: str) -> Optional[str]:
+    """「去水龙头」：说的是一件固定在某处的东西，就是去它所在的地方。"""
+    item = resolve_name(world, "Item", what, who=who)
+    if not item:
+        return None
+    try:
+        rows = world.run_query("MATCH (:Item {name: $i})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l LIMIT 1",
+                               i=item) or []
+    except Exception:  # noqa: BLE001
+        return None
+    return str(rows[0]["l"]) if rows else None
+
+
 def task_goal(world: Any, who: str, do: str, what: str, *, for_whom: str = "",
               about: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
     """对话里答应的「do what」（read letter / go old ruin / tell Bea about…）换成决策目标。
@@ -422,7 +435,7 @@ def task_goal(world: Any, who: str, do: str, what: str, *, for_whom: str = "",
                 else f"tell {person} about {topic}")
     content = get_content()
     if do in _GO_WORDS or content.capability_of(do) == "travel":
-        place = resolve_name(world, "Location", what)
+        place = resolve_name(world, "Location", what) or _place_of_thing(world, who, what)
         if not place:
             return None, f"no such place: {what!r}"
         return {"goal": "Go to location", "target_entity": place}, f"go to {place}"
@@ -478,6 +491,16 @@ def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capabil
     return done
 
 
+def owes_talk(world: Any, who: str, other: str) -> bool:
+    """who 答应过要去找 other 说件事（约定里 "tell" 那一步，轮到了还没办成）。"""
+    for t in load(world, who):
+        g = t.get("goal") or {}
+        if (is_task(t) and not t.get("done") and not t.get("waiting") and g.get("goal") == "Gain information"
+                and g.get("target_entity") == other):
+            return True
+    return False
+
+
 def on_talked(world: Any, who: str, other: str) -> List[Dict[str, Any]]:
     """who 找 other 聊过、来说的话题说到了（asking.after_talk）：答应去告诉 other 的那条 task 记成办成。"""
     items = load(world, who)
@@ -507,6 +530,8 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
         elif is_task(t):
             if not t.get("done") and not t.get("deal") and (t.get("goal") or {}).get("conditions"):
                 t["done"] = _conditions_hold(world, t["goal"]["conditions"])  # 还东西这类：条件成立就办成了
+            if not t.get("done") and not t.get("waiting") and _already_there(world, who, t.get("goal") or {}):
+                t["done"] = True  # 轮到「去某处」时人已经在那儿：不用走，算办成（不然没有走路这一步，永远核销不了）
             (done if t.get("done") else keep).append(t)
         elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
             t["done"] = True
@@ -516,6 +541,17 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     if done:
         save(world, who, keep)
     return done
+
+
+def _already_there(world: Any, who: str, goal: Dict[str, Any]) -> bool:
+    if goal.get("goal") != "Go to location" or not goal.get("target_entity"):
+        return False
+    try:
+        rows = world.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l LIMIT 1",
+                               n=who) or []
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(rows) and rows[0].get("l") == goal["target_entity"]
 
 
 def _conditions_hold(world: Any, conditions: List[Dict[str, Any]]) -> bool:
