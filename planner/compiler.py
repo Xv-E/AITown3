@@ -125,6 +125,9 @@ class PlanningConfig:
     prune_objects: bool = True
     max_hops: Optional[int] = None
     max_per_kind: Optional[int] = None
+    # 视野（跳数）：这么近的地方按她知道的排到每一步；更远的只当"大概在那里"，计划排到走过去为止，
+    # 到了看清楚再接着规划（hierarchy._look_first）。None = 不分远近，整件事一次排完
+    horizon: Optional[int] = None
     # 这次规划临时加的动作（同内容包格式；可带 decode_as = {"action", "args"} 还原成哪个游戏动作），
     # 如委托板上的委托（agent/contract_types.py 的 planning_actions）
     extra_actions: List[Dict[str, Any]] = field(default_factory=list)
@@ -164,6 +167,7 @@ class PlanningConfig:
             prune_objects=bool(d.get("prune_objects", True)),
             max_hops=None if d.get("max_hops") is None else int(d["max_hops"]),
             max_per_kind=None if d.get("max_per_kind") is None else int(d["max_per_kind"]),
+            horizon=None if d.get("horizon") is None else int(d["horizon"]),
             extra_actions=[dict(a) for a in d.get("extra_actions") or [] if isinstance(a, dict) and a.get("name")],
         )
 

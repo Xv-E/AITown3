@@ -21,6 +21,7 @@
   "prune_objects": true,
   "max_hops": null,
   "max_per_kind": 12,
+  "horizon": 6,
   "knowledge": "belief",
   "hierarchy": "plan",
   "count_items": true

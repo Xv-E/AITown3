@@ -355,3 +355,63 @@ def test_travel_table_from_a_few_places_only(every_pack):
     table, locked = h.travel_table(snap, ["A", "B", "C", "D"], ["A"])
     assert set(table) == {("A", x) for x in "ABCD"}
     assert table[("A", "C")] == 2 and table[("A", "D")] == 3 + h.DOOR_COST and ("A", "D") in locked
+
+
+# ---------- 近处确定、远处先去看看（horizon） ----------
+
+def _walk_legs(snap, who, goal, horizon, max_legs=6):
+    """一段一段规划：计划只到远处那个地方就停（lookahead），粗略地照做（走、捡），到了再规划下一段。"""
+    import hierarchy as h
+
+    legs = []
+    for _ in range(max_legs):
+        r = h.plan_two_level(snap, who, goal, overrides={"horizon": horizon})
+        assert r is not None and r.success, r and r.error
+        legs.append(r)
+        if not r.lookahead:
+            return legs
+        assert r.plan[-1][1][-1] == r.lookahead and r.later  # 走到那里为止，后面的留着
+        for a, args in r.plan:
+            if a == "move":
+                snap.location[who] = args[-1]
+            else:
+                assert a == "pick_up", a
+                snap.location.pop(args[1], None)
+                snap.holder[args[1]] = who
+    raise AssertionError("too many legs")
+
+
+def test_far_away_she_only_walks_there_and_plans_the_rest_on_arrival(every_pack):
+    from big_town import SCENARIOS, town
+
+    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("a fish"))
+    legs = _walk_legs(town(**kw), who, goal, horizon=2)
+    # 鱼竿在 4 跳外的 Alley3：先走过去；到了捡起来，钓鱼的 Pier 又在远处：走过去；到了再钓
+    assert [r.lookahead for r in legs] == ["Alley3", "Pier", ""]
+    assert all(a == "move" for a, _ in legs[0].plan)
+    assert [a for a, _ in legs[2].plan] == ["gather_fish"]
+    assert sum(len(r.plan) for r in legs) == 13  # 跟一次排完一样长
+
+
+def test_a_counting_goal_is_only_cut_before_the_first_far_step(every_pack):
+    from big_town import SCENARIOS, town
+
+    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("site needs 6"))
+    legs = _walk_legs(town(**kw), who, goal, horizon=2)
+    # 到了锯木厂就把剩下的一次排完（两根都拿上），不会每拿一根就往回走
+    assert [r.lookahead for r in legs] == ["Sawmill", ""]
+    assert sum(len(r.plan) for r in legs) == 22
+
+
+def test_nearby_or_behind_a_locked_door_it_is_planned_in_one_go(every_pack):
+    import hierarchy as h
+    from big_town import SCENARIOS, town
+
+    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("gold"))
+    # 金库隔着锁着的门，开着的路走不到：照原来一次排完（拿钥匙、开门）
+    r = h.plan_two_level(town(**kw), who, goal, overrides={"horizon": 2})
+    assert r.success and not r.lookahead and len(r.plan) == 12
+    # 视野够大：跟不分远近一样
+    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("a fish"))
+    r = h.plan_two_level(town(**kw), who, goal, overrides={"horizon": 20})
+    assert r.success and not r.lookahead and len(r.plan) == 13

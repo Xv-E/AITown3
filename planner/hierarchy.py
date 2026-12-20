@@ -88,6 +88,10 @@ class TwoLevelResult:
     lower_problem: str = ""
     ledger: Optional[Ledger] = None  # 下层计划的得失（ledger.py；钱由调用方补）
     refined: bool = False  # 下层是照上层计划补走路得来的（没有再求解）
+    # 先去看看（视野外的一步，_look_first）：plan 只排到走到 lookahead 这个地方为止，
+    # later 是上层计划剩下的（到了那里按亲眼看到的再规划）
+    lookahead: str = ""
+    later: List[PlanStep] = field(default_factory=list)
 
 
 # ---------- 抽象 ----------
@@ -741,7 +745,8 @@ MAX_REPAIRS = 3  # 一份计划最多单独补几段（再多不如整个求一�
 
 
 def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
-            blocked: Optional[List[str]] = None, allowed: Optional[Set[str]] = None) -> Optional[List[PlanStep]]:
+            blocked: Optional[List[str]] = None, allowed: Optional[Set[str]] = None,
+            prefix: bool = False, end: Optional[List[str]] = None) -> Optional[List[PlanStep]]:
     """上层计划 → 完整 domain 上的原始计划（schema 名 + 对象 id），补上走路；补不出来 None。
 
     某一步走路也做不了（门锁着、缺一样东西……）：单独规划"让这一步做得了"（_enable），接在它前面，
@@ -819,6 +824,10 @@ def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
                 return out
             out.append(sim.step(s, b))
             state = sim.apply(s, b, state)
+        if prefix:  # 只要前面这几步（往后的到了远处再规划）：记下做完时她在哪
+            if end is not None:
+                end += [_fact(f)[1][1] for f in state if f.startswith(f"(located-at {me} ")][:1]
+            return out
         # 上层计划里没写到达目标那一步：目标要是还没达成，也单独补一段
         for g in comp.goals:
             got = doable(state, g, {}, "")
@@ -830,15 +839,9 @@ def _refine(compiled: Compiled, ab: _Abstract, upper: List[PlanStep],
         return None
 
 
-def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanStep]) -> Optional[List[PlanStep]]:
-    """不排走路的计划 → 完整 domain 上的原始计划：每一步前按地图补上走路（最短的路，只走开着的路）。
-    不模拟状态（数值的计划也行）：不排走路的计划除了"她在哪"跟完整 domain 一样，每一步在哪做、从哪来都写在参数里。
-    走路的动作对不上、要穿过锁着的门（拿钥匙开门要规划）、参数补不全：返回 None。"""
-    comp = compiled.compiler
+def _walker(comp: Any, ab: "_Abstract") -> Optional[Tuple[Schema, str, str]]:
+    """走路的动作：条件里 (located-at 她 ?a) (adjacent-to ?a ?b)，效果 (located-at 她 ?b)。返回 (动作, ?a, ?b)。"""
     me = comp.by_name.get(comp.character, comp.character)
-    by_name = {s.name.lower(): s for s in comp.all_schemas()}
-    # 走路的动作：条件里 (located-at 她 ?a) (adjacent-to ?a ?b)，效果 (located-at 她 ?b)
-    walk: Optional[Tuple[Schema, str, str]] = None
     for s in comp.schemas:
         if _exclude_name(s) not in ab.spatial_only:
             continue
@@ -846,8 +849,90 @@ def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanSt
         adj = [a for p, a in pre if p == "adjacent-to" and len(a) == 2]
         at = [a[1] for p, a in pre if p == "located-at" and a[:1] == [me]]
         if len(s.pre) == 2 and adj and at and adj[0][0] == at[0]:
-            walk = (s, adj[0][0], adj[0][1])
-            break
+            return s, adj[0][0], adj[0][1]
+    return None
+
+
+def _route(snap: Snapshot, a: str, b: str) -> Optional[List[str]]:
+    """她知道的开着的路上从 a 到 b 最短的一条（地点名，含两头）；走不到 None。"""
+    adj = _adjacency(snap)
+    prev: Dict[str, Optional[str]] = {a: None}
+    todo = deque([a])
+    while todo:
+        cur = todo.popleft()
+        if cur == b:
+            out = []
+            while cur is not None:
+                out.append(cur)
+                cur = prev[cur]
+            return out[::-1]
+        for n in sorted(adj.get(cur, ())):
+            if n not in prev:
+                prev[n] = cur
+                todo.append(n)
+    return None
+
+
+def _look_first(compiled: Compiled, ab: _Abstract, snap: Snapshot, character: str, upper: List[PlanStep],
+                horizon: Optional[int], allowed: Set[str], first_only: bool = False,
+                ) -> Optional[Tuple[List[PlanStep], str, List[PlanStep]]]:
+    """近处确定、远处不确定：上层计划里第一件要在视野（horizon 跳）以外做的事，计划就排到"走到那里"为止。
+    远处的东西是信念（knowledge.py：上次看到 / 听说在那里），可能早就不在了；到了亲眼看过再接着规划，
+    下层也不用在整张大地图上补走路、开锁。返回 (原始计划, 那个地方, 上层计划剩下的)；不用分（都在近处、
+    路走不通……）返回 None，照原来整件事一次排完。
+    first_only（计数类：上层只排了一件）：只有第一件就在远处才先过去；已经在做了就不在半路截断，
+    不然一趟只拿上层排的那一件（那里有两根木头也只拿一根就往回走）。"""
+    if horizon is None or horizon < 0:
+        return None
+    here = snap.location.get(character)
+    if not here:
+        return None
+    hops = _hops(snap, here, ("ADJACENT_TO", "LOCKED_ADJACENT_TO"))
+    comp = compiled.compiler
+    by_name = {s.name.lower(): s for s in comp.all_schemas()}
+    loc = {oid.lower(): name for oid, name in ab.loc_name.items()}
+    for i, (name, args) in enumerate(upper):
+        key = str(name).lower()
+        if key == JUMP:
+            continue
+        s = by_name.get(key)
+        if s is None or s.goal:
+            return None
+        pos, const = ab.site.get(key, (-1, ""))
+        site = loc.get(str(const or (args[pos] if 0 <= pos < len(args) else "")).lower(), "")
+        if not site or hops.get(site, UNREACHABLE) <= horizon:
+            if first_only:
+                return None
+            continue
+        end: List[str] = []
+        raw = _refine(compiled, ab, upper[:i], allowed=allowed, prefix=True, end=end) if i else []
+        if raw is None:
+            return None
+        start = loc.get(end[0], here) if end else here
+        way = _route(snap, start, site)  # 只走她知道开着的路；路上有没见过的锁，走到跟前会发现、再规划
+        walk = _walker(comp, ab)
+        ids = {o.name: oid for oid, o in comp.objs.items() if o.type == "location"}
+        if not way or len(way) < 2 or walk is None or any(p not in ids for p in way):
+            return None
+        sch, a_var, b_var = walk
+        for a, b in zip(way, way[1:]):
+            bind = {a_var: ids[a], b_var: ids[b]}
+            names = list(dict.fromkeys(v for v, _ in sch.params))
+            if any(v not in bind for v in names):
+                return None
+            raw.append((sch.name, [bind[v] for v in names]))
+        return raw, site, list(upper[i:])
+    return None
+
+
+def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanStep]) -> Optional[List[PlanStep]]:
+    """不排走路的计划 → 完整 domain 上的原始计划：每一步前按地图补上走路（最短的路，只走开着的路）。
+    不模拟状态（数值的计划也行）：不排走路的计划除了"她在哪"跟完整 domain 一样，每一步在哪做、从哪来都写在参数里。
+    走路的动作对不上、要穿过锁着的门（拿钥匙开门要规划）、参数补不全：返回 None。"""
+    comp = compiled.compiler
+    me = comp.by_name.get(comp.character, comp.character)
+    by_name = {s.name.lower(): s for s in comp.all_schemas()}
+    walk = _walker(comp, ab)
     if walk is None:
         return None
     ids = {o.name: oid for oid, o in comp.objs.items() if o.type == "location"}
@@ -1159,6 +1244,20 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
     # 开路的动作（开锁）跟走路一样留给下层：上层看不见路，挑不中它
     unused = sorted(({b for b in ab.base.values() if b not in used} | ab.skipped) - ab.spatial_only - ab.opens_way)
     out.excluded = unused
+    look = _look_first(compiled, ab, snap, character, out.upper, load_config(overrides).horizon,
+                       (set(used) | ab.spatial_only | ab.opens_way) - hidden,
+                       first_only=one_step(goal, snap, character) != _goal_list(goal))
+    if look is not None:
+        raw, out.lookahead, out.later = look
+        comp = compiled.compiler
+        out.lower_domain, out.lower_problem = compiled.domain, compiled.problem
+        out.success, out.refined, out.plan = True, True, comp.decode(raw)
+        try:
+            out.ledger = trace(comp, raw, character)
+        except Exception:  # noqa: BLE001  （算不出账不影响计划）
+            out.ledger = None
+        out.timings["lower"] = (time.perf_counter() - t1) * 1000
+        return out
     # 上层解的就是整个目标（不是计数类只迈一步）：照上层计划补上走路就是下层，不用再求一次
     if REFINE and one_step(goal, snap, character) == _goal_list(goal):
         blocked: List[str] = []

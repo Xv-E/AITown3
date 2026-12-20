@@ -235,6 +235,8 @@ def _plan_use_on_compiled(
         if not got.success:
             errors.append(f"{ref}: {got.error}")
             continue
+        if got.engine.endswith(LOOK):
+            return got  # 先去远处看看：到了整件事（拿到再用）重新规划，后面那段不接
         tail = ChainPlanner(view, character)
         tail.loc = _end_location(list(got.plan), tail.loc)
         tail.held.append((ref, parse_kind_ref(ref) or view.kind_of(ref)))
@@ -1091,6 +1093,9 @@ def _method_action(goal_data: Optional[Dict[str, Any]]) -> str:
     return name if name in content.actions else ""
 
 
+LOOK = ":look"  # 计划的 engine 以它结尾：只排到走到远处那个地方，到了看清楚再接着规划
+
+
 def _plan_compiled_once(
     world: "Neo4jWorld",
     character: str,
@@ -1163,7 +1168,8 @@ def _plan_compiled_once(
                                        pay=pay, coin_weight=weight, extra=extra)
         if two is not None and two.success:
             buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
-            done = PlanResult(success=True, plan=list(two.plan), engine="two-level",
+            # 视野外的一步（planner/hierarchy.py _look_first）：计划只排到走过去，到了再规划（game_loop._look_again）
+            done = PlanResult(success=True, plan=list(two.plan), engine="two-level" + (LOOK if two.lookahead else ""),
                               domain_str=two.lower_domain, problem_str=two.lower_problem,
                               ledger=money.settle_ledger(two.ledger, two.plan, snap, spend, earn))
             return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf, extra) \
@@ -1498,7 +1504,8 @@ def _plan_for_goal_impl(
             if gather or goal_term in load_config().fallback:
                 got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": str(ref)}], buf)
                 if got.success:
-                    got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
+                    if not got.engine.endswith(LOOK):  # 先去远处看看的那段：到了再规划，吃 / 用那步不接
+                        got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
                     return _finalize(got)
                 err = f"{err}; {got.error}"
         if steps is None:
