@@ -501,16 +501,19 @@ _SERVICE = _EnhspService()
 atexit.register(_SERVICE.close)
 
 
-def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
-    """数值问题交给常驻 ENHSP；结果跟别的求解一样按 domain + problem 缓存（超时的不缓存）。"""
-    key = hashlib.sha1(f"enhsp-service\0{_ENHSP_PARAMS}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float = _UP_TIMEOUT_SEC,
+                           params: Optional[str] = None) -> Dict[str, Any]:
+    """数值问题交给常驻 ENHSP；结果跟别的求解一样按 domain + problem 缓存（超时的不缓存）。
+    params：ENHSP 的参数（搜索方式、启发式），不给用 AITOWN3_ENHSP_PARAMS。"""
+    params = params or _ENHSP_PARAMS
+    key = hashlib.sha1(f"enhsp-service\0{params}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
     with _up_cache_lock:
         hit = _UP_CACHE.get(key)
         if hit is not None:
             _UP_CACHE.move_to_end(key)
             return copy.deepcopy(hit)
     try:
-        result = _SERVICE.solve(domain_str, problem_str, _ENHSP_PARAMS, timeout_sec)
+        result = _SERVICE.solve(domain_str, problem_str, params, timeout_sec)
     except EnhspServiceError as e:
         logger.error("ENHSP service failed to start: %s", e)
         return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
@@ -521,6 +524,12 @@ def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float
             while len(_UP_CACHE) > _UP_CACHE_MAX:
                 _UP_CACHE.popitem(last=False)
     return result
+
+
+def solve_numeric_cheapest(domain_str: str, problem_str: str, *, params: str,
+                           timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+    """带 action cost 的数值问题（下层不排走路：数量是数值、两地的代价查表）交给常驻 ENHSP。"""
+    return _solve_numeric_service(domain_str, problem_str, timeout_sec, params=params)
 
 
 # ---------- unified-planning ----------

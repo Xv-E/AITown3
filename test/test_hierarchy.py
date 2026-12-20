@@ -123,22 +123,27 @@ def test_the_lower_level_can_also_leave_the_walking_out(every_pack, monkeypatch)
     import hierarchy as h
     import solver
 
-    # 下层也不排走路：完整目标按两地的代价查表求，再补走路；跟带 move 求出来的一样短（一趟拿完）
+    # 下层也不排走路（默认）：完整目标按两地的代价查表求（常驻 ENHSP），再补走路；跟带 move 求出来的一样短（一趟拿完）
     monkeypatch.setattr(h, "LOWER_NO_WALK", True)
     solver._UP_CACHE.clear()
+    sent = []
+    real = solver.solve_numeric_cheapest
+    monkeypatch.setattr(solver, "solve_numeric_cheapest", lambda d, p, **k: sent.append(d) or real(d, p, **k))
     res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
     assert res.success and res.refined, res.error
+    assert sent and all("(:action move" not in d for d in sent)  # 交出去的问题里没有走路
     assert [a for a, _ in res.plan].count("use_on") == 6 and len(res.plan) == 14
     assert [a for a, _ in res.plan].count("move") == 2
-    # 办法做不完照样说出来
+    # 办法做不完照样说出来（还差多少也一样算得出）
     res = h.plan_two_level(_village_needing(4, tree=3, axe_on_ground=True), "Kai", NEED_NO_LOGS)
-    assert not res.success and [g.kind for g in res.gaps] == ["method"]
+    assert not res.success and [g.what for g in res.gaps] == ["pick up then use on, enough for 2 of 4"]
 
 
-def test_a_count_goal_still_has_its_lower_level_solved(every_pack):
+def test_a_count_goal_still_has_its_lower_level_solved(every_pack, monkeypatch):
     import hierarchy as h
 
-    # 计数类的目标上层只迈一步，补不出整件事：照旧求一次
+    # 计数类的目标上层只迈一步，补不出整件事；下层不排走路关掉时：照旧按完整 domain 求一次
+    monkeypatch.setattr(h, "LOWER_NO_WALK", False)
     res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
     assert res.success and not res.refined
 
