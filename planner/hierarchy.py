@@ -928,9 +928,13 @@ def _enable(compiled: Compiled, sim: "_Sim", by_name: Dict[str, Schema], usable:
 # AITOWN3_LOWER_NO_WALK=0 关掉；AITOWN3_LOWER_ENGINE=fd 改交 Fast Downward（数量展开成档位，20 根约 380 ms，慢）。
 
 LOWER_NO_WALK = os.environ.get("AITOWN3_LOWER_NO_WALK", "1") != "0"
-LOWER_SEARCH = os.environ.get("AITOWN3_LOWER_SEARCH", "astar(lmcut())")  # fd 用：w=3 / greedy 会一根一根来回跑
-# 交给谁：enhsp（常驻 ENHSP，数量按数值）/ fd（Fast Downward，数量展开成档位）
-LOWER_ENGINE = os.environ.get("AITOWN3_LOWER_ENGINE", "enhsp")
+# fd 用的搜索：w=1 跟最优搜索计划一样短、快一些（交 10 根 331 / 534 ms）；w=3 / greedy 会一根一根来回跑
+LOWER_SEARCH = os.environ.get("AITOWN3_LOWER_SEARCH", "eager_wastar([ff()],w=1)")
+# 交给谁：auto（默认：要的数量不超过 LOWER_FD_MAX 用 fd，多了用 enhsp）/ enhsp（常驻 ENHSP，数量按数值）/
+# fd（Fast Downward，本进程翻译，数量展开成档位）。量过（26 个地点的镇子 / 村子，下层）：
+#   交 4–10 根 fd 约 160–330 ms、enhsp 约 310–715 ms；交 40 根 fd 734 ms（档位越多越慢）、enhsp 444 ms。
+LOWER_ENGINE = os.environ.get("AITOWN3_LOWER_ENGINE", "auto")
+LOWER_FD_MAX = int(os.environ.get("AITOWN3_LOWER_FD_MAX", "20"))
 LOWER_ENHSP_PARAMS = os.environ.get("AITOWN3_LOWER_ENHSP_PARAMS", "-h hadd -s WAStar")
 
 
@@ -946,7 +950,10 @@ def _lower_no_walk(snap: Snapshot, character: str, goal: Any, cfg: Any, hidden: 
     规划器确定说没有解（不是超时、出错）就抛 _NoPlan，调用方不用再按完整 domain 求一次。"""
     from solver import solve_cheapest, solve_numeric_cheapest
 
-    enhsp = LOWER_ENGINE == "enhsp"
+    engine = LOWER_ENGINE
+    if engine == "auto":
+        engine = "fd" if _count_size(goal, snap, character) <= LOWER_FD_MAX else "enhsp"
+    enhsp = engine == "enhsp"
     if not enhsp:
         cfg.count_as = "levels"  # 交 Fast Downward（经典规划 + 代价）
     try:
@@ -973,6 +980,21 @@ def _lower_no_walk(snap: Snapshot, character: str, goal: Any, cfg: Any, hidden: 
 
 def _goal_list(goal: Any) -> List[Dict[str, Any]]:
     return [dict(c) for c in ([goal] if isinstance(goal, dict) else list(goal or []))]
+
+
+def _count_size(goal: Any, snap: Snapshot, character: str) -> int:
+    """计数类目标还差几个（工地缺 6 根 → 6）；好几个计数条件取最大，没有就 0。"""
+    most = 0
+    for c in _goal_list(goal):
+        if c.get("op") not in ("prop_lte", "prop_gte"):
+            continue
+        who = character if c.get("entity") in ("@self", "@actor") else str(c.get("entity") or "")
+        props = (snap.objects.get(who) or ("", {}))[1] or {}
+        try:
+            most = max(most, int(abs(float(props.get(c.get("prop")) or 0) - float(c.get("value")))))
+        except (TypeError, ValueError):
+            continue
+    return most
 
 
 def one_step(goal: Any, snap: Snapshot, character: str) -> List[Dict[str, Any]]:
