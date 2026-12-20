@@ -101,19 +101,21 @@ def load_npc_knowledge(
 
 
 def _search_memories(memory, name: str, player_message: str, top_k: int = 5) -> List[str]:
+    from routine import memory_line
+
     snippets: List[str] = []
     query = (player_message or "").strip() or "recent conversation"
     try:
         hits = memory.search(name, query, top_k=top_k)
         for h in hits:
-            t = (h.get("text") or "").strip()
+            t = memory_line(h)
             if t:
                 snippets.append(t)
     except Exception:
         try:
             items = memory.list(name) or []
             for item in items[-top_k:]:
-                t = (item.get("text") or "").strip()
+                t = memory_line(item)
                 if t:
                     snippets.append(t)
         except Exception:

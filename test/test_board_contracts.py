@@ -110,7 +110,7 @@ def test_a_promise_in_dialogue_is_a_contract_without_pay(board):
     todos.add(board, "Ada", "Oren", "beans", now=0, source="promise")
     (c,) = contracts_of(board)
     assert (c["from"], c["to"], c["kind"], c["status"]) == ("Oren", "Ada", "deliver", "open")
-    assert "Ada promised to get you beans (just now) — not brought yet" in todos.owed_lines(board, "Oren", now=0)[0]
+    assert "Ada promised to get you beans (on Day 1 06:00, just now) — not brought yet" in todos.owed_lines(board, "Oren", now=0)[0]
     todos.drop(board, "Ada", ["1"], why="no tins left")
     assert "gave up (no tins left)" in todos.owed_lines(board, "Oren", now=0)[0]
 

@@ -122,9 +122,14 @@ def describe(t: Dict[str, Any]) -> str:
         return f"{to} may use {by}'s {thing}"
     if t.get("task"):
         said = str(t.get("said") or t["task"].get("target_entity"))
+        at = ""
+        if t.get("at_t") is not None:
+            from routine import stamp
+
+            at = f" at {stamp(t['at_t'])}"
         if said.startswith(f"tell {to} "):
-            return f"{by} will {said}"  # 回去告诉他：不说两遍他
-        return f"{by} will {said} for {to}"
+            return f"{by} will {said}{at}"  # 回去告诉他：不说两遍他
+        return f"{by} will {said} for {to}{at}"
     return f"{by} will see that {_conds_text(t.get('conditions') or [])}"
 
 
@@ -272,8 +277,24 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return None
         g = goal(by, to, [], step=step)
         g.update(task=task, said=said)
+        at = _when(world, d.get("at"))
+        if at is not None:  # 约了几日几点办（「第 3 天 9 点去集市」）：进待办时带上，到点前不办
+            g["at_t"] = at
         return g
     return None
+
+
+def _when(world: Any, said: Any) -> Optional[float]:
+    """对话里约的时间（"day 3 09:00"、"tomorrow 9am"）→ 模拟时间；没说或认不得是 None。"""
+    if said in (None, ""):
+        return None
+    from combat import now
+    from routine import parse_when
+
+    try:
+        return parse_when(said, now(world))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _held(world: Any, who: str, kind: str) -> int:
@@ -477,6 +498,8 @@ def _add_todo(world: Any, deal: Dict[str, Any], t: Dict[str, Any], *, now: float
     import todos
 
     tag = {"deal": deal["id"], "term": t["n"]}
+    if t.get("at_t") is not None:
+        tag["at_t"] = float(t["at_t"])  # 约好的几日几点
     why = f"our deal: {summary(deal)}"[:200]
     if t.get("task"):
         task, text_ = t["task"], t.get("said") or ""

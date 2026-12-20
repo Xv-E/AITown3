@@ -455,13 +455,16 @@ class NpcToolbox:
     def search_memory(self, query: str, top_k: int = 5) -> Dict[str, Any]:
         if self.memory is None:
             return {"memories": [], "note": "no memory store"}
+        from routine import stamp
+
         hits = self.memory.search(self.me, query, top_k=max(1, min(8, int(top_k)))) or []
         if not hits:
             # 空结果别让她以为自己「不会」：会做的东西、身边有什么写在 prompt 里，不在记忆里
             return {"memories": [], "note": "nothing remembered about that; what you can make and what is around "
                                             "you are listed in your situation, not in memory"}
         return {"memories": [
-            {"text": str(h.get("text") or "")[:200], "type": (h.get("metadata") or {}).get("type", "")}
+            {"text": str(h.get("text") or "")[:200], "type": (h.get("metadata") or {}).get("type", ""),
+             "when": stamp((h.get("metadata") or {}).get("t"))}
             for h in hits if h.get("text")
         ]}
 

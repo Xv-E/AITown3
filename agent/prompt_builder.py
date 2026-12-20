@@ -691,15 +691,20 @@ Respond with a JSON object:
         return out
 
     def _get_memories_text(self, agent: "AgentProfile", limit: int = 16) -> str:
+        import re
+
+        from routine import memory_line
+
         mem = self.memory or getattr(agent, "_memory", None)
         lines: List[str] = []
         seen: set = set()
 
         def _add(text: str) -> None:
             text = (text or "").strip()
-            if text and text not in seen:
+            bare = re.sub(r"^\[Day \d+ \d\d:\d\d\] ", "", text)  # 同一条记忆带不带日期都只列一次
+            if text and bare not in seen:
                 lines.append(f"- {text}")
-                seen.add(text)
+                seen.add(bare)
 
         # 先放最近的几段对话（按时间，不靠语义碰运气），再按眼下的情况去检索
         if mem is not None:
@@ -713,7 +718,7 @@ Respond with a JSON object:
                     reverse=True,
                 )
                 for m in talks[:6]:
-                    _add(m.get("text") or "")
+                    _add(memory_line(m))
             except Exception:
                 pass
             focus = " ".join(
@@ -731,7 +736,7 @@ Respond with a JSON object:
                 ):
                     hits = mem.search(agent.name, q, top_k=limit, where=where) or []
                     for hit in hits:
-                        _add(hit.get("text") or "")
+                        _add(memory_line(hit))
             except Exception:
                 pass
             try:
@@ -741,7 +746,7 @@ Respond with a JSON object:
                     top_k=limit,
                 ) or []
                 for hit in hits:
-                    _add(hit.get("text") or "")
+                    _add(memory_line(hit))
             except Exception:
                 pass
 
@@ -754,7 +759,7 @@ Respond with a JSON object:
 
         if not lines:
             return "No memories yet."
-        return "Recent memories:\n" + "\n".join(lines[: max(limit, 16)])
+        return "Recent memories (each starts with the day and time it happened):\n" + "\n".join(lines[: max(limit, 16)])
 
     def _get_available_entities_text(self) -> str:
         try:
@@ -796,8 +801,10 @@ Respond with a JSON object:
                     lines.append(f"  - {m.get('description', 'N/A')}")
                 return "\n".join(lines)
             lines = ["Recent actions:"]
+            from routine import memory_line
+
             for hit in hits:
-                lines.append(f"  - {hit.get('text', 'N/A')}")
+                lines.append(f"  - {memory_line(hit) or 'N/A'}")
             return "\n".join(lines)
         except Exception:
             return "No recent actions available."

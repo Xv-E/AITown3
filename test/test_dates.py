@@ -1,0 +1,79 @@
+"""几日几点：记忆、待办、约定上带日期；对话里约的「第 3 天 9 点去集市」到点前不办。不连 Neo4j。"""
+
+from __future__ import annotations
+
+import pytest
+
+from routine import dated, memory_line, parse_when, sim_time_of, stamp
+from test_todos import Town
+
+
+def test_stamp_and_parse_round_trip():
+    now = sim_time_of(2, 10.5)
+    assert stamp(now) == "Day 2 10:30"
+    assert stamp(parse_when("day 3 14:00", now)) == "Day 3 14:00"
+    assert stamp(parse_when("Day 3 at 2pm", now)) == "Day 3 14:00"
+    assert stamp(parse_when("tomorrow morning", now)) == "Day 3 09:00"
+    assert stamp(parse_when("tomorrow at 7", now)) == "Day 3 07:00"
+    assert stamp(parse_when("明天 9点", now)) == "Day 3 09:00"
+    assert stamp(parse_when("in 2 hours", now)) == "Day 2 12:30"
+    # 没说哪天：今天还没到那个钟点就是今天，过了就是明天
+    assert stamp(parse_when("14:00", now)) == "Day 2 14:00"
+    assert stamp(parse_when("8am", now)) == "Day 3 08:00"
+    assert parse_when("whenever", now) is None and parse_when("", now) is None
+
+
+def test_memories_carry_their_day_and_time():
+    t = sim_time_of(2, 8.5)
+    assert dated("Bea asked me for water.", t) == "[Day 2 08:30] Bea asked me for water."
+    assert memory_line({"text": "Saw Bob.", "metadata": {"t": t}}) == "[Day 2 08:30] Saw Bob."
+    assert memory_line({"text": "Old one.", "metadata": {}}) == "Old one."  # 世界还没跑时记的：没有时间
+
+
+def test_will_do_keeps_the_time_it_was_set_for():
+    from dialogue_service import will_do_list
+
+    assert will_do_list([{"do": "go", "what": "market", "at": "day 3 09:00"}]) == [
+        {"do": "go", "what": "market", "at": "day 3 09:00"}]
+    assert will_do_list([{"do": "go", "what": "market"}]) == [{"do": "go", "what": "market"}]
+
+
+class Clocked(Town):
+    """带模拟时钟的假世界（combat.now 读 WorldMeta.sim_time）。"""
+
+    def __init__(self):
+        super().__init__()
+        self.sim_time = 0.0
+
+    def run_query(self, q, **k):
+        if "WorldMeta" in q and "sim_time" in q:
+            return [{"t": self.sim_time}]
+        return super().run_query(q, **k)
+
+
+@pytest.fixture
+def town():
+    return Clocked()
+
+
+def test_a_booked_errand_waits_until_near_the_time(town):
+    import todos
+
+    town.sim_time = sim_time_of(1, 10)
+    at = sim_time_of(2, 9)  # 第 2 天 9 点去集市
+    todos.add_task(town, "Ada", "Bea", {"goal": "Go to location", "target_entity": "Market"}, now=town.sim_time,
+                   text_="go to Market", extra={"at_t": at})
+    line = todos.lines(town, "Ada", now=town.sim_time)[0]
+    assert "you promised Bea on Day 1 10:00" in line and "booked at Day 2 09:00, in 23 h" in line
+    assert "not yet" in line
+    assert todos.candidates(town, "Ada") == [] and todos.pick(town, "Ada", ["1"]) is None
+    assert todos.on_action(town, "Ada", "move", ["Market"], capability="travel") == []  # 去早了不算
+
+    town.sim_time = sim_time_of(2, 8.5)  # 到点前半个钟头：该动身了
+    assert "not yet" not in todos.lines(town, "Ada", now=town.sim_time)[0]
+    got = todos.candidates(town, "Ada")
+    assert got and got[0]["target_entity"] == "Market" and "at Day 2 09:00" in got[0]["reason"]
+    assert todos.pick(town, "Ada", ["1"])["target_entity"] == "Market"
+    assert todos.on_action(town, "Ada", "move", ["Market"], capability="travel")
+    t = todos.load(town, "Ada")[0]
+    assert todos.memory_note(t, done=True) == "I did what I told Bea I would: go to Market (booked for Day 2 09:00)."

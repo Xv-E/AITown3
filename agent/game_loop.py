@@ -543,7 +543,7 @@ class GameLoop:
         if key and getattr(res, "goal_data", None) is not None and not res.goal_data.get("todo_key"):
             import todos
 
-            if any(todos.key(t) == key and todos.doable_now(t) for t in todos.load(self.world, name)):
+            if any(todos.key(t) == key and todos.doable_now(t, self.sim_time) for t in todos.load(self.world, name)):
                 res.goal_data = dict(res.goal_data, todo_key=key)  # 清单上那条还开着：接着替它办（托人时挂在它下面）
         return res
 
@@ -1042,15 +1042,22 @@ class GameLoop:
             items = [t for t in todos.load(self.world, state.agent.name) if t.get("for")]
         except Exception:  # noqa: BLE001
             return []
-        keys = {todos.key(t) for t in items}
+        # 约了几日几点、还没到点的不算见过：快到点时当新来的叫醒她一次
+        keys = {todos.key(t) for t in items if not todos.too_early(t, self.sim_time)}
         if state.seen_todos is None:  # 第一次看：开局就在清单上的不算新来的
             state.seen_todos = keys
             return []
         # 新记上的、现在就能办的（还没轮到 / 在等东西的那条记作见过了：轮到时另有叫醒）
-        fresh = [t for t in items if todos.key(t) not in state.seen_todos and todos.doable_now(t)]
+        fresh = [t for t in items if todos.key(t) not in state.seen_todos and todos.doable_now(t, self.sim_time)]
         state.seen_todos = keys
-        return [Trigger("event", "todo_new", f"{clock}: {t['for']} is counting on you: {todos.text(t)} "
-                        f"(now on your to-do list).", 0.85, self.sim_time, data={"todo": todos.key(t)})
+
+        def _say(t: Dict[str, Any]) -> str:
+            if todos.due_at(t) is not None:
+                return (f"{clock}: time to {todos.text(t)} — you told {t['for']} you would, "
+                        f"{todos.when_text(t, self.sim_time)}.")
+            return f"{clock}: {t['for']} is counting on you: {todos.text(t)} (now on your to-do list)."
+
+        return [Trigger("event", "todo_new", _say(t), 0.85, self.sim_time, data={"todo": todos.key(t)})
                 for t in fresh[:2]]
 
     def _todo_not_now(self, state: AgentState, args: Any) -> str:
@@ -1069,6 +1076,8 @@ class GameLoop:
             return f"To-do {args[0]} has to wait: {deps.wait_lines(self.world, state.agent.name, t)}"
         if t.get("waiting"):
             return f"To-do {args[0]} isn't up yet: {t['waiting']}"
+        if todos.too_early(t, self.sim_time):
+            return f"To-do {args[0]} is booked {todos.when_text(t, self.sim_time)}: not yet"
         return ""
 
     def _link_deal(self, state: AgentState, deal_id: str) -> None:

@@ -316,6 +316,9 @@ def will_do_note() -> str:
         'e.g. "read the letter and come tell me" = [{"do":"read","what":"letter"}, '
         '{"do":"tell","what":"<their name>","about":"what the letter says"}]. '
         f"Verbs: {deed_verbs()}. "
+        'If they want a deed done at a set day and time ("meet me at the market tomorrow at 9", "day 3 at 14:00"), '
+        'add "at": the day and time as they said it, e.g. {"do":"go","what":"market","at":"day 3 09:00"}; '
+        "leave it out when any time will do. "
         "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "
         'If they pay you for it, put the cash in "price" too; they pay you first.'
     )
@@ -331,14 +334,15 @@ def will_do_list(raw: Any) -> List[Dict[str, str]]:
         raw = [raw]
     out: List[Dict[str, str]] = []
     for x in raw if isinstance(raw, list) else []:
-        about = ""
+        about = at = ""
         if isinstance(x, dict):
             do, what = str(x.get("do") or x.get("action") or "").strip(), str(x.get("what") or x.get("target") or "")
             about = str(x.get("about") or x.get("topic") or "").strip()[:160]
+            at = str(x.get("at") or x.get("when") or "").strip()[:40]
         else:
             do, _, what = str(x or "").strip().partition(" ")
         do, what = do.lower()[:24], what.strip()[:60]
-        deed = {"do": do, "what": what, **({"about": about} if about else {})}
+        deed = {"do": do, "what": what, **({"about": about} if about else {}), **({"at": at} if at else {})}
         if re.fullmatch(r"[a-z][a-z _]{0,23}", do) and deed not in out:
             out.append(deed)
     return out[:WILL_DO_MAX]
@@ -633,11 +637,14 @@ def _shared_history(memory, me: str, other: str, top_k: int = 2) -> List[str]:
         hits = memory.search(me, f"{other} talked together", top_k=top_k + 3) or []
     except Exception:
         return []
+    from routine import memory_line
+
     out: List[str] = []
     for h in hits:
         t = str(h.get("text") or "").strip()
-        if t and other in t and t not in out:
-            out.append(t[:160])
+        line = memory_line(dict(h, text=t[:160]))
+        if t and other in t and line not in out:
+            out.append(line)
         if len(out) >= top_k:
             break
     return out
@@ -1156,6 +1163,13 @@ def situation_brief(world, name: str, topic: str = "") -> str:
     except Exception:
         rows = []
     about = [topic]
+    try:
+        from combat import now as _now
+        from routine import format_clock
+
+        lines.append(f"It is now {format_clock(_now(world))}.")  # 记忆、约定上的「几日几点」对着它看
+    except Exception:  # noqa: BLE001
+        pass
     if rows:
         about.append(str(rows[0].get("doing") or ""))
         if rows[0].get("doing"):
