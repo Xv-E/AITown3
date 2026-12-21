@@ -26,6 +26,8 @@ deal_patience(O, 25.0) :- owner(O).  % 模拟秒（两个游戏小时）
 reads(label('Item', [item_kind, count])).
 reads(label('Person')).
 reads(label('Contract')).
+reads(rel('HAS_ITEM')).
+reads(rel('LOCATED_AT')).
 
 peckish(P) :- prop(P, satiety, S), number(S), const(diner_hungry_at, A), S < A.
 holds_food(P) :- rel('HAS_ITEM', P, I), prop(I, item_kind, food), !.

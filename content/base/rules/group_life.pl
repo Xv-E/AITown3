@@ -20,6 +20,7 @@
 :- discontiguous tick/2, after/2.
 
 reads(label('WorldMeta', [group_last_emerge_at])).
+reads(rel('FACTION_REL')).
 
 const(group_tick_hours, 6.0).
 const(claim_rate, 0.6).

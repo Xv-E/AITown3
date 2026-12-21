@@ -36,6 +36,8 @@ reads(rel('CONTROLS')).
 reads(rel('KNOWS', 'Fact')).  % 知道哪些事（KNOWS 也指向地点、物品，那些这里不读）
 reads(rel('GIVES_QUEST')).
 reads(rel('LOCATED_AT')).
+reads(rel('MEMBER_OF')).
+reads(label('Person')).
 
 % ---------------------------------------------------------------------
 % 种类 → 默认特性

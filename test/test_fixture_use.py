@@ -28,6 +28,9 @@ class Yard:
 
     def run_query(self, q, **k):
         n = k.get("n")
+        if "RETURN 1 AS x" in q:  # 有没有这个名字（goal_feasibility._entity_exists）
+            label = q.split("(n:", 1)[1].split(" ", 1)[0]
+            return [{"x": 1}] if n in self.list_entities(label) else []
         if "RETURN coalesce(i.portable, true) AS portable" in q:
             return [{"portable": self.ITEMS[n][1]}] if n in self.ITEMS else []
         if "RETURN toLower(coalesce(i.item_kind, '')) AS k" in q:

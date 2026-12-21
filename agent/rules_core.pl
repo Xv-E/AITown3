@@ -50,6 +50,7 @@
 :- use_module(library(http/json)).
 :- use_module(library(apply)).
 :- use_module(library(lists)).
+:- use_module(library(occurs)).
 
 :- dynamic g_node/2, g_prop/3, g_rel/4, g_now/1, g_tick/2, g_sees/2, g_day_length/1, g_day_start/1, busy_since/2, hyp/1, memo_/2.
 :- multifile deal_ok/5, cannot_contract/4, plan_contract/4, deal_patience/2, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, plea/1, label/2, explain/4, const/2.
@@ -61,6 +62,14 @@ load_facts(Facts) :-
     retractall(g_now(_)), retractall(g_tick(_, _)), retractall(g_sees(_, _)), retractall(g_day_length(_)), retractall(g_day_start(_)), retractall(busy_since(_, _)),
     retractall(hyp(_)), retractall(memo_(_, _)),
     forall(member(F, Facts), assertz(F)).
+
+% 分份换事实（agent/prolog_engine.py solve_parts）：撤掉 / 加上几份；事实一变，推演的假设和记住的结果都清掉
+retract_facts(Facts) :-
+    forall(member(F, Facts), ignore(retract(F))),
+    retractall(hyp(_)), retractall(memo_(_, _)).
+assert_facts(Facts) :-
+    forall(member(F, Facts), assertz(F)),
+    retractall(hyp(_)), retractall(memo_(_, _)).
 
 % ---------------------------------------------------------------------
 % 读图（叠加假设）。假设 = 一组 op（SWI dict）：link / set_prop / add_prop 由这里叠加，
@@ -156,3 +165,101 @@ to_json(X, _{functor: F, args: J}) :- compound(X), !, X =.. [F|As], maplist(to_j
 to_json(X, S) :- term_string(X, S).
 
 pair_json(K-V, K-J) :- to_json(V, J).
+
+% ---------------------------------------------------------------------
+% 一个问题会用到哪些规则文件（agent/rulebook.py：只读这些文件 reads/1 声明的那几种数据）。
+% 从目标出发沿子句体走一遍：遇到内容包 / 核心里定义的谓词就记下子句所在的文件、接着走它的子句体
+% （子句头和这次的调用合一：tick(market, E) 只走 market 那几条）；库里的元谓词按声明走它的目标参数。
+% 走不清楚的（调用一个变量、太深）答 all(为什么)：照旧读全部声明。
+% ---------------------------------------------------------------------
+:- dynamic reach_seen/1, reach_file/1, reach_all/1, reach_n/1, reach_use/1.
+
+% 问题自己直接读图（rel('KNOWS', 'Ada', F)）：没有哪个文件替它声明，读全部
+rule_reach(Goal, all(direct)) :- reads_graph(Goal), !.
+rule_reach(Goal, Out) :- rule_reach_body(Goal, Out).
+
+% 只沿规则走（检查每个文件声明全不全时用：test/rules_lint.pl）
+rule_reach_body(Goal, Out) :-
+    retractall(reach_seen(_)), retractall(reach_file(_)), retractall(reach_all(_)), retractall(reach_use(_)),
+    retractall(reach_n(_)), assertz(reach_n(0)),
+    catch(reach_walk(Goal), E, (assertz(reach_all(E)))),
+    (   reach_all(Why) -> Out = all(Why)
+    ;   findall(F, reach_file(F), Fs), sort(Fs, Out)
+    ).
+
+% 一个规则文件里写的 reads/1（直接读文件：同样的事实写在好几个文件里时，重新加载后
+% clause_property 只记得其中一个文件）
+file_reads(F, X) :-
+    setup_call_cleanup(open(F, read, S, [encoding(utf8)]), file_reads_(S, Xs), close(S)),
+    member(X, Xs).
+file_reads_(S, Xs) :-
+    read_term(S, T, [syntax_errors(quiet)]),
+    (   T == end_of_file -> Xs = []
+    ;   T = reads(X) -> Xs = [X|Rest], file_reads_(S, Rest)
+    ;   file_reads_(S, Xs)
+    ).
+
+reads_graph(Goal) :-
+    sub_term(T, Goal), compound(T), functor(T, N, A),
+    memberchk(N/A, [node/2, prop/3, base_prop/3, rel/3, rel/4, rel_prop/5, g_node/2, g_prop/3, g_rel/4]), !.
+
+reach_walk(G) :- var(G), !, assertz(reach_all(var)).
+reach_walk(_:G) :- !, reach_walk(G).
+reach_walk((A, B)) :- !, reach_walk(A), reach_walk(B).
+reach_walk((A ; B)) :- !, reach_walk(A), reach_walk(B).
+reach_walk((A -> B)) :- !, reach_walk(A), reach_walk(B).
+reach_walk((A *-> B)) :- !, reach_walk(A), reach_walk(B).
+reach_walk(\+ A) :- !, reach_walk(A).
+reach_walk(G) :- \+ callable(G), !.
+reach_walk(G) :- user_rule(G), !, reach_rule(G).
+reach_walk(G) :- predicate_property(G, meta_predicate(Spec)), !,
+    G =.. [_|As], Spec =.. [_|Ss], maplist(reach_meta, Ss, As).
+reach_walk(_).
+
+reach_meta(S, A) :- integer(S), !, ( var(A) -> assertz(reach_all(var)) ; extend(A, S, G), reach_walk(G) ).
+reach_meta(^, A) :- !, strip_carets(A, G), reach_walk(G).
+reach_meta(_, _).
+strip_carets(G, G) :- var(G), !.
+strip_carets(_^G0, G) :- !, strip_carets(G0, G).
+strip_carets(G, G).
+extend(G, 0, G) :- !.
+extend(M:G, N, M:G2) :- !, extend(G, N, G2).
+extend(G, N, G2) :- length(Extra, N), G =.. L0, append(L0, Extra, L), G2 =.. L.
+
+% 内容包 / 核心里定义的谓词（不是系统、库里的）
+user_rule(G) :- predicate_property(user:G, defined), \+ predicate_property(user:G, imported_from(_)),
+    \+ predicate_property(user:G, built_in), \+ predicate_property(user:G, foreign).
+
+reach_rule(G) :-
+    copy_term(G, Key0), numbervars(Key0, 0, _), Key = Key0,
+    (   reach_seen(Key) -> true
+    ;   assertz(reach_seen(Key)),
+        retract(reach_n(N)), N1 is N + 1, assertz(reach_n(N1)),
+        ( N1 > 20000 -> throw(too_deep) ; true ),
+        forall(catch(clause(G, Body, Ref), E, (assertz(reach_all(E)), fail)),
+               ( ( clause_property(Ref, file(F)) -> ( reach_file(F) -> true ; assertz(reach_file(F)) ),
+                                                    reach_note(Body, F) ; true ),
+                 reach_walk(Body) ))
+    ).
+
+% 子句体里直接读图用到的：标签、关系类型、属性名（写死的）；写成变量的记下文件：照那个文件的声明读
+reach_note(Body, F) :-
+    forall(( sub_term(T, Body), compound(T), reach_reads(T, U) ),
+           ( U = any -> reach_add(file(F)) ; reach_add(U) )).
+reach_reads(node(L, _), U) :- ( atom(L) -> U = label(L) ; U = any ).
+reach_reads(rel(T, _, _), U) :- ( atom(T) -> U = rel(T) ; U = any ).
+reach_reads(rel(T, _, _, _), U) :- ( atom(T) -> U = rel(T) ; U = any ).
+reach_reads(rel_prop(T, _, _, K, _), U) :- ( atom(T) -> member(U, [rel(T), key(K)]) ; U = any ).
+reach_reads(prop(_, K, _), U) :- ( atom(K) -> U = key(K) ; U = any ).
+reach_add(U) :- ( reach_use(U) -> true ; assertz(reach_use(U)) ).
+
+% 一个问题直接读到的：needs(标签, 关系类型, 属性名, 要照声明读的文件)；说不清答 all(为什么)
+rule_needs(Goal, Out) :-
+    rule_reach(Goal, R),
+    (   R = all(Why) -> Out = all(Why)
+    ;   findall(L, reach_use(label(L)), Ls0), sort(Ls0, Ls),
+        findall(T, reach_use(rel(T)), Ts0), sort(Ts0, Ts),
+        findall(K, ( reach_use(key(K)), atom(K) ), Ks0), sort(Ks0, Ks),
+        findall(F, reach_use(file(F)), Fs0), sort(Fs0, Fs),
+        Out = needs(Ls, Ts, Ks, Fs)
+    ).
