@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 import threading
@@ -1553,6 +1554,33 @@ async def api_load_world(world_id: str, clear: bool = True):
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+_ART_PNG: dict = {}
+
+
+@app.get("/api/art")
+def api_art():
+    """这个世界的美术贴图（用 Tiled 画的世界，director/tiled.py）：每层贴图按世界格子排好，
+    贴图集的图片（PNG，base64）一起给，游戏客户端照着画地面和墙。没有美术的世界：{"version": ""}。"""
+    import base64
+
+    from director.tiled import WORLDS_DIR
+
+    rows = get_world().run_query("MATCH (a:TileArt {name: 'world'}) RETURN a.json AS j, a.version AS v LIMIT 1") or []
+    if not rows or not rows[0].get("j"):
+        return {"version": ""}
+    art = json.loads(rows[0]["j"])
+    root = WORLDS_DIR.resolve()
+    for ts in art.get("tilesets") or []:
+        path = (root / str(ts.get("image") or "")).resolve()
+        if root not in path.parents or path.suffix.lower() != ".png" or not path.is_file():
+            raise HTTPException(status_code=404, detail=f"tileset image missing: {ts.get('image')}")
+        key = (str(path), path.stat().st_mtime)
+        if key not in _ART_PNG:
+            _ART_PNG[key] = base64.b64encode(path.read_bytes()).decode("ascii")
+        ts["png"] = _ART_PNG[key]
+    return {**art, "version": str(rows[0].get("v") or "")}
 
 
 @app.get("/api/maps")

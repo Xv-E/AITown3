@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::icons::icon_for;
 use crate::iso::{self, DepthSorted, Upright};
 use crate::props::Props;
+use crate::art::TileArt;
 use crate::terrain::{DecorImage, RegionImages, StructureImage};
 use crate::net::{NetBridge, Thing, WorldSnapshot};
 use crate::occlude::Occluder;
@@ -297,6 +298,8 @@ impl ZoneGrid {
 #[derive(Resource, Default)]
 pub struct SceneState {
     revision: Option<u64>,
+    /// The artist's tiles drawn last (`crate::art`): the scene is redrawn when they arrive.
+    art: String,
 }
 
 /// Where on a person's sprite (fraction of its height, from the bottom) their feet are.
@@ -333,14 +336,16 @@ pub fn render_scene(
     ground: Res<RegionImages>,
     structures: Res<StructureImage>,
     decor: Res<DecorImage>,
+    art: Res<TileArt>,
     mut props: ResMut<Props>,
     mut images: ResMut<Assets<Image>>,
     existing: Query<Entity, With<SceneEntity>>,
 ) {
-    if scene.revision == Some(world.revision) {
+    if scene.revision == Some(world.revision) && scene.art == art.ready_version() {
         return;
     }
     scene.revision = Some(world.revision);
+    scene.art = art.ready_version().to_string();
     for entity in &existing {
         commands.entity(entity).despawn();
     }
@@ -350,7 +355,12 @@ pub fn render_scene(
         return;
     }
 
-    for (i, region) in world.world.regions.iter().enumerate() {
+    // A world drawn in Tiled: its own tiles instead of the ground, paths, water and walls painted here.
+    let artist = art.ready(&world.world.art_version);
+    if artist {
+        crate::art::spawn_tiles(&mut commands, &art);
+    }
+    for (i, region) in world.world.regions.iter().enumerate().filter(|_| !artist) {
         let size = Vec2::new(region.w as f32, region.h as f32) * TILE;
         let center = Vec2::new(region.x as f32 * TILE, -(region.y as f32) * TILE) + Vec2::new(size.x, -size.y) * 0.5;
         // Textured grass / wooden floor; the flat tint only while the texture is not there yet.
@@ -379,7 +389,7 @@ pub fn render_scene(
     }
 
     // Paths, cobbles, fields: painted over the ground.
-    if let Some(image) = decor.get() {
+    if let Some(image) = decor.get().filter(|_| !artist) {
         let size = Vec2::new(world.world.width as f32, world.world.height as f32) * TILE;
         commands.spawn((
             Sprite { image, custom_size: Some(size), ..default() },
@@ -388,7 +398,7 @@ pub fn render_scene(
         ));
     }
     // Water and doorways lie on the ground.
-    if let Some(image) = structures.flat() {
+    if let Some(image) = structures.flat().filter(|_| !artist) {
         let size = Vec2::new(world.world.width as f32, world.world.height as f32) * TILE;
         commands.spawn((
             Sprite {
@@ -401,7 +411,7 @@ pub fn render_scene(
         ));
     }
     // Walls, hedges and trees stand up, one block per cell.
-    for (y, row) in world.world.tiles.iter().enumerate() {
+    for (y, row) in world.world.tiles.iter().enumerate().filter(|_| !artist) {
         for (x, kind) in row.bytes().enumerate() {
             let Some(block) = props.block(kind, &mut images) else { continue };
             let at = cell_center(IVec2::new(x as i32, y as i32));

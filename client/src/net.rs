@@ -342,6 +342,7 @@ enum NetRequestKind {
         id: String,
     },
     FetchFactions,
+    FetchArt,
     FetchRelations,
     FactionOp {
         name: String,
@@ -422,6 +423,7 @@ enum NetResponse {
     Language(String, Result<HashMap<String, String>, String>),
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
+    Art(Result<crate::art::ArtView, String>),
     Relations(Result<RelationsData, String>),
     FactionDone(Result<String, String>),
     Draft(Result<DraftSummary, String>),
@@ -562,6 +564,10 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::LoadGame { slot } => NetResponse::Loaded(
             http_json(server, "POST", &format!("/api/saves/{slot}/load"), Some("{}".to_string()))
                 .map(|v| v.get("message").and_then(Value::as_str).unwrap_or("Loaded.").to_string()),
+        ),
+        NetRequestKind::FetchArt => NetResponse::Art(
+            http_json(server, "GET", "/api/art", None)
+                .and_then(|v| serde_json::from_value::<crate::art::ArtView>(v).map_err(|err| format!("Bad art JSON: {err}"))),
         ),
         NetRequestKind::FetchFactions => NetResponse::Factions(
             http_json(server, "GET", "/api/factions", None)
@@ -856,6 +862,7 @@ pub fn receive_network_messages(
     mut world: ResMut<WorldSnapshot>,
     mut clock: ResMut<SimClock>,
     mut ui: ResMut<UiState>,
+    mut art: ResMut<crate::art::TileArt>,
 ) {
     let responses = {
         let rx = net.rx.lock().expect("network response receiver poisoned");
@@ -877,6 +884,12 @@ pub fn receive_network_messages(
                     ui.toast(format!("News: {}", latest.unwrap_or_default()));
                 }
                 clock.observe(&next.simulation);
+                // A world drawn in Tiled: fetch its tiles once per version
+                let wanted = next.world.art_version.clone();
+                if !wanted.is_empty() && art.requested != wanted {
+                    art.requested = wanted;
+                    net.send(NetRequestKind::FetchArt);
+                }
                 *world = next;
                 net.state_in_flight = false;
                 if !net.lang_synced {
@@ -949,6 +962,11 @@ pub fn receive_network_messages(
             NetResponse::Blueprints(Ok(list)) => ui.open_build_menu(list),
             NetResponse::Saves(Ok(list)) => ui.open_save_menu(list),
             NetResponse::Worlds(Ok(list)) => ui.open_worlds_menu(list),
+            NetResponse::Art(Ok(view)) => art.arrived(view),
+            NetResponse::Art(Err(err)) => {
+                art.requested.clear(); // try again with the next state
+                net.last_message = format!("Can't load the map's tiles: {err}");
+            }
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
             NetResponse::Relations(Ok(data)) => ui.open_relations(data),
@@ -1405,6 +1423,9 @@ pub struct WorldView {
     /// 'w' wheat, 'v' vegetables, 'f' flowers, 'g' gravel, 's' stall ground, ' ' none.
     #[serde(default)]
     pub decor: Vec<String>,
+    /// The world has the artist's tiles (drawn in Tiled; `GET /api/art`); fetched again when it changes.
+    #[serde(default)]
+    pub art_version: String,
 }
 
 impl WorldView {

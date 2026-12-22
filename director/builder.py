@@ -381,6 +381,12 @@ def build_from_blueprint(
             # 图上画了人站在哪（director/tiled.py）：先放上去，place_people 只给没位置的找落脚点
             for name, cell in (bp.terrain.get("people") or {}).items():
                 world.run_query("MATCH (p:Person {name: $n}) SET p.x = $x, p.y = $y", n=name, x=int(cell[0]), y=int(cell[1]))
+            # 美术贴图（Tiled 画的世界）：游戏客户端照着画地面和墙（GET /api/art）
+            if bp.terrain.get("art"):
+                import uuid
+
+                world.run_query("MERGE (a:TileArt {name: 'world'}) SET a.json = $j, a.version = $v",
+                                j=json.dumps(bp.terrain["art"]), v=uuid.uuid4().hex)
             # 物品的坐标是相对它所在地点的（外接矩形左上角），地形存好了才知道
             for name, cell in (bp.terrain.get("items") or {}).items():
                 world.run_query(

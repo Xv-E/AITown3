@@ -129,7 +129,9 @@ def test_isometric_map_is_the_same_world_as_the_flat_one():
     """样例的等距图（town_iso.tmj）和正交图（town.tmj）画的是同一个世界，读出来一模一样。"""
     from director.tiled import read_map
 
-    assert read_map(DEMO.with_name("town_iso.tmj")) == read_map(DEMO)
+    iso, flat = read_map(DEMO.with_name("town_iso.tmj")), read_map(DEMO)
+    assert {k: v for k, v in iso.items() if k != "art"} == {k: v for k, v in flat.items() if k != "art"}
+    assert iso["art"]["orientation"] == "isometric" and flat["art"]["orientation"] == "orthogonal"
 
 
 def test_isometric_maps_turn_to_the_game_view(tmp_path):
@@ -169,3 +171,46 @@ def test_other_orientations_say_so(tmp_path):
     p.write_text(json.dumps({"orientation": "hexagonal", "width": 1, "height": 1, "layers": []}))
     with pytest.raises(TiledError, match="orthogonal and isometric"):
         read_map(p)
+
+
+def test_art_layers_are_in_world_cells():
+    """美术贴图层按世界格子排（和地形同一个方向），游戏客户端照着画（client/src/art.rs）。"""
+    from director.tiled import read_map
+
+    got = read_map(DEMO.with_name("town_iso.tmj"))
+    art = got["art"]
+    assert (art["orientation"], art["width"], art["height"]) == ("isometric", 24, 14)
+    assert [ts["name"] for ts in art["tilesets"]] == ["ground_iso", "tall_iso"]
+    assert art["tilesets"][0]["image"] == "tiled_demo/ground_iso.png"
+    gids = art["layers"][0]["rows"]
+    rows = got["terrain"]["rows"]
+    tall = {ts["name"]: ts["firstgid"] for ts in art["tilesets"]}["tall_iso"]
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch == "#":
+                assert gids[y][x] == tall, (x, y)  # 墙那一格画的是墙块
+            elif ch == "%":
+                assert gids[y][x] == tall + 1, (x, y)
+    assert gids[7][5] == 3  # 小屋的门：画的是门洞
+
+
+def test_art_is_served_with_its_images(neo4j_world, monkeypatch):
+    import base64
+
+    import server as server_module
+    from director.builder import build_from_blueprint
+    from director.world_loader import load_world
+
+    build_from_blueprint(neo4j_world, load_world("tiled_demo"), clear=True)
+    monkeypatch.setattr(server_module, "get_world", lambda: neo4j_world)
+    art = server_module.api_art()
+    assert art["version"] and art["orientation"] == "isometric"
+    png = base64.b64decode(art["tilesets"][0]["png"])
+    assert png.startswith(b"\x89PNG")
+    from character_actions import world_view
+
+    assert world_view(neo4j_world, "Keeper")["art_version"] == art["version"]
+    # 没有美术的世界：版本是空的，客户端照旧自己画
+    neo4j_world.run_query("MATCH (a:TileArt) DETACH DELETE a")
+    assert server_module.api_art() == {"version": ""}
+    assert world_view(neo4j_world, "Keeper")["art_version"] == ""
