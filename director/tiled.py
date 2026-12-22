@@ -67,16 +67,51 @@ def _read_json(path: Path) -> Dict[str, Any]:
         raise TiledError(f"{path.name} is not Tiled JSON (export the map as .tmj): {e}") from None
 
 
-def _tile_kinds(data: Dict[str, Any], base: Path) -> Dict[int, str]:
-    """gid → kind（wall / fence / water / tree / door）。贴图集可以内嵌，也可以是外部 .tsj。"""
-    out: Dict[int, str] = {}
+WORLDS_DIR = Path(__file__).resolve().parent.parent / "worlds"
+
+
+def _tilesets(data: Dict[str, Any], base: Path) -> List[Tuple[Dict[str, Any], Path]]:
+    """地图用的贴图集（外部 .tsj 读进来），和它所在的目录（贴图集里的图片路径相对它）。"""
+    out = []
     for ts in data.get("tilesets") or []:
         first = int(ts.get("firstgid") or 1)
         if ts.get("source"):
             src = base / str(ts["source"])
             if src.suffix.lower() == ".tsx":
                 raise TiledError(f"tileset {src.name} is XML: export it as JSON (.tsj)")
-            ts = {**_read_json(src), "firstgid": first}
+            out.append(({**_read_json(src), "firstgid": first}, src.parent))
+        else:
+            out.append((ts, base))
+    return out
+
+
+def _art_tileset(ts: Dict[str, Any], base: Path) -> Dict[str, Any]:
+    """游戏客户端画贴图要的：图片（相对 worlds/ 的路径）和怎么切。"""
+    if not ts.get("image"):
+        raise TiledError(f"tileset {ts.get('name')!r} is a collection of images: use one image per tileset")
+    image = (base / str(ts["image"])).resolve()
+    try:
+        rel = image.relative_to(WORLDS_DIR.resolve())
+    except ValueError:
+        raise TiledError(f"tileset image {image.name} must be under worlds/ (it is at {image})") from None
+    if not image.is_file():
+        raise TiledError(f"tileset image not found: {rel}")
+    off = ts.get("tileoffset") or {}
+    return {
+        "name": str(ts.get("name") or ""), "firstgid": int(ts.get("firstgid") or 1),
+        "image": rel.as_posix(), "imagewidth": int(ts.get("imagewidth") or 0), "imageheight": int(ts.get("imageheight") or 0),
+        "tilewidth": int(ts.get("tilewidth") or 0), "tileheight": int(ts.get("tileheight") or 0),
+        "columns": int(ts.get("columns") or 1), "tilecount": int(ts.get("tilecount") or 0),
+        "margin": int(ts.get("margin") or 0), "spacing": int(ts.get("spacing") or 0),
+        "offset_x": int(off.get("x") or 0), "offset_y": int(off.get("y") or 0),
+    }
+
+
+def _tile_kinds(data: Dict[str, Any], base: Path) -> Dict[int, str]:
+    """gid → kind（wall / fence / water / tree / door）。贴图集可以内嵌，也可以是外部 .tsj。"""
+    out: Dict[int, str] = {}
+    for ts, _ in _tilesets(data, base):
+        first = int(ts.get("firstgid") or 1)
         for tile in ts.get("tiles") or []:
             props = _props(tile)
             kind = str(props.get("kind") or "").strip().lower()
@@ -221,11 +256,14 @@ def read_map(path: Path) -> Dict[str, Any]:
     regions: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
     doors: List[Dict[str, Any]] = []
     things: List[Tuple[str, Dict[str, Any]]] = []
+    tile_layers: List[Tuple[str, List[int]]] = []
     for layer, lname in _walk_layers(data.get("layers") or []):
         if layer.get("visible") is False:
             continue
         if layer.get("type") == "tilelayer":
-            for i, gid in enumerate(_layer_gids(layer, width, height)):
+            gids = _layer_gids(layer, width, height)
+            tile_layers.append((lname, gids))
+            for i, gid in enumerate(gids):
                 kind = kinds.get(gid)
                 if kind:
                     c = (i % width, i // width)
@@ -337,7 +375,21 @@ def read_map(path: Path) -> Dict[str, Any]:
             people_cells[name] = list(to_world(cell))
             persons.append(entry)
 
+    # 美术：每层贴图按世界格子排好（游戏客户端照着画，director/tiled.py → /api/art）
+    used = {g for _, gids in tile_layers for g in gids if g}
+    tilesets = [_art_tileset(ts, base) for ts, base in _tilesets(data, path.parent)
+                if any(int(ts.get("firstgid") or 1) <= g < int(ts.get("firstgid") or 1) + int(ts.get("tilecount") or 0)
+                       for g in used)]
+    art = {
+        "orientation": orientation, "tilewidth": int(data.get("tilewidth") or 16),
+        "tileheight": int(data.get("tileheight") or 16), "width": out_w, "height": out_h,
+        "tilesets": tilesets,
+        "layers": [{"name": lname, "rows": [[gids[to_tiled(wx, wy)[1] * width + to_tiled(wx, wy)[0]]
+                                             for wx in range(out_w)] for wy in range(out_h)]}
+                   for lname, gids in tile_layers],
+    }
     return {
+        "art": art,
         "locations": locations,
         "persons": persons,
         "items": items,
@@ -395,5 +447,5 @@ def merge_into_world(data: Dict[str, Any], map_path: Path) -> Dict[str, Any]:
     adj = [{"a": a, "b": b} for a, b in _links(terrain, indoor) if (a, b) not in locked]
     adj += [{"a": a, "b": b, "locked": True, "key": k} for (a, b), k in sorted(locked.items())]
     out["adjacencies"] = adj
-    out["terrain"] = terrain
+    out["terrain"] = {**terrain, "art": got["art"]}
     return out

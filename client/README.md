@@ -62,6 +62,11 @@ reasoning.
 
 ## Look and animation
 
+A world drawn in Tiled (`worlds/tiled_demo/README.md`) is shown with the artist's own tiles
+(`src/art.rs`, `GET /api/art`): ground tiles lie on their cell in layer order, tiles from a
+tileset taller than the map's cells (walls, fences, trees) stand up and are depth-sorted with
+people. The ground, walls and water this client paints itself are then not drawn.
+
 Every picture (items, people, moods, toolbar, HUD) is drawn in code as a tiny palette grid
 and turned into a cartoon sticker by `src/cartoon.rs` (smoothed, cel shaded, outlined in its own
 darkened colours); every window, button and bubble uses the shared skin in `src/skin.rs`. People animate

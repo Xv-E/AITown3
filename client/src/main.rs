@@ -1,4 +1,5 @@
 mod adapter;
+mod art;
 mod anim;
 mod cartoon;
 mod chat_window;
@@ -41,6 +42,7 @@ fn main() {
         .insert_resource(terrain::RegionImages::default())
         .insert_resource(terrain::StructureImage::default())
         .insert_resource(terrain::DecorImage::default())
+        .insert_resource(art::TileArt::default())
         .insert_resource(icons::PersonIcons::default())
         .insert_resource(props::Props::default())
         .insert_resource(hover::HoverTile::default())
@@ -93,6 +95,7 @@ fn main() {
                 .chain(),
         )
         .add_systems(Update, terrain::sync_decor_image.before(scene::render_scene))
+        .add_systems(Update, art::sync_art_images.after(net::receive_network_messages).before(scene::render_scene))
         .add_systems(
             Update,
             (

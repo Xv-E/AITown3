@@ -978,8 +978,10 @@ def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
         tiles = []
         decor = []
     # decor：装饰层（土路、石板、麦田……只管好看），和 tiles 一样每行一串
+    # art_version：这个世界有美术贴图（Tiled 画的，GET /api/art）；变了客户端就重新取
+    art = world.run_query("MATCH (a:TileArt {name: 'world'}) RETURN a.version AS v LIMIT 1") or []
     return {"width": width, "height": height, "regions": regions, "items": items, "persons": persons,
-            "tiles": tiles, "decor": decor}
+            "tiles": tiles, "decor": decor, "art_version": str(art[0]["v"] or "") if art else ""}
 
 
 def get_play_state(world) -> Dict[str, Any]:
