@@ -65,6 +65,10 @@ def load_world(world_id: str) -> EventBlueprint:
         known = ", ".join(w["id"] for w in list_worlds()) or "(none)"
         raise ValueError(f"Unknown world_id: {wid}. Available: {known}")
     data = expand_includes(_read_json(path), path.parent)
+    if data.get("tiled"):  # 美术优先：地点、连通、门、物品和人从 Tiled 画的地图来（director/tiled.py）
+        from .tiled import merge_into_world
+
+        data = merge_into_world(data, path.parent / str(data["tiled"]))
     bp = EventBlueprint.from_dict(data, source="world")
     return bp
 

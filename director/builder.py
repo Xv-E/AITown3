@@ -378,6 +378,14 @@ def build_from_blueprint(
         # 先把地点落到同一张地形上（手画的地图直接用，否则按连接关系生成），再摆物品、给人落脚点
         if bp.terrain:
             save_authored_terrain(world, bp.terrain)
+            # 图上画了人站在哪（director/tiled.py）：先放上去，place_people 只给没位置的找落脚点
+            for name, cell in (bp.terrain.get("people") or {}).items():
+                world.run_query("MATCH (p:Person {name: $n}) SET p.x = $x, p.y = $y", n=name, x=int(cell[0]), y=int(cell[1]))
+            # 物品的坐标是相对它所在地点的（外接矩形左上角），地形存好了才知道
+            for name, cell in (bp.terrain.get("items") or {}).items():
+                world.run_query(
+                    "MATCH (i:Item {name: $n})-[:LOCATED_AT]->(l:Location) WHERE l.area_x IS NOT NULL "
+                    "SET i.x = $x - l.area_x, i.y = $y - l.area_y", n=name, x=int(cell[0]), y=int(cell[1]))
         layout_regions(world)
         place_unplaced(world)
         place_people(world)

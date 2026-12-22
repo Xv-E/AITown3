@@ -19,9 +19,19 @@ from terrain_gen import (
 WORLDS = Path(__file__).resolve().parents[1] / "worlds"
 
 
+def _world_data(world_id):
+    """world JSON；用 Tiled 画的世界（"tiled"）合上从图里读出来的（director/tiled.py）。"""
+    data = json.loads((WORLDS / f"{world_id}.json").read_text(encoding="utf-8"))
+    if data.get("tiled"):
+        from director.tiled import merge_into_world
+
+        data = merge_into_world(data, WORLDS / data["tiled"])
+    return data
+
+
 def _world_spec(world_id):
     """和 spatial.layout_regions 一样，从 world JSON 得到地点和连接关系。"""
-    data = json.loads((WORLDS / f"{world_id}.json").read_text(encoding="utf-8"))
+    data = _world_data(world_id)
     places = []
     for loc in data["locations"]:
         area = loc.get("area")
@@ -68,7 +78,7 @@ def _reachable(names, edges):
 @pytest.mark.parametrize("world_id", sorted(p.stem for p in WORLDS.glob("*.json")))
 def test_the_map_connects_exactly_what_the_graph_connects(world_id):
     places, links, side = _world_spec(world_id)
-    data = json.loads((WORLDS / f"{world_id}.json").read_text(encoding="utf-8"))
+    data = _world_data(world_id)
     if data.get("terrain"):
         # 手画地图的世界不走自动布局：检查画出来的地图本身
         raw = data["terrain"]

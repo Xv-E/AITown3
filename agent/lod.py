@@ -1,6 +1,6 @@
 """远近分级（最简单的一版）：只模拟玩家附近的人。
 
-玩家所在的地方往外 ACTIVE_HOPS 步以内（沿地点的真实连通）的人照常模拟；更远的人这一拍完全跳过——
+玩家所在的地方往外 ACTIVE_HOPS 步以内（沿地点的真实连通，锁着的门也算）的人照常模拟；更远的人这一拍完全跳过——
 不同步、不预读、不决策、不饿。对他们来说时间停住了：玩家走近时从停下的地方接着过，不补算。
 回血、地盘、市场这些全局规则照旧。
 
@@ -41,7 +41,7 @@ def active_people(world: Any) -> Optional[Set[str]]:
         return None
     places: Set[str] = set()
     for p in players:
-        places |= area_places(world, p, hops)
+        places |= area_places(world, p, hops, locked=True)  # 隔着锁着的门也算附近
     rows = world.run_query(
         """
         MATCH (p:Person)-[:LOCATED_AT]->(l:Location) WHERE l.name IN $places RETURN p.name AS name

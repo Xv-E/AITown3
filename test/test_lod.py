@@ -56,3 +56,14 @@ def test_far_away_time_stands_still(neo4j_world):
     sim.tick(neo4j_world, 30.0, auto_plan=True, force_mock=True)
     far = neo4j_world.run_query("MATCH (p:Person {name: 'Far'}) RETURN p.satiety AS s")[0]["s"]
     assert far < 80.0
+
+
+def test_behind_a_locked_door_is_still_near(neo4j_world):
+    from lod import active_people
+
+    _road(neo4j_world)
+    neo4j_world.run_query("CREATE (:Location {name: 'Shed'})")
+    neo4j_world.run_query("MATCH (a:Location {name: 'L0'}), (b:Location {name: 'Shed'}) "
+                          "CREATE (a)-[:LOCKED_ADJACENT_TO]->(b), (b)-[:LOCKED_ADJACENT_TO]->(a)")
+    neo4j_world.run_query("MATCH (l:Location {name: 'Shed'}) CREATE (:Person {name: 'Locked', hp: 100})-[:LOCATED_AT]->(l)")
+    assert "Locked" in active_people(neo4j_world)
