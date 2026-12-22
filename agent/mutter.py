@@ -126,7 +126,10 @@ class Mutterer:
         from registry import act
 
         out = []
+        near = getattr(loop, "active_people", None)  # 远近分级：远处的人不嘀咕（agent/lod.py）
         for s in loop.agents:
+            if near is not None and s.agent.name not in near:
+                continue
             if loop._is_player(s):  # noqa: SLF001
                 continue
             p = s.pending_action

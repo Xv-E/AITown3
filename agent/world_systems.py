@@ -4,13 +4,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
 
 
-def tick_world_systems(world: "Neo4jWorld", dt: float, sim_time: float, *, memory=None) -> Dict[str, Any]:
+def tick_world_systems(world: "Neo4jWorld", dt: float, sim_time: float, *, memory=None,
+                       people: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     from item_scripts import tick_item_scripts
     from routine import day_phase, format_clock, hour_of_day, is_night
 
@@ -27,7 +28,7 @@ def tick_world_systems(world: "Neo4jWorld", dt: float, sim_time: float, *, memor
     try:
         from survival import tick_survival
 
-        report["events"].extend(tick_survival(world, float(dt), hour=hour).get("events") or [])
+        report["events"].extend(tick_survival(world, float(dt), hour=hour, people=people).get("events") or [])
     except Exception as e:
         print(f"[WARN] survival: {e}")
     report["respawned"] = scripts.get("spawned") or []
