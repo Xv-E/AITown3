@@ -408,19 +408,20 @@ class GameLoop:
         rows = self.world.run_query(PERSON_FLAGS_QUERY, n=state.agent.name)
         return rows[0] if rows else None
 
-    def preload_tick_reads(self) -> None:
-        """tick 开头两条批量查询，把每个人 / 每件物品最常读的几条单条查询预先填进读缓存。
+    def preload_tick_reads(self, characters: Optional[List[str]] = None) -> None:
+        """tick 开头几条批量查询，把这一拍要处理的人、和他们身边的物品最常读的几条单条查询预先填进读缓存。
+        characters：这一拍只处理这几个人（None：所有人）。
 
         要在 world.read_cache() 作用域里调用（WorldSimulator.tick）。之后谁写了 Person / Item，
         对应的缓存按标签失效，再读就照常单条查库。失败只打印，不影响这一拍。
         """
         try:
-            self._preload_tick_reads()
+            self._preload_tick_reads(characters)
         except Exception as e:
             if self.verbose:
                 print(f"[WARN] tick preload: {e}")
 
-    def _preload_tick_reads(self) -> None:
+    def _preload_tick_reads(self, characters: Optional[List[str]] = None) -> None:
         seed = getattr(self.world, "seed_cache", None)
         if seed is None:
             return
@@ -432,13 +433,29 @@ class GameLoop:
         ver = {q: self.world.cache_version(q) for q in (*person_qs, properties_query("Item"))}
         people = self.world.run_query(
             """
-            MATCH (p:Person)
+            MATCH (p:Person) WHERE $everyone OR p.name IN $names
             OPTIONAL MATCH (p)-[:LOCATED_AT]->(l:Location)
             WITH p, collect(l.name) AS locs
             RETURN p.name AS name, properties(p) AS props, locs
+            """, everyone=characters is None, names=list(characters or []),
+        ) or []
+        # 物品只读这些人身边的：手上的、所在地方的、和这些里面装的（别处的东西用到时照常单查）
+        names = [r["name"] for r in people if r.get("name")]
+        places = sorted({loc for r in people for loc in (r.get("locs") or [])[:1] if loc})
+        items = self.world.run_query(
             """
-        )
-        items = self.world.run_query("MATCH (n:Item) RETURN n.name AS name, properties(n) AS props")
+            CALL {
+              MATCH (p:Person)-[:HAS_ITEM]->(i:Item) WHERE p.name IN $names RETURN i
+              UNION
+              MATCH (l:Location)<-[:LOCATED_AT]-(i:Item) WHERE l.name IN $places RETURN i
+            }
+            OPTIONAL MATCH (i)-[:CONTAINS*1..]->(c:Item)
+            WITH collect(DISTINCT i) + collect(DISTINCT c) AS all
+            UNWIND all AS n
+            WITH DISTINCT n WHERE n IS NOT NULL
+            RETURN n.name AS name, properties(n) AS props
+            """, names=names, places=places,
+        ) or []
 
         def _or(props: Dict[str, Any], key: str, default: Any) -> Any:
             v = props.get(key)

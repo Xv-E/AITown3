@@ -637,7 +637,7 @@ class WorldSimulator:
         # 整拍（同步角色、GameLoop.tick、汇总结果）共用一个读缓存作用域；开头批量预加载常用的单条读
         read_cache = getattr(world, "read_cache", None)
         with read_cache() if read_cache else nullcontext():
-            self._ensure_loop(world).preload_tick_reads()
+            self._ensure_loop(world).preload_tick_reads(characters)
             return self._tick_cached(
                 world,
                 dt,

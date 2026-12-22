@@ -9,6 +9,7 @@
 reads(rel('LOCATED_AT')).
 reads(rel('ADJACENT_TO')).
 reads(label('Item', [damage, armor])).
+reads(rel('HAS_ITEM')).
 
 const(flee_at, 0.3).        % HP 掉到最大值的这么多以下、又打不过，就逃
 const(brave_ratio, 1.3).    % 只是讨厌（不是被打）的话，强出这么多才动手

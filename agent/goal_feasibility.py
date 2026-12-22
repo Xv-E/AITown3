@@ -40,8 +40,8 @@ class FeasibilityResult:
 
 
 def _entity_exists(world: "Neo4jWorld", name: str, label: str) -> bool:
-    names = world.list_entities(label) or []
-    return name in names
+    # 按名字查（名字有索引），不把这个标签的全部名字列出来
+    return bool(world.run_query(f"MATCH (n:{label} {{name: $n}}) RETURN 1 AS x LIMIT 1", n=name))
 
 
 def _is_dead(world: "Neo4jWorld", person: str) -> bool:

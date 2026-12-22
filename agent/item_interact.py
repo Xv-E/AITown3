@@ -216,15 +216,13 @@ def ephemeral_action_goal_candidates(
     from action import get_person_location
 
     actor_loc = get_person_location(world, actor)
-    items: List[str] = []
-    for name in world.list_entities("Item") or []:
-        if not is_interactive_item(world, name):
-            continue
-        if same_location_only:
-            loc = _item_loc(world, name)
-            if not loc or loc != actor_loc:
-                continue
-        items.append(name)
+    if same_location_only:  # 只看她这里的东西（按地点查），不把全世界的物品逐个过一遍
+        names = [r["name"] for r in world.run_query(
+            "MATCH (:Location {name: $loc})<-[:LOCATED_AT]-(i:Item) RETURN DISTINCT i.name AS name ORDER BY name",
+            loc=actor_loc) or [] if r.get("name")] if actor_loc else []
+    else:
+        names = world.list_entities("Item") or []
+    items = [name for name in names if is_interactive_item(world, name)]
 
     ctx = dict(context or {})
     ctx.setdefault("actor", actor)

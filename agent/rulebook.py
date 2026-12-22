@@ -22,7 +22,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from prolog_engine import atom, fact, solve
+from prolog_engine import atom, fact, solve, solve_parts
 
 CORE = Path(__file__).resolve().with_name("rules_core.pl")
 
@@ -67,16 +67,34 @@ def _data_facts_file(content) -> str:
     return path.as_posix()
 
 
-_reads_cache: Dict[Tuple[str, ...], Tuple[List[str], List[str]]] = {}
+_reads_cache: Dict[Any, Any] = {}
 
 
-def _reads(files: Tuple[str, ...]) -> Tuple[List[str], Dict[str, List[str]], List[Tuple[str, Tuple[str, ...]]]]:
+def _decls(files: Tuple[str, ...]) -> Dict[str, List[Dict[str, Any]]]:
+    """每个规则文件声明的 reads/1：{文件: [声明, ...]}（文件名照 Prolog 记下的写法）。"""
+    key = ("decls", files)
+    if key not in _reads_cache:
+        flist = "[" + ", ".join(atom(f) for f in files) + "]"
+        rows = solve_parts(files, None, f"answers_json([F, X], (member(F0, {flist}), absolute_file_name(F0, F), "
+                                        "file_reads(F, X)), J)")
+        out: Dict[str, List[Dict[str, Any]]] = {}
+        for f, d in (json.loads(rows[0]["J"]) if rows else []):
+            if isinstance(d, dict):
+                out.setdefault(str(f), []).append(d)
+        _reads_cache[key] = out
+    return _reads_cache[key]
+
+
+def _reads(files: Tuple[str, ...], needed: Optional[Tuple[Tuple[str, ...], ...]] = None
+           ) -> Tuple[List[str], Dict[str, List[str]], List[Tuple[str, Tuple[str, ...]]]]:
     """规则声明要读的 (整个读的标签, {只读部分属性的标签: 属性}, [(关系类型, 只读指向这些标签的)])。
     reads(label(L)) 读全部属性；reads(label(L, [K, ...])) 只读这些属性（如物品只要 damage / armor）。
-    reads(rel(T)) 读这种关系的全部边；reads(rel(T, L)) 只读指向 L 的（KNOWS 只要 -> Fact 的，不要每拍都变的物品信念）。"""
-    if files not in _reads_cache:
-        rows = solve(files, [], "answers_json(X, reads(X), J)")
-        decl = [d for d in (json.loads(rows[0]["J"]) if rows else []) if isinstance(d, dict)]
+    reads(rel(T)) 读这种关系的全部边；reads(rel(T, L)) 只读指向 L 的（KNOWS 只要 -> Fact 的，不要每拍都变的物品信念）。
+    needed：只要这个问题用得到的（_needed：直接读到的标签、关系、属性，和要照声明读的文件）；None 是全部。"""
+    key = (files, needed)
+    if key not in _reads_cache:
+        by_file = _decls(files)
+        decl = [d for f, ds in sorted(by_file.items()) for d in ds]
         full = {d["args"][0] for d in decl if d.get("functor") == "label" and len(d["args"]) == 1}
         some: Dict[str, set] = {}
         for d in decl:
@@ -92,8 +110,48 @@ def _reads(files: Tuple[str, ...]) -> Tuple[List[str], Dict[str, List[str]], Lis
             else:
                 targets.setdefault(t, set()).add(d["args"][1])
         rels = [(t, tuple(sorted(ls)) if ls is not None else ()) for t, ls in sorted(targets.items())]
-        _reads_cache[files] = (sorted(full), {k: sorted(v) for k, v in some.items()}, rels)
-    return _reads_cache[files]
+        out = (sorted(full), {k: sorted(v) for k, v in some.items()}, rels)
+        if needed is not None:
+            # 只要这个问题直接读到的标签 / 关系（_needed）；每一份读法（属性、指向）照全部声明的并集，
+            # 这样不同的问题读到的同一份事实一模一样，引擎不用换。整个读的标签要一个就全给（属性只记在排第一的标签下）
+            n_labels, n_types, n_keys, n_files = needed
+            mine = [d for f, ds in sorted(by_file.items()) if f in n_files for d in ds]
+            labs = set(n_labels) | {d["args"][0] for d in mine if d.get("functor") == "label"}
+            types = set(n_types) | {d["args"][0] for d in mine if d.get("functor") == "rel"}
+            # 读到的属性：部分读的标签里列了它的，那个标签也要；整个读的标签上可能有，整个读的也要
+            labs |= {lab for lab, keys in out[1].items() if set(keys) & set(n_keys)}
+            if n_keys:
+                labs |= full
+            out = (sorted(full) if labs & full else [],
+                   {k: v for k, v in out[1].items() if k in labs},
+                   [r for r in rels if r[0] in types])
+        _reads_cache[key] = out
+    return _reads_cache[key]
+
+
+_needed_cache: Dict[Tuple[Tuple[str, ...], str], Optional[Tuple[Tuple[str, ...], ...]]] = {}
+NEEDED_CACHE_MAX = 4096
+
+
+def _needed(files: Tuple[str, ...], goal: str) -> Optional[Tuple[Tuple[str, ...], ...]]:
+    """这个问题会读到什么（rules_core.pl 的 rule_needs/2：从问题出发沿规则走一遍，记下子句里写死的
+    标签、关系类型、属性名；写成变量的按那个文件的 reads/1 声明）：(标签, 关系, 属性, 文件)。
+    说不清（调用了变量、问题自己直接读图……）答 None：读全部声明。"""
+    key = (files, goal)
+    if key in _needed_cache:
+        return _needed_cache[key]
+    try:
+        rows = solve_parts(files, None, f"answers_json(O, rule_needs(({goal}), O), J)")
+        got = json.loads(rows[0]["J"])[0] if rows else None
+    except Exception:  # noqa: BLE001
+        got = None
+    out = None
+    if isinstance(got, dict) and got.get("functor") == "needs":
+        out = tuple(tuple(sorted(str(x) for x in a)) for a in got["args"])
+    if len(_needed_cache) >= NEEDED_CACHE_MAX:
+        _needed_cache.clear()
+    _needed_cache[key] = out
+    return out
 
 
 def _value(v: Any) -> Optional[str]:
@@ -127,8 +185,21 @@ def scoped(names: Optional[Iterable[str]]):
 
 
 def world_facts(world, files: Tuple[str, ...], *, at: Optional[float] = None,
-                sees: Iterable[Tuple[str, str]] = (), extra: Iterable[str] = ()) -> List[str]:
-    return _graph_facts(world, files, at) + [fact("g_sees", w, p) for w, p in sees] + list(extra)
+                sees: Iterable[Tuple[str, str]] = (), extra: Iterable[str] = (),
+                needed: Optional[Tuple[Tuple[str, ...], ...]] = None) -> List[str]:
+    parts = world_parts(world, files, at=at, sees=sees, extra=extra, needed=needed)
+    return [f for v in parts.values() for f in v]
+
+
+def world_parts(world, files: Tuple[str, ...], *, at: Optional[float] = None,
+                sees: Iterable[Tuple[str, str]] = (), extra: Iterable[str] = (),
+                needed: Optional[Tuple[Tuple[str, ...], ...]] = None) -> Dict[Any, List[str]]:
+    """一次提问的事实，分成几份（每个标签 / 关系类型一份，加时钟、看见谁、调用方给的）：
+    引擎只换和上一次不一样的那几份。needed：只读这些规则文件声明的（None：全部）。"""
+    parts = _graph_parts(world, files, at, needed)
+    parts[("sees",)] = [fact("g_sees", w, p) for w, p in sees]
+    parts[("extra",)] = list(extra)
+    return parts
 
 
 def _version(world, token: str) -> Any:
@@ -138,8 +209,8 @@ def _version(world, token: str) -> Any:
     return (id(world), global_gen, tok_gen.get(token, 0))
 
 
-def _part(world, key: Tuple[str, str], build) -> List[str]:
-    version = _version(world, key[1])
+def _part(world, key: Tuple[Any, ...], token: str, build) -> List[str]:
+    version = _version(world, token)
     if version is not None:
         hit = _parts_memo.get(key)
         if hit is not None and hit[0] == version:
@@ -150,19 +221,43 @@ def _part(world, key: Tuple[str, str], build) -> List[str]:
     return facts
 
 
-def _graph_facts(world, files: Tuple[str, ...], at: Optional[float]) -> List[str]:
-    labels, partial, rels = _reads(files)
+# 上一次交给引擎的那几份（键 → 读的时候的版本）：这次用不到、但还没过时的照样带上，引擎就不用撤了再装
+_sent: Dict[Any, Any] = {}
+
+
+def _graph_parts(world, files: Tuple[str, ...], at: Optional[float],
+                 needed: Optional[Tuple[Tuple[str, ...], ...]] = None) -> Dict[Any, List[str]]:
     scope = _scope.get()
     if scope is not None:
-        return _scoped_facts(world, labels, partial, rels, scope) + _clock_facts(world, at)
-    facts: List[str] = []
+        labels, partial, rels = _reads(files, needed)
+        _sent.clear()
+        return {("scoped",): _scoped_facts(world, labels, partial, rels, scope), ("clock",): _clock_facts(world, at)}
+    if needed is not None and _version(world, "") is None:
+        needed = None  # 不在一拍的读缓存里：分不清哪份过时了，照旧整个读（同样的内容引擎不重灌）
+    labels, partial, rels = _reads(files, needed)
+    parts: Dict[Any, List[str]] = {}
     for lab, keys in partial.items():
-        facts += _part(world, ("some", lab), lambda lab=lab, keys=keys: _some_facts(world, lab, keys))
+        k = ("some", lab, tuple(keys))
+        parts[k] = _part(world, k, lab, lambda lab=lab, keys=keys: _some_facts(world, lab, keys))
     for lab in labels:
-        facts += _part(world, ("label", lab), lambda lab=lab: _label_facts(world, lab, labels))
+        k = ("label", lab, tuple(labels))
+        parts[k] = _part(world, k, lab, lambda lab=lab: _label_facts(world, lab, labels))
     for t, to in rels:
-        facts += _part(world, ("rel", t), lambda t=t, to=to: _rel_facts(world, t, to))
-    return facts + _clock_facts(world, at)
+        k = ("rel", t, to)
+        parts[k] = _part(world, k, t, lambda t=t, to=to: _rel_facts(world, t, to))
+    if needed is not None:  # 上次装着、这次用不到的：没过时就留着（多看到一些真的数据，不改答案）
+        for k, token in list(_sent.items()):
+            hit = _parts_memo.get(k)
+            if k not in parts and hit is not None and hit[0] == _version(world, token):
+                parts[k] = hit[1]
+    _sent.clear()
+    _sent.update({k: k[1] for k in parts})
+    parts[("clock",)] = _clock_facts(world, at)
+    return parts
+
+
+def _graph_facts(world, files: Tuple[str, ...], at: Optional[float]) -> List[str]:
+    return [f for v in _graph_parts(world, files, at).values() for f in v]
 
 
 def _clock_facts(world, at: Optional[float]) -> List[str]:
@@ -282,8 +377,9 @@ def ask(world, template: str, goal: str, *, at: Optional[float] = None,
     """findall(template, goal) 在当下的世界上；复合项变成 {"functor", "args"}，K-V 变成 [K, V]。
     sees：指定谁看得见谁（不给就按需问引擎的感知 perceive）。"""
     files = rule_files()
-    rows = solve(files, world_facts(world, files, at=at, sees=sees, extra=extra),
-                 f"answers_json({template}, ({goal}), J)", callbacks={"sees": lambda p: perceive(world, p)})
+    parts = world_parts(world, files, at=at, sees=sees, extra=extra, needed=_needed(files, goal))
+    rows = solve_parts(files, parts, f"answers_json({template}, ({goal}), J)",
+                       callbacks={"sees": lambda p: perceive(world, p)})
     return json.loads(rows[0]["J"]) if rows else []
 
 
@@ -372,7 +468,7 @@ def _merge(out: Dict[str, Any], more: Dict[str, Any]) -> None:
 def _phases(files: Tuple[str, ...]) -> List[str]:
     key = ("tick_phase",) + files
     if key not in _reads_cache:
-        rows = solve(files, [], "answers_json([O, P], tick_phase(O, P), J)")
+        rows = solve_parts(files, None, "answers_json([O, P], tick_phase(O, P), J)")
         _reads_cache[key] = ([p for _, p in sorted(json.loads(rows[0]["J"]) if rows else [])], [])
     return _reads_cache[key][0]
 
@@ -436,8 +532,8 @@ def holds(world, goal: str) -> bool:
 
 
 def pure(template: str, goal: str) -> List[Any]:
-    """只用规则、不读世界的提问（如把数值说成词）。"""
-    rows = solve(rule_files(), [], f"answers_json({template}, ({goal}), J)")
+    """只用规则、不读世界的提问（如把数值说成词）：不动已装的事实，免得下一次提问整个重灌。"""
+    rows = solve_parts(rule_files(), None, f"answers_json({template}, ({goal}), J)")
     return json.loads(rows[0]["J"]) if rows else []
 
 
@@ -493,6 +589,6 @@ def _load_extensions() -> None:
 
 def const(name: str, default: Any = None) -> Any:
     files = rule_files()
-    rows = solve(files, [], f"answers_json(V, const({atom(name)}, V), J)")
+    rows = solve_parts(files, None, f"answers_json(V, const({atom(name)}, V), J)")  # 不动已装的事实
     values = json.loads(rows[0]["J"]) if rows else []
     return values[0] if values else default

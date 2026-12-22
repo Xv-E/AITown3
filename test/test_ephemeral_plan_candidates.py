@@ -20,6 +20,7 @@ import goal_planner as gp  # noqa: E402
 def test_candidates_shape_mock(monkeypatch):
     world = MagicMock()
     world.list_entities.return_value = ["OakTree"]
+    world.run_query.return_value = [{"name": "OakTree"}]  # 她这里（Forest）的东西
 
     monkeypatch.setattr(ii, "is_interactive_item", lambda w, n: n == "OakTree")
     monkeypatch.setattr(ii, "_item_loc", lambda w, n: "Forest")

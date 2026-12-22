@@ -9,6 +9,8 @@ SWI-Prolog 的引擎不能被多个 Python 线程同时用（游戏里规划是�
     rows = solve(files, [fact("g_node", "Person", "Ash")], "findall(P, g_node('Person', P), L)")
 
 规则文件由调用方给出（见 rulebook.rule_files）；facts 由 load_facts/1 装入（rules_core.pl）。
+solve_parts：事实分成几份（键 → 事实），只换和上一次不一样的那几份（一拍里不同的问题读的份数不同，
+共用的那几份——比如所有人——不用每次重灌）；parts=None 不动已装的事实（只问规则本身的问题）。
 callbacks：规则可以经 py_call(Name, Arg, Result) 回头问引擎（如感知：谁看得见谁），只在规则真的问到时才算，
 同一次查询里同样的问题只算一次。
 没装 SWI-Prolog 时抛 PrologUnavailable（安装方法见 README）。
@@ -106,9 +108,9 @@ class _Engine:
             return
         self._ready.set()
         loaded: Sequence[str] = ()
-        current: Optional[tuple] = None  # 上一次灌进去的事实：一样就不重灌（一拍里各角色读的是同一个世界）
+        current: Dict[Any, tuple] = {}  # 已经灌进去的几份事实：一样的就不重灌
         while True:
-            files, facts, goal, reply, job_callbacks = self._jobs.get()
+            files, parts, goal, reply, job_callbacks = self._jobs.get()
             if goal is None:  # 退出：在本线程里收尾（否则退出时 SWI 会抱怨停不掉线程）
                 from pyswip.core import PL_cleanup, PL_thread_self, _lib
 
@@ -125,26 +127,54 @@ class _Engine:
                 if tuple(files) != tuple(loaded):
                     for path in loaded:
                         list(prolog.query(f"unload_file({atom(path)})"))
-                    loaded, current = (), None
+                    loaded, current = (), {}
                     for path in files:
                         prolog.consult(path)
                     loaded = tuple(files)
-                if facts != current:
-                    current = None
-                    list(prolog.query(f"load_facts([{', '.join(facts)}])"))
-                    current = facts
+                    list(prolog.query("load_facts([])"))
+                if parts is not None:
+                    try:
+                        _swap_parts(prolog, current, parts)
+                    except BaseException:
+                        current.clear()  # 换到一半出错：下次整个重灌
+                        list(prolog.query("load_facts([])"))
+                        raise
                 reply.put((True, list(prolog.query(goal))))
             except BaseException as e:  # noqa: BLE001
                 reply.put((False, e))
 
     def solve(self, files: Sequence[str], facts: Iterable[str], goal: str,
               callbacks: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        return self.solve_parts(files, {"": tuple(facts)}, goal, callbacks)
+
+    def solve_parts(self, files: Sequence[str], parts: Optional[Dict[Any, Sequence[str]]], goal: str,
+                    callbacks: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         reply: "queue.Queue[tuple]" = queue.Queue(maxsize=1)
-        self._jobs.put((tuple(files), tuple(facts), goal, reply, callbacks))
+        frozen = None if parts is None else {k: tuple(v) for k, v in parts.items()}
+        self._jobs.put((tuple(files), frozen, goal, reply, callbacks))
         ok, value = reply.get()
         if not ok:
             raise value
         return value
+
+
+def _swap_parts(prolog, current: Dict[Any, tuple], parts: Dict[Any, tuple]) -> None:
+    """已装的事实换成 parts：不要了的、内容变了的撤掉，新的装上；没有一份留下时整个清掉重灌。"""
+    stale = [k for k, v in current.items() if k not in parts or not (parts[k] is v or parts[k] == v)]
+    fresh = [k for k in parts if k not in current or k in stale]
+    if not stale and not fresh:
+        return
+    if len(stale) == len(current):
+        current.clear()
+        list(prolog.query(f"load_facts([{', '.join(f for k in fresh for f in parts[k])}])"))
+    else:
+        gone = [f for k in stale for f in current.pop(k)]
+        if gone:
+            list(prolog.query(f"retract_facts([{', '.join(gone)}])"))
+        new = [f for k in fresh for f in parts[k]]
+        list(prolog.query(f"assert_facts([{', '.join(new)}])"))
+    for k in fresh:
+        current[k] = parts[k]
 
 
 _engine: Optional[_Engine] = None
@@ -164,6 +194,12 @@ def engine() -> _Engine:
                 _failure = e
                 raise
         return _engine
+
+
+def solve_parts(files: Sequence[str], parts: Optional[Dict[Any, Sequence[str]]], goal: str,
+                callbacks: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """同 solve，事实分份给（只换变了的那几份）；parts=None 不动已装的事实。"""
+    return engine().solve_parts(files, parts, goal, callbacks)
 
 
 def solve(files: Sequence[str], facts: Iterable[str], goal: str,
