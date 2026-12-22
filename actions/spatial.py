@@ -952,8 +952,9 @@ def people_cells(world: "Neo4jWorld", *, besides: str = "") -> Set[Cell]:
     return out
 
 
-def person_cell(world: "Neo4jWorld", name: str) -> Optional[Cell]:
-    """人的世界坐标；没有、或不在自己所在地点的地上（被脚本挪走过）时就地补一个并存下。"""
+def person_cell(world: "Neo4jWorld", name: str, *, walkable: Optional[Set[Cell]] = None) -> Optional[Cell]:
+    """人的世界坐标；没有、或不在自己所在地点的地上（被脚本挪走过）时就地补一个并存下。
+    walkable：已经算好的 walkable_cells（一次查好几个人时传进来，不用每人算一遍整张图）。"""
     rows = world.run_query(
         """
         MATCH (p:Person {name: $n})
@@ -969,7 +970,8 @@ def person_cell(world: "Neo4jWorld", name: str) -> Optional[Cell]:
     loc = r.get("loc") or ""
     if t is None or not t.cells_of(loc):
         return None
-    walkable = walkable_cells(world)
+    if walkable is None:
+        walkable = walkable_cells(world)
     if r.get("x") is not None and r.get("y") is not None:
         cell = (_int(r["x"]), _int(r["y"]))
         if t.owner_at(cell) == loc and cell in walkable:
@@ -1184,24 +1186,35 @@ def people_near(
 
     隔着墙 = 两人在不同的地点，其中一处在屋里（屋里的人看不见屋外，反过来也一样）。
     """
-    me = person_cell(world, name)
     t = terrain_of(world)
-    if me is None or t is None:
+    if t is None:
+        return None
+    areas = region_areas(world)
+    walkable = walkable_cells(world, areas)
+    me = person_cell(world, name, walkable=walkable)
+    if me is None:
         return None
     mine = t.owner_at(me)
+    # 只看外接矩形离她不到 radius 的地点里的人（不把全世界的人逐个算一遍坐标）；
+    # 没落到地图上的地点照旧看（不知道在哪，宁可多看）
+    places = [loc for loc, (x, y, w, h) in areas.items()
+              if _octile((0, 0), (max(x - me[0], 0, me[0] - (x + w - 1)),
+                                  max(y - me[1], 0, me[1] - (y + h - 1)))) <= radius]
     rows = world.run_query(
         """
-        MATCH (p:Person)
-        WHERE p.name <> $n AND coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0
+        MATCH (p:Person)-[:LOCATED_AT]->(l:Location)
+        WHERE (l.name IN $places OR l.area_x IS NULL OR l.area_y IS NULL)
+          AND p.name <> $n AND coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0
           AND NOT coalesce(p.state, '') IN $hidden
-        RETURN p.name AS name
+        RETURN DISTINCT p.name AS name ORDER BY name
         """,
         n=name,
         hidden=list(hidden),
+        places=places,
     ) or []
     out = []
     for r in rows:
-        cell = person_cell(world, r["name"])
+        cell = person_cell(world, r["name"], walkable=walkable)
         if cell is None or _octile(me, cell) > radius:
             continue
         theirs = t.owner_at(cell)

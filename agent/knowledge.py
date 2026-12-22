@@ -279,8 +279,9 @@ def load_known_snapshot(world: Any, me: str, k: Knowledge) -> Any:
     return _read_range(world, me, places, k.items, every_item=False)
 
 
-def area_places(world: Any, me: str, hops: int, also: Iterable[str] = ()) -> Set[str]:
-    """她所在的地方往外 hops 步以内的地点（真实的连通，不看信念），加上 also。"""
+def area_places(world: Any, me: str, hops: int, also: Iterable[str] = (), *, locked: bool = False) -> Set[str]:
+    """她所在的地方往外 hops 步以内的地点（真实的连通，不看信念），加上 also。
+    locked：锁着的门也算连着（远近分级用：隔着一扇锁着的门的人也是"附近"）。"""
     here = current_location(world, me)
     out = set(also)
     frontier = {here} if here else set()
@@ -288,8 +289,9 @@ def area_places(world: Any, me: str, hops: int, also: Iterable[str] = ()) -> Set
     for _ in range(max(0, hops)):
         if not frontier:
             break
+        rel = "ADJACENT_TO|LOCKED_ADJACENT_TO" if locked else "ADJACENT_TO"
         nxt = {r["n"] for r in world.run_query(
-            "MATCH (l:Location)-[:ADJACENT_TO]-(n:Location) WHERE l.name IN $ls RETURN DISTINCT n.name AS n",
+            f"MATCH (l:Location)-[:{rel}]-(n:Location) WHERE l.name IN $ls RETURN DISTINCT n.name AS n",
             ls=sorted(frontier)) or [] if r.get("n")}
         frontier = nxt - seen
         seen |= nxt

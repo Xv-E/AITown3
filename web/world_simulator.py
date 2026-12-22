@@ -208,11 +208,14 @@ class WorldSimulator:
         loop = self._ensure_loop(world)
         loop.force_mock = force_mock
         seen: set = set()
+        near = loop.active_people  # 远近分级：远处的人不重读（这一拍也不处理）
         for name in world.list_entities("Person") or []:
             if not name or name in seen:
                 continue
             seen.add(name)
             state = loop.get_agent_state(name)
+            if state is not None and near is not None and name not in near:
+                continue
             if state is not None:
                 state.agent.refresh_from_world()
                 decider = loop.decider_factory(
@@ -637,7 +640,18 @@ class WorldSimulator:
         # 整拍（同步角色、GameLoop.tick、汇总结果）共用一个读缓存作用域；开头批量预加载常用的单条读
         read_cache = getattr(world, "read_cache", None)
         with read_cache() if read_cache else nullcontext():
-            self._ensure_loop(world).preload_tick_reads(characters)
+            loop = self._ensure_loop(world)
+            try:  # 远近分级：只模拟玩家附近的人（agent/lod.py）
+                from lod import active_people
+
+                loop.active_people = active_people(world)
+            except Exception:  # noqa: BLE001
+                loop.active_people = None
+            near = loop.active_people
+            pre = characters if characters is not None else (sorted(near) if near is not None else None)
+            if characters is not None and near is not None:
+                pre = [c for c in characters if c in near]
+            loop.preload_tick_reads(pre)
             return self._tick_cached(
                 world,
                 dt,

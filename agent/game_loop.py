@@ -314,6 +314,8 @@ class GameLoop:
         self.turn_count = 0  # 兼容：等同 tick_count
         self.tick_count = 0
         self.sim_time = 0.0
+        # 远近分级：这一拍要模拟的人（WorldSimulator 每拍按玩家位置算，agent/lod.py）；None 是所有人
+        self.active_people: Optional[set] = None
         self.max_turns = max_turns
         self.verbose = verbose
         self.plan_engines = plan_engines or ["unified_planning", "bfs"]
@@ -1471,7 +1473,7 @@ class GameLoop:
             from world_systems import tick_world_systems
 
             world_report = tick_world_systems(
-                self.world, float(dt), self.sim_time, memory=self.memory
+                self.world, float(dt), self.sim_time, memory=self.memory, people=self.active_people
             ) or {}
         except Exception as e:
             if self.verbose:
@@ -1502,6 +1504,8 @@ class GameLoop:
         if characters is not None:
             char_set = set(characters)
             targets = [s for s in self.agents if s.agent.name in char_set]
+        if self.active_people is not None:  # 远近分级：离玩家远的人这一拍不动（agent/lod.py）
+            targets = [s for s in targets if s.agent.name in self.active_people]
 
         if auto_plan:
             for state in targets:
@@ -3169,6 +3173,8 @@ class GameLoop:
             if self.verbose:
                 print(f"[WARN] rules tick: {e}")
         for state in self.agents:
+            if self.active_people is not None and state.agent.name not in self.active_people:
+                continue  # 远处的人时间停住：走近了再叫醒（agent/lod.py）
             self._wake_waiting(state)
 
     def _wake_waiting(self, state: AgentState) -> None:

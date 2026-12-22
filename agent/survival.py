@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import random
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
@@ -87,8 +87,10 @@ def tick_survival(
     *,
     hour: float,
     rng: Optional[random.Random] = None,
+    people: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    """推进所有活人的生存数值；返回 {"events": [...]}（死亡带 announce）。"""
+    """推进所有活人的生存数值；返回 {"events": [...]}（死亡带 announce）。
+    people：只推进这几个人（远近分级：离玩家远的人时间停住，agent/lod.py）；None 是所有人。"""
     report: Dict[str, Any] = {"events": []}
     hours = _hours(dt)
     if hours <= 0 or not survival_enabled(world):
@@ -104,7 +106,7 @@ def tick_survival(
     rows = world.run_query(
         """
         MATCH (p:Person)
-        WHERE coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0
+        WHERE coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0 AND ($everyone OR p.name IN $people)
         OPTIONAL MATCH (p)-[:LOCATED_AT]->(l:Location)
         OPTIONAL MATCH (f:Item)-[:LOCATED_AT]->(l)
         WHERE coalesce(f.lit, false) = true
@@ -117,7 +119,7 @@ def tick_survival(
                coalesce(l.tags, '') AS tags,
                coalesce(l.indoor, false) AS indoor,
                count(f) AS fires
-        """
+        """, everyone=people is None, people=sorted(people or []),
     ) or []
 
     updates: List[Dict[str, Any]] = []
