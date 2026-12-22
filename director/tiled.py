@@ -1,7 +1,8 @@
 """
 美术优先的地图：从 Tiled 画的地图（.tmj，Tiled 的 JSON 格式）读出世界里的地点、连通、门、物品和人。
 
-世界文件里写 "tiled": "town.tmj"（相对世界文件所在目录），加载时（world_loader.load_world）合进世界数据：
+世界文件里写 "tiled": "town.tmj"（相对世界文件所在目录），加载时（world_loader.load_world）合进世界数据。
+地图可以是等距（isometric，推荐：Tiled 里看到的方向就是游戏客户端里的方向）或正交（orthogonal）：
 
   · 贴图层：画面用。贴图集里给贴图加一个自定义属性 kind = wall / fence / water / tree / door，
     这一格就挡路（door 是门洞）；没有 kind 的贴图都能走。几层叠着时，挡路的那层算数。
@@ -131,8 +132,9 @@ def _object_class(obj: Dict[str, Any], layer_name: str) -> str:
     return ""
 
 
-def _shape(obj: Dict[str, Any], tw: int, th: int):
-    """对象在格子里占的地方：返回判断函数 inside(cx, cy)（格子中心，单位：像素）和外接格子范围。"""
+def _shape(obj: Dict[str, Any], tw: float, th: float):
+    """对象在格子里占的地方：返回判断函数 inside(cx, cy)（格子中心，单位：像素）和外接格子范围。
+    tw / th：一格在对象坐标里多宽多高（正交图是贴图大小；等距图两个方向都是贴图的高）。"""
     x, y = float(obj.get("x") or 0), float(obj.get("y") or 0)
     w, h = float(obj.get("width") or 0), float(obj.get("height") or 0)
     if obj.get("gid"):  # 贴图对象：锚点在左下角
@@ -156,7 +158,10 @@ def _shape(obj: Dict[str, Any], tw: int, th: int):
     return (lambda px, py: x <= px < x + w and y <= py < y + h), (x, y, x + w, y + h)
 
 
-def _cells_of(obj: Dict[str, Any], tw: int, th: int, width: int, height: int) -> List[Cell]:
+def _cells_of(obj: Dict[str, Any], tw: float, th: float, width: int, height: int, iso: bool = False) -> List[Cell]:
+    if obj.get("gid") and iso:  # 等距图的贴图对象：锚点是菱形下面那个角，算它上面那一格
+        obj = {**obj, "point": True, "x": float(obj.get("x") or 0) - 0.01, "y": float(obj.get("y") or 0) - 0.01,
+               "gid": None}
     inside, (x0, y0, x1, y1) = _shape(obj, tw, th)
     out = []
     for cy in range(max(0, int(y0 // th)), min(height, int(y1 // th) + 1)):
@@ -181,10 +186,35 @@ def read_map(path: Path) -> Dict[str, Any]:
     data = _read_json(path)
     if data.get("infinite"):
         raise TiledError("infinite maps are not supported yet: turn off Map > Map Properties > Infinite")
-    if (data.get("orientation") or "orthogonal") != "orthogonal":
-        raise TiledError(f"only orthogonal maps are supported (this one is {data.get('orientation')})")
+    orientation = data.get("orientation") or "orthogonal"
+    if orientation not in ("orthogonal", "isometric"):
+        raise TiledError(f"only orthogonal and isometric maps are supported (this one is {orientation})")
+    iso = orientation == "isometric"
     width, height = int(data["width"]), int(data["height"])
     tw, th = int(data.get("tilewidth") or 16), int(data.get("tileheight") or 16)
+    if iso:
+        tw = th  # 等距图的对象坐标：两个方向都按贴图的高算一格（Tiled 的约定）
+    # 世界格子 ← Tiled 的格子（列, 行）。正交图原样；等距图转 90°，让游戏客户端（client/src/iso.rs）
+    # 看到的方向和 Tiled 里画的一样：Tiled 里列往右下、行往左下；客户端 x 往右上、y 往右下
+    if iso:
+        out_w, out_h = height, width
+
+        def to_world(c: Cell) -> Cell:
+            return (height - 1 - c[1], c[0])
+
+        def to_tiled(wx: int, wy: int) -> Cell:
+            return (wy, height - 1 - wx)
+    else:
+        out_w, out_h = width, height
+
+        def to_world(c: Cell) -> Cell:
+            return c
+
+        def to_tiled(wx: int, wy: int) -> Cell:
+            return (wx, wy)
+
+    def cells_of(obj: Dict[str, Any]) -> List[Cell]:
+        return _cells_of(obj, tw, th, width, height, iso)
     kinds = _tile_kinds(data, path.parent)
 
     blocked: Dict[Cell, str] = {}
@@ -226,7 +256,7 @@ def read_map(path: Path) -> Dict[str, Any]:
               or "indoor" in {t.strip().lower() for t in str(props_of[n].get("tags") or "").split(",")}}
     owner: Dict[Cell, str] = {}
     for n, obj, _ in sorted(regions, key=lambda r: r[0] in indoor):  # 稳定排序：先室外后室内，各自按画的顺序
-        for c in _cells_of(obj, tw, th, width, height):
+        for c in cells_of(obj):
             owner[c] = n
     empty = [n for n in names if n not in set(owner.values())]
     if empty:
@@ -235,22 +265,22 @@ def read_map(path: Path) -> Dict[str, Any]:
     # 门：那一格变成门洞
     door_out = []
     for obj in doors:
-        cells = _cells_of(obj, tw, th, width, height)
+        cells = cells_of(obj)
         if not cells:
             continue
         p = _props(obj)
         for c in cells:
             blocked[c] = "door"
-        door_out.append({"cell": list(cells[0]), "locked": _truthy(p.get("locked")), "key": str(p.get("key") or "")})
+        door_out.append({"cell": list(to_world(cells[0])), "locked": _truthy(p.get("locked")), "key": str(p.get("key") or "")})
 
     # 室内地点在哪块室外地里：写了 parent 用它，否则取盖住它的室外地（它所有格子的上一层）
     under: Dict[str, Dict[str, int]] = {}
     for n, obj, _ in regions:
         if n not in indoor:
             continue
-        for c in _cells_of(obj, tw, th, width, height):
+        for c in cells_of(obj):
             for m, mobj, _ in regions:
-                if m not in indoor and m != n and c in set(_cells_of(mobj, tw, th, width, height)):
+                if m not in indoor and m != n and c in set(cells_of(mobj)):
                     under.setdefault(n, {}).setdefault(m, 0)
                     under[n][m] += 1
     locations = []
@@ -270,14 +300,15 @@ def read_map(path: Path) -> Dict[str, Any]:
     # 地形：每块地一个字符（私用区，避开 from_ascii 的固定字符）
     char = {n: chr(0xE000 + i) for i, n in enumerate(names)}
     rows = []
-    for y in range(height):
+    for wy in range(out_h):
         row = []
-        for x in range(width):
-            k = blocked.get((x, y))
+        for wx in range(out_w):
+            c = to_tiled(wx, wy)
+            k = blocked.get(c)
             if k:
                 row.append(_KIND_CHAR[k])
-            elif (x, y) in owner:
-                row.append(char[owner[(x, y)]])
+            elif c in owner:
+                row.append(char[owner[c]])
             else:
                 row.append(" ")
         rows.append("".join(row))
@@ -291,7 +322,7 @@ def read_map(path: Path) -> Dict[str, Any]:
         if name in seen:
             raise TiledError(f"{name!r} is on the map twice")
         seen[name] = cls
-        cells = _cells_of(obj, tw, th, width, height)
+        cells = cells_of(obj)
         if not cells:
             raise TiledError(f"{cls} {name!r} is off the map")
         cell = cells[0]
@@ -300,10 +331,10 @@ def read_map(path: Path) -> Dict[str, Any]:
             raise TiledError(f"{cls} {name!r} at cell {cell} is not inside any region")
         entry = {**_props(obj), "name": name, "located_at": loc}
         if cls == "item":
-            item_cells[name] = list(cell)
+            item_cells[name] = list(to_world(cell))
             items.append(entry)
         else:
-            people_cells[name] = list(cell)
+            people_cells[name] = list(to_world(cell))
             persons.append(entry)
 
     return {

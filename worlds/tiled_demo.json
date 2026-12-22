@@ -5,7 +5,7 @@
   ],
   "title": "Tiled demo",
   "premise": "A tiny world drawn in Tiled: a yard, a locked cottage and a garden.",
-  "tiled": "tiled_demo/town.tmj",
+  "tiled": "tiled_demo/town_iso.tmj",
   "persons": [
     {
       "name": "Keeper",

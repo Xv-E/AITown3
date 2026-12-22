@@ -123,3 +123,49 @@ def test_built_world_follows_the_map(neo4j_world):
     door = q("MATCH (d:Item) WHERE d.item_kind = 'door' RETURN d.name AS n, d.locked AS locked")
     assert len(door) == 1 and door[0]["locked"]
     assert spatial.entity_world_cells(neo4j_world, door[0]["n"]) == [(5, 7)]  # 门摆在画的门洞上
+
+
+def test_isometric_map_is_the_same_world_as_the_flat_one():
+    """样例的等距图（town_iso.tmj）和正交图（town.tmj）画的是同一个世界，读出来一模一样。"""
+    from director.tiled import read_map
+
+    assert read_map(DEMO.with_name("town_iso.tmj")) == read_map(DEMO)
+
+
+def test_isometric_maps_turn_to_the_game_view(tmp_path):
+    """等距图转成世界格子：Tiled 里列往右下、行往左下；游戏客户端里 x 往右上、y 往右下。
+    所以 Tiled 的（列, 行）= 世界的（高 - 1 - 行, 列）：Tiled 最上面的角是世界的右上…左边一列。"""
+    from director.tiled import read_map
+
+    w, h = 3, 4  # Tiled：3 列 4 行
+    m = {"type": "map", "orientation": "isometric", "width": w, "height": h, "tilewidth": 32, "tileheight": 16,
+         "infinite": False, "tilesets": [],
+         "layers": [{"name": "ground", "type": "tilelayer", "width": w, "height": h, "data": [1] * (w * h)},
+                    {"name": "regions", "type": "objectgroup", "objects": [
+                        {"name": "A", "x": 0, "y": 0, "width": w * 16, "height": h * 16}]},
+                    {"name": "items", "type": "objectgroup", "objects": [
+                        # 等距图的对象坐标两个方向都按贴图的高（16）算一格
+                        {"name": "Top", "point": True, "x": 8, "y": 8},          # 列 0 行 0：Tiled 最上面
+                        {"name": "Right", "point": True, "x": 2 * 16 + 8, "y": 8},  # 列 2 行 0：最右
+                        {"name": "Left", "point": True, "x": 8, "y": 3 * 16 + 8},   # 列 0 行 3：最左
+                        {"name": "Tile", "gid": 1, "x": 2 * 16, "y": 2 * 16, "width": 32, "height": 16},  # 贴图对象：列 1 行 1
+                    ]}]}
+    p = tmp_path / "iso.tmj"
+    p.write_text(json.dumps(m))
+    got = read_map(p)
+    rows = got["terrain"]["rows"]
+    assert (len(rows[0]), len(rows)) == (h, w)  # 世界宽 = Tiled 的行数
+    cells = got["terrain"]["items"]
+    assert cells["Top"] == [h - 1, 0]
+    assert cells["Right"] == [h - 1, 2]
+    assert cells["Left"] == [0, 0]
+    assert cells["Tile"] == [h - 2, 1]
+
+
+def test_other_orientations_say_so(tmp_path):
+    from director.tiled import TiledError, read_map
+
+    p = tmp_path / "hex.tmj"
+    p.write_text(json.dumps({"orientation": "hexagonal", "width": 1, "height": 1, "layers": []}))
+    with pytest.raises(TiledError, match="orthogonal and isometric"):
+        read_map(p)
