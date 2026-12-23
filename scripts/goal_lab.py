@@ -9,6 +9,7 @@
   python scripts/goal_lab.py interrupt      刚到放鱼竿的小屋就被叫去井边，办完了接着走
   python scripts/goal_lab.py gone           到了小屋，鱼竿被人拿走了；后来听说瞭望塔还有一根
   python scripts/goal_lab.py aside          走到一半先放下，过一阵再拿起来
+  python scripts/goal_lab.py ask            不知道鱼竿在哪：按"谁跟鱼有关"去找人打听，一个不在原处，问到另一个
   python scripts/goal_lab.py free --llm --hours 12   不安排，全由大模型自己决定（花你配置的大模型的钱）
   python scripts/goal_lab.py --build        只建世界（scripts/play.ps1 -Lab 用）
 """
@@ -187,13 +188,73 @@ def aside(lab: Lab) -> List:
     return [("it stayed on the list, untouched", left_alone), ("picked up again, she caught a fish", fish)]
 
 
+def ask(lab: Lab) -> List:
+    """她只听说过瞭望塔，不知道哪里有鱼竿。认识三个人：Ann 跟鱼没关系；Finn 和退休的老渔夫
+    Marta 手上都没有鱼竿，可他们懂鱼（知道的事说的是鱼）。
+    Finn 看着最近，去了却不在；再去问 Marta，Marta 指她去瞭望塔。"""
+    w = lab.world
+    w.run_query("MATCH (i:Item {name: 'Rod'}) DETACH DELETE i")
+    w.run_query("MATCH (:Person {name: $n})-[k:KNOWS]->(i:Item {name: 'Rod'}) DELETE k", n=WHO)
+    import knowledge
+    import leads
+
+    for name, at, seen in (("Ann", "Mill", "Mill"), ("Finn", "Beach", "Lane"), ("Marta", "Meadow", "Meadow")):
+        w.run_query("MATCH (l:Location {name: $l}) CREATE (p:Person {name: $n, hp: 100, "
+                    "personality: 'calm', background: 'Lives nearby.'})-[:LOCATED_AT]->(l)", n=name, l=at)
+        w.run_query("MATCH (a:Person {name: $me}) MATCH (p:Person {name: $n}) MERGE (a)-[s:LAST_SAW]->(p) "
+                    "SET s.loc = $l, s.t = 0", me=WHO, n=name, l=seen)
+    knowledge.add_fact(w, "FishAtDawn", "Fish bite best at dawn, when the water is still.", known_by=["Finn", "Marta"])
+    knowledge.add_fact(w, "MillWheel", "The mill wheel sticks when it rains.", known_by=["Ann"])
+    knowledge.know_places(w, "Marta", ["Tower"])
+    leads._expect(w, "Marta", "Tower", "rod", "told", strength=1.0, conf=0.9, t=0, source="seen")  # noqa: SLF001
+    leads.meet(w, WHO, ["Ann", "Finn", "Marta"])
+    lab.wants_fish()
+    rod = lab.run(30, lambda: lab.holds("rod"))
+    talked = [str(e.get("text")) for e in lab.state.history]
+    fish = lab.run(24, lambda: lab.holds("fish"))
+    return [("Finn wasn't where she thought", any("Finn isn't here any more" in t for t in talked)),
+            ("she never went to ask Ann", not any("Ann" in t for t in talked)),
+            ("Marta pointed her to the tower", any("Marta told you: Tower" in t for t in talked)),
+            ("she found the rod there", rod), ("she caught a fish", fish)]
+
+
+def find(lab: Lab) -> List:
+    """找的不是东西，是一个人：她有话跟 Finn 说，以为他在 Lane，去了不在。他在 Mill 干活，去那里找也不在；
+    问 Marta，Marta 见过他在瞭望塔（她没听说过那地方），她就找过去了。"""
+    w = lab.world
+    import intents
+    import leads
+
+    w.run_query("MATCH (l:Location {name: 'Mill'}) CREATE (p:Person {name: 'Finn', hp: 100, personality: 'calm'})"
+                "-[:LOCATED_AT]->(l) CREATE (p)-[:WORKS_AT]->(l)")
+    w.run_query("MATCH (l:Location {name: 'Meadow'}) CREATE (p:Person {name: 'Marta', hp: 100, "
+                "personality: 'calm'})-[:LOCATED_AT]->(l)")
+    for me, name, seen in ((WHO, "Finn", "Lane"), (WHO, "Marta", "Meadow"), ("Marta", "Finn", "Tower")):
+        w.run_query("MATCH (a:Person {name: $me}) MATCH (p:Person {name: $n}) MERGE (a)-[s:LAST_SAW]->(p) "
+                    "SET s.loc = $l, s.t = 0", me=me, n=name, l=seen)
+    leads.meet(w, WHO, ["Finn", "Marta"])
+    w.run_query("MATCH (:Person {name: 'Finn'})-[r:LOCATED_AT]->() MATCH (p:Person {name: 'Finn'}) "
+                "MATCH (l:Location {name: 'Tower'}) DELETE r CREATE (p)-[:LOCATED_AT]->(l)")
+    goal = {"goal": "Gain information", "target_entity": "Finn", "topic": "the mill wheel is stuck", "source": "llm",
+            "reason": "someone has to tell Finn"}
+    intents.ensure(w, WHO, goal, now=lab.loop.sim_time)
+    lab.say(f"{WHO} has something to tell Finn")
+    met = lab.run(30, lambda: any(a == "talk" or "Finn" in str(e.get("text")) and lab.at() == "Tower"
+                                  for e in lab.state.history[-3:] for a in [e.get("action")]) and lab.at() == "Tower")
+    said = [str(e.get("text")) for e in lab.state.history]
+    return [("he wasn't where she thought", any("isn't here any more" in t for t in said)),
+            ("she tried the mill, where he works", any("Mill" in t for t in said)),
+            ("Marta told her where he was", any("Finn was last seen at Tower" in t for t in said)),
+            ("she found him at the tower", met)]
+
+
 def _keys(lab: Lab) -> List[str]:
     import todos
 
     return [todos.key(t) for t in todos.load(lab.world, WHO)]
 
 
-SCENES = {"trip": trip, "interrupt": interrupt, "gone": gone, "aside": aside}
+SCENES = {"trip": trip, "interrupt": interrupt, "gone": gone, "aside": aside, "ask": ask, "find": find}
 
 
 def main() -> int:

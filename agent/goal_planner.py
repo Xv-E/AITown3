@@ -42,6 +42,8 @@ class PlanResult:
     ledger: Optional[Any] = None
     # 只排到走到远处时（engine 以 LOOK 结尾）：到了以后大致还要做什么
     outline: List[str] = field(default_factory=list)
+    # 记得的东西太多，只拿了跟目标有关的一部分来规划（agent/coarse.py narrow）
+    narrowed: bool = False
 
 
 def _get_person_location(world: "Neo4jWorld", person: str) -> Optional[str]:
@@ -401,8 +403,12 @@ def _plan_gain_information(
     world: "Neo4jWorld",
     character: str,
     target: Optional[str],
+    about: str = "",
+    sure: bool = False,
 ) -> PlanResult:
-    """规则计划：寻路到目标角色 + talk（避免 PDDL 将 talk 绑定为同一人）。"""
+    """规则计划：寻路到目标角色 + talk（避免 PDDL 将 talk 绑定为同一人）。
+    去她以为他在的地方找，不看他真的在哪；不知道他在哪就是一环缺口：去问谁、去哪找（leads.py）。
+    about：顺着线索去打听一样东西。sure：交代她去的（剧情、日程），没印象时按实际的地方。"""
     from pddl import build_pathfinding_pddl
     from solver import solve_pddl
 
@@ -413,6 +419,7 @@ def _plan_gain_information(
 
         # 自己挑人聊：不去找还不认识的玩家（玩家想聊会自己过来）
         persons = [p for p in persons if not is_player_name(world, p) or knows_player(world, character, p)]
+        persons = [p for p in persons if _believed_at(world, character, p)] or persons  # 先挑知道在哪的
         for p in persons:
             if not _already_knows(world, character, p):
                 target = p
@@ -446,6 +453,12 @@ def _plan_gain_information(
         return PlanResult(success=False, error=f"Cannot find location of {target}", used_rule_based=True)
 
     cur = _get_person_location(world, character)
+    if target_loc != cur:  # 就在眼前的不用想
+        at = _believed_at(world, character, target)
+        if not at and not sure:
+            return PlanResult(success=False, error=f"You don't know where {target} is now", used_rule_based=True,
+                              gaps=[] if about else _node_leads(world, character, target))
+        target_loc = at or target_loc
     plan: List[PlanStep] = []
 
     domain_str = ""
@@ -472,6 +485,42 @@ def _plan_gain_information(
     )
 
 
+def _believed_at(world: "Neo4jWorld", character: str, who: str) -> str:
+    """她以为 who 在哪；没印象、或去找过不在，是 ""。"""
+    try:
+        import leads
+
+        return leads.whereabouts(world, character, who)[1]
+    except Exception:  # noqa: BLE001
+        return _get_entity_location(world, "Person", who) or ""
+
+
+def _node_leads(world: "Neo4jWorld", character: str, name: str) -> List[Dict[str, Any]]:
+    """不知道图里这个节点（人、地方……）在哪：去问谁、去哪看。"""
+    try:
+        import leads
+        from combat import now as _now
+
+        return leads.gaps(world, character, [leads.node(name)], now=_now(world))
+    except Exception:  # noqa: BLE001
+        logger.debug("node leads failed", exc_info=True)
+        return []
+
+
+def _never_heard_of(world: "Neo4jWorld", character: str, place: str) -> bool:
+    try:
+        import leads
+
+        x = leads.place_of(world, character, place)
+        return bool(x) and not x["known"]
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# 别人 / 日程 / 剧情交代她去的：去哪、找谁都说清楚了
+SENT = frozenset({"story", "routine", "social_interrupt", "survival", "fire_emergency", "item_script", "shop"})
+
+
 def _visited_locations(world: "Neo4jWorld", character: str) -> set:
     rows = world.run_query(
         "MATCH (p:Person {name: $n})-[:VISITED]->(l:Location) RETURN l.name AS loc",
@@ -494,9 +543,14 @@ def _suggest_location(
     visited = _visited_locations(world, character)
 
     if explore:
-        unvisited = [loc for loc in locations if loc not in visited and loc != cur]
-        if unvisited:
-            return unvisited[0]
+        try:
+            import leads
+
+            near = next((x["where"] for x in leads.suggest(world, character, []) if "where" in x), None)
+        except Exception:  # noqa: BLE001
+            near = next((loc for loc in locations if loc not in visited and loc != cur), None)
+        if near:
+            return near  # 她知道、还没去看过的，最近的那个
         rows = world.run_query(
             """
             MATCH (p:Person {name: $n})-[:LOCATED_AT]->(l:Location)-[:ADJACENT_TO]->(adj:Location)
@@ -545,8 +599,9 @@ def _plan_go_to_location(
     target_loc: Optional[str],
     *,
     explore: bool = False,
+    sure: bool = False,
 ) -> PlanResult:
-    """规则寻路：Go to location / Explore unknown location。"""
+    """规则寻路：Go to location / Explore unknown location。没听说过的地方去不了（sure：交代她去的除外）。"""
     from pddl import build_pathfinding_pddl
     from solver import solve_pddl
 
@@ -577,6 +632,9 @@ def _plan_go_to_location(
     cur = _get_person_location(world, character)
     if cur == resolved:
         return PlanResult(success=True, plan=[], engine="rule:goto", used_rule_based=True)
+    if target_loc and not sure and _never_heard_of(world, character, resolved):
+        return PlanResult(success=False, error=f"You don't know where {resolved} is", used_rule_based=True,
+                          gaps=_node_leads(world, character, resolved))
 
     # 门按她的信念：没见过的锁门当它开着（走到跟前才发现），看到锁着的就不走那儿（knowledge.door_pairs）
     try:
@@ -1073,6 +1131,8 @@ def _plan_compiled(
     （编译器的 require_actions）；用不上就做不成，如实说。"""
     method = _method_action(goal_data)
     res = _plan_compiled_once(world, character, conditions, buf, goal_data, require=method)
+    if not res.success and res.narrowed:  # 只拿了跟目标有关、最近的几件：放宽了再试，别误说做不到
+        res = _plan_compiled_once(world, character, conditions, buf, goal_data, require=method, wide=True)
     if method and not res.success:
         res.error = f"Can't do it by {method}: {res.error}"
     return res
@@ -1105,6 +1165,7 @@ def _plan_compiled_once(
     buf: Dict[str, str],
     goal_data: Optional[Dict[str, Any]] = None,
     require: str = "",
+    wide: bool = False,
 ) -> PlanResult:
     """从内容数据自动编译的 PDDL（planner/compiler.py）。
 
@@ -1117,6 +1178,13 @@ def _plan_compiled_once(
     import money
 
     know = load_knowledge(world, character)
+    everything = know
+    try:
+        import coarse
+
+        know = coarse.narrow(world, character, know, conditions, wide=wide)
+    except Exception:  # noqa: BLE001
+        logger.debug("narrow beliefs failed", exc_info=True)
     # 钱数（手上几张钞票）在过滤前算：别人有没有钱买得起，和以前看得到的一样
     # 按范围读（她知道的那些），不读整个世界：结果跟读整个再过滤一样（knowledge.load_known_snapshot）
     raw = load_known_snapshot(world, character, know)
@@ -1173,8 +1241,29 @@ def _plan_compiled_once(
         # 两层规划（planner/hierarchy.py）：上层挑办法、下层排步骤；不适合分层（None）或下层失败就走原来的路
         import hierarchy
 
-        two = hierarchy.plan_two_level(snap, character, conditions, hidden=hidden, overrides=upper_over,
-                                       pay=pay, coin_weight=weight, extra=extra)
+        # 先粗排：她觉得有、却没见过的地方摆上假想的东西（agent/coarse.py）；用上了就只排到走到那里，到了再精排
+        guess, made = (snap, {})
+        if not know.omniscient:
+            try:
+                guess, made = coarse.guesses(world, character, snap, conditions)
+            except Exception:  # noqa: BLE001
+                logger.debug("guesses failed", exc_info=True)
+        two = None
+        if made:
+            two = hierarchy.plan_two_level(guess, character, conditions, hidden=hidden, overrides=upper_over,
+                                           pay=pay, coin_weight=weight, extra=extra)
+            head = coarse.cut(list(two.plan), made) if two is not None and two.success else None
+            if head is None:
+                two = None  # 有假想的也排不出来：照她真知道的来，缺什么按那个说
+            else:
+                if len(head) < len(two.plan):
+                    two.lookahead, two.ledger = head[-1][1][-1], None
+                    two.plan = head
+                two.outline = coarse.told(two.outline, made)
+                snap = guess
+        if two is None:
+            two = hierarchy.plan_two_level(snap, character, conditions, hidden=hidden, overrides=upper_over,
+                                           pay=pay, coin_weight=weight, extra=extra)
         if two is not None and two.success:
             buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
             # 视野外的一步（planner/hierarchy.py _look_first）：计划只排到走过去，到了再规划（game_loop._look_again）
@@ -1186,7 +1275,7 @@ def _plan_compiled_once(
         if two is not None and any(g.kind == "method" for g in two.gaps):
             # 挑的办法做不完整件事：不悄悄换一种更复杂的做法（平面规划），说出来让她自己想
             found = [{"kind": g.kind, "what": g.what} for g in two.gaps]
-            return PlanResult(success=False, gaps=found,
+            return PlanResult(success=False, gaps=found, narrowed=know is not everything and not wide,
                               error=f"What's missing: {'; '.join(g.text() for g in two.gaps)}. ({two.error})")
         if two is not None and two.gaps:
             gaps = two.gaps
@@ -1194,6 +1283,8 @@ def _plan_compiled_once(
     buf["domain"] = result.get("domain") or ""
     buf["problem"] = result.get("problem") or ""
     if not result["success"]:
+        if know is not everything and not wide:
+            return PlanResult(success=False, error=str(result.get("error")), narrowed=True)
         err = f"Compiled PDDL: {result.get('error')}"
         found: List[Dict[str, Any]] = []
         if gaps is None and mode != "off":
@@ -1282,14 +1373,15 @@ def _cheaper_without(world, character: str, conditions: List[Dict[str, Any]],
     return result
 
 
-LEAD_PLACES = 4  # 没去看过的地方最多提几个
 LEAD_HOPS = 12  # "照实情做得成"只看她附近这么多步以内（和她知道的地方）的真实情况，不读整个世界
 
 
 def _lead_text(gap: Dict[str, Any]) -> str:
     if gap["kind"] == "find":
         return f"You don't know where to find {gap['what']}"
-    return f"You know of places you haven't looked around yet: {gap['what']}"
+    import leads
+
+    return leads.lead_text(gap, "You")
 
 
 def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]],
@@ -1297,7 +1389,7 @@ def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]]
     """按她知道的做不成时，还能说的线索（只描述，去不去找由她决定）：
     - find：她会做了，照实情却做得成，差的是她没见过的东西：说是什么（种类），不说在哪；
       还有没学会的做法时不说（那等于先知道了配方要什么）。
-    - explore：知道有、还没去看过的地方。"""
+    - ask / explore：跟要的东西有关的人和地方，最该先去的在前（leads.py）。"""
     out: List[Dict[str, Any]] = []
     if not hidden:
         try:
@@ -1319,12 +1411,11 @@ def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]]
         except Exception:  # noqa: BLE001
             logger.debug("find leads failed", exc_info=True)
     try:
-        from knowledge import current_location, unlooked_places
+        import leads
+        from combat import now as _now
 
-        here = current_location(world, character)
-        places = [p for p in unlooked_places(world, character) if p != here][:LEAD_PLACES]
-        if places:
-            out.append({"kind": "explore", "what": ", ".join(places)})
+        kinds = leads.sought(world, character, conditions) or [g["what"] for g in out]
+        out += leads.gaps(world, character, kinds, now=_now(world))
     except Exception:  # noqa: BLE001
         logger.debug("explore leads failed", exc_info=True)
     return out
@@ -1427,6 +1518,7 @@ def _compiled_fallback(
     if result.success:
         return result
     failed.error = f"{failed.error}; {result.error}"
+    failed.gaps = list(failed.gaps or []) + list(result.gaps or [])  # 缺的那几环也带上：线索（leads.py）、托人都看它
     return failed
 
 
@@ -1487,7 +1579,8 @@ def _plan_for_goal_impl(
     if goal_term in ("Collect item", "Accumulate items") and target and str(target).startswith("kind:"):
         from item_chain import load_world_view, plan_obtain
 
-        steps, err = plan_obtain(load_world_view(world, viewer=character), character, str(target))
+        steps, err = plan_obtain(load_world_view(world, viewer=character, wants=str(target)),
+                                  character, str(target))
         if steps is None:
             failed = PlanResult(success=False, error=_as_far_as_known(err), used_rule_based=True)
             want = [{"op": "has_item", "person": "@self", "item": str(target)}]
@@ -1503,7 +1596,7 @@ def _plan_for_goal_impl(
         if not ref:
             return PlanResult(success=False, error="Use item requires an item or item_kind")
         steps, err = plan_use_self(
-            load_world_view(world, viewer=character), character, str(ref), craft=bool(goal_data.get("craft"))
+            load_world_view(world, viewer=character, wants=str(ref)), character, str(ref), craft=bool(goal_data.get("craft"))
         )
         kind = parse_kind_ref(str(ref))
         if steps is None:
@@ -1624,16 +1717,19 @@ def _plan_for_goal_impl(
                     error=f"{target} is still a stranger; wait for them to come and talk",
                     used_rule_based=True,
                 )
-        return _finalize(_plan_gain_information(world, character, target))
+        return _finalize(_plan_gain_information(world, character, target, str(goal_data.get("about") or ""),
+                                                sure=goal_data.get("source") in SENT))
 
     if goal_term == "Perform action":
         return _finalize(_plan_perform_action(world, character, goal_data))
 
     if goal_term == "Go to location":
-        return _finalize(_plan_go_to_location(world, character, target, explore=False))
+        return _finalize(_plan_go_to_location(world, character, target, explore=False,
+                                              sure=goal_data.get("source") in SENT))
 
     if goal_term == "Explore unknown location":
-        return _finalize(_plan_go_to_location(world, character, target, explore=True))
+        return _finalize(_plan_go_to_location(world, character, target, explore=True,
+                                              sure=goal_data.get("source") in SENT))
 
     goal_facts = converter.convert_goal_to_pddl(goal_data, character)
     action_names, include_predicates = converter.get_actions_for_goal(goal_term)

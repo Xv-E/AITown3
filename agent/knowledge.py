@@ -364,7 +364,7 @@ def _read_range(world: Any, me: str, places: Set[str], believed: Any, *, every_i
             f"""
             MATCH (a:{lab}) WHERE a.name IN $names
             MATCH (a)-[r]->(b) WHERE (b:Person OR b:Item OR b:Location) AND b.name IN $names
-              AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'KNOWS', 'READ']
+              AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'KNOWS', 'READ', 'EXPECTS', 'LAST_SAW']
             RETURN type(r) AS t, a.name AS a, b.name AS b
             """, names=every) or []:
             snap.edges.setdefault(str(r["t"]), set()).add((r["a"], r["b"]))
@@ -562,6 +562,9 @@ def know_places(world: Any, me: str, places: Iterable[str], *, with_neighbors: b
         """,
         me=me, names=missing,
     )
+    import leads
+
+    leads.know_of(world, me, missing)
 
 
 def _mark_looked(world: Any, me: str, loc: str) -> None:
@@ -594,7 +597,9 @@ def mark(world: Any, me: str) -> str:
         """
         MATCH (p:Person {name: $me})
         OPTIONAL MATCH (p)-[r:KNOWS]->(:Location)
-        RETURN count(r) AS places, sum(CASE WHEN r.seen THEN 1 ELSE 0 END) AS looked, p.known_actions AS acts
+        WITH p, count(r) AS places, sum(CASE WHEN r.seen THEN 1 ELSE 0 END) AS looked
+        OPTIONAL MATCH ()-[e:EXPECTS]->() WHERE e.who = $me AND e.rel = 'told'
+        RETURN places, looked, p.known_actions AS acts, count(e) AS tips
         """,
         me=me,
     ) or []
@@ -602,13 +607,17 @@ def mark(world: Any, me: str) -> str:
         return ""
     r = rows[0]
     acts = len(_as_list(r.get("acts")))
-    return f"{r.get('places') or 0}/{r.get('looked') or 0}/{acts}"
+    tips = f"/{r['tips']}" if r.get("tips") else ""  # 听说了谁、哪里跟什么有关（leads.py）
+    return f"{r.get('places') or 0}/{r.get('looked') or 0}/{acts}{tips}"
 
 
 def learn(world: Any, me: str, beliefs: Dict[str, Belief], *, t: float = 0.0,
           source: str = "seen", times: Optional[Dict[str, float]] = None) -> None:
     if not beliefs:
         return
+    import leads
+
+    leads.lost(world, me, beliefs)  # 原来以为在别处的：那里少一件
     rows = [
         {"item": i, "loc": loc, "holder": holder, "t": float((times or {}).get(i, t))}
         for i, (loc, holder) in beliefs.items()
@@ -624,6 +633,8 @@ def learn(world: Any, me: str, beliefs: Dict[str, Belief], *, t: float = 0.0,
         me=me, rows=rows, source=source,
     )
     know_places(world, me, {loc for loc, _ in beliefs.values() if loc})
+    if source != "seen":  # 亲眼看到的由 observe 整个记
+        leads.heard_of(world, me, beliefs, t=t, source=source)
 
 
 def forget(world: Any, me: str, items: Iterable[str]) -> None:
@@ -647,6 +658,10 @@ def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: 
     if places:
         know_places(world, me, [loc], with_neighbors=True)
         _mark_looked(world, me, loc)
+    import leads
+
+    leads.saw_people(world, me, loc, t=t)
+    leads.looked_for(world, me, loc, t=t)
     rows = world.run_query(
         """
         MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: $loc})
@@ -685,6 +700,8 @@ def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: 
     new, gone = diff_sighting(loc, seen, believed, present)
     learn(world, me, {i: (None if h else loc, h) for i, h in new.items()}, t=t)
     forget(world, me, gone)
+    leads.saw_place(world, me, loc, t=t)
+    leads.meet(world, me, present, t=t)
     return new, [i for i in gone if i not in mine], kinds
 
 
@@ -791,6 +808,9 @@ def seed(world: Any, me: str, spec: Optional[Dict[str, Any]] = None) -> None:
             if r.get("holder") != me and (r.get("loc") or r.get("holder")):
                 beliefs[r["item"]] = (None if r.get("holder") else r.get("loc"), r.get("holder"))
         learn(world, me, beliefs, source="told")
+    import leads
+
+    leads.meet(world, me, leads.acquaintances(world, me))  # 早就认识的人
 
 
 def share_from_dialogue(world: Any, lines: List[Dict[str, str]], a: str, b: str) -> Dict[str, List[str]]:
@@ -888,6 +908,10 @@ def learn_facts(world: Any, me: str, facts: Iterable[str], *, source: str = "") 
         """,
         me=me, names=names, source=source,
     ) or []
+    if rows:
+        import leads
+
+        leads.learned(world, me, [r["name"] for r in rows])
     return sorted(r["name"] for r in rows if r.get("name"))
 
 
@@ -906,9 +930,14 @@ def knowers(world: Any, fact: str, *, besides: str = "") -> List[Dict[str, str]]
 
 def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: bool = False,
              faction: Optional[str] = None, about: Optional[str] = None,
-             known_by: Iterable[str] = ()) -> None:
-    """往世界里放一件事（建世界、剧情补丁用）；known_by 的人一开始就知道。"""
-    props: Dict[str, Any] = {"text": text, "secret_level": int(secret_level or 0), "rumor": bool(rumor)}
+             known_by: Iterable[str] = (), tags: Iterable[str] = ()) -> None:
+    """往世界里放一件事（建世界、剧情补丁用）；known_by 的人一开始就知道。
+    kinds：它说的是哪几类东西（tags 写明的 + 话里提到的）：懂这件事的人就跟这几类有关（leads.py）。"""
+    import leads
+
+    kinds = {leads.canon(t) for t in tags or () if str(t or "").strip()} | set(leads.kinds_in(text))
+    props: Dict[str, Any] = {"text": text, "secret_level": int(secret_level or 0), "rumor": bool(rumor),
+                             "kinds": sorted(kinds), "mentions": leads.mentions(world, text)}
     if faction:
         props["faction"] = faction
     world.run_query("MERGE (f:Fact {name: $n}) SET f += $props", n=name, props=props)
@@ -927,6 +956,8 @@ def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: 
             """,
             people=people, n=name,
         )
+        for who in people:
+            leads.learned(world, who, [name])
 
 
 # ---------- 旧世界 / 旧存档 ----------
@@ -956,6 +987,9 @@ def migrate(world: Any) -> Dict[str, int]:
             """
         ) or []
         out[rel] = int((rows or [{}])[0].get("n") or 0)
+    import leads
+
+    leads.backfill(world)
     return out
 
 

@@ -154,6 +154,8 @@ def build_from_blueprint(
         logger.info("Director cleared world before build")
 
     # World meta
+    from leads import LINKS_V
+
     try:
         world.add_entity(
             "WorldMeta",
@@ -164,6 +166,7 @@ def build_from_blueprint(
             event_title=bp.title,
             content_packs=",".join(content.packs) if bp.packs else "",
             survival=bool(bp.survival),
+            links_v=LINKS_V,  # 新世界边建边记，不用补（agent/leads.py）
         )
     except Exception:
         # Meta 标签可选；失败不阻断
@@ -354,9 +357,10 @@ def build_from_blueprint(
 
     for fact in bp.facts:
         add_fact(world, fact.name, fact.text, secret_level=fact.secret_level,
-                 faction=getattr(fact, "faction", None), known_by=fact.known_by)
+                 faction=getattr(fact, "faction", None), known_by=fact.known_by, tags=fact.tags)
     for rumor in bp.rumors:
-        add_fact(world, rumor.name, rumor.text, rumor=True, about=rumor.about, known_by=rumor.believed_by)
+        add_fact(world, rumor.name, rumor.text, rumor=True, about=rumor.about, known_by=rumor.believed_by,
+                 tags=rumor.tags)
 
     # Social：人和人之间的（认识、一家人、朋友 / 对头）、trust_toward_player、群体的 standing
     # 都是开局前的往事，写进关系档案（agent/dossier.py）；人和物之间的（LIKES 某样东西）照旧是边

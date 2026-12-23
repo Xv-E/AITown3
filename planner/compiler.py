@@ -190,6 +190,8 @@ class Snapshot:
     location: Dict[str, str] = field(default_factory=dict)
     holder: Dict[str, str] = field(default_factory=dict)
     edges: Dict[str, Set[Tuple[str, str]]] = field(default_factory=dict)
+    # 没把握的地方 -> 当作再远几跳（agent/coarse.py：那里的东西是猜的，可能白跑）
+    doubt: Dict[str, int] = field(default_factory=dict)
 
 
 def load_snapshot(world) -> Snapshot:
@@ -212,7 +214,7 @@ def load_snapshot(world) -> Snapshot:
         """
         MATCH (a)-[r]->(b)
         WHERE (a:Person OR a:Item OR a:Location) AND (b:Person OR b:Item OR b:Location)
-          AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'KNOWS', 'READ']
+          AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'KNOWS', 'READ', 'EXPECTS', 'LAST_SAW']
         RETURN type(r) AS t, a.name AS a, b.name AS b
         """
     ) or []:

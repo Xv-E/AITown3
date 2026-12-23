@@ -125,7 +125,7 @@ Add a new world by placing a JSON file in `worlds/` (filename stem = world id). 
 `worlds/lab_journey.json`, always in its own database `aitownlab` (created if missing, wiped every run; the game's database is not touched).
 
 ```
-python scripts/goal_lab.py              # all four scenes, no LLM: trip, interrupt, gone, aside (or name one)
+python scripts/goal_lab.py              # all six scenes, no LLM: trip, interrupt, gone, aside, ask, find (or name one)
 python scripts/goal_lab.py free --llm   # nothing arranged: the LLM decides (uses your configured LLM)
 .\scripts\play.ps1 -Lab                 # the same world in the game client, port 8766, saves in saves/lab
 ```

@@ -28,6 +28,7 @@ ASK = "ask_help"
 POST = "post_request"
 ASK_COST = 4.0  # 托人：除了走过去，还欠人情、要等（比自己做几步路贵）
 POST_COST = 5.0  # 挂委托：不知道多久才有人接
+MAX_LOOKED_AT = 50  # 跟要的东西没关系的人，最多看这么多个
 MAX_ASKABLE = 5
 TALK_TRIES = 2
 
@@ -58,17 +59,22 @@ def _set_prop(world: Any, who: str, prop: str, value: Any) -> None:
 
 # ---------- 话题 ----------
 
-def set_topic(world: Any, who: str, to: str, topic: str, *, now: float, ask: str = "", kind: str = "") -> None:
-    """她要去找 to 说 topic（ask：托他办的那件事的目标 JSON；kind：那类东西）。"""
+def set_topic(world: Any, who: str, to: str, topic: str, *, now: float, ask: str = "", kind: str = "",
+              about: str = "") -> None:
+    """她要去找 to 说 topic（ask：托他办的那件事的目标 JSON；kind：那类东西；about：来打听的是哪类东西，leads.py）。"""
     topic = str(topic or "").strip()
     if not to or not topic or to == who:
         return
     old = topic_of(world, who) or {}
     tries = int(old.get("tries") or 0) if old.get("to") == to and old.get("topic") == topic else 0
-    about = {"to": to, "topic": topic[:200], "since": float(now), "tries": tries}
+    note = {"to": to, "topic": topic[:200], "since": float(now), "tries": tries}
     if ask:
-        about.update(ask=ask, kind=kind)
-    _set_prop(world, who, "talk_about", about)
+        note.update(ask=ask, kind=kind)
+    if about:
+        import leads
+
+        note.update(about=about, told=leads.told_by(world, who, to))
+    _set_prop(world, who, "talk_about", note)
 
 
 def topic_of(world: Any, who: str) -> Optional[Dict[str, Any]]:
@@ -113,7 +119,8 @@ def after_talk(world: Any, who: str, other: str, lines: List[Dict[str, Any]], *,
     if not about or about.get("to") != other:
         return {}
     ok = raised(lines, who, other, str(about["topic"]))
-    out = {"topic": about["topic"], "raised": ok, "ask": about.get("ask") or "", "kind": about.get("kind") or ""}
+    out = {"topic": about["topic"], "raised": ok, "ask": about.get("ask") or "", "kind": about.get("kind") or "",
+           "about": about.get("about") or "", "told": about.get("told") or ""}
     tries = int(about.get("tries") or 0) + 1
     if ok or about.get("ask") or tries >= TALK_TRIES:
         clear_topic(world, who)
@@ -141,20 +148,31 @@ def note_refused(world: Any, who: str, person: str, kind: str, *, now: float) ->
 
 
 def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, only: str = "") -> List[Tuple[str, str]]:
-    """能托的人和他在哪：[(人, 地点)]。only：只看这一个人。"""
+    """能托的人和她以为他在哪：[(人, 地点)]，跟这类东西最有关的在前（leads.py）。only：只看这一个人。
+    去那里找过、不在的不算；没留意过在哪的（旧存档）按实际的地方。"""
     try:
-        rows = world.run_query(
+        import leads
+
+        fit = [x["who"] for x in leads.links(world, who, [kind]) if "who" in x]
+    except Exception:  # noqa: BLE001
+        fit = []
+    rows = [{"p": p} for p in fit]  # 有关的先挨个看；不够才按名字补几个别的人
+    try:
+        others = world.run_query(
             "MATCH (p:Person)-[:LOCATED_AT]->(l:Location) WHERE p.name <> $me AND coalesce(p.hp, 1) >= 1 "
-            "RETURN p.name AS p, l.name AS l ORDER BY p.name", me=who) or []
+            "AND ($only = '' OR p.name = $only) "
+            "RETURN p.name AS p, l.name AS l ORDER BY p.name LIMIT $n", me=who, only=only, n=MAX_LOOKED_AT) or []
     except Exception:  # noqa: BLE001
         return []
+    rows += [r for r in others if r.get("p") not in fit]
+    real = {r.get("p"): r.get("l") for r in others}
     from inner_life import is_player_name, knows_player
 
     no = _refused(world, who)
     out = []
     for r in rows:
-        p, loc = str(r.get("p") or ""), str(r.get("l") or "")
-        if not p or not loc or (only and p != only):
+        p = str(r.get("p") or "")
+        if not p or (only and p != only):
             continue
         if now is not None and no.get(f"{p}|{kind}", 0.0) > now:
             continue
@@ -163,8 +181,16 @@ def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, onl
                 continue  # 还不认识的玩家：不去找他托事
         except Exception:  # noqa: BLE001
             pass
-        out.append((p, loc))
-    return out[:MAX_ASKABLE]
+        try:
+            known, at = leads.whereabouts(world, who, p)
+        except Exception:  # noqa: BLE001
+            known, at = False, ""
+        loc = at if known else str(real.get(p) or "")
+        if loc:
+            out.append((p, loc))
+        if len(out) >= MAX_ASKABLE:
+            break
+    return out
 
 
 # ---------- 规划动作 ----------

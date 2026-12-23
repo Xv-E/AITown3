@@ -23,7 +23,7 @@ def town(neo4j_world):
 
 def _rels(world, who):
     rows = world.run_query(
-        "MATCH (:Person {name: $n})-[r]->(x) WHERE NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM'] "
+        "MATCH (:Person {name: $n})-[r]->(x) WHERE NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'EXPECTS', 'LAST_SAW'] "
         "RETURN type(r) AS t, labels(x)[0] AS l, x.name AS x ORDER BY t, l, x", n=who,
     ) or []
     return [(r["t"], r["l"], r["x"]) for r in rows]

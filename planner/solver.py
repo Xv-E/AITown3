@@ -468,8 +468,10 @@ def _solve_fast_downward_direct(domain_str: str, problem_str: str, *, search: st
         with open(prob, "w", encoding="utf-8") as f:
             f.write(problem_str)
         try:
+            # 它在 Windows 上也用冒号拼 PYTHONPATH：外面设过这个变量，它就找不到自己的 translate 模块
+            env = {k: v for k, v in os.environ.items() if k.upper() != "PYTHONPATH"}
             proc = subprocess.run([sys.executable, driver, dom, prob, "--search", search],
-                                  cwd=tmp, capture_output=True, text=True, timeout=timeout_sec)
+                                  cwd=tmp, capture_output=True, text=True, timeout=timeout_sec, env=env)
         except subprocess.TimeoutExpired:
             return {"success": False, "engine": engine, "plan": [], "raw": "",
                     "error": f"the planner {TIMEOUT_MARK} (over {timeout_sec:.0f}s)"}

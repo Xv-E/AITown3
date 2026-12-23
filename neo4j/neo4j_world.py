@@ -155,6 +155,13 @@ class Neo4jWorld:
                     s.run(f"CREATE INDEX {label.lower()}_name IF NOT EXISTS FOR (n:{label}) ON (n.name)").consume()
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"name index on {label}: {e}")
+        # 她对"哪一类东西"的印象（agent/leads.py）：按 她 + 类别 直接翻到，不扫别的
+        for name, prop in (("expects_kind", "kind"), ("expects_rel", "rel")):
+            try:
+                with self.driver.session(database=self.database) as s:
+                    s.run(f"CREATE INDEX {name} IF NOT EXISTS FOR ()-[e:EXPECTS]-() ON (e.who, e.{prop})").consume()
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"index {name}: {e}")
 
     @staticmethod
     def get_instance(uri: Optional[str] = None, user: Optional[str] = None, 

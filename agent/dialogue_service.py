@@ -256,6 +256,11 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     deeds = will_do_list(data.get("will_do"))
     if deeds:
         extras["will_do"] = deeds
+    from leads import tips_list
+
+    tips = tips_list(data.get("tips"))
+    if tips:
+        extras["tips"] = tips
     price = promise_price(data.get("price"))
     if price and (things or deeds):  # 跑腿也有价钱（以前只有答应给东西时才留着，付钱跑腿的价钱丢了）
         extras["price"] = price
@@ -1698,7 +1703,7 @@ def _llm_dialogue(
         limits=limits,
         history=history,
         speaker_is_player=_is_player_name(world, speaker_a),
-        situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a, world),
+        situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a, world) + _asked_about(world, speaker_a, speaker_b),
         heart_block=heart_block,
         favor_block=favor_block,
         tic=knowledge.verbal_tic if knowledge else "",
@@ -1918,6 +1923,7 @@ def _llm_dialogue(
                 "promise": parsed.get("promise"),
                 "price": parsed.get("price"),
                 "will_do": parsed.get("will_do"),
+                "tips": parsed.get("tips"),
             },
             gbnf=ginfo,
             elapsed_ms=elapsed,
@@ -1943,7 +1949,7 @@ def _llm_dialogue(
         limits=limits,
         history=history,
         speaker_is_player=_is_player_name(world, speaker_a),
-        situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a, world),
+        situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a, world) + _asked_about(world, speaker_a, speaker_b),
         retry_note=(
             f"IMPORTANT: Your previous answer was not usable: {'; '.join(false_claims)}. "
             f"Answer again. Don't claim anyone is ill, hurt or dead unless the health list below says so."
@@ -2197,6 +2203,7 @@ def generate_talk_dialogue(
         result.pop("promise", None)
         result.pop("price", None)
         result.pop("will_do", None)
+        result.pop("tips", None)
     for key in ("favor", "mood"):
         if utterance_meta.get(key):
             result[f"speaker_{key}"] = utterance_meta[key]
@@ -2204,6 +2211,38 @@ def generate_talk_dialogue(
         result["trust_base"] = 0  # 还没记：apply_talk_dialogue 记（_settle_trust）
         return result
     return _settle_trust(world, speaker_a, speaker_b, result, 0)
+
+
+def _asked_about(world, asker: str, other: str) -> str:
+    """asker 是专门来跟 other 打听某类东西的（asking.py 的话题）：给回话的人的说明；不是就空着。"""
+    try:
+        import asking
+        import leads
+
+        about = asking.topic_of(world, asker) or {}
+        if about.get("to") != other or not about.get("about"):
+            return ""
+        return "\n" + leads.answer_note(world, other, asker, str(about["about"]))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _keep_tips(world, memory, dialogue: Dict[str, Any], speaker: str, listener: str, location: str) -> None:
+    """回话里指点的人和地方（"tips"）：核对过是真的，记成 listener 的印象（leads.py）。"""
+    try:
+        import leads
+        from combat import now as _now
+
+        tips = list(dialogue.get("tips") or [])
+        tips += [x for x in leads.spoken_tips(world, speaker, listener, dialogue.get("lines") or []) if x not in tips]
+        noted = list(dict.fromkeys(leads.pass_on(world, speaker, listener, tips, t=_now(world))))
+    except Exception:  # noqa: BLE001
+        logger.debug("tips not kept", exc_info=True)
+        return
+    if noted:
+        dialogue["tips_kept"] = noted
+        if memory is not None:
+            memory.add(listener, f"{speaker} told you: {'; '.join(noted)}", type="fact", location=location, actor=speaker)
 
 
 def _talk_text(lines: List[Dict[str, str]], limit: int = 160) -> str:
@@ -2677,6 +2716,8 @@ def apply_talk_dialogue(
     except Exception:
         pass
     _apply_heart_outcomes(world, memory, dialogue, speaker_a, speaker_b, location)
+    if dialogue.get("source") == "llm":
+        _keep_tips(world, memory, dialogue, speaker_b, speaker_a, location)
     try:
         from knowledge import share_from_dialogue
 

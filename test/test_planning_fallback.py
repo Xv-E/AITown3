@@ -110,7 +110,7 @@ def test_using_something_the_rule_chain_cannot_reach_is_planned_then_eaten(base_
     import item_chain
 
     monkeypatch.setattr(item_chain, "plan_use_self", lambda view, c, ref, craft=False: (None, "No canned available"))
-    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None: None)
+    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None, **_: None)
     from registry import act
 
     res = goal_planner._plan_for_goal_impl(BeansInChest(), "Ada", {"goal": "Use item", "item_kind": "canned"})
@@ -125,7 +125,7 @@ def test_using_without_the_fallback_stays_a_rule_failure(base_pack, compiled, mo
 
     _fallback(monkeypatch, [])
     monkeypatch.setattr(item_chain, "plan_use_self", lambda view, c, ref, craft=False: (None, "No canned available"))
-    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None: None)
+    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None, **_: None)
     res = goal_planner._plan_for_goal_impl(BeansInChest(), "Ada", {"goal": "Use item", "item_kind": "canned"})
     assert not res.success and compiled == []
 
@@ -163,7 +163,7 @@ def garden(monkeypatch):
 
     monkeypatch.setattr(goal_planner, "_plan_compiled", fake)
     monkeypatch.setattr(goal_planner, "_maybe_prepend_heal", lambda w, c, plan: plan)
-    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None: _garden_view())
+    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None, **_: _garden_view())
     return seen
 
 
@@ -187,7 +187,7 @@ def test_a_kind_the_target_accepts_is_fetched_as_a_kind(base_pack, garden, monke
     import goal_planner
     import item_chain
 
-    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None: _garden_view("water"))
+    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None, **_: _garden_view("water"))
     res = goal_planner._plan_for_goal_impl(BeansInChest(), "Ada", {"goal": "Use item on", "target_entity": "Garden"})
     assert res.success, res.error
     assert garden == [[{"op": "has_item", "person": "@self", "item": "kind:water"}]]
@@ -218,7 +218,7 @@ def test_nothing_usable_means_no_pddl_call(base_pack, garden, monkeypatch):
     import item_chain
     from item_chain import WorldView
 
-    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None: WorldView(person_loc={"Ada": "Yard"}))
+    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None, **_: WorldView(person_loc={"Ada": "Yard"}))
     res = goal_planner._plan_for_goal_impl(BeansInChest(), "Ada", {"goal": "Use item on", "target_entity": "Garden"})
     assert not res.success and garden == []
     assert "Nothing can be used on Garden" in res.error

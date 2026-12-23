@@ -27,7 +27,7 @@ PlanStep = Tuple[str, List[str]]
 HARD_INTERRUPT_HP = 20
 DECISION_COOLDOWN = 5.0
 REPLAN_BACKOFF = 3.0
-LEAD_PLACES_TRIED = 2  # 卡住时顺着线索最多试走几个没看过的地方
+LEADS_TRIED = 3  # 卡住时顺着线索最多试几条（去问谁、去看哪里）
 WAKE_TRIGGER_PRIORITY = 0.7  # 等着的约定了结了：接着做那件事（不打断手上的事）
 STUCK_TRIGGER_PRIORITY = 0.6  # 新卡住的打算：下次决策时先想想（低于打断线，不打断手上的事）
 EARN_JOBS_TRIED = 3  # 钱不够时最多试几件有偿委托（每件规划一次、算账，挑每步赚得最多的）
@@ -1076,6 +1076,11 @@ class GameLoop:
             return
         if not got:
             return
+        if got.get("about") and got.get("kept") and self._rule_based(state):  # 规则模式没有台词，当说到了
+            asking.clear_topic(self.world, name)
+            got.update(raised=True, kept=False)
+        if got.get("about") and not got.get("kept"):
+            self._asked_around(state, other, got)
         if not got["ask"]:
             if got["raised"]:
                 self._log(state, "done", f"Talked with {other} about: {got['topic']}")
@@ -1104,6 +1109,73 @@ class GameLoop:
         asking.note_refused(self.world, name, other, got["kind"], now=self.sim_time)
         state.asked_no[(other, got["ask"])] = f"{other} didn't agree to get you {kind}"
         self._log(state, "decision", f"{other} didn't agree to get you {kind}")
+
+    def _asked_around(self, state: AgentState, other: str, got: Dict[str, Any]) -> None:
+        """她去打听一类东西，问完了：有没有问出什么（记下来，没用的不再去问）；为它记的那一步了结，卡着的事接着想。"""
+        import leads
+
+        name, kind = state.agent.name, str(got["about"])
+        useful = False
+        try:
+            if self._rule_based(state):  # 不用大模型时没有人真的回话：对方知道什么就照实说
+                for note in leads.tell_all(self.world, other, name, kind, t=self.sim_time):
+                    self._log(state, "event", f"{other} told you: {note}")
+            useful = leads.told_by(self.world, name, other) != got.get("told")
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] told {name}: {e}")
+        try:  # 不管问出什么没有都记上问过了，不然会一直去问同一个人
+            b = self.get_agent_state(other)
+            if useful or b is None or not self._is_player(b):  # 玩家随口打的字认不全，不算他没用
+                leads.asked(self.world, name, other, kind, t=self.sim_time, useful=useful)
+            self._close_ask(name, other, "done")
+            if not useful:
+                self._log(state, "decision", f"{other} couldn't help with: {got['topic']}")
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] asked around {name}: {e}")
+
+    def _close_ask(self, name: str, other: str, status: str) -> None:
+        import todos
+
+        for t in todos.load(self.world, name):
+            g = t.get("goal") or {}
+            if g.get("about") and g.get("target_entity") == other and t.get("source") == "bridge":
+                todos.close(self.world, name, todos.key(t), status=status)
+
+    def _not_there(self, state: AgentState) -> bool:
+        """她去找人，走到以为那人在的地方，他不在（刚看过一圈）：别对着空气说话，这一步作罢，另想办法。
+        有话要说的，记成卡着的事：接着去打听他在哪（leads.py，对象就是这个人）。"""
+        goal = state.last_goal or {}
+        if goal.get("goal") != "Gain information" or not state.current_plan:
+            return False
+        import leads
+
+        name, other = state.agent.name, str(goal.get("target_entity") or "")
+        try:
+            known, at = leads.whereabouts(self.world, name, other)
+            if not known or at:
+                return False
+            if goal.get("about"):
+                self._close_ask(name, other, "cancelled")
+            elif not self._is_player(state):
+                self._park_intent(state, dict(goal))
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] not there {name}: {e}")
+            return False
+        self._log(state, "decision", f"{other} isn't here any more: {_goal_text(goal)}")
+        state.current_plan = None
+        state.plan_index = 0
+        state.status = "idle"
+        state.last_goal = None
+        state.decision_cooldown_until = self.sim_time
+        if self.trigger_driven:
+            from triggers import Trigger
+
+            self._push_triggers(state, [Trigger("event", "plan_failed", f"{other} isn't here any more.",
+                                                STUCK_TRIGGER_PRIORITY, self.sim_time)])
+        return True
 
     def _look_again(self, state: AgentState) -> bool:
         """计划只排到走到远处那个地方（engine 以 goal_planner.LOOK 结尾：远处的东西是信念、不一定还在）：
@@ -1332,13 +1404,25 @@ class GameLoop:
             self._log(state, "todo", f"First, a step of my own: {todos.text(t)}", reason=f"so I can go on with a to-do")
         return res
 
-    def _park_intent(self, state: AgentState, goal: Dict[str, Any]) -> Any:
+    def _ask_stuck(self, state: AgentState, goal: Dict[str, Any], res: Any) -> None:
+        """刚卡住、又没有线索可跟：下次决策时让她自己先想想怎么办（不打断手上正在做的）。"""
+        import intents
+        from triggers import Trigger
+
+        if self.trigger_driven and not self._is_player(state):
+            why = intents.short({"missing": str(getattr(res, "reason", "") or "no plan"),
+                                 "gaps": list(getattr(res, "gaps", None) or [])})
+            self._push_triggers(state, [Trigger(
+                "event", "intent_stuck", f"You can't {_goal_text(goal)} yet: {why}. What will you do about it?",
+                STUCK_TRIGGER_PRIORITY, self.sim_time)])
+
+    def _park_intent(self, state: AgentState, goal: Dict[str, Any], *, ask: bool = True) -> Any:
         """大模型想做的事这一拍做不成（不是已经成了）：记成打算，找到线索再接着做。
-        新记下的：推一个触发器，下次决策时她会先想想怎么补上（不打断手上正在做的）。
+        新记下的：推一个触发器，下次决策时她会先想想怎么补上（不打断手上正在做的）；
+        ask=False：先不问，调用方看有没有线索可跟（没有再 _ask_stuck）。
         返回这次的评估（带 gaps），没记就返回 None。"""
         import intents
         from goal_feasibility import assess_goal
-        from triggers import Trigger
 
         name = state.agent.name
         try:
@@ -1357,11 +1441,10 @@ class GameLoop:
             if intents.park(self.world, name, goal, missing=missing, now=self.sim_time, gaps=gaps,
                             mark=mark(self.world, name)):
                 self._log(state, "intent", f"Can't yet: {_goal_text(goal)}", reason=missing)
-                if self.trigger_driven and not self._is_player(state):
-                    why = intents.short({"missing": missing, "gaps": gaps})
-                    self._push_triggers(state, [Trigger(
-                        "event", "intent_stuck", f"You can't {_goal_text(goal)} yet: {why}. What will you do about it?",
-                        STUCK_TRIGGER_PRIORITY, self.sim_time)])
+                if ask:
+                    self._ask_stuck(state, goal, res)
+                else:
+                    res.newly_stuck = True
             return res
         except Exception as e:  # noqa: BLE001
             if self.verbose:
@@ -1415,8 +1498,24 @@ class GameLoop:
         self._log(state, "intent", f"Earning first: {_goal_text(goal)}", reason=f"{why} → {net:+g}")
         return res
 
+    def _stuck_before(self, state: AgentState, besides: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], Any]]:
+        """清单上早先就卡着、又不在等什么的事：[(目标, 带 gaps 的东西)]，给 _follow_lead 用。"""
+        from types import SimpleNamespace
+
+        import deps
+        import intents
+
+        if self._is_player(state) or self._routine_only(state):
+            return []
+        try:
+            return [(it["goal_data"], SimpleNamespace(gaps=it["gaps"]))
+                    for it in intents.load(self.world, state.agent.name)
+                    if it["gaps"] and not deps.blocked(it) and it["goal_data"] not in besides]
+        except Exception:  # noqa: BLE001
+            return []
+
     def _follow_lead(self, state: AgentState, parked: Any) -> Any:
-        """卡住的事的缺口里有现在就能做的一步：读一样没读过的东西、去看一个只听说过的地方。
+        """卡住的事的缺口里有现在就能做的一步：读一样没读过的东西；去问最有关的人、去看最有关的地方（leads.py 排好的先后）。
         返回那一步的评估；没有就 None。只是线索，不保证读了 / 去了就做得成。"""
         from goal_feasibility import assess_goal
 
@@ -1427,11 +1526,18 @@ class GameLoop:
             if gap.get("kind") == "unread" and gap.get("what"):
                 tries.append({"goal": "Perform action", "target_entity": "read", "args": [str(gap["what"])],
                               "reason": f"It might tell me how to get on: I haven't read {gap['what']} yet"})
-        for gap in gaps:
-            if gap.get("kind") == "explore" and gap.get("what"):
-                for place in str(gap["what"]).split(", ")[:LEAD_PLACES_TRIED]:
-                    tries.append({"goal": "Go to location", "target_entity": place,
-                                  "reason": f"I haven't looked around {place} yet; what I need might be there"})
+        import leads
+
+        for gap in [g for g in gaps if g.get("kind") in ("ask", "explore") and g.get("what")][:LEADS_TRIED]:
+            if gap["kind"] == "ask":
+                tries.append({"goal": "Gain information", "target_entity": str(gap["what"]),
+                              "topic": leads.topic(gap["about"]), "about": str(gap["about"]),
+                              "reason": leads.lead_text(gap)})
+                continue
+            for place in str(gap["what"]).split(", "):  # 旧存档里几个地方写成一条
+                tries.append({"goal": "Go to location", "target_entity": place,
+                              "reason": leads.lead_text(dict(gap, what=place))
+                              + ("" if gap.get("look_for") else "; what I need might be there")})
         for goal in tries:
             try:
                 res = assess_goal(self.world, name, goal, engines=self.plan_engines)
@@ -2393,6 +2499,8 @@ class GameLoop:
             state.tried_goal_at.clear()
             state.replan_reason = None
             self._sync_quest_ui(state)
+        elif self._not_there(state):
+            pass  # 去找人打听，到了那里人不在：这一步作罢
         elif action_result.success:
             state.status = "idle"
             self._sync_quest_ui(state)
@@ -3773,8 +3881,17 @@ class GameLoop:
             try:
                 import asking
 
+                about = str(goal.get("about") or "")
+                if not about:  # 她自己决定去问的：是不是为了卡着的那件事
+                    import intents
+                    import leads
+
+                    about = leads.topic_about([g for it in intents.load(self.world, state.agent.name)
+                                               for g in it["gaps"]], str(goal["target_entity"]), str(goal["topic"]))
+                    about = about or leads.subject_in(self.world, goal["topic"],
+                                                      besides=(state.agent.name, str(goal["target_entity"])))
                 asking.set_topic(self.world, state.agent.name, str(goal["target_entity"]), str(goal["topic"]),
-                                 now=self.sim_time)
+                                 now=self.sim_time, about=about)
             except Exception as e:  # noqa: BLE001
                 if self.verbose:
                     print(f"[WARN] talk topic {state.agent.name}: {e}")
@@ -4109,18 +4226,35 @@ class GameLoop:
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] progress {agent.name}: {e}")
+        import intents
+
         stuck: List[Any] = []
         if llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
-            parked = self._park_intent(state, llm_goal)
-            stuck.append((llm_goal, parked))
+            parked = self._park_intent(state, llm_goal, ask=False)
             job = self._earn_first(state, parked)
             if job is not None:
                 picked = self._bridge(state, llm_goal, job)  # 先去挣钱，不退回日常目标
+            else:
+                # 目标是她定的，去哪找由线索带着走：直接去问最有关的人、去看最有关的地方，不用再想一次。
+                # 正经事（日程、饿了、答应别人的）不让路；没有线索了才问她
+                duty = picked is not None and (picked.goal_data or {}).get("source") in (*intents.PASSING, "promise", "story")
+                lead = None if parked is None or duty else self._follow_lead(state, parked)
+                if lead is not None:
+                    picked = self._bridge(state, llm_goal, lead)
+                else:
+                    stuck.append((llm_goal, parked))
+                    if getattr(parked, "newly_stuck", False):  # 只问一次，不每次都催
+                        self._ask_stuck(state, llm_goal, parked)
         # 答应了别人的事办不成：同样记成打算，决策提示词里写着卡在哪，下一步（读、找、问）由她自己定
         for rc in routine_cands:
             if (rc or {}).get("source") == "promise" and (picked is None or _goal_key(picked.goal_data) != _goal_key(rc)):
                 stuck.append((rc, self._park_intent(state, rc)))
-        if picked is None or _idle_wait(picked.goal_data):
+        idle = picked is None or _idle_wait(picked.goal_data)
+        if picked is None or (self._rule_based(state) and (idle or picked.already_satisfied)):
+            # 没有别的事：清单上早就卡着的（不在等别人的）也接着想。大模型自己选了等，就随她等
+            idle = True
+            stuck += self._stuck_before(state, [g for g, _ in stuck])
+        if idle:
             # 想做的事卡住了、手上又只剩干等：顺着缺口里现成的线索走一步（读没读过的、去没看过的地方）
             for goal_of_it, parked in stuck:
                 lead = self._follow_lead(state, parked)
