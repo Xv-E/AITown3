@@ -39,8 +39,11 @@ the game-side loop can still be developed.
 The toolbar keeps what a player uses: Bag, Craft, Requests, Build, Map, **Relations** (who
 you are to everyone who has dealt with you, in their words: "an old friend", "a stranger who
 owes money", with the dossier summary and the key events; `GET /api/relations`), Factions and
-Save. Everything for looking under the hood sits in the **Debug** menu one level down: NPC minds (People), the director, run / pause the NPCs,
-+1 hour, switch world, the debug overlay and refresh. The keyboard shortcuts above still work.
+Save. **Settings** holds the game language. Everything for looking under the hood sits in the
+**Debug** menu one level down: NPC minds (People), run / pause the NPCs, +1 hour, switch world,
+the debug overlay and refresh. In People, the **Plan** tab shows the plan in hand, every goal with
+what it waits on as a graph, left to right (a place to go first, a missing clue, a deal and each side's part,
+followed into other people's lists; `web/planning_view.py`), and how they last decided. The keyboard shortcuts above still work.
 
 The important boundary is intentional: AITown3 returns world state and high-level
 actions, while Bevy owns the real-time layer.

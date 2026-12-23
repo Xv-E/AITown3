@@ -96,15 +96,3 @@ def test_background_npcs_follow_the_routine_only():
     assert not loop._rule_based(sage)
     assert not loop.heard("Reed", "Sage", [{"speaker": "Sage", "text": "Help me?"}]), "talk doesn't change a routine"
     assert loop.heard("Sage", "Reed", [{"speaker": "Reed", "text": "Morning."}])
-
-
-def test_the_storyteller_never_whispers_to_background_npcs():
-    import json
-
-    from storyteller import parse_plan
-
-    digest = {"people": [{"name": "Reed", "routine": True}, {"name": "Sage"}], "items": [], "recent_beats": []}
-    raw = json.dumps({"arc": "x", "beats": [{"op": "whisper", "to": "Reed", "text": "psst"},
-                                             {"op": "whisper", "to": "Sage", "text": "psst"}]})
-    plan = parse_plan(raw, digest)
-    assert [b["to"] for b in plan["beats"]] == ["Sage"]

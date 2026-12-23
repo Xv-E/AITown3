@@ -607,22 +607,10 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
             heart = f"{heart}\n{line}" if heart else line
     except Exception as e:
         logger.debug("context rules failed: %s", e)
-    # 剧情：心事，以及 Storyteller 派来找对方说的事 / 要的东西
-    ask_item = None
-    try:
-        from storyteller import story_context
-
-        story, ask_item = story_context(world, me, other)
-    except Exception:
-        story = ""
-    if story:
-        heart = f"{heart}\n{story}" if heart else story
     favor = ""
     try:
         if not _is_player(world, me):
             options = local_subgraph(world, me, other).options()
-            if ask_item and ask_item not in options:
-                options = [ask_item] + options
             if options:
                 favor = favor_prompt_block(options)
     except Exception:
@@ -1114,15 +1102,6 @@ def _checked_favor(world, favor: Optional[Dict[str, str]], speaker: str, listene
         return favor
     want = favor.get("item") or ""
     item = local_subgraph(world, speaker, listener).option_for(want)
-    if not item and os.environ.get("AITOWN3_STORYTELLER", "1") != "0":
-        try:
-            from storyteller import story_context
-
-            ask_item = story_context(world, speaker, listener)[1]
-        except Exception:  # noqa: BLE001
-            ask_item = None
-        if ask_item and str(ask_item).lower() == want.lower():
-            item = ask_item  # Storyteller 派来要的东西也算在她清单上
     return {**favor, "item": item} if item else None
 
 
@@ -2550,12 +2529,6 @@ def _apply_heart_outcomes(
             quest = None
         if not quest:
             continue
-        try:
-            from storyteller import on_favor_registered
-
-            on_favor_registered(world, giver, helper, favor, quest)
-        except Exception as e:  # noqa: BLE001
-            logger.debug("story favor link failed: %s", e)
         dialogue.setdefault("quests_created", []).append(quest)
         if memory is None:
             continue

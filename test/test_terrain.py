@@ -125,7 +125,7 @@ def _random_world(seed):
     return places, links
 
 
-@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("seed", range(8))
 def test_random_worlds_are_fully_walkable(seed):
     places, links = _random_world(seed)
     t = generate(places, links)

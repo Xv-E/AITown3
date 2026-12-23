@@ -1,6 +1,6 @@
 """
 人物的「脑子里有什么」：记忆（可按类型筛、按意思搜）+ 知道的事（事实 / 流言、地点、
-以为东西在哪、和谁有矛盾、对玩家的信任）+ 日程、待办和契约。只读，给客户端 NPC 选项卡的几页。
+以为东西在哪、和谁有矛盾、对玩家的信任）+ 日程、待办和契约、规划（planning_view.py）。只读，给客户端 NPC 选项卡的几页。
 """
 
 from __future__ import annotations
@@ -268,6 +268,8 @@ def agenda_view(world, name: str, loop: Any = None) -> Dict[str, Any]:
 
 def mind_view(world, memory, name: str, *, query: str = "", kind: str = "", limit: int = 80,
               loop: Any = None) -> Dict[str, Any]:
+    from planning_view import planning_view
+
     return {
         "name": name,
         **memories_view(memory, name, query=query, kind=kind, limit=limit),
@@ -277,4 +279,5 @@ def mind_view(world, memory, name: str, *, query: str = "", kind: str = "", limi
         "profile": profile_view(world, name),
         "routine": routine_view(world, name, loop),
         "agenda": agenda_view(world, name, loop),
+        "planning": planning_view(world, name, loop),
     }

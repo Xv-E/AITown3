@@ -161,24 +161,6 @@ def favor_prompt_block(item_options: List[str]) -> str:
     )
 
 
-def favor_item_options(world, limit: int = 16) -> List[str]:
-    """可被求取的东西：可携带物品的种类（archetype / item_kind）或具名物品。"""
-    if world is None:
-        return []
-    try:
-        rows = world.run_query(
-            """
-            MATCH (i:Item)
-            WHERE coalesce(i.portable, true) = true
-            RETURN DISTINCT coalesce(nullif(i.archetype, ''), nullif(i.item_kind, ''), i.name) AS k
-            ORDER BY k
-            """
-        ) or []
-    except Exception:
-        return []
-    return [str(r["k"]) for r in rows if r.get("k")][:limit]
-
-
 def _clip(text: Any, n: int = _FAVOR_TEXT_MAX) -> str:
     t = str(text or "").strip()
     return t[:n]

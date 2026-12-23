@@ -212,7 +212,7 @@ def test_a_complete_package_brings_its_own_place_people_and_things():
 
 
 def test_the_draft_preview_details_every_new_thing():
-    from director_view import draft_summary
+    from questline_view import draft_summary
 
     body = {"ok": True, "attempts": 2, "patch": {
         "title": "Lost Seal", "premise": "Someone stole the seal.",

@@ -1611,7 +1611,7 @@ def _plan_for_goal_impl(
         )
 
     if goal_term == "Gain information":
-        if target and goal_data.get("source") != "story":
+        if target:
             from inner_life import is_player_name, knows_player
 
             import todos

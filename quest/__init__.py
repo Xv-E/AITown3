@@ -21,12 +21,12 @@ from .spec import QuestlinePatch, validate
 from .verify import Verification, verify
 
 
-def draft_questline(world, theme: str = "", *, story_arc: str = "", llm=None, max_attempts: int = 4,
+def draft_questline(world, theme: str = "", *, llm=None, max_attempts: int = 4,
                     complete: bool = False) -> AuthorResult:
     """读世界 → LLM 写 → 校验 + PDDL 验证。不写数据库。"""
     from compiler import load_snapshot
 
-    digest = read_digest(world, story_arc=story_arc)
+    digest = read_digest(world)
     snap = load_snapshot(world)
     if llm is None:
         llm = _default_llm

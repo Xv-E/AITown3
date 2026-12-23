@@ -326,7 +326,7 @@ class NpcToolbox:
                  self.relationships, {"person": dict(s, description="exact name, or omit for everyone")}),
             Tool("faction_standing", "Which groups you belong to, and how your groups incline you toward someone.",
                  self.faction_standing, {"person": dict(s, description="exact name, or omit")}),
-            Tool("open_favors", "Open favors, requests, errands and tasks that involve you.", self.open_favors),
+            Tool("open_favors", "Open favors, requests and tasks that involve you.", self.open_favors),
             Tool("check_schedule", "Your shifts and what you've agreed to do at set times (today and tomorrow, "
                  "clashes marked). Give a time to ask whether you are free then, before you agree to it.",
                  self.check_schedule,
@@ -439,7 +439,7 @@ class NpcToolbox:
         if state is not None:
             out = []
             for e in reversed(state.history):
-                if e.get("kind") not in ("decision", "start", "done", "failed", "replan", "tool", "news", "story"):
+                if e.get("kind") not in ("decision", "start", "done", "failed", "replan", "tool", "news"):
                     continue
                 if e.get("kind") == "tool" and not e.get("acted"):
                     continue
@@ -809,14 +809,6 @@ class NpcToolbox:
         if quests:
             out["quests"] = [{("you_asked_for" if r["rel"] == "GIVES_QUEST" else "you_took_on"): r["what"] or r["name"]}
                              for r in quests]
-        try:
-            from storyteller import read_errand
-
-            errand = read_errand(self.world, self.me)
-            if errand:
-                out["errand"] = {k: errand.get(k) for k in ("to", "topic", "ask") if errand.get(k)}
-        except Exception:  # noqa: BLE001
-            pass
         return out
 
     def check_schedule(self, when: str = "") -> Dict[str, Any]:

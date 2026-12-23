@@ -44,7 +44,7 @@ LLM_PRIMARY=qwen
 DASHSCOPE_API_KEY=your_key
 OPENAI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
 OPENAI_MODEL=qwen-flash            # NPC decisions and dialogue: frequent calls, cheap and fast
-OPENAI_CREATIVE_MODEL=qwen-plus    # Director / Storyteller / object actions: rare calls, need quality
+OPENAI_CREATIVE_MODEL=qwen-plus    # New events / questlines / object actions: rare calls, need quality
 
 # Optional decision-model (yes/no and pick-one judgments, ~50 ms, no text): what a hungry or thirsty NPC has, did a talk strike a deal,
 # which action to take on an item. Unset = those judgments use the wording rules / OPENAI_MODEL as before.
@@ -270,7 +270,8 @@ AITown3/
 
 ```bash
 # From project root, with Neo4j up for graph-backed tests
-pytest test/ -v
+python scripts/run_tests.py      # everything, 6 parts at a time (each with its own test database)
+pytest test/test_deals.py -v     # one file
 ```
 
 Some tests skip if Neo4j or `llama_cpp` is unavailable.
@@ -300,7 +301,7 @@ The world is one continuous terrain map (`actions/terrain_gen.py`, stored as a `
 
 `area` / `map` place a location's centre (optional); `grid` sets its rough size. The same world always gets the same map. A world can also hand-draw its map: `"terrain": {"rows": [...], "legend": {"V": "Village", "t": "Tavern"}}` with `#`, `%`, `~`, `+` and spaces as above. Places a questline adds later grow into the wilderness next to their neighbour; existing ground isn't touched.
 
-- **AI reasons in regions** (PDDL, routines, knowledge, the Storyteller): "go to the Forest", "chop the OakTree".
+- **AI reasons in regions** (PDDL, routines, knowledge): "go to the Forest", "chop the OakTree".
 - **The world runs in cells** (`actions/spatial.py`): people have world coordinates; `move` and "walk up to the target first" become A* paths whose length sets the action's duration (`WALK_CELLS_PER_SEC`). The path goes to the client so NPCs walk it in time.
 - **Who is around** is distance-based (`VIEW_RADIUS`), not same-region, but walls hide people: someone indoors can't see someone outside, and the other way round.
 - **The player walks freely**: the client reports the player's cell (`POST /api/player/position`); crossing into another region changes their region on the server.
@@ -343,7 +344,7 @@ Placeholders: `@actor`, `@target` (the object), `@here` (where it stands). The e
 
 **LLM-invented actions are off by default** so the world stays predictable. With `AITOWN3_INVENT_ACTIONS=1`, objects without authored actions get 2–4 actions invented by the LLM in the same format (validated, with one round of error feedback). Authored actions always take priority.
 
-## Questlines (Director v2)
+## Questlines
 
 `quest/` adds a questline **into the running world** — new regions, people, items with object actions, clues, and 2–6 stages — without clearing anything.
 
@@ -353,7 +354,7 @@ curl -X POST http://127.0.0.1:8765/api/questlines/apply -H "Content-Type: applic
 curl http://127.0.0.1:8765/api/questlines
 ```
 
-1. **Draft** (`quest/author.py`): the creative model writes a JSON patch from a digest of the world (people, places, grudges, story arc). Obvious slips are fixed automatically; anything else is sent back with its previous answer so it edits rather than rewrites.
+1. **Draft** (`quest/author.py`): the creative model writes a JSON patch from a digest of the world (people, places, grudges). Obvious slips are fixed automatically; anything else is sent back with its previous answer so it edits rather than rewrites.
 2. **Validate** (`quest/spec.py`): names, places, people and every condition / reward / object action use the same primitives and rules as object actions.
 3. **Prove it's playable** (`quest/verify.py`): on an in-memory copy of the world, each stage becomes a PDDL action (*conditions → reward*) and the planner must finish the line as the player. Rejected: unreachable stages (the first one is named), stages already true at the start, and stages that complete the moment the previous one does. The plan is returned as a walkthrough.
 4. **Apply** (`quest/apply.py`): written incrementally after re-checking against the world as it is now; new regions are laid out next to the map.
@@ -361,21 +362,11 @@ curl http://127.0.0.1:8765/api/questlines
 
 Only `spatial`/`graph_ops`/`compiler` are reused; the engine sees questlines only through `GameLoop.hooks` and the compiler's generic `extra_actions`.
 
-## Storyteller and plan conflicts
+## Plan conflicts
 
-While the simulation runs, the **Storyteller** (`agent/storyteller.py`) reads the camp every few game hours — who is doing what, recent plan conflicts, grudges, public news — and asks the LLM where the story goes next. It can only act through three validated beats:
+**Plan conflicts** (`agent/conflicts.py`): when an NPC takes or uses up an item that someone else's plan relies on — after that person decided on the plan — the other plan is interrupted and replanned, both get a trigger, and the loser's dossier records `took_needed` against the taker. Grudges show up through dossiers in each NPC's LLM prompt. Recent conflicts are in `simulation.conflicts`.
 
-| Beat | Effect |
-|------|--------|
-| `announce` | Public event: chronicle entry + a news trigger for everyone |
-| `whisper` | Private rumour / thought for one NPC; `urgent` interrupts their current plan |
-| `adjust` | Modest change to a number an item's script actually uses (e.g. wind drains campfire `fuel`) |
-
-LLM calls run off the tick thread and apply on a later tick. Without an LLM (rule mode) it falls back to templates. The current arc is in the play state (`simulation.story`) and shown under the Bevy clock.
-
-**Plan conflicts** (`agent/conflicts.py`): when an NPC takes or uses up an item that someone else's plan relies on — after that person decided on the plan — the other plan is interrupted and replanned, both get a trigger, and the loser's dossier records `took_needed` against the taker. Grudges show up through dossiers in each NPC's LLM prompt and feed the Storyteller. Recent conflicts are in `simulation.conflicts`.
-
-**NPC tool calls** (`agent/npc_tools.py`, on by default) — one tool set for everything an LLM NPC says or decides. Before it decides, opens a conversation, or replies, it can call tools to look things up: `recent_history`, `search_memory`, `check_bag` (its own, or what someone standing here carries), `look_around`, `where_is` (a thing, place or person, as far as it knows: items where it last saw them, places with the way there), `check_item` (is it within reach, before mentioning or asking for it), `what_i_know` (facts and rumours on a topic, marking secrets not to tell the listener), `relationships`, `faction_standing` (groups, read from the rules), `open_favors` (favors, requests, errands, quests). Only while replying in a conversation it can also act: `give_item` / `give_cash` plus one `do_<action>` tool per content action marked `"talk": true` (base: `pick_up`, `drop`; see `content/README.md`). A new in-talk behaviour is usually just that flag on an action plus its rules — no Python. Hand-overs go through the action registry (`give`'s rules) and the same after-effects as a planned give (`relations.after_action`: `job_board.on_give` closes a matching request — including one promised in talk — and the content rules' `after(give(...))` effects fire; then favors settle), so a refused give changes nothing. Switch it with `AITOWN3_NPC_TOOLS=on|off|talk|decide` (`talk` covers both the opening line and replies) or per NPC with `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "off"}`; the player never uses them. Limits: `AITOWN3_NPC_TOOL_CALLS` (4) calls per decision, `AITOWN3_NPC_TOOL_CALLS_TALK` (2) per line, 2 hand-overs, and `AITOWN3_NPC_TOOL_BUDGET` (15) seconds of looking up before it must answer. Native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). In the chat box the client shows what the NPC looked up or did as a small grey aside above the reply (`dialogue.aside`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected; any tool failure falls back to the single prompt.
+**NPC tool calls** (`agent/npc_tools.py`, on by default) — one tool set for everything an LLM NPC says or decides. Before it decides, opens a conversation, or replies, it can call tools to look things up: `recent_history`, `search_memory`, `check_bag` (its own, or what someone standing here carries), `look_around`, `where_is` (a thing, place or person, as far as it knows: items where it last saw them, places with the way there), `check_item` (is it within reach, before mentioning or asking for it), `what_i_know` (facts and rumours on a topic, marking secrets not to tell the listener), `relationships`, `faction_standing` (groups, read from the rules), `open_favors` (favors, requests, quests). Only while replying in a conversation it can also act: `give_item` / `give_cash` plus one `do_<action>` tool per content action marked `"talk": true` (base: `pick_up`, `drop`; see `content/README.md`). A new in-talk behaviour is usually just that flag on an action plus its rules — no Python. Hand-overs go through the action registry (`give`'s rules) and the same after-effects as a planned give (`relations.after_action`: `job_board.on_give` closes a matching request — including one promised in talk — and the content rules' `after(give(...))` effects fire; then favors settle), so a refused give changes nothing. Switch it with `AITOWN3_NPC_TOOLS=on|off|talk|decide` (`talk` covers both the opening line and replies) or per NPC with `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "off"}`; the player never uses them. Limits: `AITOWN3_NPC_TOOL_CALLS` (4) calls per decision, `AITOWN3_NPC_TOOL_CALLS_TALK` (2) per line, 2 hand-overs, and `AITOWN3_NPC_TOOL_BUDGET` (15) seconds of looking up before it must answer. Native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). In the chat box the client shows what the NPC looked up or did as a small grey aside above the reply (`dialogue.aside`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected; any tool failure falls back to the single prompt.
 
 ## Performance knobs
 
@@ -383,11 +374,9 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 |---------|---------|---------|
 | `AITOWN3_PLAN_WORKERS` | `4` | NPCs that decide/plan in parallel per tick (`1` = serial) |
 | `AITOWN3_UP_TIMEOUT` | `20` | Seconds before a unified-planning solve falls back |
-| `AITOWN3_STORYTELLER` | `1` | `0` turns the Storyteller off |
 | `AITOWN3_CHAT_PAUSE_SECONDS` | `60` | While an NPC is talking with the player the world clock stops; it starts again when the chat is closed or the player has said nothing for this many real seconds (`0` = never stop) |
-| `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for the Director, Storyteller and object-action generation |
+| `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for new events, questlines and object-action generation |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
-| `AITOWN3_STORY_HOURS` | `4` | Game hours between story beats |
 | `AITOWN3_NPC_TOOLS` | `on` | `off` / `talk` / `decide`: LLM NPCs call tools (look things up, hand items over) — see *NPC tool calls* |
 | `AITOWN3_NPC_TOOL_CALLS` | `4` | Max tool calls per decision / reply |
 
