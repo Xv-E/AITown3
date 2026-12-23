@@ -8,7 +8,7 @@ from savegame import loop_snapshot, restore_loop
 
 
 def _loop():
-    return SimpleNamespace(conversations=[], chat_logs={}, sim_time=0.0, storyteller=None, hooks=[],
+    return SimpleNamespace(conversations=[], chat_logs={}, sim_time=0.0, hooks=[],
                            verbose=False, chronicle=[], conflicts=[], tick_count=0, turn_count=0,
                            _touched={}, agents=[])
 

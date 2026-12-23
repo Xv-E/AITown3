@@ -131,9 +131,6 @@ fn main() {
         .add_systems(
             Update,
             (
-                ui::update_director_panel,
-                ui::poll_director,
-                ui::director_wheel,
                 ui::poll_mind,
                 scene::player_look,
                 ui::mind_search_typing,
@@ -196,7 +193,7 @@ fn auto_screenshot(
     if std::env::var("AITOWN_SCREENSHOT_BAG").is_ok() && !world.online && t > 5.0 {
         container::screenshot_bag(&mut world, &mut ui, &mut items, t > 5.5);
     }
-    // AITOWN_SCREENSHOT_MENU=relations | debug | factions, "/1" opens its first entry too.
+    // AITOWN_SCREENSHOT_MENU=relations | debug | settings | factions, "/1" opens its first entry too.
     if let Ok(which) = std::env::var("AITOWN_SCREENSHOT_MENU") {
         let (name, pick) = which.split_once('/').unwrap_or((which.as_str(), ""));
         if t > 5.0 && !*menu_opened {
@@ -204,6 +201,7 @@ fn auto_screenshot(
             ui.queued_action = match name {
                 "relations" => Some(ui::UiAction::Relations),
                 "debug" => Some(ui::UiAction::DebugMenu),
+                "settings" => Some(ui::UiAction::SettingsMenu),
                 "factions" => Some(ui::UiAction::Factions),
                 _ => None,
             };

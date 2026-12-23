@@ -1152,7 +1152,6 @@ def _play_simulation_snapshot(world) -> Dict[str, Any]:
             "clock": _clock_safe(sim.sim_time),
             "npc_activity": sim.npc_activity_summary(world),
             "chronicle": sim.chronicle(limit=12),
-            "story": sim.story(),
             "conflicts": sim.conflicts(limit=8),
             "conversations": sim.conversations(limit=8),
             "mutters": sim.mutters(limit=8),

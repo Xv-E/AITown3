@@ -1,12 +1,9 @@
-"""决策的几道关：没写对象的目标不收、不记成打算；剧情关了旧差事不驱使人；
+"""决策的几道关：没写对象的目标不收、不记成打算；
 求助的叫法对到世界里的种类。不连 Neo4j。"""
 
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace as NS
-
-import pytest
 
 from fake_contracts import contract_query
 
@@ -49,26 +46,6 @@ def test_a_target_less_goal_is_not_kept_as_an_intent_and_old_ones_are_dropped():
                   {"goal_data": {"goal": "Collect item", "target_entity": "kind:kale"}, "missing": "no kale"}])
     assert intents.migrate(old) == 1 and old.old == {}
     assert [(i["goal_data"]["goal"], i["missing"]) for i in intents.load(old, "Ada")] == [("Collect item", "no kale")]
-
-
-@pytest.fixture
-def loop():
-    from game_loop import AgentState, GameLoop
-
-    lp = GameLoop.__new__(GameLoop)
-    lp.world, lp.sim_time, lp.storyteller = None, 0.0, None
-    return lp, AgentState(agent=NS(name="Ada"))
-
-
-def test_with_the_storyteller_off_old_errands_drive_nobody(loop, monkeypatch):
-    import storyteller
-
-    lp, state = loop
-    monkeypatch.setattr(storyteller, "read_errand", lambda w, who: {"to": "Keeper", "topic": "the lights"})
-    assert lp._story_errand_goal(state) is None
-    assert lp._story_talk("Ada", "Keeper") is False
-    lp.storyteller = object()
-    assert lp._story_errand_goal(state)["target_entity"] == "Keeper"
 
 
 def test_an_asked_for_thing_is_matched_to_the_kind_in_the_world():

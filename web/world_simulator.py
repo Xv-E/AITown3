@@ -189,10 +189,6 @@ class WorldSimulator:
                 plan_engines=["unified_planning", "bfs"],
             )
             self._hook_earlier_lines()
-            if os.environ.get("AITOWN3_STORYTELLER", "1") != "0":
-                from storyteller import Storyteller
-
-                self._game_loop.storyteller = Storyteller()
             from quest import QuestTracker
 
             self._game_loop.hooks.append(QuestTracker())
@@ -445,13 +441,6 @@ class WorldSimulator:
             "doing": doing,
         }
 
-    def story(self) -> Dict[str, Any]:
-        """Storyteller 当前走向 + 最近几拍（新的在前）。"""
-        loop = self._game_loop
-        if loop is None or loop.storyteller is None:
-            return {"arc": "", "beats": []}
-        return loop.storyteller.to_dict()
-
     def conversations(self, limit: int = 8) -> List[Dict[str, Any]]:
         """最近的对话（旧的在前，客户端按 id 去重后依次播放）。"""
         loop = self._game_loop
@@ -503,21 +492,6 @@ class WorldSimulator:
         if loop is not None:
             loop.heard(name, other, lines)
 
-    def director_view(self, world=None) -> Dict[str, Any]:
-        """导演选项卡：故事走向、最近出手、下一次什么时候、冲突与仇怨、任务线进度。"""
-        from director_view import build_director_view
-
-        loop = self._game_loop
-        world = world if world is not None else (loop.world if loop else None)
-        return build_director_view(loop, world)
-
-    def nudge_story(self) -> bool:
-        """让导演下一拍就出手（不等到点）。"""
-        loop = self._game_loop
-        if loop is None or loop.storyteller is None:
-            return False
-        loop.storyteller.last_at = -1e9
-        return True
 
     def chat(self, npc: str, player: str, *, ended: bool = False) -> None:
         """玩家在和 npc 聊天：npc 站着等回话；ended=True 时放开。模拟没启动时什么都不做。"""

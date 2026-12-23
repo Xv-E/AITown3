@@ -9,7 +9,7 @@ use std::{
 use crate::adapter::thought_line;
 use crate::icons::{Icon, IconAtlas};
 use crate::container::{open_container, ContainerView, Other};
-use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
+use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
 const TOAST_DURATION: Duration = Duration::from_secs(4);
@@ -53,8 +53,6 @@ pub struct UiState {
     pub history: Option<HistoryView>,
     /// The Relations cards (crate::relation_cards), while open.
     pub relations: Option<RelationsView>,
-    /// Director tab (same panel spot as the NPC history; tabs switch between them).
-    pub director: Option<DirectorView>,
     pub sim_running: bool,
     /// Blueprint being placed: the ghost follows the player until E / Esc.
     pub build: Option<BuildPlacement>,
@@ -95,7 +93,6 @@ impl Default for UiState {
             menu: None,
             history: None,
             relations: None,
-            director: None,
             sim_running: false,
             build: None,
             world_map: None,
@@ -140,6 +137,8 @@ pub struct HistoryView {
     pub error: String,
     pub scroll: usize,
     pub wheel: f32,
+    /// Columns the plan graph is moved to the left (Shift + wheel).
+    pub pan: usize,
     pub in_flight: bool,
     pub last_fetch: Option<Instant>,
     /// Entries clicked open (by key): they show what was said, why, the plan...
@@ -164,6 +163,8 @@ pub enum NpcPage {
     Schedule,
     /// Their to-do list (shifts, work, promises, things to fetch).
     Todo,
+    /// What they are after and what waits on what (goals, steps, deals, other people's part).
+    Plan,
     /// Contracts both ways: who they work for / employ, what they owe, what is owed to them.
     Contracts,
     /// What they have been doing (decisions, steps, conversations).
@@ -182,6 +183,7 @@ impl UiState {
             "profile" => NpcPage::Profile,
             "agenda" | "schedule" | "routine" => NpcPage::Schedule,
             "todo" | "todos" | "to-do" => NpcPage::Todo,
+            "plan" | "planning" => NpcPage::Plan,
             "contracts" | "contract" => NpcPage::Contracts,
             "memories" => NpcPage::Memories,
             "knows" => NpcPage::Knows,
@@ -199,6 +201,7 @@ impl HistoryView {
             error: String::new(),
             scroll: 0,
             wheel: 0.0,
+            pan: 0,
             in_flight: false,
             last_fetch: None,
             expanded: HashSet::new(),
@@ -225,7 +228,6 @@ impl UiState {
             || self.container.is_some()
             || self.dialogue.is_some()
             || self.history.is_some()
-            || self.director.is_some()
             || self.world_map.is_some()
     }
 
@@ -436,11 +438,10 @@ impl UiState {
         self.relations = Some(RelationsView { data, detail, views: HashMap::new(), rev, scroll: 0.0 });
     }
 
-    /// Tools for looking under the hood: NPC minds, the director, the clock, other worlds.
+    /// Tools for looking under the hood: NPC minds, the clock, other worlds.
     pub fn open_debug_menu(&mut self) {
         let mut menu = Menu::new("Debug", "Inspect and drive the simulation");
         menu.add("People (NPC minds)", Command::Ui(UiAction::History));
-        menu.add("Director", Command::Ui(UiAction::TabDirector));
         if self.sim_running {
             menu.add("Pause NPCs  [P]", Command::Ui(UiAction::Sim { llm: false }));
         } else {
@@ -454,6 +455,21 @@ impl UiState {
             Command::Ui(UiAction::DebugOverlay),
         );
         menu.add("Refresh  [R]", Command::Ui(UiAction::Refresh));
+        menu.add("Close", Command::Close);
+        self.open_menu(menu, None);
+    }
+
+    /// Settings: the game language, the one in use marked.
+    pub fn open_settings_menu(&mut self) {
+        let mut menu = Menu::new("Settings", "Language");
+        let now = crate::i18n::language();
+        for (i, (code, name)) in crate::i18n::LANGUAGES.iter().enumerate() {
+            let label = if *code == now { format!("{name}  (in use)") } else { name.to_string() };
+            if *code == now {
+                menu.selected = i;
+            }
+            menu.add(label, Command::Ui(UiAction::SetLanguage(code)));
+        }
         menu.add("Close", Command::Close);
         self.open_menu(menu, None);
     }
@@ -1005,24 +1021,6 @@ pub fn interaction_input(
         ui.menu = None;
     }
 
-    if ui.director.is_some() {
-        if ui.director.as_ref().is_some_and(|d| d.typing_theme) {
-            // Typing the questline theme: keys belong to the box (see text_box_typing).
-            if left || right {
-                if let Some(view) = ui.director.as_mut() {
-                    view.typing_theme = false;
-                }
-            }
-            return;
-        }
-        if left || right || keys.just_pressed(KeyCode::Escape) {
-            ui.director = None;
-            return;
-        }
-        global_keys(&keys, &mut ui, &mut net);
-        return;
-    }
-
     if ui.history.is_some() {
         if ui.history.as_ref().is_some_and(|v| v.searching) {
             // Typing a memory search: keys belong to the search box (see mind_search_typing).
@@ -1295,7 +1293,7 @@ fn history_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut Ui
 
 /// Mouse wheel scrolls the history panel (one entry per notch; wheel up = newer),
 /// or the open chat (wheel up = back to earlier lines).
-pub fn history_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiState>) {
+pub fn history_wheel(scroll: Res<AccumulatedMouseScroll>, keys: Res<ButtonInput<KeyCode>>, mut ui: ResMut<UiState>) {
     if scroll.delta.y == 0.0 {
         return;
     }
@@ -1318,7 +1316,12 @@ pub fn history_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiState
     let whole = view.wheel.trunc();
     if whole != 0.0 {
         view.wheel -= whole;
-        view.scroll = (view.scroll as isize + whole as isize).max(0) as usize;
+        let moved = |at: usize| (at as isize + whole as isize).max(0) as usize;
+        if view.page == NpcPage::Plan && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+            view.pan = moved(view.pan);
+        } else {
+            view.scroll = moved(view.scroll);
+        }
     }
 }
 
@@ -1624,9 +1627,6 @@ pub struct ClockText;
 #[derive(Component)]
 pub struct HistoryPanel;
 
-#[derive(Component)]
-pub struct DirectorPanel;
-
 pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
     commands.spawn((
         Node {
@@ -1775,27 +1775,6 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: px(70),
-            left: percent(5),
-            width: percent(70),
-            bottom: px(64),
-            flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(14)),
-            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
-            border_radius: crate::skin::rounded(),
-            overflow: Overflow::clip(),
-            ..default()
-        },
-        crate::skin::panel(),
-        Interaction::default(),
-        FocusPolicy::Block,
-        GlobalZIndex(5),
-        Visibility::Hidden,
-        DirectorPanel,
-    ));
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
             bottom: px(10),
             left: px(16),
             flex_direction: FlexDirection::Row,
@@ -1907,7 +1886,7 @@ pub fn update_clock(
     } else {
         String::new()
     };
-    // Story and quests live in the Director tab; the HUD only shows the time.
+    // The HUD only shows the time.
     set_text(
         &mut text,
         format!(
@@ -2077,7 +2056,7 @@ pub enum UiAction {
     Worlds,
     Factions,
     Relations,
-    /// The Debug menu (NPC minds, director, clock, worlds).
+    /// The Debug menu (NPC minds, clock, worlds).
     DebugMenu,
     DebugOverlay,
     Build,
@@ -2090,9 +2069,6 @@ pub enum UiAction {
     ToggleEntry(String),
     HistoryStep(isize),
     CloseHistory,
-    /// Panel tabs: NPC history / director.
-    TabNpcs,
-    TabDirector,
     /// NPC tab pages and the memory filter / search box.
     NpcPage(NpcPage),
     /// Switch the open character between "llm" and "routine".
@@ -2100,14 +2076,11 @@ pub enum UiAction {
     MemoryKind(String),
     MemorySearch,
     ClearMemorySearch,
-    NudgeDirector,
-    ThemeBox,
-    DraftQuestline,
-    ApplyQuestline,
-    DiscardDraft,
     CloseDialogue,
-    /// Switch the game language (the client's text and what NPCs say).
-    Language,
+    /// The Settings menu (game language).
+    SettingsMenu,
+    /// Switch the game language (the client's text and what NPCs say) to this code.
+    SetLanguage(&'static str),
     /// Turn a Relations card over: how this person sees the others.
     RelationCard(String),
     RelationsBack,
@@ -2274,9 +2247,19 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 net.fetch_blueprints();
             }
         }
-        UiAction::Language => {
-            crate::i18n::set_language(crate::i18n::next_language());
-            net.sync_language();
+        UiAction::SettingsMenu => {
+            if ui.menu.as_ref().is_some_and(|m| m.title == "Settings") {
+                ui.menu = None;
+            } else {
+                ui.open_settings_menu();
+            }
+        }
+        UiAction::SetLanguage(code) => {
+            if crate::i18n::language() != code {
+                crate::i18n::set_language(code);
+                net.sync_language();
+            }
+            ui.open_settings_menu(); // stays open, the new language marked
         }
         UiAction::Map => {
             ui.menu = None;
@@ -2332,7 +2315,6 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
         }
         UiAction::CloseHistory => {
             ui.history = None;
-            ui.director = None;
         }
         UiAction::NpcPage(page) => {
             if let Some(view) = ui.history.as_mut() {
@@ -2373,57 +2355,6 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 view.mind_fetch = None;
             }
         }
-        UiAction::TabNpcs => {
-            ui.director = None;
-            if ui.history.is_none() {
-                if let Some(name) = npc_names(world).into_iter().next() {
-                    ui.history = Some(HistoryView::new(name));
-                }
-            }
-        }
-        UiAction::TabDirector => {
-            ui.history = None;
-            ui.menu = None;
-            ui.world_map = None;
-            if ui.director.is_none() {
-                ui.director = Some(DirectorView::default());
-            }
-        }
-        UiAction::NudgeDirector => {
-            net.nudge_director();
-            ui.toast("The director will make a move on the next tick (if NPCs are running).");
-            if let Some(view) = ui.director.as_mut() {
-                view.last_fetch = None;
-            }
-        }
-        UiAction::ThemeBox => {
-            if let Some(view) = ui.director.as_mut() {
-                view.typing_theme = !view.typing_theme;
-            }
-        }
-        UiAction::DraftQuestline => {
-            if let Some(view) = ui.director.as_mut() {
-                if !view.drafting {
-                    view.drafting = true;
-                    view.typing_theme = false;
-                    view.draft = None;
-                    net.draft_questline(view.theme.trim());
-                }
-            }
-        }
-        UiAction::ApplyQuestline => {
-            if let Some(view) = ui.director.as_mut() {
-                if view.draft.as_ref().is_some_and(|d| d.ok) && !view.applying {
-                    view.applying = true;
-                    net.apply_questline();
-                }
-            }
-        }
-        UiAction::DiscardDraft => {
-            if let Some(view) = ui.director.as_mut() {
-                view.draft = None;
-            }
-        }
         UiAction::CloseDialogue => {
             if ui.dialogue.as_ref().is_some_and(|d| !d.waiting && !d.chat) {
                 ui.dialogue = None;
@@ -2442,7 +2373,7 @@ pub fn update_toolbar(
 ) {
     let Ok(bar) = bar.single() else { return };
     let bag = world.held_items().len();
-    let signature = format!("{}|{bag}|{}", world.online, crate::i18n::language());
+    let signature = format!("{}|{bag}", world.online);
     if *shown == signature {
         return;
     }
@@ -2463,9 +2394,9 @@ pub fn update_toolbar(
         icon_button(p, i(Icon::Heart), "Relations", UiAction::Relations, false);
         icon_button(p, i(Icon::Flag), "Factions", UiAction::Factions, false);
         icon_button(p, i(Icon::Disk), "Save", UiAction::SaveMenu, false);
-        // NPC minds, the director, run / pause, +1h, worlds: one level down
+        // NPC minds, run / pause, +1h, worlds: one level down
         icon_button(p, i(Icon::Dial), "Debug", UiAction::DebugMenu, false);
-        icon_button(p, i(Icon::Globe), crate::i18n::switch_label(), UiAction::Language, false);
+        icon_button(p, i(Icon::Gear), "Settings", UiAction::SettingsMenu, false);
     });
 }
 
@@ -2592,6 +2523,8 @@ pub fn update_history_panel(
     mut ui: ResMut<UiState>,
     world: Res<WorldSnapshot>,
     mut panel: Query<(Entity, &mut Visibility), With<HistoryPanel>>,
+    plan_frame: Query<&ComputedNode, With<PlanFrame>>,
+    plan_content: Query<&ComputedNode, With<PlanContent>>,
     mut shown: Local<String>,
 ) {
     let Ok((entity, mut vis)) = panel.single_mut() else {
@@ -2607,10 +2540,28 @@ pub fn update_history_panel(
     };
     set_visible(&mut vis, true);
     if view.page != NpcPage::History {
-        let rows = view.mind.as_ref().map_or(0, |d| d.memories.len().max(d.knows.seen.len()));
-        view.scroll = view.scroll.min(rows.saturating_sub(1));
+        if view.page == NpcPage::Plan {
+            // Stop with the end in view (sizes are 0 until a fresh page has been laid out).
+            if let (Ok(frame), Ok(content)) = (plan_frame.single(), plan_content.single()) {
+                if content.size.y > 0.0 {
+                    let over = (content.size.y - frame.size.y).max(0.0) * content.inverse_scale_factor;
+                    view.scroll = view.scroll.min((over / PLAN_SCROLL).ceil() as usize);
+                }
+            }
+            let columns = view.mind.as_ref().map_or(0, |m| plan_columns(&m.planning.rows));
+            view.pan = view.pan.min(columns.saturating_sub(PLAN_COLUMNS));
+        } else {
+            let rows = view.mind.as_ref().map_or(0, |d| d.memories.len().max(d.knows.seen.len()));
+            view.scroll = view.scroll.min(rows.saturating_sub(1));
+        }
         let body = world.character(&view.name).cloned();
-        let signature = format!("{}|{}", mind_signature(view), body.as_ref().map(body_signature).unwrap_or_default());
+        let plan = if view.page == NpcPage::Plan { view.data.as_ref().map(plan_signature) } else { None };
+        let signature = format!(
+            "{}|{}|{}",
+            mind_signature(view),
+            body.as_ref().map(body_signature).unwrap_or_default(),
+            plan.unwrap_or_default()
+        );
         if *shown == signature {
             return;
         }
@@ -2618,10 +2569,11 @@ pub fn update_history_panel(
         let view = &*view;
         commands.entity(entity).despawn_related::<Children>();
         commands.entity(entity).with_children(|p| {
-            tab_row(p, false);
+            title_row(p);
             npc_header(p, &view.name, view.page);
             match view.page {
                 NpcPage::Profile => profile_page(p, view, body.as_ref()),
+                NpcPage::Plan => plan_page(p, view),
                 NpcPage::Schedule => schedule_page(p, view),
                 NpcPage::Todo => todo_page(p, view),
                 NpcPage::Contracts => contracts_page(p, view),
@@ -2657,7 +2609,7 @@ pub fn update_history_panel(
     let view = &*view;
     commands.entity(entity).despawn_related::<Children>();
     commands.entity(entity).with_children(|p| {
-        tab_row(p, false);
+        title_row(p);
         npc_header(p, &name, view.page);
         p.spawn((
             Text::new("Newest first. Click an entry to see what was said and why; scroll with the wheel."),
@@ -2766,8 +2718,7 @@ pub fn chat_typing(
     use bevy::window::Ime;
 
     let chatting = ui.dialogue.as_ref().is_some_and(|d| d.chat);
-    let searching = ui.history.as_ref().is_some_and(|v| v.searching)
-        || ui.director.as_ref().is_some_and(|v| v.typing_theme);
+    let searching = ui.history.as_ref().is_some_and(|v| v.searching);
     if let Ok(mut window) = windows.single_mut() {
         if window.ime_enabled != (chatting || searching) {
             window.ime_enabled = chatting || searching;
@@ -2984,54 +2935,14 @@ fn entry_reason_line(e: &HistoryEntry, max: usize) -> String {
     trim_line(&parts.join("  ·  "), max)
 }
 
-/// Director tab state: what the server last said, plus a questline draft being reviewed.
-#[derive(Default)]
-pub struct DirectorView {
-    pub data: Option<DirectorData>,
-    pub error: String,
-    pub in_flight: bool,
-    pub last_fetch: Option<Instant>,
-    pub draft: Option<DraftSummary>,
-    pub drafting: bool,
-    pub applying: bool,
-    pub scroll: usize,
-    /// What the player wants the questline to be about, and whether its box has the keyboard.
-    pub theme: String,
-    pub typing_theme: bool,
-}
-
-const DIRECTOR_POLL: Duration = Duration::from_secs(2);
-
-/// "NPCs | Director" tabs at the top of the big panel.
-fn tab_row(p: &mut ChildSpawnerCommands, director: bool) {
-    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(4), margin: UiRect::bottom(px(6)), ..default() })
+/// The big panel's title and its Close button.
+fn title_row(p: &mut ChildSpawnerCommands) {
+    p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, margin: UiRect::bottom(px(6)), ..default() })
         .with_children(|row| {
-            button(row, "People", UiAction::TabNpcs, 15.0, !director, false);
-            button(row, "Director", UiAction::TabDirector, 15.0, director, false);
+            row.spawn((Text::new("People"), TextFont { font_size: 18.0, ..default() }, TextColor(TITLE)));
             row.spawn(Node { flex_grow: 1.0, ..default() });
             button(row, "Close", UiAction::CloseHistory, 15.0, false, false);
         });
-}
-
-/// Re-fetch the director tab every couple of seconds while it is open.
-pub fn poll_director(net: Res<NetBridge>, mut ui: ResMut<UiState>) {
-    let Some(view) = ui.director.as_mut() else { return };
-    if view.in_flight || view.last_fetch.is_some_and(|t| t.elapsed() < DIRECTOR_POLL) {
-        return;
-    }
-    view.in_flight = true;
-    view.last_fetch = Some(Instant::now());
-    net.fetch_director();
-}
-
-/// Mouse wheel scrolls the director tab (one line-group per notch).
-pub fn director_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiState>) {
-    let Some(view) = ui.director.as_mut() else { return };
-    if scroll.delta.y > 0.0 {
-        view.scroll = view.scroll.saturating_sub(1);
-    } else if scroll.delta.y < 0.0 {
-        view.scroll += 1;
-    }
 }
 
 pub(crate) fn section(p: &mut ChildSpawnerCommands, title: &str) {
@@ -3045,276 +2956,6 @@ pub(crate) fn section(p: &mut ChildSpawnerCommands, title: &str) {
 
 pub(crate) fn line(p: &mut ChildSpawnerCommands, text: String, color: Color, size: f32) {
     p.spawn((Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color)));
-}
-
-fn director_signature(view: &DirectorView) -> String {
-    let Some(d) = view.data.as_ref() else {
-        return format!("loading|{}|{}", view.error, view.scroll);
-    };
-    let lines = |v: &Vec<crate::net::DirectorLine>| v.iter().map(|l| format!("{}{}", l.clock, l.line)).collect::<Vec<_>>().join(";");
-    let quests: Vec<String> = d
-        .questlines
-        .iter()
-        .map(|q| format!("{}{}{}", q.title, q.state, q.stages.iter().map(|s| s.state.as_str()).collect::<String>()))
-        .collect();
-    format!(
-        "{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}",
-        d.market.iter().map(|m| format!("{}{}{}", m.kind, m.price, m.supply)).collect::<String>()
-            + &d.requests.iter().map(|r| r.line.clone()).collect::<String>(),
-        d.mode,
-        d.thinking,
-        d.arc,
-        d.next_clock,
-        d.next_in_hours.map(|h| (h * 4.0) as i32),
-        lines(&d.beats),
-        lines(&d.conflicts),
-        lines(&d.tensions),
-        lines(&d.chronicle),
-        quests.join(";"),
-        view.error,
-        view.drafting,
-        view.applying,
-        view.draft.as_ref().map(|dr| format!(
-            "{}{}{}",
-            dr.lines.join(";"),
-            dr.sections.iter().map(|s| s.lines.join(";")).collect::<String>(),
-            dr.problems.join(";")
-        )),
-        format!("{}{}", view.theme, view.typing_theme),
-        view.scroll,
-    )
-}
-
-pub fn update_director_panel(
-    mut commands: Commands,
-    ui: Res<UiState>,
-    mut panel: Query<(Entity, &mut Visibility), With<DirectorPanel>>,
-    mut shown: Local<String>,
-) {
-    let Ok((entity, mut vis)) = panel.single_mut() else { return };
-    let Some(view) = ui.director.as_ref() else {
-        set_visible(&mut vis, false);
-        if !shown.is_empty() {
-            shown.clear();
-            commands.entity(entity).despawn_related::<Children>();
-        }
-        return;
-    };
-    set_visible(&mut vis, true);
-    let signature = director_signature(view);
-    if *shown == signature {
-        return;
-    }
-    *shown = signature;
-    commands.entity(entity).despawn_related::<Children>();
-    commands.entity(entity).with_children(|p| {
-        tab_row(p, true);
-        // Everything below scrolls with the wheel.
-        p.spawn(Node {
-            flex_direction: FlexDirection::Column,
-            top: px(-(view.scroll as f32) * 48.0),
-            ..default()
-        })
-        .with_children(|body| director_body(body, view));
-    });
-}
-
-fn director_body(p: &mut ChildSpawnerCommands, view: &DirectorView) {
-    if !view.error.is_empty() {
-        line(p, view.error.clone(), Color::srgb(0.95, 0.5, 0.45), 14.0);
-    }
-    let Some(d) = view.data.as_ref() else {
-        line(p, "Loading...".into(), MUTED, 15.0);
-        return;
-    };
-
-    // The storyteller: where the story is going, when it acts next.
-    let mode = match d.mode.as_str() {
-        "llm" => "LLM storyteller",
-        "template" => "template storyteller (no LLM: run NPCs in LLM mode for a real one)",
-        _ => "not running - start the NPCs to wake the storyteller",
-    };
-    line(p, format!("Storyteller: {mode}"), MUTED, 14.0);
-    let arc = if d.arc.is_empty() { "(no story arc yet)" } else { d.arc.as_str() };
-    line(p, format!("Story so far: {arc}"), TEXT, 17.0);
-    if d.thinking {
-        line(p, "The storyteller is thinking about the next move...".into(), SAID, 14.0);
-    } else if let Some(hours) = d.next_in_hours {
-        line(p, format!("Next move around {} (in {:.1} game hours)", d.next_clock, hours), MUTED, 14.0);
-    }
-    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6), margin: UiRect::top(px(4)), ..default() })
-        .with_children(|row| {
-            if d.mode != "off" {
-                button(row, "Make a move now", UiAction::NudgeDirector, 14.0, false, false);
-            }
-        });
-
-    // Story threads: what the storyteller is developing, and how far each has come.
-    section(p, "Story threads");
-    if d.threads.is_empty() {
-        line(p, "  (none yet - they grow out of what people say and do)".into(), MUTED, 14.0);
-    }
-    for t in &d.threads {
-        let open = t.status == "open";
-        let status = match t.status.as_str() {
-            "open" => String::new(),
-            other => format!("  [{other}]"),
-        };
-        line(p, format!("  {}{status}", t.title), if open { TEXT } else { MUTED }, 16.0);
-        let mut about = Vec::new();
-        if !t.stakes.is_empty() {
-            about.push(format!("at stake: {}", t.stakes));
-        }
-        if !t.people.is_empty() {
-            about.push(format!("with {}", t.people.join(", ")));
-        }
-        match t.questline.as_str() {
-            "" | "-" => {}
-            "(being written)" => about.push("a questline is being written from it".to_string()),
-            q => about.push(format!("became the questline: {q}")),
-        }
-        if !about.is_empty() {
-            line(p, format!("    {}", trim_line(&about.join("; "), 220)), MUTED, 13.0);
-        }
-        if open {
-            for n in t.notes.iter().rev().take(3).collect::<Vec<_>>().into_iter().rev() {
-                line(p, format!("    - {}", trim_line(n, 200)), SAID, 13.0);
-            }
-        }
-    }
-
-    // The quest designer: a whole questline with its own places, people and items.
-    section(p, "Quest designer");
-    line(
-        p,
-        "Writes a complete questline - new places, people (with their own day), items, clues and stages - \
-         then checks with the planner that it can really be finished.".into(),
-        MUTED,
-        13.0,
-    );
-    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6), margin: UiRect::top(px(4)), ..default() })
-        .with_children(|row| {
-            let caret = if view.typing_theme { "|" } else { "" };
-            let theme = if view.theme.is_empty() && !view.typing_theme {
-                "Theme (optional): click and type, e.g. a missing child".to_string()
-            } else {
-                format!("Theme: {}{caret}", view.theme)
-            };
-            button(row, theme, UiAction::ThemeBox, 14.0, view.typing_theme, false);
-            let label = if view.drafting { "Designing... (a minute or two)" } else { "Design a questline" };
-            button(row, label, UiAction::DraftQuestline, 14.0, view.drafting, false);
-        });
-
-    // A questline draft to review before it goes into the world.
-    if let Some(draft) = view.draft.as_ref() {
-        let tries = draft.attempts.map(|n| format!(", {n} tries")).unwrap_or_default();
-        section(p, &if draft.ok {
-            format!("Draft: checked, it can be completed{tries}")
-        } else {
-            format!("Draft: could not make it work{tries}")
-        });
-        if !draft.title.is_empty() {
-            line(p, format!("  {}", draft.title), SAID, 17.0);
-        }
-        if !draft.premise.is_empty() {
-            line(p, format!("  {}", draft.premise), TEXT, 14.0);
-        }
-        if !draft.hook.is_empty() {
-            line(p, format!("  How it starts: {}", draft.hook), MUTED, 13.0);
-        }
-        for sec in &draft.sections {
-            line(p, format!("  {}", sec.title), TITLE, 14.0);
-            for text in &sec.lines {
-                let color = if text.starts_with("    ") { MUTED } else { TEXT };
-                line(p, format!("    {text}"), color, 13.0);
-            }
-        }
-        for problem in &draft.problems {
-            line(p, format!("  Problem: {problem}"), Color::srgb(0.95, 0.6, 0.5), 13.0);
-        }
-        p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6), margin: UiRect::top(px(4)), ..default() })
-            .with_children(|row| {
-                if draft.ok {
-                    let label = if view.applying { "Adding..." } else { "Add to the world" };
-                    button(row, label, UiAction::ApplyQuestline, 14.0, true, false);
-                }
-                button(row, "Discard", UiAction::DiscardDraft, 14.0, false, false);
-            });
-    }
-
-    section(p, "Questlines");
-    if d.questlines.is_empty() {
-        line(p, "  (none yet - write one above)".into(), MUTED, 14.0);
-    }
-    for q in &d.questlines {
-        line(p, format!("  {}  [{}]", q.title, q.state), SAID, 15.0);
-        if !q.premise.is_empty() {
-            line(p, format!("    {}", trim_line(&q.premise, 220)), MUTED, 13.0);
-        }
-        for s in &q.stages {
-            let mark = match s.state.as_str() {
-                "done" => "[x]",
-                "current" => "[>]",
-                _ => "[ ]",
-            };
-            let giver = if s.giver.is_empty() { String::new() } else { format!("  (from {})", s.giver) };
-            let color = if s.state == "done" { MUTED } else { TEXT };
-            line(p, format!("    {mark} {}{giver}: {}", s.title, s.objective), color, 14.0);
-        }
-    }
-
-    section(p, "Requests");
-    if d.requests.is_empty() {
-        line(p, "  (nobody has asked for help)".into(), MUTED, 14.0);
-    }
-    for r in &d.requests {
-        line(p, format!("  {}", r.line), TEXT, 13.0);
-    }
-
-    section(p, "Economy");
-    if d.market.is_empty() {
-        line(p, "  (no prices yet - they are set every game hour while NPCs run)".into(), MUTED, 14.0);
-    }
-    for m in &d.market {
-        let trend = match m.trend.as_str() {
-            "up" => "  rising",
-            "down" => "  falling",
-            _ => "",
-        };
-        let color = if m.factor > 1.3 { SAID } else if m.factor < 0.8 { MUTED } else { TEXT };
-        line(
-            p,
-            format!("  {:<14} {:>3} coins  (x{:.1})  {} around  demand {:.1}{trend}", m.kind, m.price, m.factor, m.supply, m.demand),
-            color,
-            13.0,
-        );
-    }
-
-    section(p, "Recent moves");
-    if d.beats.is_empty() {
-        line(p, "  (nothing yet)".into(), MUTED, 14.0);
-    }
-    for b in &d.beats {
-        line(p, format!("  {}   {}", b.clock, trim_line(&b.line, 200)), TEXT, 14.0);
-    }
-
-    section(p, "Conflicts");
-    if d.conflicts.is_empty() && d.tensions.is_empty() {
-        line(p, "  (everyone gets along, for now)".into(), MUTED, 14.0);
-    }
-    for c in &d.conflicts {
-        line(p, format!("  {}   {}", c.clock, c.line), TEXT, 14.0);
-    }
-    for t in &d.tensions {
-        line(p, format!("  grudge: {}", t.line), MUTED, 14.0);
-    }
-
-    if !d.chronicle.is_empty() {
-        section(p, "Village news");
-        for c in &d.chronicle {
-            line(p, format!("  {}   {}", c.clock, trim_line(&c.line, 200)), TEXT, 14.0);
-        }
-    }
 }
 
 const MIND_POLL: Duration = Duration::from_secs(3);
@@ -3331,6 +2972,7 @@ fn npc_header(p: &mut ChildSpawnerCommands, name: &str, page: NpcPage) {
             row.spawn(Node { width: px(16), ..default() });
             for (label, which) in [
                 ("Profile", NpcPage::Profile),
+                ("Plan", NpcPage::Plan),
                 ("Schedule", NpcPage::Schedule),
                 ("To-do", NpcPage::Todo),
                 ("Contracts", NpcPage::Contracts),
@@ -3357,22 +2999,16 @@ pub fn poll_mind(net: Res<NetBridge>, mut ui: ResMut<UiState>) {
     net.fetch_mind(&view.name, &view.mind_query, &view.mind_kind);
 }
 
-/// Typing into a text box: the memory search or the questline theme
-/// (letters, IME, Backspace; Enter / Esc finishes).
+/// Typing into the memory search box (letters, IME, Backspace; Enter / Esc finishes).
 pub fn mind_search_typing(
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     mut ime: MessageReader<bevy::window::Ime>,
     mut ui: ResMut<UiState>,
 ) {
-    // Which box has the keyboard: the memory search or the questline theme.
     if let Some(view) = ui.history.as_mut().filter(|v| v.searching) {
         if type_into(&mut keys, &mut ime, &mut view.mind_query, 80) {
             view.searching = false;
             view.mind_fetch = None;
-        }
-    } else if let Some(view) = ui.director.as_mut().filter(|v| v.typing_theme) {
-        if type_into(&mut keys, &mut ime, &mut view.theme, 160) {
-            view.typing_theme = false;
         }
     } else {
         keys.clear();
@@ -3437,9 +3073,11 @@ fn mind_signature(view: &HistoryView) -> String {
             a.owed.join(";"),
             a.error
         );
+        let planning = format!("{:?}", d.planning);
         let stuck: Vec<String> = k.stuck.iter().map(|s| format!("{}{}", s.goal, s.missing)).collect();
         format!(
-            "{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}",
+            planning,
             stuck.join(";"),
             profile.join(";"),
             routine.join(";"),
@@ -3455,8 +3093,8 @@ fn mind_signature(view: &HistoryView) -> String {
         )
     });
     format!(
-        "{}|{:?}|{}|{}|{}|{}|{}|{:?}",
-        view.name, view.page, view.mind_kind, view.mind_query, view.searching, view.mind_error,
+        "{}|{:?}|{}|{}|{}|{}|{}|{}|{:?}",
+        view.name, view.page, view.pan, view.mind_kind, view.mind_query, view.searching, view.mind_error,
         view.scroll, data
     )
 }
@@ -3690,7 +3328,7 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&
                 line(b, f.value.clone(), TEXT, 15.0);
             });
     }
-    line(p, "Schedule, to-do list and contracts: their own tabs above.".into(), MUTED, 12.0);
+    line(p, "Plan, schedule, to-do list and contracts: their own tabs above.".into(), MUTED, 12.0);
 }
 
 /// The mind data the Schedule / To-do / Contracts tabs read, or a "Loading..." / error line.
@@ -3717,6 +3355,296 @@ fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
         line(p, format!(" {mark} {}   {} - {}{notes}", s.hours, s.r#where, s.what), color, 14.0);
     }
     line(p, "The routine is a default: news, requests and emergencies can make them do something else.".into(), MUTED, 12.0);
+}
+
+/// Pixels one wheel notch moves the Plan tab.
+const PLAN_SCROLL: f32 = 48.0;
+
+/// Columns of the plan graph that fit in the panel; deeper chains are reached with Shift + wheel.
+const PLAN_COLUMNS: usize = 5;
+/// The panel's inside and the gap between two columns (the lines live there), in % of the window width.
+const PLAN_WIDTH: f32 = 66.0;
+const PLAN_GAP: f32 = 3.0;
+
+#[derive(Component)]
+pub struct PlanFrame;
+#[derive(Component)]
+pub struct PlanContent;
+
+fn plan_columns(rows: &[crate::net::PlanRow]) -> usize {
+    rows.iter().map(|r| r.depth + 1).max().unwrap_or(0)
+}
+
+/// Plan tab: the plan in hand as a chain of steps, everything they mean to do as a graph (each thing
+/// is joined to what it waits for, followed into other people's lists), and how they last decided.
+fn plan_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+    let Some(data) = mind_or_wait(p, view) else { return };
+    p.spawn((
+        Node { width: percent(100), flex_grow: 1.0, flex_basis: px(0), min_height: px(0), overflow: Overflow::clip(), ..default() },
+        PlanFrame,
+    ))
+        .with_children(|frame| {
+            frame
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        width: percent(100),
+                        height: Val::Auto,
+                        flex_shrink: 0.0,
+                        align_self: AlignSelf::FlexStart,
+                        top: px(-(view.scroll as f32) * PLAN_SCROLL),
+                        ..default()
+                    },
+                    PlanContent,
+                ))
+                .with_children(|p| plan_body(p, view, &data.planning));
+        });
+}
+
+fn plan_body(p: &mut ChildSpawnerCommands, view: &HistoryView, planning: &crate::net::PlanningView) {
+    let d = &planning.decision;
+    if let Some(h) = view.data.as_ref() {
+        if !h.goal_line.is_empty() {
+            line(p, format!("Right now: wants to {}.", h.goal_line), TEXT, 15.0);
+        }
+        if !h.goal_reason.is_empty() {
+            line(p, format!("Why: {}", trim_line(&h.goal_reason, 200)), MUTED, 13.0);
+        }
+        plan_chain(p, h, &d.later);
+    }
+    if !d.error.is_empty() {
+        line(p, format!("Planning failed: {}", trim_line(&d.error, 300)), STUCK, 13.0);
+    }
+
+    section(p, "Goals and what they depend on");
+    plan_legend(p);
+    if planning.rows.is_empty() && planning.error.is_empty() {
+        line(p, "  (nothing on their list)".into(), MUTED, 14.0);
+    }
+    let columns = plan_columns(&planning.rows);
+    if columns > PLAN_COLUMNS {
+        line(p, "Shift + wheel: move sideways.".into(), MUTED, 12.0);
+    }
+    let card = PLAN_WIDTH / columns.clamp(3, PLAN_COLUMNS) as f32 - PLAN_GAP;
+    p.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::FlexStart,
+        row_gap: px(8),
+        margin: UiRect { left: vw(-(view.pan as f32) * (card + PLAN_GAP)), top: px(4), ..default() },
+        ..default()
+    })
+    .with_children(|p| {
+        for goal in plan_branches(&planning.rows) {
+            plan_branch(p, goal, card);
+        }
+    });
+    if !planning.error.is_empty() {
+        line(p, format!("(could not read all of it: {})", planning.error), MUTED, 12.0);
+    }
+
+    section(p, "Last decision");
+    if d.triggers.is_empty() && d.options.is_empty() {
+        line(p, "  (nothing yet - start the NPCs from Debug, or press P)".into(), MUTED, 14.0);
+    }
+    if !d.mode.is_empty() {
+        let how = match d.mode.as_str() {
+            "llm" => "Decided with the language model",
+            "intent" => "Went on with something on their list",
+            _ => "Decided by the rules",
+        };
+        line(p, how.into(), MUTED, 13.0);
+    }
+    for t in &d.triggers {
+        line(p, format!("because: {}", trim_line(t, 240)), MUTED, 13.0);
+    }
+    p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), margin: UiRect::top(px(4)), ..default() })
+        .with_children(|p| {
+            for o in &d.options {
+                let color = if o.picked { DOING } else { FAINT };
+                p.spawn(card_node(vw(20), color, o.picked)).with_children(|b| {
+                    card_head(b, if o.picked { "Chosen" } else { "" }, &o.source, color);
+                    line(b, trim_line(&o.text, 120), if o.picked { TEXT } else { MUTED }, 13.0);
+                    if !o.reason.is_empty() {
+                        line(b, trim_line(&o.reason, 160), MUTED, 11.0);
+                    }
+                });
+            }
+        });
+}
+
+const STUCK: Color = Color::srgb(0.95, 0.50, 0.42);
+const WAITING: Color = Color::srgb(0.96, 0.74, 0.30);
+const DOING: Color = Color::srgb(0.45, 0.76, 1.0);
+const CAN_DO: Color = Color::srgb(0.56, 0.82, 0.52);
+const FAINT: Color = Color::srgba(0.66, 0.72, 0.74, 0.45);
+
+/// A box of the plan graph; its frame says how the thing stands.
+fn card_node(width: Val, color: Color, strong: bool) -> impl Bundle {
+    (
+        Node {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            width,
+            padding: UiRect::axes(px(8), px(5)),
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(6)),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BorderColor::all(color),
+        BackgroundColor(if strong { color.with_alpha(0.20) } else { Color::srgba(0.0, 0.0, 0.0, 0.28) }),
+    )
+}
+
+/// The small line on top of a box: what it is, how it stands.
+fn card_head(p: &mut ChildSpawnerCommands, tag: &str, state: &str, color: Color) {
+    if tag.is_empty() && state.is_empty() {
+        return;
+    }
+    p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(6), ..default() }).with_children(|r| {
+        for (text, color) in [(tag, MUTED), (state, color)] {
+            if !text.is_empty() {
+                line(r, text.into(), color, 11.0);
+            }
+        }
+    });
+}
+
+/// The plan in hand, left to right: done, doing, still to do, and roughly what follows.
+fn plan_chain(p: &mut ChildSpawnerCommands, data: &History, later: &[String]) {
+    if data.steps.is_empty() {
+        line(p, "No plan right now.".into(), MUTED, 14.0);
+        return;
+    }
+    let steps = data.steps.iter().map(|s| match s.state.as_str() {
+        "done" => ("done", s.line.as_str(), FAINT),
+        "current" => ("doing it now", s.line.as_str(), DOING),
+        _ => ("", s.line.as_str(), CAN_DO),
+    });
+    let later = later.iter().map(|t| ("Then, roughly", t.as_str(), FAINT));
+    p.spawn(Node { flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, row_gap: px(6), margin: UiRect::top(px(6)), ..default() })
+        .with_children(|p| {
+            for (i, (state, text, color)) in steps.chain(later).enumerate() {
+                // The line belongs to the box after it, so both wrap together.
+                p.spawn(Node { align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                    if i > 0 {
+                        p.spawn((Node { width: px(16), height: px(2), ..default() }, BackgroundColor(FAINT)));
+                    }
+                    let now = color == DOING;
+                    p.spawn(card_node(Val::Auto, color, now)).with_children(|b| {
+                        card_head(b, "", state, color);
+                        line(b, trim_line(text, 60), if color == FAINT { MUTED } else { TEXT }, 13.0);
+                        if let Some(progress) = data.now.progress.filter(|_| now) {
+                            line(b, progress_bar(progress), DOING, 11.0);
+                        }
+                    });
+                });
+            }
+        });
+}
+
+/// What the colours of the graph mean.
+fn plan_legend(p: &mut ChildSpawnerCommands) {
+    p.spawn(Node { flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+        line(r, "Each box waits for the ones joined to its right.".into(), MUTED, 12.0);
+        for (text, color) in [("doing it now", DOING), ("can be done", CAN_DO), ("waiting", WAITING), ("stuck", STUCK)] {
+            r.spawn((
+                Node { width: px(12), height: px(12), margin: UiRect::left(px(10)), border_radius: BorderRadius::all(px(3)), ..default() },
+                BackgroundColor(color),
+            ));
+            line(r, text.into(), MUTED, 12.0);
+        }
+    });
+}
+
+/// Rows in reading order -> one slice per top row (the row itself, then everything below it).
+fn plan_branches(rows: &[crate::net::PlanRow]) -> Vec<&[crate::net::PlanRow]> {
+    let mut out = Vec::new();
+    let mut rest = rows;
+    while let Some(top) = rest.first() {
+        let end = rest[1..].iter().position(|r| r.depth <= top.depth).map_or(rest.len(), |n| n + 1);
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// A box, and to its right the branches it waits for, each joined to it by a line.
+fn plan_branch(p: &mut ChildSpawnerCommands, rows: &[crate::net::PlanRow], width: f32) {
+    let Some((top, below)) = rows.split_first() else { return };
+    p.spawn(Node { align_items: AlignItems::Center, padding: UiRect::vertical(px(3)), ..default() }).with_children(|p| {
+        plan_card(p, top, width);
+        let branches = plan_branches(below);
+        if branches.is_empty() {
+            return;
+        }
+        p.spawn((Node { width: vw(PLAN_GAP / 2.0), height: px(2), ..default() }, BackgroundColor(FAINT)));
+        p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
+            let last = branches.len() - 1;
+            for (i, branch) in branches.into_iter().enumerate() {
+                p.spawn(Node { align_items: AlignItems::Stretch, ..default() }).with_children(|p| {
+                    elbow(p, i > 0, i < last, plan_state(&branch[0]).1);
+                    plan_branch(p, branch, width);
+                });
+            }
+        });
+    });
+}
+
+/// The line from the trunk to a branch, at half its height; `up` / `down`: the trunk goes on that way.
+fn elbow(p: &mut ChildSpawnerCommands, up: bool, down: bool, color: Color) {
+    let side = |on: bool| if on { px(2) } else { px(0) };
+    p.spawn(Node { flex_direction: FlexDirection::Column, width: vw(PLAN_GAP / 2.0), flex_shrink: 0.0, ..default() }).with_children(|p| {
+        let half = Node { flex_grow: 1.0, flex_basis: px(0), ..default() };
+        p.spawn((
+            Node { border: UiRect { left: side(up), bottom: px(2), ..default() }, ..half.clone() },
+            BorderColor { left: FAINT, bottom: color, ..BorderColor::DEFAULT },
+        ));
+        p.spawn((Node { border: UiRect { left: side(down), ..default() }, ..half }, BorderColor::all(FAINT)));
+    });
+}
+
+/// How a row stands: words and colour.
+fn plan_state(row: &crate::net::PlanRow) -> (&'static str, Color) {
+    match (row.kind.as_str(), row.state.as_str()) {
+        ("then", _) => ("", FAINT), // the tag says it already
+        ("clue", _) => ("", STUCK),
+        ("deal", _) => ("", WAITING),
+        (_, "current") => ("doing it now", DOING),
+        (_, "open") => ("can be done", CAN_DO),
+        (_, "waiting") => ("waiting", WAITING),
+        (_, "stuck") => ("stuck", STUCK),
+        (_, "aside") => ("set aside for now", FAINT),
+        (_, "done") => ("done", FAINT),
+        (_, "moot") => ("no longer needed", FAINT),
+        _ => ("", FAINT),
+    }
+}
+
+/// One box of the graph: what kind of thing, how it stands, whose it is; notes below.
+fn plan_card(p: &mut ChildSpawnerCommands, row: &crate::net::PlanRow, width: f32) {
+    let tag = match row.kind.as_str() {
+        "leg" => "Go there first",
+        "step" => "Do first",
+        "then" => "Then, roughly",
+        "clue" => "Missing",
+        "promise" => "Help coming",
+        "deal" => "Deal",
+        "term" => "Step",
+        _ => "Goal",
+    };
+    let (state, color) = plan_state(row);
+    let text_color = if color == FAINT { MUTED } else { TEXT };
+    p.spawn(card_node(vw(width), color, row.state == "current")).with_children(|b| {
+        card_head(b, tag, state, color);
+        if !row.who.is_empty() {
+            line(b, row.who.clone(), TITLE, 12.0);
+        }
+        line(b, trim_line(&row.text, 120), text_color, if row.depth == 0 { 14.0 } else { 13.0 });
+        for n in &row.notes {
+            line(b, trim_line(n, 120), MUTED, 11.0);
+        }
+    });
 }
 
 /// To-do tab: shifts, work, promises and things to fetch on their list.

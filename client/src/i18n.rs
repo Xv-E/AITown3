@@ -21,7 +21,7 @@ use regex::{Regex, RegexSet};
 /// Built-in tables, by language code.
 const BUILT_IN: &[(&str, &str)] = &[("zh", include_str!("../lang/zh.json"))];
 
-/// Languages the player can pick, in the order the switch cycles through them.
+/// Languages the player can pick, in the order Settings lists them.
 pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("zh", "中文")];
 
 /// Text that is shown as it is, never translated (speech, chat).
@@ -231,19 +231,6 @@ pub fn set_language(lang: &str) {
         }
     }
     save_language(lang);
-}
-
-/// The next language in [`LANGUAGES`] after the current one.
-pub fn next_language() -> &'static str {
-    let now = language();
-    let at = LANGUAGES.iter().position(|(code, _)| *code == now).unwrap_or(0);
-    LANGUAGES[(at + 1) % LANGUAGES.len()].0
-}
-
-/// The label for the switch: the language a click turns the game into.
-pub fn switch_label() -> &'static str {
-    let next = next_language();
-    LANGUAGES.iter().find(|(code, _)| *code == next).map_or("English", |(_, name)| name)
 }
 
 /// The server's table for `lang` (messages, content, the loaded world).
