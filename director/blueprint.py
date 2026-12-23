@@ -324,6 +324,8 @@ class FactSpec:
     secret_level: int = 0
     known_by: List[str] = field(default_factory=list)
     faction: Optional[str] = None  # 属于某势力的内情：只与自己人 / 盟友分享
+    # 说的是哪几类东西（["fish"]）：话里直接提到的会自动认出来，这里补认不出的（agent/leads.py）
+    tags: List[str] = field(default_factory=list)
 
     def normalized(self) -> "FactSpec":
         return FactSpec(
@@ -332,7 +334,14 @@ class FactSpec:
             secret_level=int(self.secret_level or 0),
             known_by=[_clean_name(x) for x in (self.known_by or []) if x],
             faction=_clean_name(self.faction) if self.faction else None,
+            tags=_tags(self.tags),
         )
+
+
+def _tags(raw: Any) -> List[str]:
+    """"fish, rod" / ["fish", "rod"] → 小写的类别名。"""
+    raw = raw.split(",") if isinstance(raw, str) else raw or []
+    return [str(k).strip().lower() for k in raw if str(k).strip()]
 
 
 @dataclass
@@ -341,6 +350,7 @@ class RumorSpec:
     text: str
     about: Optional[str] = None
     believed_by: List[str] = field(default_factory=list)
+    tags: List[str] = field(default_factory=list)  # 同 FactSpec.tags
 
     def normalized(self) -> "RumorSpec":
         return RumorSpec(
@@ -348,6 +358,7 @@ class RumorSpec:
             text=(self.text or "").strip(),
             about=_clean_name(self.about) if self.about else None,
             believed_by=[_clean_name(x) for x in (self.believed_by or []) if x],
+            tags=_tags(self.tags),
         )
 
 
@@ -1113,6 +1124,7 @@ class EventBlueprint:
                 secret_level=int(x.get("secret_level", 0) or 0),
                 known_by=list(x.get("known_by") or []),
                 faction=x.get("faction") or None,
+                tags=_tags(x.get("tags")),
             )
             for x in (data.get("facts") or [])
             if isinstance(x, dict)
@@ -1123,6 +1135,7 @@ class EventBlueprint:
                 text=str(x.get("text", "")),
                 about=x.get("about"),
                 believed_by=list(x.get("believed_by") or []),
+                tags=_tags(x.get("tags")),
             )
             for x in (data.get("rumors") or [])
             if isinstance(x, dict)

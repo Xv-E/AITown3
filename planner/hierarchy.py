@@ -154,6 +154,8 @@ def travel_table(snap: Snapshot, places: Iterable[str], sources: Optional[Iterab
                 locked.add((a, b))
             else:
                 table[(a, b)] = UNREACHABLE
+            if a != b and snap.doubt.get(b) and table[(a, b)] < UNREACHABLE:
+                table[(a, b)] += snap.doubt[b]
     return table, locked
 
 

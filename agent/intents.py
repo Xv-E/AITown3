@@ -62,9 +62,11 @@ def _view(todo: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _kept(goal: Dict[str, Any]) -> bool:
-    """值不值得记：找人聊不算；没写对象的目标（"Use item" 没说用什么）不是缺线索，是本来就办不了。"""
+    """值不值得记：随便找人聊不算，有话要说才记（顺着线索去打听的是别的事的一步，也不记）；没写对象的目标（"Use item" 没说用什么）不是缺线索，是本来就办不了。"""
     from goal_terms import missing_target
 
+    if goal.get("goal") == "Gain information" and goal.get("target_entity") and goal.get("topic"):
+        return not goal.get("about") and goal.get("source") != "story"
     return str(goal.get("goal") or "") not in SKIP_GOALS and not missing_target(goal)
 
 
@@ -354,8 +356,10 @@ def gap_text(gap: Dict[str, Any]) -> str:
         return f"the way I picked ({gap.get('what')}) can't get it all done"
     if kind == "find":
         return f"I don't know where to find {gap.get('what')}"
-    if kind == "explore":
-        return f"I haven't looked around {gap.get('what')} yet"
+    if kind in ("explore", "ask"):
+        import leads
+
+        return leads.lead_text(gap)
     if kind == "again":
         return f"I already went to {gap.get('what')} for this and nothing has changed since"
     return ""

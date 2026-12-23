@@ -45,6 +45,8 @@ class FakeWorld:
             return [{"name": n} for n in p["names"]]
         if "<-[:LOCATED_AT]-(p:Person)" in cypher:
             return [{"player": "Ash", "nx": 3, "ny": 3, "px": 4 if self.player_near else 40, "py": 3}]
+        if "f.mentions AS m" in cypher:  # leads.learned: who and what the fact is about
+            return []
         raise AssertionError(cypher)
 
     def link_entities(self, a, la, b, lb, rel):

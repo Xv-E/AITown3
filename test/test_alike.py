@@ -89,7 +89,7 @@ def _collect(monkeypatch, target, *, alike_map, kind_ok=True):
     monkeypatch.setattr(goal_planner, "_compiled_fallback",
                         lambda *a, **k: goal_planner.PlanResult(success=False, error="no plan found"))
     monkeypatch.setattr(goal_planner, "_maybe_prepend_heal", lambda world, who, plan: plan)
-    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None: object())
+    monkeypatch.setattr(item_chain, "load_world_view", lambda world, viewer=None, **_: object())
     take = [("take_out", ["Ren", "kind:produce", "Pantry", "Diner"])]
     monkeypatch.setattr(item_chain, "plan_obtain",
                         lambda view, who, ref: (take, "") if kind_ok else (None, "none anywhere"))
