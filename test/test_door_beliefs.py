@@ -99,18 +99,18 @@ def test_someone_who_knows_everything_sees_the_truth(packs):
 # ---------- 寻路（只有 move）和看门：假世界 ----------
 
 class Doors:
-    """一扇门 VaultDoor 在 Hall，通 Vault；locked 是真相，saw 是 Ada 的 SAW.locked（None = 没见过）。"""
+    """一扇门 VaultDoor 在 Hall，通 Vault；locked 是真相，saw 是 Ada 的 KNOWS.locked（None = 没见过）。"""
 
     def __init__(self, locked=True, saw=None):
         self.locked, self.saw, self.writes = locked, saw, []
 
     def run_query(self, q, **k):
-        if "MERGE (p)-[s:SAW]->(d)" in q:
+        if "MERGE (p)-[s:KNOWS]->(d)" in q:
             self.writes += k["rows"]
             for r in k["rows"]:
                 self.saw = r["locked"]
             return []
-        if "OPTIONAL MATCH (:Person {name: $me})-[s:SAW]->(d)" in q:
+        if "OPTIONAL MATCH (:Person {name: $me})-[s:KNOWS]->(d)" in q:
             if k["loc"] not in ("Hall", "Vault"):
                 return []
             return [{"door": "VaultDoor", "here": "Hall", "there": "Vault", "locked": self.locked, "believed": self.saw}]

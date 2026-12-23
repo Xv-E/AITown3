@@ -18,6 +18,7 @@
 
 reads(label('MarketGood')).
 reads(label('Item', [value, item_kind, price])).
+reads(rel('HAS_ITEM')).
 
 const(min_factor, 0.5).
 const(max_factor, 3.0).

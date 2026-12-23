@@ -70,7 +70,8 @@ class FakeWorld:
             node = src.get(p.get("name"))
             return [{"p": dict(node)}] if node else []
         if "RETURN p.tools AS t" in flat:
-            return [{"t": self.people.get(p["n"], {}).get("tools")}]
+            who = self.people.get(p["n"], {})
+            return [{"t": who.get("tools"), "player": bool(who.get("is_player"))}]
         if flat.startswith("MATCH (p:Person {name: $name})-[:LOCATED_AT]->(l:Location)"):
             loc = self.at.get(p["name"])
             return [{"loc": loc}] if loc else []
@@ -201,6 +202,10 @@ def test_decide_phase_has_no_acting_tools(world):
 
 def test_gate_env_and_per_npc(world, monkeypatch):
     monkeypatch.delenv("AITOWN3_NPC_TOOLS", raising=False)
+    assert tools_wanted(world, NPC, "talk") and tools_wanted(world, NPC, "decide"), "on by default"
+    assert tools_wanted(world, NPC, "open"), "the opening line counts as talk"
+    assert not tools_wanted(world, PLAYER, "talk"), "the player never uses NPC tools"
+    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "off")
     assert not tools_wanted(world, NPC, "talk")
     monkeypatch.setenv("AITOWN3_NPC_TOOLS", "talk")
     assert tools_wanted(world, NPC, "talk") and not tools_wanted(world, NPC, "decide")
@@ -577,7 +582,7 @@ def test_aside_says_what_was_looked_up_and_handed_over():
 def test_reply_is_one_line_even_if_the_model_gives_two(world, monkeypatch):
     """回话一次一句：prompt 只要 1 行（npc_lines_max），模型多给了也只留第一行。"""
     ds = _quiet_dialogue(monkeypatch)
-    monkeypatch.delenv("AITOWN3_NPC_TOOLS", raising=False)
+    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "off")
     two = json.dumps({"lines": [{"speaker": NPC, "text": "Fish balls are gone."},
                                 {"speaker": NPC, "text": "My old stall burned down, you know."}], "trust_delta": 0})
     seen = []
@@ -610,9 +615,9 @@ def test_dialogue_prefetch_cannot_act(world, monkeypatch):
     assert "given" not in out
 
 
-def test_dialogue_without_gate_is_unchanged(world, monkeypatch):
+def test_dialogue_with_tools_off_is_one_call(world, monkeypatch):
     ds = _quiet_dialogue(monkeypatch)
-    monkeypatch.delenv("AITOWN3_NPC_TOOLS", raising=False)
+    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "off")
     monkeypatch.setattr(npc_tools, "CHAT", lambda m, t: pytest.fail("tools are off"))
     monkeypatch.setattr(ds, "_invoke_dialogue_primary", lambda p: (REPLY, {"provider": "qwen"}))
     out = ds._llm_dialogue(world, PLAYER, NPC, STALL, player_message="hi")
@@ -695,3 +700,47 @@ def test_decision_falls_back_when_tool_answer_unusable(world, monkeypatch):
     out = decider._decide_single_shot(Agent())
     assert out["goal_data"]["reason"] == "old path"
     assert out["goal_data"]["metadata"]["tools"]["used_answer"] is False
+
+
+# ---------------------------------------------------------------------------
+# 开口那句：同一套工具，只查不做；查完提醒它把话说出口
+# ---------------------------------------------------------------------------
+
+def test_the_opening_line_only_looks_things_up(world, monkeypatch):
+    import dialogue_service as ds
+
+    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "talk")
+    line = json.dumps({"text": "Spare a moment, AhLok?", "mood": "calm"})
+    chat = Script([call("open_favors"), say(line)])
+    monkeypatch.setattr(npc_tools, "CHAT", chat)
+    run = ds._tool_turn(world, NPC, PLAYER, "PROMPT", phase="open", loop=_loop(world))
+    assert run.final == line and [c["tool"] for c in run.calls] == ["open_favors"]
+    tools = {t["function"]["name"] for t in chat.seen[0]["tools"]}
+    assert {"where_is", "check_item", "what_i_know", "check_bag", "look_around"} <= tools
+    assert not {"give_item", "give_cash"} & tools and not any(t.startswith("do_") for t in tools)
+    intro = chat.seen[0]["messages"][0]["content"]
+    assert "check_item says is not around" in intro and "To actually hand something over" not in intro
+    assert chat.seen[1]["messages"][-1]["content"].startswith(f"Now say your line to {PLAYER}")
+
+
+def test_the_player_gets_no_tools(world, monkeypatch):
+    import dialogue_service as ds
+
+    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "on")
+    monkeypatch.setattr(npc_tools, "CHAT", lambda m, t: pytest.fail("the player has no tools"))
+    assert ds._tool_turn(world, PLAYER, NPC, "PROMPT", phase="open") is None
+
+
+def test_a_reply_is_reminded_what_it_answers(world):
+    chat = Script([call("search_memory", query="stew"), say(REPLY)])
+    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, partner=PLAYER), chat=chat, native=True,
+                        final_note='Now answer what AhLok just said to you: "Any stew?"')
+    assert run.final == REPLY
+    assert chat.seen[1]["messages"][-1]["content"].startswith('Now answer what AhLok just said to you: "Any stew?"')
+
+
+def test_out_of_time_it_answers_without_tools(world):
+    chat = Script([say(REPLY)])
+    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, partner=PLAYER), chat=chat, native=True, time_budget=0)
+    assert run.final == REPLY and run.calls == []
+    assert chat.seen[0]["tools"] is None, "no tools offered once the budget is spent"

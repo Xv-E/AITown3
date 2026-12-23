@@ -394,12 +394,42 @@ def awaiting(world: Any, who: str) -> List[Tuple[Dict[str, Any], List[Dict[str, 
     return out
 
 
-def await_specs(world: Any, who: str) -> List[Dict[str, Any]]:
+UNRELIABLE_COST = 1.5  # 答应的人违约过一次，等他的那份多算几步（靠不住的人答应的东西，宁可自己去弄）
+UNRELIABLE_MAX = 3
+
+
+def broken_by(world: Any, who: str) -> int:
+    """who 违约过几笔约定（没办完就放下的）。"""
+    try:
+        rows = world.run_query("MATCH (c:Contract {kind: 'deal', status: 'broken'}) WHERE c.data CONTAINS $w "
+                               "RETURN c.data AS d", w=f'"broken_by": "{who}"') or []
+    except Exception:  # noqa: BLE001
+        return 0
+    return len(rows)
+
+
+def wait_cost(world: Any, deal: Dict[str, Any], who: str) -> float:
+    """等这笔办成算几步：答应的人违约过的，多算。"""
+    import deals
+
+    by = {str(t.get("by")) for t in deal.get("terms") or []
+          if t.get("kind") == "goal" and t.get("state") == deals.OPEN and t.get("by") != who}
+    worst = max((broken_by(world, b) for b in by), default=0)
+    return WAIT_COST + UNRELIABLE_COST * min(worst, UNRELIABLE_MAX)
+
+
+def await_specs(world: Any, who: str, *, besides: str = "") -> List[Dict[str, Any]]:
     """已经成交、还在等的约定 → 给规划器看的"等它办成"：没有前提，效果就是约定的目标（东西到手、力量到 6……）。
-    用到它的步骤排在它后面，不用的照常先做；比再下一单省（WAIT_COST），所以不会重复下单。还原成 await_deal。"""
+    用到它的步骤排在它后面，不用的照常先做；比再下一单省（WAIT_COST），所以不会重复下单。还原成 await_deal。
+    她清单上别的一条已经指望着的那笔不再给（同一份东西不排两件事；besides：正在规划的那条）。"""
+    import deps
+
+    taken = deps.claimed(world, who, besides=besides)
     out = []
     for deal, conds in awaiting(world, who):
-        out.append({"name": f"await--{_ident(str(deal['id']))}",
+        if str(deal["id"]) in taken:
+            continue
+        out.append({"name": f"await--{_ident(str(deal['id']))}", "cost": wait_cost(world, deal, who),
                     "params": [{"name": "c", "type": "Person", "source": "self"}],
                     "requires": [], "effects": [{"op": "achieve", "conditions": conds}],
                     "decode_as": {"action": AWAIT, "args": ["@c", str(deal["id"])]},
@@ -431,9 +461,11 @@ def step_cost(action: str, args: List[Any]) -> Optional[float]:
 
 
 def planning_actions(world: Any, who: str, conditions: List[Dict[str, Any]], *,
-                     weight: float = 1.0) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
+                     weight: float = 1.0, ask: bool = False, ask_from: Optional[str] = None,
+                     now: Optional[float] = None, todo_key: str = "") -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
     """这次规划临时加的合约动作和它们另加的代价：
       规则说她能做的那几笔（planning_deals）；
+      ask=True 时托人弄她要的东西（asking.py：当面托某人 / 挂委托板，各带一步"等它办成"；ask_from 只托这个人）；
       接委托板上别人的有偿委托（交那类东西给挂的人、拿到酬劳——挣钱和花钱排进同一个计划）。"""
     from content import get_content
 
@@ -441,16 +473,30 @@ def planning_actions(world: Any, who: str, conditions: List[Dict[str, Any]], *,
     specs: List[Dict[str, Any]] = []
     costs: Dict[str, float] = {}
     if DEAL in content.actions:
+        import deps
+
         for spec in planning_deals(world, who, weight=weight):
+            d = spec.get("deal") or {}
+            other = str(d.get("contractor") or "") if d.get("client") == who else str(d.get("client") or "")
+            mine = d.get("goal") if d.get("client") == who else []
+            if todo_key and mine and deps.would_refuse(world, who, todo_key, other, mine):
+                continue  # 为这条待办去跟他成交会绕回来（买他的东西再交给他）/ 托得太深：不给规划器
             specs.append(spec)
             costs[spec["name"]] = spec["deal"]["cost"]
             if spec.get("then") and AWAIT in content.actions:
                 specs.append(spec["then"])
                 costs[spec["then"]["name"]] = FREE_STEP  # 等的代价算在成交那一步里，这步连"一步"都不算
     if AWAIT in content.actions:
-        for spec in await_specs(world, who):
+        for spec in await_specs(world, who, besides=todo_key):
             specs.append(spec)
-            costs[spec["name"]] = WAIT_COST
+            costs[spec["name"]] = float(spec.get("cost") or WAIT_COST)
+    import asking
+
+    if ask:  # 点名了要托人（Get + method ask）才给：不然平面规划按步数会事事托人
+        asked, ask_costs = asking.planning_specs(world, who, conditions, now=now, ask_from=ask_from,
+                                                 todo_key=todo_key)
+        specs += asked
+        costs.update(ask_costs)
     give = content.actions.get("give")
     if give:
         import money

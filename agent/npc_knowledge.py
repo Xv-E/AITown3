@@ -1,5 +1,5 @@
 """
-NPC 知识包：从世界图加载 Fact / Rumor / 对听者有多亲近（关系档案现算），供 LLM 提示使用。
+NPC 知识包：从世界图加载她知道的事（Fact；传言是 rumor 的 Fact）/ 对听者有多亲近（关系档案现算），供 LLM 提示使用。
 不生成任何对话念白——台词一律由 LLM 返回。
 """
 
@@ -26,6 +26,7 @@ class NpcKnowledge:
     mood: str = "neutral"
     role: str = "npc"
     speech_style: str = ""
+    verbal_tic: str = ""         # 口癖（每句末尾带的词）
     secret_policy: str = "share_gossip"
     relationship: str = ""       # listener 对他来说是谁（关系档案的称呼，如 "an old friend"）；没给 listener 是 ""
     facts: List[Clue] = field(default_factory=list)
@@ -53,6 +54,7 @@ def load_npc_knowledge(
                coalesce(p.mood, 'neutral') AS mood,
                coalesce(p.role, 'npc') AS role,
                coalesce(p.speech_style, '') AS speech_style,
+               coalesce(p.verbal_tic, '') AS verbal_tic,
                coalesce(p.secret_policy, 'share_gossip') AS secret_policy
         LIMIT 1
         """,
@@ -65,6 +67,7 @@ def load_npc_knowledge(
         kb.mood = r.get("mood") or "neutral"
         kb.role = r.get("role") or "npc"
         kb.speech_style = r.get("speech_style") or ""
+        kb.verbal_tic = str(r.get("verbal_tic") or "").strip()
         kb.secret_policy = r.get("secret_policy") or "share_gossip"
     if listener and listener != name:
         try:
@@ -75,53 +78,19 @@ def load_npc_knowledge(
             kb.relationship = ""
 
     try:
-        frows = world.run_query(
-            """
-            MATCH (p:Person {name: $name})-[:KNOWS_FACT]->(f:Fact)
-            RETURN f.name AS name,
-                   coalesce(f.text, f.name) AS text,
-                   coalesce(f.secret_level, 0) AS secret_level
-            """,
-            name=name,
-        )
-        for fr in frows:
-            text = fr.get("text") or ""
-            fname = fr.get("name") or ""
-            if not text:
-                continue
-            kb.facts.append(
-                Clue(
-                    kind="fact",
-                    name=fname,
-                    text=text,
-                    secret_level=int(fr.get("secret_level") or 0),
-                )
-            )
-    except Exception:
-        pass
+        from knowledge import facts_of
 
-    try:
-        rrows = world.run_query(
-            """
-            MATCH (p:Person {name: $name})-[:BELIEVES]->(r:Rumor)
-            RETURN r.name AS name,
-                   coalesce(r.text, r.name) AS text
-            """,
-            name=name,
-        )
-        for rr in rrows:
-            text = rr.get("text") or ""
-            rname = rr.get("name") or ""
+        for f in facts_of(world, name):
+            text = f.get("text") or ""
             if not text:
                 continue
-            kb.rumors.append(
-                Clue(
-                    kind="rumor",
-                    name=rname,
-                    text=text,
-                    secret_level=0,
-                )
+            clue = Clue(
+                kind=f["kind"],
+                name=f["name"],
+                text=text,
+                secret_level=int(f.get("secret_level") or 0) if f["kind"] == "fact" else 0,
             )
+            (kb.rumors if f["kind"] == "rumor" else kb.facts).append(clue)
     except Exception:
         pass
 
@@ -132,19 +101,21 @@ def load_npc_knowledge(
 
 
 def _search_memories(memory, name: str, player_message: str, top_k: int = 5) -> List[str]:
+    from routine import memory_line
+
     snippets: List[str] = []
     query = (player_message or "").strip() or "recent conversation"
     try:
         hits = memory.search(name, query, top_k=top_k)
         for h in hits:
-            t = (h.get("text") or "").strip()
+            t = memory_line(h)
             if t:
                 snippets.append(t)
     except Exception:
         try:
             items = memory.list(name) or []
             for item in items[-top_k:]:
-                t = (item.get("text") or "").strip()
+                t = memory_line(item)
                 if t:
                     snippets.append(t)
         except Exception:
@@ -197,15 +168,9 @@ def person_knows_fact(world, person: str, fact_name: str) -> bool:
     if world is None or not person or not fact_name:
         return False
     try:
-        rows = world.run_query(
-            """
-            MATCH (p:Person {name: $p})-[:KNOWS_FACT]->(f:Fact {name: $f})
-            RETURN f.name AS n LIMIT 1
-            """,
-            p=person,
-            f=fact_name,
-        )
-        return bool(rows)
+        from knowledge import knows_fact
+
+        return knows_fact(world, person, fact_name)
     except Exception:
         return False
 
@@ -321,8 +286,9 @@ def transfer_facts_from_dialogue(
         if not fact_reflected_in_dialogue(clue, spoken):
             continue
         try:
-            world.link_entities(listener, "Person", fname, "Fact", "KNOWS_FACT")
-            gained.append(fname)
+            from knowledge import learn_facts
+
+            gained += learn_facts(world, listener, [fname], source=f"told:{npc_name}")
         except Exception:
             continue
     return gained

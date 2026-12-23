@@ -106,9 +106,9 @@ def test_nothing_lapses_by_itself_the_list_says_how_long_ago(town):
 
     todos.add(town, "Ada", "Keeper", "beans", now=0)
     assert todos.review(town, "Ada") == []  # 多久都不会自己过期：放不放弃由大模型定
-    assert todos.lines(town, "Ada", now=todos._hours(3.5)) == ["1. Get beans for Keeper (you promised Keeper, 3 hours ago)"]
-    assert todos.lines(town, "Ada", now=todos._hours(50)) == ["1. Get beans for Keeper (you promised Keeper, 2 days ago)"]
-    assert todos.lines(town, "Ada", now=1) == ["1. Get beans for Keeper (you promised Keeper, just now)"]
+    assert todos.lines(town, "Ada", now=todos._hours(3.5)) == ["1. Get beans for Keeper (you promised Keeper on Day 1 06:00, 3 hours ago)"]
+    assert todos.lines(town, "Ada", now=todos._hours(50)) == ["1. Get beans for Keeper (you promised Keeper on Day 1 06:00, 2 days ago)"]
+    assert todos.lines(town, "Ada", now=1) == ["1. Get beans for Keeper (you promised Keeper on Day 1 06:00, just now)"]
 
 
 def test_drop_takes_a_promise_off_but_not_her_work(town):
@@ -276,6 +276,32 @@ def test_work_comes_onto_the_list_and_off_it_once_seen_to(town):
     assert todos.lines(town, "Ada") == [
         "1. Get beans for Keeper (you promised Keeper)",
         f"2. {PLOTS['text'][0].upper()}{PLOTS['text'][1:]} (your work) — not now: outside your working hours"]
+
+
+def test_her_work_is_a_contract_she_gives_herself(town):
+    import todos
+
+    todos.sync_chores(town, "Ada", [MEAL], now=1)
+    [c] = contracts_of(town)
+    assert (c["kind"], c["from"], c["to"], c["status"]) == ("chore", "Ada", "Ada", "open")
+    assert town.props.get("Ada") is None  # 不再记在她身上
+    assert todos.owed_lines(town, "Ada") == []  # 自己给自己的不算别人欠她的
+    todos.sync_chores(town, "Ada", [], now=5)  # 做到了：同一个节点记成 done
+    assert [(c["status"]) for c in contracts_of(town)] == ["done"] and todos.load(town, "Ada") == []
+    todos.sync_chores(town, "Ada", [MEAL], now=9)  # 规则再列出来：还是那个节点，重新打开
+    [c] = contracts_of(town)
+    assert c["status"] == "open" and [t["key"] for t in todos.load(town, "Ada")] == [MEAL["key"]]
+
+
+def test_work_kept_on_her_in_an_old_save_moves_into_contracts(town):
+    import todos
+
+    old = {"type": "chore", "key": MEAL["key"], "text": MEAL["text"], "goal": MEAL["goal"], "since": 1}
+    town.props["Ada"] = json.dumps([old])
+    assert [t["key"] for t in todos.load(town, "Ada")] == [MEAL["key"]]
+    todos.save(town, "Ada", todos.load(town, "Ada"))
+    assert town.props["Ada"] is None and [c["kind"] for c in contracts_of(town)] == ["chore"]
+    assert [t["key"] for t in todos.load(town, "Ada")] == [MEAL["key"]]  # 搬过去了，不会读出两份
 
 
 def test_the_llm_picks_a_todo_by_number(loop):

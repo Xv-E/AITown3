@@ -154,7 +154,10 @@ def test_the_plan_shows_what_is_done_doing_and_left():
 
 def test_talking_to_the_player_says_one_line_and_waits_for_the_answer(monkeypatch):
     import dialogue_service as ds
+    import llm_service
 
+    # 不管这台机器配没配模型（OPENAI_API_KEY）：模型调用都换成假的了，当它可用
+    monkeypatch.setattr(llm_service, "get_llm_status", lambda **k: {"available": True})
     monkeypatch.setattr(ds, "_llm_speaker_utterance", lambda *a, **k: ("Seen any berries today?", {}))
     monkeypatch.setattr(ds, "_llm_dialogue", lambda *a, **k: (_ for _ in ()).throw(AssertionError("answered for the player")))
     out = ds.generate_talk_dialogue(None, "Sage", "Ash", "Camp", listener_speaks=False)

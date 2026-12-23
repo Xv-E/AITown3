@@ -135,6 +135,42 @@ def clip_line(text: str, max_chars: int) -> str:
     return cut.rstrip(" ,;:—–-") + "…"
 
 
+_LINE_TAIL_RE = re.compile(r"[\s.!?…。！？~～,，;；:：\"'”’)）]*$")
+
+
+def _speech_language() -> str:
+    """The language NPCs speak unless the player writes in another one."""
+    try:
+        import game_lang
+    except ImportError:
+        return "English"
+    return game_lang.LANGUAGES.get(game_lang.current(), "English")
+
+
+def tic_note(tic: str) -> str:
+    """提示词里的一句：这人说话的口癖。"""
+    tic = (tic or "").strip()
+    if not tic:
+        return ""
+    return (f'Verbal tic: you end your sentences with "{tic}", always, whatever language you speak. '
+            "It is how you talk, not a word to explain.\n")
+
+
+def with_tic(text: str, tic: str) -> str:
+    """台词末尾补上口癖（模型忘了的时候）：放在句末标点前，已经带了就不动。
+    "Stew's ready!" + "nya" → "Stew's ready, nya!"；"炖菜好了！" + "喵" → "炖菜好了喵！"。"""
+    tic = (tic or "").strip()
+    t = (text or "").rstrip()
+    if not tic or not t:
+        return text
+    tail = _LINE_TAIL_RE.search(t).group(0)
+    body = t[: len(t) - len(tail)] if tail else t
+    if not body or body.endswith(tic):
+        return t
+    joint = ", " if body[-1].isascii() and body[-1].isalnum() else ""
+    return f"{body}{joint}{tic}{tail.strip()}"
+
+
 def _unescape_text(line_text: str) -> str:
     return (
         line_text.replace("\\n", "\n")
@@ -217,12 +253,12 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     things = promised_things(data.get("promise"))
     if things:
         extras["promise"] = ", ".join(things)
-        price = promise_price(data.get("price"))
-        if price:
-            extras["price"] = price
     deeds = will_do_list(data.get("will_do"))
     if deeds:
         extras["will_do"] = deeds
+    price = promise_price(data.get("price"))
+    if price and (things or deeds):  # 跑腿也有价钱（以前只有答应给东西时才留着，付钱跑腿的价钱丢了）
+        extras["price"] = price
     return extras
 
 
@@ -257,35 +293,60 @@ def deed_verbs() -> str:
                  for a in performable_actions() if len(a["args"]) <= 1]
     except Exception:  # noqa: BLE001
         verbs = []
-    return ", ".join(["go <place>"] + verbs)
+    return ", ".join(["go <place>", "give <thing> (get it to them: fetch, make or buy it first if need be)"] + verbs
+                     + ['tell <person> (with "about": what to tell or ask them)'])
+
+
+# 答应给对方弄来一样东西的说法：在 will_do 里占自己那一步（"先去市场，再打水带回来，再告诉我"）
+GIVE_VERBS = frozenset({"give", "bring", "fetch", "get", "buy", "hand", "deliver"})
 
 
 def will_do_note() -> str:
     """回话里答应替对方做的事（不是递一样东西）：去哪、读什么、照料什么……能做的动作从内容包里列出来。"""
     return (
-        'If you agree to do something for them other than handing over a thing, list it in "will_do", '
+        'If you agree to do something for them (more than just handing over one thing), list it in "will_do", '
         'one {"do": verb, "what": place or thing} per deed, e.g. [{"do":"read","what":"letter"}] or '
         '[{"do":"go","what":"old ruin"}, {"do":"read","what":"cookbook"}]; otherwise []. '
+        "List the deeds they asked for, in the order they said them: you do them one after another, in that order. "
+        "Only what was actually said in this talk; don't add steps of your own. "
+        'Getting them a thing in the middle of an errand (bring, fetch, buy) is a deed in its place too: '
+        '{"do":"give","what":"<thing>"}, e.g. "go to the market, then bring me water" = '
+        '[{"do":"go","what":"market"}, {"do":"give","what":"water"}]. '
+        'Coming back to tell them something is a deed too: {"do":"tell","what":"<their name>","about":"<what>"}, '
+        'e.g. "read the letter and come tell me" = [{"do":"read","what":"letter"}, '
+        '{"do":"tell","what":"<their name>","about":"what the letter says"}]. '
         f"Verbs: {deed_verbs()}. "
+        'If they want a deed done at a set day and time ("meet me at the market tomorrow at 9", "day 3 at 14:00"), '
+        'add "at": the day and time as they said it, e.g. {"do":"go","what":"market","at":"day 3 09:00"}; '
+        'a thing to hand over at a set time goes here too: {"do":"give","what":"bread","at":"tonight"}; '
+        "leave it out when any time will do. "
         "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "
         'If they pay you for it, put the cash in "price" too; they pay you first.'
     )
 
 
+WILL_DO_MAX = 5  # 一笔里最多几步
+
+
 def will_do_list(raw: Any) -> List[Dict[str, str]]:
-    """"will_do" 里答应做的事：[{"do": "read", "what": "letter"}, ...]，也认 "read letter" 这样的短句。最多 3 件。"""
+    """"will_do" 里答应做的事，按说的先后：[{"do": "read", "what": "letter"}, {"do": "tell", "what": "Bea",
+    "about": "what it says"}]，也认 "read letter" 这样的短句。最多 WILL_DO_MAX 件；先后就是做的步骤（reply_terms）。"""
     if isinstance(raw, (str, dict)):
         raw = [raw]
     out: List[Dict[str, str]] = []
     for x in raw if isinstance(raw, list) else []:
+        about = at = ""
         if isinstance(x, dict):
             do, what = str(x.get("do") or x.get("action") or "").strip(), str(x.get("what") or x.get("target") or "")
+            about = str(x.get("about") or x.get("topic") or "").strip()[:160]
+            at = str(x.get("at") or x.get("when") or "").strip()[:40]
         else:
             do, _, what = str(x or "").strip().partition(" ")
         do, what = do.lower()[:24], what.strip()[:60]
-        if re.fullmatch(r"[a-z][a-z _]{0,23}", do) and {"do": do, "what": what} not in out:
-            out.append({"do": do, "what": what})
-    return out[:3]
+        deed = {"do": do, "what": what, **({"about": about} if about else {}), **({"at": at} if at else {})}
+        if re.fullmatch(r"[a-z][a-z _]{0,23}", do) and deed not in out:
+            out.append(deed)
+    return out[:WILL_DO_MAX]
 
 
 def promised_things(raw: Any) -> List[str]:
@@ -318,49 +379,45 @@ def _invoke_dialogue_primary(prompt: str) -> tuple[str, Dict[str, Any]]:
     return (raw if isinstance(raw, str) else str(raw)), info
 
 
-def npc_tools_enabled() -> bool:
-    return os.getenv("NPC_TOOLS", "0").strip().lower() in ("1", "true", "yes")
-
-
-def _invoke_dialogue_agentic(
-    prompt: str, world, me: str, other: str, location: str, *, memory=None, answer_to: str = ""
-) -> tuple[str, Dict[str, Any]]:
-    """开了 NPC_TOOLS：说话前可以先调工具查（物品 / 记忆 / 关系……）；出错退回单次调用。"""
-    if not npc_tools_enabled() or world is None or not me or _is_player_name(world, me):
-        return _invoke_dialogue_primary(prompt)
-    from npc_lookup import TOOL_HINT, build_npc_tools
-    from tool_loop import run_tool_loop
-
+def _tool_turn(
+    world,
+    me: str,
+    other: str,
+    prompt: str,
+    *,
+    phase: str,
+    memory=None,
+    loop=None,
+    can_act: bool = False,
+    answer_to: str = "",
+):
+    """me 说话前先用工具查（npc_tools，开口那句 phase="open"、回话 phase="talk"）；回话时还能动手。
+    me 没开工具（npc_tools.tools_wanted）、是玩家、出错：返回 None，调用方走单次调用。"""
+    if world is None or not me:
+        return None
     try:
-        result = run_tool_loop(
-            f"{prompt}\n\n{TOOL_HINT}",
-            build_npc_tools(world, me, other, memory=memory, location=location),
-            max_rounds=int(os.getenv("DIALOGUE_TOOL_ROUNDS", "1")),
-            time_budget=float(os.getenv("DIALOGUE_TOOL_BUDGET", "15")),
+        from npc_tools import TALK_CALLS, NpcToolbox, run_tool_loop, tools_wanted
+
+        if not tools_wanted(world, me, "talk"):
+            return None
+        box = NpcToolbox(world, me, phase=phase, memory=memory, loop=loop, partner=other, can_act=can_act)
+        return run_tool_loop(
+            prompt,
+            box,
+            meta={"speaker_a": other if phase == "talk" else me, "speaker_b": me if phase == "talk" else other,
+                  "step": "reply" if phase == "talk" else "utterance"},
+            max_calls=TALK_CALLS,
             max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
             timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
             final_note=(
-                f'Now answer what {other} just said to you: "{answer_to}". Use what you looked up '
-                "when it helps; don't change the subject to your own needs unless they asked."
+                f'Now answer what {other} just said to you: "{answer_to}". Use what you looked up when it helps; '
+                "don't change the subject to your own needs unless they asked."
                 if answer_to else f"Now say your line to {other}, using what you looked up when it helps."
             ),
         )
     except Exception as e:  # noqa: BLE001
-        logger.warning("dialogue tool loop failed, falling back: %s", e)
-        text, info = _invoke_dialogue_primary(prompt)
-        info["tool_error"] = str(e)
-        return text, info
-    info: Dict[str, Any] = {
-        "used": False,
-        "error": "",
-        "grammar_preview": "",
-        "provider": "qwen+tools",
-        "fallback_used": False,
-        "tools": result.steps,
-        "tool_rounds": result.rounds,
-        "tool_forced_final": result.forced_final,
-    }
-    return result.text, info
+        logger.warning("dialogue tools failed for %s: %s", me, e)
+        return None
 
 
 def _repair_dialogue_local_gbnf(
@@ -581,11 +638,14 @@ def _shared_history(memory, me: str, other: str, top_k: int = 2) -> List[str]:
         hits = memory.search(me, f"{other} talked together", top_k=top_k + 3) or []
     except Exception:
         return []
+    from routine import memory_line
+
     out: List[str] = []
     for h in hits:
         t = str(h.get("text") or "").strip()
-        if t and other in t and t not in out:
-            out.append(t[:160])
+        line = memory_line(dict(h, text=t[:160]))
+        if t and other in t and line not in out:
+            out.append(line)
         if len(out) >= top_k:
             break
     return out
@@ -605,6 +665,7 @@ def _build_speaker_utterance_prompt(
     situation: str = "",
     heart_block: str = "",
     favor_block: str = "",
+    tic: str = "",
 ) -> str:
     retry = f"{retry_note}\n" if retry_note else ""
     hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
@@ -615,14 +676,14 @@ def _build_speaker_utterance_prompt(
     return f"""{retry}You are {speaker_a} at {location}. You will speak ONE line to {speaker_b}.
 {face_to_face(speaker_b)}
 Profile: {agent_a.personality}; {agent_a.background}; mood={agent_a.mood}
-Current goal: {goal}
+{tic_note(tic)}Current goal: {goal}
 Your situation: {situation or '(nothing pressing)'}
 {heart}About {speaker_b}: {partner_brief}
 What you know (do not invent beyond this):
 {facts_block}
 Memory hints: {hints}
 {DIALOGUE_CRAFT}
-Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in English only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
+Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in {_speech_language()} only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
 {favor}Return ONLY JSON: {fmt}
 JSON:"""
 
@@ -686,6 +747,14 @@ def _llm_speaker_utterance(
 
     # 开口那句也要知道之前已经跟对方说过什么，不然每次都把同一件事重新求一遍
     situation_a = situation_brief(world, speaker_a) + earlier_block(speaker_a, speaker_b)
+    try:  # 她来找他是为了什么（决策的 Talk + topic，或者计划里托他办的那件事）：开口就说
+        import asking
+
+        why_here = asking.topic_line(world, speaker_a, speaker_b) if world else ""
+    except Exception:  # noqa: BLE001
+        why_here = ""
+    if why_here:
+        situation_a = (situation_a.rstrip() + "\n" if situation_a.strip() else "") + why_here
     prompt = _build_speaker_utterance_prompt(
         speaker_a=speaker_a,
         speaker_b=speaker_b,
@@ -698,15 +767,23 @@ def _llm_speaker_utterance(
         situation=situation_a,
         heart_block=heart_block,
         favor_block=favor_block,
+        tic=knowledge_a.verbal_tic,
     )
 
     t0 = _time.perf_counter()
     raw = ""
     try:
-        raw, ginfo = _invoke_dialogue_agentic(prompt, world, speaker_a, speaker_b, location, memory=memory)
-        meta["provider"] = ginfo.get("provider", "qwen")
-        if ginfo.get("tools"):
-            meta["tools"] = ginfo["tools"]
+        tool_run = _tool_turn(world, speaker_a, speaker_b, prompt, phase="open", memory=memory)
+        if tool_run is not None and tool_run.final:
+            raw = tool_run.final
+            meta["provider"] = f"tools:{tool_run.mode}"
+        else:
+            raw, ginfo = _invoke_dialogue_primary(prompt)
+            meta["provider"] = ginfo.get("provider", "qwen")
+        if tool_run is not None and tool_run.calls:
+            meta["tools"] = tool_run.calls
+            if tool_run.trace_id:
+                meta["tool_trace_id"] = tool_run.trace_id
     except Exception as e:
         logger.warning("speaker utterance LLM failed: %s", e)
         _record_dialogue_trace(
@@ -754,6 +831,7 @@ def _llm_speaker_utterance(
             ),
             heart_block=heart_block,
             favor_block=favor_block,
+            tic=knowledge_a.verbal_tic,
         )
         try:
             raw2, _ = _invoke_dialogue_primary(retry_prompt)
@@ -769,7 +847,7 @@ def _llm_speaker_utterance(
             logger.warning("speaker utterance retry failed: %s", e)
 
     if text:
-        text = clip_line(text, NPC_LINE_MAX)
+        text = with_tic(clip_line(text, NPC_LINE_MAX), knowledge_a.verbal_tic)
         extras = _parse_utterance_extras(raw)
         if not favor_block:
             extras.pop("favor", None)
@@ -1069,6 +1147,59 @@ def earlier_block(speaker: str, listener: str, world=None) -> str:
     )
 
 
+_TIME_TALK = re.compile(
+    r"\b(when|what time|today|tonight|tomorrow|morning|afternoon|evening|noon|midnight|o'clock|"
+    r"\d{1,2}(:\d{2})?\s*(am|pm)|\d{1,2}:\d{2}|day\s*\d+|free|busy|schedule|shift)\b|"
+    r"今天|今晚|明天|后天|几点|点钟|第\s*\d+\s*[天日]", re.I)
+
+
+def schedule_brief(world, name: str, topic: str, now: float) -> List[str]:
+    """答应「几日几点」之前先看看自己那时候有没有空：对方说到时间，或者她手上已经约了几点的事时，
+    把今天剩下的、明天（说到第几天就到那天）的班和约好的事列出来，冲突的标出来。"""
+    import todos
+    from routine import day_index, parse_when, sim_time_of
+
+    topic = str(topic or "")
+    try:
+        booked = any(todos._booked(t) for t in todos.load(world, name))
+    except Exception:  # noqa: BLE001
+        booked = False
+    if not booked and not _TIME_TALK.search(topic):
+        return []
+    until = sim_time_of(day_index(now) + 2, 0)
+    try:
+        asked = parse_when(topic, now)
+    except Exception:  # noqa: BLE001
+        asked = None
+    if asked is not None:
+        until = max(until, sim_time_of(day_index(asked) + 1, 0))
+    rows = todos.schedule_lines(world, name, now=now, until=until)
+    out = (["Your schedule (shifts and what you've agreed to do at set times):"] + rows) if rows else \
+        ["Your schedule: nothing booked, no shifts until the end of tomorrow."]
+    if asked is not None:  # 对方说到的那个钟点她在干什么：代码对好了直接告诉她，不靠她自己去对日程
+        out.append(busy_at_line(world, name, asked, now))
+    if rows:
+        out.append("If they want something at a set time that clashes with this, say so and offer a time that "
+                   "suits you; don't agree to be in two places at once.")
+    return out
+
+
+def busy_at_line(world, name: str, at: float, now: float) -> str:
+    """「他们问的是 Day 3 09:00：那时你在 Tavern 上班（08:00–17:00）」或者「那时你有空」。"""
+    import todos
+    from routine import stamp
+
+    hour = todos._hours(todos.BOOKED_HOURS)
+    busy = [c for c in todos.commitments(world, name, now=min(now, at), until=at + hour)
+            if c["start"] < at + hour and at < c["end"]]
+    if not busy:
+        return f"They are asking about {stamp(at)}: you have nothing on then, so you are free to say yes."
+    what = "; ".join(c["label"] + (f" (at {c['place']})" if c["place"] and c["kind"] == "booked" else "")
+                     for c in busy)
+    return (f"They are asking about {stamp(at)}: you are busy then — {what}. Unless it's at that same place, "
+            "you can't do both: turn it down or offer another time, or say you'll give that up for them.")
+
+
 def situation_brief(world, name: str, topic: str = "") -> str:
     """说话的人此刻的处境：在忙什么、缺什么、挂着什么委托、店里卖什么缺什么。
     topic：在聊什么（对方刚说的话）；连同她在忙的、要的东西一起，用来挑提哪些没读的东西。"""
@@ -1086,6 +1217,14 @@ def situation_brief(world, name: str, topic: str = "") -> str:
     except Exception:
         rows = []
     about = [topic]
+    try:
+        from combat import now as _now
+        from routine import format_clock
+
+        lines.append(f"It is now {format_clock(_now(world))}.")  # 记忆、约定上的「几日几点」对着它看
+        lines.extend(schedule_brief(world, name, topic, _now(world)))
+    except Exception:  # noqa: BLE001
+        pass
     if rows:
         about.append(str(rows[0].get("doing") or ""))
         if rows[0].get("doing"):
@@ -1228,8 +1367,8 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
         rows = world.run_query(
             """
             MATCH (p:Person {name: $n})
-            OPTIONAL MATCH (p)-[:KNOWS_PLACE]->(l:Location)
-            OPTIONAL MATCH (p)-[:KNOWS_FACT]->(f:Fact)
+            OPTIONAL MATCH (p)-[:KNOWS]->(l:Location)
+            OPTIONAL MATCH (p)-[:KNOWS]->(f:Fact)
             RETURN properties(p) AS p, collect(DISTINCT l.name) AS places, collect(DISTINCT f.name) AS facts
             """,
             n=name,
@@ -1240,7 +1379,7 @@ def _learning(world, name: str, topic: str = "") -> Tuple[set, List[str]]:
         things = world.run_query(
             """
             MATCH (p:Person {name: $n})
-            OPTIONAL MATCH (p)-[s:SAW]->(a:Item) WHERE coalesce(a.item_kind, '') <> 'cash'
+            OPTIONAL MATCH (p)-[s:KNOWS]->(a:Item) WHERE coalesce(a.item_kind, '') <> 'cash'
             WITH p, collect({i: a, at: s.loc, by: s.holder}) AS seen
             OPTIONAL MATCH (p)-[:HAS_ITEM]->(h:Item) WHERE coalesce(h.item_kind, '') <> 'cash'
             WITH seen, collect({i: h, at: null, by: $n}) AS held
@@ -1401,6 +1540,7 @@ def _build_dialogue_prompt(
     situation: str = "",
     heart_block: str = "",
     favor_block: str = "",
+    tic: str = "",
 ) -> str:
     """尽量短的对话 prompt，降低 DashScope 超时概率。"""
     retry = f"{retry_note}\n" if retry_note else ""
@@ -1412,11 +1552,11 @@ def _build_dialogue_prompt(
         clue = clue[:600] + "…"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
-    return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in (English if unsure).
+    return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in ({_speech_language()} if unsure).
 {so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
 {face_to_face(speaker_a)}
 Profile: {agent_b.personality}; {agent_b.background}; mood={agent_b.mood}; style={style}
-Your situation:
+{tic_note(tic)}Your situation:
 {situation or '(nothing pressing)'}
 If they offer help or ask what you need, answer concretely from your situation: what you need, where it can be
 found or how it is made, and what you'll give for it. Don't make up needs you don't have.
@@ -1561,6 +1701,7 @@ def _llm_dialogue(
         situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a, world),
         heart_block=heart_block,
         favor_block=favor_block,
+        tic=knowledge.verbal_tic if knowledge else "",
     )
 
     t0 = _time.perf_counter()
@@ -1574,9 +1715,10 @@ def _llm_dialogue(
     text = ""
     last_raw = ""
     primary_failed = False
-    # 工具模式（npc_tools）：先自己查包、查记忆，必要时把东西递过去，再说话
-    tool_run = _run_talk_tools(
-        world, speaker_a, speaker_b, prompt, memory=memory, loop=loop, can_act=tool_actions
+    # 工具（npc_tools）：先自己查记忆、查东西在哪，必要时把东西递过去，再说话
+    tool_run = _tool_turn(
+        world, speaker_b, speaker_a, prompt, phase="talk", memory=memory, loop=loop, can_act=tool_actions,
+        answer_to=safe_msg,
     )
     done_note = ""
     if tool_run is not None and tool_run.done:
@@ -1612,10 +1754,7 @@ def _llm_dialogue(
         if tool_run is not None and tool_run.final:
             text, gbnf_info = tool_run.final, {**gbnf_info, "provider": f"tools:{tool_run.mode}"}
         else:
-            text, gbnf_info = _invoke_dialogue_agentic(
-                prompt + (f"\n{done_note}" if done_note else ""), world, speaker_b, speaker_a, location,
-                memory=memory, answer_to=safe_msg,
-            )
+            text, gbnf_info = _invoke_dialogue_primary(prompt + (f"\n{done_note}" if done_note else ""))
         last_raw = text or ""
         if not (text or "").strip():
             primary_failed = True
@@ -1704,7 +1843,7 @@ def _llm_dialogue(
             t = ln.get("text") or ""
             if len(t) > limits["npc_text"]:
                 t = t[: limits["npc_text"]]
-            npc_only.append({"speaker": speaker_b, "text": t})
+            npc_only.append({"speaker": speaker_b, "text": with_tic(t, knowledge.verbal_tic if knowledge else "")})
         npc_only = npc_only[: max(1, int(limits.get("npc_lines_max") or 1))]  # 多给的不要
         if msg:
             parsed["lines"] = [{"speaker": speaker_a, "text": msg}] + npc_only
@@ -1816,6 +1955,7 @@ def _llm_dialogue(
         ),
         heart_block=heart_block,
         favor_block=favor_block,
+        tic=knowledge.verbal_tic if knowledge else "",
     )
     text2 = ""
     gbnf_info2: Dict[str, Any] = {
@@ -1884,40 +2024,6 @@ def _llm_dialogue(
         elapsed_ms=(_time.perf_counter() - t0) * 1000,
     )
     return _with_tools(soft)
-
-
-def _run_talk_tools(
-    world,
-    speaker_a: str,
-    speaker_b: str,
-    prompt: str,
-    *,
-    memory=None,
-    loop=None,
-    can_act: bool = True,
-):
-    """speaker_b 开了工具（npc_tools.tools_wanted）就跑一轮工具循环；没开 / 出错返回 None，走原路径。"""
-    if world is None:
-        return None
-    try:
-        from npc_tools import TALK_CALLS, NpcToolbox, run_tool_loop, tools_wanted
-
-        if not tools_wanted(world, speaker_b, "talk"):
-            return None
-        box = NpcToolbox(
-            world, speaker_b, phase="talk", memory=memory, loop=loop, partner=speaker_a, can_act=can_act
-        )
-        return run_tool_loop(
-            prompt,
-            box,
-            meta={"speaker_a": speaker_a, "speaker_b": speaker_b, "step": "reply"},
-            max_calls=TALK_CALLS,
-            max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
-            timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
-        )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("talk tools failed for %s: %s", speaker_b, e)
-        return None
 
 
 def _llm_unavailable_result(
@@ -2194,17 +2300,50 @@ def _keep_will_do(world, memory, dialogue: Dict[str, Any], speaker_a: str, speak
 def reply_terms(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, *, things: bool = True,
                 deeds: bool = True) -> List[Dict[str, Any]]:
     """回话 JSON 里回话那方自己填的（promise / will_do / price）→ 约定的条款：
-    有价钱就是对方先付（第 1 步），她再给 / 再做（第 2 步）；这句话里已经递过去的那样记成办完了。"""
+    有价钱就是对方先付（第 1 步），她再给 / 再做（第 2 步）；答应做的几件按说的先后各是一步；
+    这句话里已经递过去的那样记成办完了。"""
     import deals
 
     price = promise_price(dialogue.get("price"))
     step = 2 if price else 1
     terms = [deals.term("pay", speaker_a, speaker_b, cash=price, step=1)] if price else []
+    seq = will_do_list(dialogue.get("will_do")) if deeds else []
+    # will_do 里点到的东西（{"do":"give"}）按它在差事里的位置办；promise 里另外的才排在最前
+    in_seq = [_thing_key(d["what"]) for d in seq if d["do"] in GIVE_VERBS]
     for what in promised_things(dialogue.get("promise")) if things else []:
-        terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
-    for deed in will_do_list(dialogue.get("will_do")) if deeds else []:
-        terms.append(deals.term("do", speaker_b, speaker_a, do=deed, step=step))
+        if not any(_same_thing(what, x) for x in in_seq):
+            terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
+    # 答应做的几件按说的先后一件接一件（第 2 件等第 1 件办成才进待办）
+    for i, deed in enumerate(seq):
+        terms.append(deed_term(speaker_b, speaker_a, deed, step=step + i, things=things))
+    terms = [t for t in terms if t]
     return terms if len(terms) > (1 if price else 0) else []
+
+
+def _thing_key(what: Any) -> str:
+    got = promised_things(what)
+    return got[0] if got else ""
+
+
+def _same_thing(a: Any, b: Any) -> bool:
+    """同一样东西的两种说法："water" / "bottle_of_water"（一个是另一个的末尾那个词）。"""
+    a, b = _thing_key(a), _thing_key(b)
+    return bool(a and b) and (a == b or a.endswith("_" + b) or b.endswith("_" + a))
+
+
+def deed_term(by: str, for_whom: str, deed: Dict[str, str], *, step: int, things: bool = True) -> Optional[Dict[str, Any]]:
+    """will_do 里的一件 → 条款：给对方弄来一样东西（give / bring ……）是 give，其余是 do。"""
+    import deals
+
+    if deed.get("do") in GIVE_VERBS:
+        what = _thing_key(deed.get("what"))
+        if not (what and things):
+            return None
+        t = deals.term("give", by, for_whom, what=what, step=step)
+        if deed.get("at"):
+            t["at"] = deed["at"]  # 约好几日几点交：到点前先备好
+        return t
+    return deals.term("do", by, for_whom, do=deed, step=step)
 
 
 def _handed_item(world, dialogue: Dict[str, Any], to: str, kind: str) -> str:
@@ -2275,6 +2414,92 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
     return deal
 
 
+def _same_deed(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
+    dx, dy = x.get("do") or {}, y.get("do") or {}
+    do = str(dx.get("do") or "")
+    if do != str(dy.get("do") or ""):
+        return False
+    return do == "tell" or _same_thing(dx.get("what"), dy.get("what"))  # 回去说：一笔里只有一回
+
+
+def _same_term(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
+    if x["kind"] != y["kind"]:
+        return False
+    if x["kind"] == "do":
+        return _same_deed(x, y)
+    return _same_thing(x.get("what"), y.get("what"))
+
+
+def _fetches(t: Dict[str, Any], what: Any) -> bool:
+    """旁人转述成「去水龙头（about: get water）」的一步，说的其实就是给她弄来 what。"""
+    d = t.get("do") or {}
+    word = _thing_key(what).rsplit("_", 1)[-1]
+    text = f"{d.get('what') or ''} {d.get('about') or ''}".lower()
+    return t["kind"] == "do" and len(word) >= 3 and re.search(rf"(?<![a-z]){re.escape(word)}", text) is not None
+
+
+def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], speaker_a: str,
+               speaker_b: str) -> List[Dict[str, Any]]:
+    """大模型列出的整笔条款，用回话那方自己填的（will_do / promise / price）补齐，两份合起来：
+    - 旁人把她答应的事记到了托她的人头上：改回她；
+    - 她答应的、旁人那份里没有的：排在她回话里前一件之后（后面的往后挪一步）；
+      旁人转述成「去某处弄 X」而她答应给 X 的，就换成给 X；
+    - 漏了价钱的补上。对不上世界的那几件不往里加（deals.make 本来也会丢）。"""
+    import deals
+
+    def ok(t):
+        try:
+            return deals._translate(world, dict(t)) is not None  # noqa: SLF001
+        except Exception:  # noqa: BLE001
+            return False
+
+    mine = [t for t in own if t["by"] == speaker_b and t["kind"] in ("give", "do")]
+    out = [dict(t) for t in found]
+    for t in out:  # 记错了人
+        if t["by"] == speaker_a and t["kind"] == "do" and any(_same_deed(t, m) for m in mine):
+            t["by"], t["for"] = speaker_b, speaker_a
+
+    def hers():
+        return [t for t in out if t["by"] == speaker_b and t["kind"] in ("give", "do")]
+
+    def shift(from_step: int) -> None:
+        for t in hers():
+            if int(t.get("step") or 1) >= from_step:
+                t["step"] = int(t.get("step") or 1) + 1
+
+    anchor = None  # 她回话里前一件在合起来那份里的步数
+    for m in mine:
+        hit = next((t for t in hers() if _same_term(t, m)), None)
+        if hit is None and m["kind"] == "give":
+            stand_in = next((t for t in hers() if _fetches(t, m.get("what")) and not any(
+                _same_term(t, x) for x in mine)), None)
+            if stand_in is not None:
+                step = int(stand_in.get("step") or 1)
+                stand_in.clear()
+                stand_in.update(dict(m, step=step))
+                hit = stand_in
+        if hit is None and ok(m):
+            steps = [int(t.get("step") or 1) for t in hers()]
+            first = min(steps) if steps else 1 + max([int(t.get("step") or 1) for t in out if t["by"] == speaker_a] or [0])
+            at = anchor + 1 if anchor is not None else first
+            shift(at)
+            hit = dict(m, step=at)
+            out.append(hit)
+        if hit is not None:
+            anchor = int(hit.get("step") or 1)
+    price = next((t for t in own if t["kind"] == "pay"), None)
+    if price:  # 她说了价钱：是对方付她。旁人记成她付对方的同一笔，记反了
+        out = [t for t in out if not (t["kind"] == "pay" and t["by"] == speaker_b
+                                      and int(t.get("cash") or 0) == int(price.get("cash") or 0))]
+        if not any(t["kind"] == "pay" and t["by"] == speaker_a for t in out):
+            out.insert(0, dict(price, step=1))
+    # 「去水龙头弄水」跟「给他水」是一件事：弄水的路规划器自己找，去那儿这一步不另算
+    gives = [t for t in out if t["by"] == speaker_b and t["kind"] == "give"]
+    out = [t for t in out if not (t["by"] == speaker_b and t["kind"] == "do" and (t.get("do") or {}).get("do") == "go"
+                                  and any(_fetches(t, g.get("what")) for g in gives))]
+    return sorted(out, key=lambda t: int(t.get("step") or 1))
+
+
 def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
     """这次对话里谈成的约定，一律记成约定（deals.py）：谁答应谁、给东西还是做事、借出 / 准拿、要不要钱、
     谁先谁后都写在条款里。像是谈成了什么（或回话填了 promise / will_do），再问一次大模型把整笔条款列出来
@@ -2287,9 +2512,11 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     if (dialogue.get("source") == "llm" and os.getenv("AGREEMENT_EXTRACT", "1").strip().lower() not in ("0", "false", "no")
             and agreements.need_extract(talk, speaker_a, speaker_b)):
         found = agreements.extract(talk, speaker_a, speaker_b, location)
+    own = reply_terms(world, dialogue, speaker_a, speaker_b)
     if not found:
-        own = reply_terms(world, dialogue, speaker_a, speaker_b)
         found = [own] if own else []
+    elif own:
+        found = [with_reply(world, found[0], own, speaker_a, speaker_b)] + found[1:]
     for terms in found:
         _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
 

@@ -14,6 +14,8 @@
   .\scripts\play.ps1 -Port 8766       # another port (e.g. next to a server that is already running)
   .\scripts\play.ps1 -Release         # optimised client (slower first build, smoother game)
   .\scripts\play.ps1 -NoBuild         # skip cargo build, run the last built client
+  .\scripts\play.ps1 -Lab             # the long-term-goal lab (worlds/lab_journey.json), rebuilt from scratch in its
+                                      # own database (aitownlab), port 8766, own saves: your game is not touched
   .\scripts\play.ps1 -StopServer      # stop the server this script started when the client closes
 #>
 param(
@@ -21,11 +23,13 @@ param(
     [switch]$Release,
     [switch]$NoBuild,
     [switch]$StopServer,
+    [switch]$Lab,
     [int]$WaitSeconds = 90
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+if ($Lab -and -not $PSBoundParameters.ContainsKey("Port")) { $Port = 8766 }
 $url = "http://127.0.0.1:$Port"
 
 function Test-Server {
@@ -58,6 +62,29 @@ if (Test-Path $envFile) {
     Write-Host "No .env found: the server uses its defaults (bolt://localhost:7687, neo4j/password)." -ForegroundColor Yellow
 }
 
+# --- Lab: its own database, saves and settings, put back when the script ends --------------------
+$labEnv = @{
+    NEO4J_DATABASE = "aitownlab"
+    MEMORY_NEO4J_DATABASE = "aitownlab"
+    AITOWN3_SAVE_DIR = (Join-Path $root "saves\lab")
+    AITOWN3_ACTIVE_HOPS = "off"   # Ada walks further than 6 places from you: keep her going
+}
+$before = @{}
+if ($Lab) {
+    if (Test-Server) { throw "Something already runs at $url. Close that server first (or pass -Port), so the lab starts clean." }
+    $StopServer = $true
+    foreach ($k in $labEnv.Keys) {
+        $before[$k] = [Environment]::GetEnvironmentVariable($k)
+        Set-Item -Path "env:$k" -Value $labEnv[$k]
+    }
+}
+try {
+if ($Lab) {
+    Write-Host "Building the lab world in database aitownlab..."
+    python (Join-Path $root "scripts\goal_lab.py") --build
+    if ($LASTEXITCODE -ne 0) { throw "could not build the lab world" }
+}
+
 # --- Server ------------------------------------------------------------------------------------
 $server = $null
 if (Test-Server) {
@@ -81,6 +108,13 @@ if (Test-Server) {
 # --- Client ------------------------------------------------------------------------------------
 $client = Join-Path $root "client"
 $profileDir = if ($Release) { "release" } else { "debug" }
+$exe = Join-Path $client "target\$profileDir\aitown3-bevy-client.exe"
+if ($Lab -and -not (Test-Path $exe)) {
+    # A worktree that never built the client: the main checkout's build will do
+    $mainRoot = (git -C $root worktree list --porcelain | Select-Object -First 1) -replace '^worktree ', ''
+    $built = Join-Path $mainRoot "client\target\$profileDir\aitown3-bevy-client.exe"
+    if (Test-Path $built) { $exe = $built; $NoBuild = $true }
+}
 if (-not $NoBuild) {
     Write-Host "Building the client ($profileDir)..."
     Push-Location $client
@@ -91,7 +125,6 @@ if (-not $NoBuild) {
         Pop-Location
     }
 }
-$exe = Join-Path $client "target\$profileDir\aitown3-bevy-client.exe"
 if (-not (Test-Path $exe)) { throw "Client not built yet: $exe (run without -NoBuild)" }
 
 Write-Host "Starting the client against $url ..."
@@ -104,4 +137,7 @@ try {
     } elseif ($server -and -not $server.HasExited) {
         Write-Host "The server keeps running in its own window (pid $($server.Id)); close it there when you are done."
     }
+}
+} finally {
+    foreach ($k in $before.Keys) { [Environment]::SetEnvironmentVariable($k, $before[$k]) }
 }

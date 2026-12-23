@@ -6,7 +6,7 @@
 
   持有  自己 / 对方 / 在场的人 -[:HAS_ITEM]-> 物品
   空间  所在地点 -[:ADJACENT_TO*0..2]- 地点 <-[:LOCATED_AT]- 物品（belief 模式只看眼前这一处）
-  认知  自己 -[:SAW]-> 物品（以为它在哪就算在哪，可能已过时）
+  认知  自己 -[:KNOWS]-> 物品（以为它在哪就算在哪，可能已过时）
   任务  自己 -[:GIVES_QUEST|ACCEPTED_QUEST]-> 任务 -[:INVOLVES]-> 物品
   社会  自己 -[:REGARD]-> 盟友（档案里好恶够高的）-[:HAS_ITEM]-> 物品
 
@@ -62,6 +62,13 @@ class Subgraph:
         if cur is None or score < cur.score:
             keys = {norm(v) for v in (name, row.get("archetype"), row.get("kind")) if v}
             self.things[name] = Thing(str(label), score, bool(row.get("portable", True)), keys)
+        # 采集点（水龙头、浆果丛）够得着，它采出来的东西也就够得着：「从水龙头打水」不算凭空要水
+        got = _yields().get(str(row.get("kind") or "").lower()) if not row.get("portable", True) else None
+        if got:
+            key = f"{name}>{got}"
+            cur = self.things.get(key)
+            if cur is None or score < cur.score:
+                self.things[key] = Thing(got, score, True, {norm(got)})
 
     def options(self, limit: int = OPTIONS_LIMIT) -> List[str]:
         """可开口要的东西（可携带物品的叫法），近的在前，去重。"""
@@ -97,6 +104,24 @@ class Subgraph:
             return True
         # 「water」对上 dirty_water：词是某个叫法的末尾（够长才算，免得 ny 之类误中）
         return len(k) >= 4 and any(tk.endswith(k) for t in self.things.values() for tk in t.keys)
+
+
+_yield_cache: Dict[int, Dict[str, str]] = {}
+
+
+def _yields() -> Dict[str, str]:
+    """采集点种类 → 采出来的种类；按当前内容包记一份（换了内容包重新算）。"""
+    try:
+        from content import get_content
+        from rpg_content import gather_yields
+
+        key = id(get_content())
+        if key not in _yield_cache:
+            _yield_cache.clear()
+            _yield_cache[key] = gather_yields()
+        return _yield_cache[key]
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 _cache: Dict[Tuple, Tuple[float, Subgraph]] = {}
@@ -173,7 +198,7 @@ def _build(world, me: str, other: str, location: str, text: str) -> Subgraph:
                 sg.names.add(norm(r["place"]))
             sg.add(r, "here" if not r.get("d") else "near")
 
-    for r in _rows(world, "MATCH (:Person {name: $me})-[:SAW]->(i:Item)" + _ret(), me=me, lim=lim):
+    for r in _rows(world, "MATCH (:Person {name: $me})-[:KNOWS]->(i:Item)" + _ret(), me=me, lim=lim):
         sg.add(r, "saw")
     for r in _rows(world, "MATCH (:Person {name: $me})-[:GIVES_QUEST|ACCEPTED_QUEST]->(:Quest)-[:INVOLVES]->(i:Item)"
                    + _ret(), me=me, lim=lim):

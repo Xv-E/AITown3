@@ -322,7 +322,7 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
 
         if op == "teaches":
             # 这件东西带着知识（书、信、地图……）；给了 person 就要有这人还没学到的
-            from knowledge import news_for, teaches
+            from knowledge import facts_of, news_for, teaches
 
             item = resolve_token(cond["item"], ctx)
             props = _props(world, item, "Item")
@@ -332,14 +332,11 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
                 return False, f"There is nothing to learn from {item}"
             person = str(resolve_token(cond["person"], ctx))
             rows = world.run_query(
-                """
-                MATCH (p:Person {name: $n})
-                OPTIONAL MATCH (p)-[:KNOWS_PLACE]->(l:Location)
-                OPTIONAL MATCH (p)-[:KNOWS_FACT]->(f:Fact)
-                RETURN collect(DISTINCT l.name) AS places, collect(DISTINCT f.name) AS facts
-                """, n=person) or [{}]
+                "MATCH (:Person {name: $n})-[:KNOWS]->(l:Location) RETURN collect(l.name) AS places", n=person,
+            ) or [{}]
+            facts = [f["name"] for f in facts_of(world, person)]
             if any(news_for(props, _props(world, person, "Person"), places=rows[0].get("places") or [],
-                            facts=rows[0].get("facts") or []).values()):
+                            facts=facts).values()):
                 return True, "ok"
             return False, f"There is nothing new for {person} to learn from {item}"
 
@@ -355,8 +352,8 @@ def _props(world, name: str, label: str) -> Dict[str, Any]:
 
 def learn_from(world, person: str, item: str) -> Dict[str, List[str]]:
     """把一件东西带的知识学会：动作进 Person.known_actions（原来什么都会的人不用记），
-    地点连 KNOWS_PLACE，事实连 KNOWS_FACT。返回这次新学到的。"""
-    from knowledge import known_actions, teaches
+    地点、事实都连 KNOWS（agent/knowledge.py）。返回这次新学到的。"""
+    from knowledge import know_places, known_actions, learn_facts, teaches
 
     t = teaches(_props(world, item, "Item"))
     me = _props(world, person, "Person")
@@ -370,12 +367,8 @@ def learn_from(world, person: str, item: str) -> Dict[str, List[str]]:
         # 和建世界时一样存成 JSON 字符串（director/builder.py 把列表属性都这样存）
         world.run_query("MATCH (p:Person {name: $n}) SET p.known_actions = $v", n=person,
                         v=json.dumps(sorted(known | set(new_actions))))
-    for place in t["places"]:
-        world.run_query("MATCH (p:Person {name: $n}), (l:Location {name: $l}) MERGE (p)-[:KNOWS_PLACE]->(l)",
-                        n=person, l=place)
-    for fact in t["facts"]:
-        world.run_query("MATCH (p:Person {name: $n}), (f:Fact {name: $f}) MERGE (p)-[:KNOWS_FACT]->(f)",
-                        n=person, f=fact)
+    know_places(world, person, t["places"])
+    learn_facts(world, person, t["facts"], source=f"read:{item}")
     return {"actions": new_actions, "places": t["places"], "facts": t["facts"]}
 
 

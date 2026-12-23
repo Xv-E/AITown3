@@ -9,11 +9,15 @@ if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
 
 # goal_term -> 允许的 target_entity 种类
+# Go（决策目标，agent/decision_goals.py）：地点或者人
+PLACE_OR_PERSON_GOALS = frozenset({"Go"})
 LOCATION_GOALS = frozenset({
     "Go to location",
     "Explore unknown location",
 })
 PERSON_GOALS = frozenset({
+    "Talk",
+    "Fight",
     "Gain information",
     "Defeat enemy",
     # target_entity = whose request to fulfil / whom to ask (agent/goal_terms.py); null = post on the board
@@ -21,6 +25,8 @@ PERSON_GOALS = frozenset({
     "Ask for help",
 })
 ITEM_GOALS = frozenset({
+    "Get",
+    "Use",
     "Collect item",
     "Accumulate items",
     "Strengthen abilities",
@@ -33,8 +39,10 @@ ITEM_GOALS = frozenset({
 # target_entity = 只需本人参与的动作名（如 sleep），不是图中实体
 # 待办 / 点菜：要做的事在 args 里（序号 / 菜名），target_entity 随便写
 ACTION_GOALS = frozenset({
+    "Do",
     "Perform action",
     "Do to-do",
+    "Set aside to-do",
     "Drop to-do",
     "Order",
 })
@@ -126,10 +134,17 @@ def _build_typed_synthesis(
     variants: List[str] = []
     rules: List[str] = []
 
+    go_goals = [g for g in goal_terms if g in PLACE_OR_PERSON_GOALS]
     loc_goals = [g for g in goal_terms if g in LOCATION_GOALS]
     person_goals = [g for g in goal_terms if g in PERSON_GOALS]
     item_goals = [g for g in goal_terms if g in ITEM_GOALS]
     action_goals = [g for g in goal_terms if g in ACTION_GOALS]
+
+    if go_goals:
+        variants.append("go_object")
+        rules.append(f"go_goal ::= {_quoted_alternatives(go_goals)}")
+        rules.append(_entity_rule("go_entity", list(entities.locations) + list(entities.persons)))
+        rules.append(_object_variant("go_object", "go_goal", "go_entity"))
 
     if loc_goals:
         variants.append("location_object")

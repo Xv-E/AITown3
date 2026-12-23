@@ -157,7 +157,7 @@ pub fn setup_hud(mut commands: Commands, icons: Res<IconAtlas>) {
 }
 
 fn set_text(text: &mut Text, value: String) {
-    if text.0 != value {
+    if crate::i18n::differs(&text.0, &value) {
         text.0 = value;
     }
 }

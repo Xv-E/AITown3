@@ -239,6 +239,7 @@ def ensure_cast_quality(
                 works_at=works,
                 role=role,
                 speech_style=(p.speech_style or "").strip() or defaults["speech_style"],
+                verbal_tic=(getattr(p, "verbal_tic", "") or "").strip(),
                 secret_policy=secret,
                 trust_toward_player=trust,
                 accepts_from=list(p.accepts_from or []),
@@ -248,11 +249,9 @@ def ensure_cast_quality(
                 trader=getattr(p, "trader", False),
                 sells=list(getattr(p, "sells", []) or []),
                 shop_stock=getattr(p, "shop_stock", 1),
-                secret=getattr(p, "secret", ""),
                 knows=dict(p.knows or {}),
                 desire=(p.desire or "").strip(),
                 fear=(p.fear or "").strip(),
-                bonds=dict(p.bonds or {}),
                 props=dict(getattr(p, "props", None) or {}),
             )
         )

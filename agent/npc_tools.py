@@ -1,12 +1,19 @@
 """
 NPC 工具调用 — 决策 / 说话时让 NPC 自己查、自己动手，而不是把一切都塞进一个 prompt。
+NPC 用的工具只有这一套：做决策、开口说第一句、回话都用它（dialogue_service、multi_step_decider）。
 
-一轮（一次决策 / 一句回话）是一个有上限的循环：
+一轮（一次决策 / 一句话）是一个有上限的循环：
   模型 → 要调用工具 → 执行、把结果给它 → …… → 模型给出最终答复（格式和原来的 prompt 要求一样）
 
+三个阶段（NpcToolbox.phase）：
+  decide  做决策：只查
+  open    找人说话时开口那句：只查
+  talk    回别人的话：查，也能动手（can_act）
+
 工具分两种：
-  查（look）：最近做了什么、为什么；记忆检索；包里有什么、多少钱；周围有谁有什么；
-             对谁什么感觉；在哪个势力、声望如何；未了的人情 / 委托
+  查（look）：最近做了什么、为什么；记忆检索；包里有什么、多少钱（或在场的人带着什么）；周围有谁有什么；
+             一样东西在哪（按她知道的）、够不够得着；知道哪些事 / 传言、哪些不该说；
+             对谁什么感觉；在哪个势力、声望如何；未了的人情 / 委托 / 任务
   做（act）：把东西 / 钱交给在场的人 —— 一律走动作注册表（registry.execute 的检查），
              成功后跑和正常路径一样的后果（relations.after_action：委托 / 承诺、规则 after/2；人情结算）。
              规则不允许的事，模型怎么说都做不成。
@@ -16,11 +23,12 @@ JSON 协议（模型回 {"tool": ..., "args": {...}}）。每次调用都记进 
 和 LLM trace（kind=npc_tools）。
 
 开关：
-  AITOWN3_NPC_TOOLS          off（默认）| on / all | talk | decide
+  AITOWN3_NPC_TOOLS          on / all（默认）| off | talk（开口和回话）| decide
   Person.tools               每个人自己的设置，覆盖环境变量（true / false / talk / decide）
-  AITOWN3_NPC_TOOL_CALLS     每轮最多几次工具调用（默认 4）
+  AITOWN3_NPC_TOOL_CALLS     决策时每轮最多几次工具调用（默认 4）；说话时见 TALK_CALLS（默认 2）
+  AITOWN3_NPC_TOOL_BUDGET    一轮最多花几秒查东西（默认 15），过了就让它直接作答
   AITOWN3_NPC_TOOLS_NATIVE   auto（默认：先试原生，不支持就退 JSON）| 1 | 0
-没有配置大模型时根本不会走到这里：规则模式照旧。
+没有配置大模型时根本不会走到这里：规则模式照旧。玩家自己不用工具。
 """
 
 from __future__ import annotations
@@ -35,10 +43,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+# 开关的两档：decide（做决策）、talk（说话：开口那句和回话）
 PHASES = ("decide", "talk")
+DEFAULT_SETTING = "on"
 MAX_CALLS = int(os.environ.get("AITOWN3_NPC_TOOL_CALLS", "4"))
-# 聊天回话时最多几次（每次都多一轮模型调用，玩家在等）；回话 prompt 里已经写了身边有什么
+# 说话时最多几次（每次都多一轮模型调用，玩家在等）；回话 prompt 里已经写了身边有什么
 TALK_CALLS = int(os.environ.get("AITOWN3_NPC_TOOL_CALLS_TALK", "2"))
+# 一轮最多花几秒查东西：过了就不再给工具，让它直接作答
+TIME_BUDGET = float(os.environ.get("AITOWN3_NPC_TOOL_BUDGET", "15"))
 # 回话 prompt 里已有「身上带着什么、这里和隔壁有什么」（dialogue_service.surroundings_brief）：聊天时不给这两个
 TALK_REDUNDANT = ("check_bag", "look_around")
 # 一轮里「做」类工具最多几次（查的不限，只受 MAX_CALLS 管）
@@ -108,14 +120,21 @@ def _phases_from(value: Any) -> Optional[Tuple[str, ...]]:
 
 
 def tools_wanted(world, name: str, phase: str) -> bool:
-    """这个人在这个阶段（decide / talk）要不要用工具。Person.tools 优先，其次环境变量。"""
+    """这个人在这个阶段（decide / talk，开口那句也算 talk）要不要用工具。
+    Person.tools 优先，其次环境变量（默认开）。玩家自己不用。"""
+    phase = "talk" if phase == "open" else phase
     own = None
     if world is not None and name:
-        rows = _rows(world, "MATCH (p:Person {name: $n}) RETURN p.tools AS t LIMIT 1", n=name)
+        rows = _rows(world, "MATCH (p:Person {name: $n}) RETURN p.tools AS t, "
+                     "coalesce(p.is_player, false) OR coalesce(p.role, '') = 'player' AS player LIMIT 1", n=name)
         if rows:
+            if rows[0].get("player"):
+                return False
             own = _phases_from(rows[0].get("t"))
     if own is None:
-        own = _phases_from(os.environ.get("AITOWN3_NPC_TOOLS", "off")) or ()
+        own = _phases_from(os.environ.get("AITOWN3_NPC_TOOLS", DEFAULT_SETTING))
+        if own is None:
+            own = PHASES
     return phase in own
 
 
@@ -260,7 +279,8 @@ def perform_action(
 # ---------------------------------------------------------------------------
 
 class NpcToolbox:
-    """me 这一轮能用的工具。phase=talk 且 can_act 时才有「做」类工具。"""
+    """me 这一轮能用的工具。phase：decide / open（开口那句）/ talk（回话）；talk 且 can_act 时才有「做」类工具。
+    partner：正在说话的那个人（查知道的事时标出哪些不该跟他说；做动作时默认对他做）。"""
 
     def __init__(
         self,
@@ -297,14 +317,30 @@ class NpcToolbox:
                  self.search_memory,
                  {"query": dict(s, description="what to look for"),
                   "top_k": dict(n, description="how many memories, 1-8")}, ["query"]),
-            Tool("check_bag", "What you are carrying: items and how much cash.", self.check_bag),
+            Tool("check_bag", "What you are carrying: items and how much cash. Or what someone standing here "
+                 "with you carries.",
+                 self.check_bag, {"person": dict(s, description="someone here; omit for yourself")}),
             Tool("look_around", "Where you are, who is here, items lying here, and where you can go.",
                  self.look_around),
             Tool("relationships", "Your notes on people you have dealt with (what they are to you, key moments, tallies). Optionally one person.",
                  self.relationships, {"person": dict(s, description="exact name, or omit for everyone")}),
             Tool("faction_standing", "Which groups you belong to, and how your groups incline you toward someone.",
                  self.faction_standing, {"person": dict(s, description="exact name, or omit")}),
-            Tool("open_favors", "Open favors, requests and errands that involve you.", self.open_favors),
+            Tool("open_favors", "Open favors, requests, errands and tasks that involve you.", self.open_favors),
+            Tool("check_schedule", "Your shifts and what you've agreed to do at set times (today and tomorrow, "
+                 "clashes marked). Give a time to ask whether you are free then, before you agree to it.",
+                 self.check_schedule,
+                 {"when": dict(s, description="optional: a day and time, e.g. 'day 3 09:00', 'tomorrow 9am', "
+                                              "'tonight'")}),
+        ]
+        tools[3:3] = [
+            Tool("where_is", "Where a thing, place or person is, as far as you know (items: where you last saw "
+                 "them; places: the way there).",
+                 self.where_is, {"thing": dict(s, description="item name or kind, a place, or a person")}, ["thing"]),
+            Tool("check_item", "Whether a thing exists within your reach, before you mention it or ask for it.",
+                 self.check_item, {"name": dict(s, description="item name or kind")}, ["name"]),
+            Tool("what_i_know", "Facts and rumours you know about a topic, and which ones to keep to yourself.",
+                 self.what_i_know, {"topic": dict(s, description="a few words, or omit for everything")}),
         ]
         if self.phase == "talk":
             tools = [t for t in tools if t.name not in TALK_REDUNDANT]
@@ -424,17 +460,22 @@ class NpcToolbox:
     def search_memory(self, query: str, top_k: int = 5) -> Dict[str, Any]:
         if self.memory is None:
             return {"memories": [], "note": "no memory store"}
+        from routine import stamp
+
         hits = self.memory.search(self.me, query, top_k=max(1, min(8, int(top_k)))) or []
         if not hits:
             # 空结果别让她以为自己「不会」：会做的东西、身边有什么写在 prompt 里，不在记忆里
             return {"memories": [], "note": "nothing remembered about that; what you can make and what is around "
                                             "you are listed in your situation, not in memory"}
         return {"memories": [
-            {"text": str(h.get("text") or "")[:200], "type": (h.get("metadata") or {}).get("type", "")}
+            {"text": str(h.get("text") or "")[:200], "type": (h.get("metadata") or {}).get("type", ""),
+             "when": stamp((h.get("metadata") or {}).get("t"))}
             for h in hits if h.get("text")
         ]}
 
-    def check_bag(self) -> Dict[str, Any]:
+    def check_bag(self, person: str = "") -> Dict[str, Any]:
+        if person and person != self.me:
+            return self._their_bag(person)
         rows = _rows(
             self.world,
             """
@@ -450,6 +491,21 @@ class NpcToolbox:
             for r in rows if r.get("kind") != "cash"
         ]
         return {"cash": cash, "items": items[:20]}
+
+    def _their_bag(self, person: str) -> Dict[str, Any]:
+        """在场的人带着什么（看得见的东西；钱看不见）。"""
+        here = self._location()
+        if not here or self._location(person) != here:
+            return {"ok": False, "error": f"{person} isn't here; you can't see what they carry"}
+        rows = _rows(
+            self.world,
+            """
+            MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) WHERE coalesce(i.item_kind, '') <> 'cash'
+            RETURN i.name AS name, coalesce(i.item_kind, '') AS kind LIMIT 20
+            """,
+            n=person,
+        )
+        return {"person": person, "items": [{"name": r["name"], "kind": r.get("kind") or ""} for r in rows]}
 
     def _kept(self) -> set:
         """手上还有用、不该随手送人的东西（规则 keeps/2，如种地的人留着要种的种子）。"""
@@ -500,6 +556,205 @@ class NpcToolbox:
             "exits": sorted({r["name"] for r in exits}),
         }
 
+    # ----- 按她知道的：东西在哪、够不够得着、知道哪些事 -----
+
+    def _omniscient(self) -> bool:
+        from knowledge import knowledge_mode
+
+        if knowledge_mode() == "omniscient":
+            return True
+        rows = _rows(self.world, "MATCH (p:Person {name: $n}) RETURN coalesce(p.knows_all, false) AS a", n=self.me)
+        return bool(rows and rows[0].get("a"))
+
+    def where_is(self, thing: str) -> Dict[str, Any]:
+        """地点给路线（只走她知道的地点）；人在不在这儿；东西按她上次看到的（全知的人看真相）。"""
+        from local_subgraph import norm
+
+        key = norm(thing)
+        if not key:
+            return {"ok": False, "error": "say what you are looking for"}
+        here, omniscient = self._location(), self._omniscient()
+        found = self._where_place(thing, here, omniscient) or self._where_person(thing, here, omniscient)
+        if found:
+            return {"answer": found}
+        low = thing.strip().lower()
+        if omniscient:
+            rows = _rows(
+                self.world,
+                """
+                MATCH (i:Item) WHERE toLower(i.name) = $t OR toLower(i.archetype) = $t OR toLower(i.item_kind) = $t
+                OPTIONAL MATCH (i)-[:LOCATED_AT]->(l:Location)
+                OPTIONAL MATCH (h:Person)-[:HAS_ITEM]->(i)
+                RETURN i.name AS name, l.name AS loc, h.name AS holder LIMIT 8
+                """,
+                t=low,
+            )
+        else:
+            rows = [
+                r for r in _rows(
+                    self.world,
+                    """
+                    MATCH (:Person {name: $me})-[s:KNOWS]->(i:Item)
+                    RETURN i.name AS name, i.archetype AS archetype, i.item_kind AS kind,
+                           s.loc AS loc, s.holder AS holder LIMIT 60
+                    """,
+                    me=self.me,
+                )
+                if key in {norm(r.get("name")), norm(r.get("archetype")), norm(r.get("kind"))}
+            ]
+        mine = _rows(
+            self.world,
+            """
+            MATCH (:Person {name: $me})-[:HAS_ITEM]->(i:Item)
+            WHERE toLower(i.name) = $t OR toLower(i.archetype) = $t OR toLower(i.item_kind) = $t
+            RETURN i.name AS name LIMIT 3
+            """,
+            me=self.me, t=low,
+        )
+        out = [f"You have {r['name']} yourself." for r in mine]
+        for r in rows[:6]:
+            where = f"held by {r['holder']}" if r.get("holder") else f"at {r.get('loc') or 'somewhere unknown'}"
+            out.append(f"{r['name']}: {where}" + ("" if omniscient else " (last you knew)"))
+        return {"answer": "\n".join(out) or f"You don't know of any {thing} anywhere."}
+
+    def _where_place(self, thing: str, here: str, omniscient: bool) -> str:
+        from local_subgraph import norm
+
+        name = thing.strip().lower().removeprefix("the ")
+        exists = _rows(self.world, "MATCH (l:Location) WHERE toLower(l.name) = $t RETURN l.name AS n LIMIT 1", t=name)
+        if not exists:
+            return ""
+        target = exists[0]["n"]
+        known: Optional[List[str]] = None
+        if not omniscient:
+            known = sorted({r["n"] for r in _rows(
+                self.world, "MATCH (:Person {name: $me})-[:KNOWS]->(l:Location) RETURN l.name AS n", me=self.me,
+            ) if r.get("n")} | ({here} if here else set()))
+            if not any(norm(p) == norm(target) for p in known):
+                return f"{target} is a place you've never been and don't know the way to."
+        if target == here:
+            return f"You are at {target} right now."
+        if not here:
+            return f"{target} is a place you know."
+        route = self._route(here, target, known)
+        if route:
+            return f"{target}: the way from here is " + " -> ".join(route) + "."
+        return f"{target} is a place you know, but you don't know a way there from {here}."
+
+    def _route(self, start: str, goal: str, known: Optional[List[str]]) -> List[str]:
+        """BFS。只按知道的地点之间的路走；全知（known=None）用库里的 shortestPath。"""
+        if known is None:
+            rows = _rows(
+                self.world,
+                """
+                MATCH p = shortestPath((a:Location {name: $a})-[:ADJACENT_TO*..12]-(b:Location {name: $b}))
+                RETURN [n IN nodes(p) | n.name] AS route
+                """,
+                a=start, b=goal,
+            )
+            return list(rows[0]["route"]) if rows and rows[0].get("route") else []
+        nbrs: Dict[str, List[str]] = {}
+        for e in _rows(
+            self.world,
+            """
+            MATCH (a:Location)-[:ADJACENT_TO]-(b:Location) WHERE a.name IN $known AND b.name IN $known
+            RETURN a.name AS a, b.name AS b
+            """,
+            known=known,
+        ):
+            nbrs.setdefault(e["a"], []).append(e["b"])
+        prev: Dict[str, Optional[str]] = {start: None}
+        queue = [start]
+        while queue:
+            cur = queue.pop(0)
+            if cur == goal:
+                path = [cur]
+                while prev[path[-1]] is not None:
+                    path.append(prev[path[-1]])  # type: ignore[arg-type]
+                return list(reversed(path))
+            for n in sorted(nbrs.get(cur, [])):
+                if n not in prev:
+                    prev[n] = cur
+                    queue.append(n)
+        return []
+
+    def _where_person(self, thing: str, here: str, omniscient: bool) -> str:
+        rows = _rows(
+            self.world,
+            "MATCH (p:Person) WHERE toLower(p.name) = $t OPTIONAL MATCH (p)-[:LOCATED_AT]->(l:Location) "
+            "RETURN p.name AS n, l.name AS l LIMIT 1",
+            t=thing.strip().lower(),
+        )
+        if not rows:
+            return ""
+        r = rows[0]
+        if r.get("l") and r["l"] == here:
+            return f"{r['n']} is here with you at {here}."
+        if omniscient and r.get("l"):
+            return f"{r['n']} is at {r['l']}."
+        return f"You're not sure where {r['n']} is right now."
+
+    def check_item(self, name: str) -> Dict[str, Any]:
+        """够得着的东西（local_subgraph：身上、这里、隔壁、记得的、任务里的）里有没有它。"""
+        from local_subgraph import local_subgraph
+
+        sg = local_subgraph(self.world, self.me, self.partner, self._location())
+        if not sg.allows(name):
+            return {"within_reach": False,
+                    "note": f"You know of no {name} around here. Don't ask anyone for it or talk as if it exists.",
+                    "things_within_reach": sg.options()}
+        rows = _rows(
+            self.world,
+            """
+            MATCH (i:Item) WHERE toLower(i.name) = $t OR toLower(i.archetype) = $t OR toLower(i.item_kind) = $t
+            RETURN i.name AS name, coalesce(i.description, '') AS d, coalesce(i.portable, true) AS portable,
+                   coalesce(i.item_kind, '') AS kind LIMIT 1
+            """,
+            t=name.strip().lower(),
+        )
+        out: Dict[str, Any] = {"within_reach": True}
+        if rows:
+            r = rows[0]
+            out.update(name=r["name"], kind=r.get("kind") or "", portable=bool(r.get("portable")))
+            if r.get("d"):
+                out["description"] = str(r["d"])[:200]
+        if sg.option_for(name):
+            out["someone_could_bring_it"] = True
+        return out
+
+    def what_i_know(self, topic: str = "") -> Dict[str, Any]:
+        """知道的事和传言（agent/knowledge.py），按话题挑；秘密标出对眼前这人能不能说。"""
+        import dossier
+        from knowledge import facts_of
+        from npc_knowledge import Clue, can_reveal_clue
+
+        words = set(re.findall(r"[a-z]{3,}", (topic or "").lower()))
+
+        def relevant(text: str) -> bool:
+            return not words or bool(words & set(re.findall(r"[a-z]{3,}", text.lower())))
+
+        rows = _rows(self.world, "MATCH (p:Person {name: $n}) RETURN coalesce(p.secret_policy, 'share_gossip') AS sp",
+                     n=self.me)
+        policy = rows[0]["sp"] if rows else "share_gossip"
+        other = self.partner
+        who = ((dossier.read(self.world, self.me, other) or {}).get("label") or "a stranger") if other else ""
+        out: List[Dict[str, Any]] = []
+        for f in facts_of(self.world, self.me, limit=60):
+            if not relevant(f["text"]):
+                continue
+            item: Dict[str, Any] = {"kind": f["kind"], "text": f["text"]}
+            level = int(f.get("secret_level") or 0)
+            if f["kind"] == "fact" and not can_reveal_clue(Clue("fact", f["name"], f["text"], level),
+                                                           secret_policy=policy):
+                item["private"] = (f"level {level}: tell {other} only if you trust {who} that far" if other
+                                   else f"level {level}")
+            out.append(item)
+            if len(out) >= 10:
+                break
+        if not out:
+            return {"known": [], "note": f"You don't know anything about {topic or 'that'}."}
+        return {"known": out}
+
     def relationships(self, person: str = "") -> Dict[str, Any]:
         """你和某人的交情（关系档案：总结、关键的事、统计）；不给人名就是最近打过交道的几个人。"""
         import dossier
@@ -542,6 +797,18 @@ class NpcToolbox:
             ]
         except Exception:  # noqa: BLE001
             pass
+        quests = _rows(
+            self.world,
+            """
+            MATCH (:Person {name: $n})-[rel:GIVES_QUEST|ACCEPTED_QUEST]->(q:Quest)
+            WHERE toLower(coalesce(q.state, 'active')) = 'active'
+            RETURN q.name AS name, type(rel) AS rel, coalesce(q.objective, q.description, '') AS what LIMIT 10
+            """,
+            n=self.me,
+        )
+        if quests:
+            out["quests"] = [{("you_asked_for" if r["rel"] == "GIVES_QUEST" else "you_took_on"): r["what"] or r["name"]}
+                             for r in quests]
         try:
             from storyteller import read_errand
 
@@ -552,10 +819,35 @@ class NpcToolbox:
             pass
         return out
 
+    def check_schedule(self, when: str = "") -> Dict[str, Any]:
+        """日程：今天剩下的和明天（问到更远的那天就到那天）的班和约好的事；给了时间就答那时有没有空。"""
+        import todos
+        from dialogue_service import busy_at_line
+        from routine import day_index, format_clock, parse_when, sim_time_of
+
+        now = self._sim_time()
+        at = parse_when(when, now) if str(when or "").strip() else None
+        until = sim_time_of(day_index(now) + 2, 0)
+        if at is not None:
+            until = max(until, sim_time_of(day_index(at) + 1, 0))
+        out: Dict[str, Any] = {"now": format_clock(now),
+                               "schedule": [x[2:] for x in todos.schedule_lines(self.world, self.me, now=now, until=until)]
+                               or ["nothing booked, no shifts"]}
+        if at is not None:
+            out["at_that_time"] = busy_at_line(self.world, self.me, at, now).replace("They are asking about ", "")
+        elif str(when or "").strip():
+            out["note"] = f"couldn't tell what time {when!r} is; try 'day 3 09:00' or 'tomorrow 9am'"
+        return out
+
     # ----- 做 -----
 
     def _sim_time(self) -> float:
-        return float(getattr(self.loop, "sim_time", 0.0) or 0.0)
+        t = getattr(self.loop, "sim_time", None)
+        if t is None:  # 说话时没带游戏循环：读世界的钟
+            from combat import now
+
+            return now(self.world)
+        return float(t or 0.0)
 
     def _give(self, item: str, to: str) -> Tuple[bool, str, List[str]]:
         from registry import act
@@ -714,33 +1006,10 @@ def openai_chat(
     max_tokens: Optional[int] = None,
     timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """OpenAI 兼容 chat.completions（和 model_instances.chat_completion 同样的参数），带 tools。"""
-    from model_instances import _message_content_to_text, get_openai_instance, primary_model_name
+    """主模型的一轮（model_instances.chat_with_tools：同样的模型、温度、语言规则），带 tools。"""
+    from model_instances import chat_with_tools
 
-    params: Dict[str, Any] = {
-        "model": primary_model_name(),
-        "messages": messages,
-        "temperature": float(os.getenv("OPENAI_TEMPERATURE", "0.3")),
-    }
-    if tools:
-        params["tools"] = tools
-    if max_tokens is not None:
-        params["max_tokens"] = max_tokens
-    if timeout is not None:
-        params["timeout"] = timeout
-    if os.getenv("QWEN_ENABLE_THINKING", "0").strip() not in ("1", "true", "yes"):
-        params["extra_body"] = {"enable_thinking": False}
-    resp = get_openai_instance().chat.completions.create(**params)
-    msg = resp.choices[0].message
-    calls = []
-    for c in getattr(msg, "tool_calls", None) or []:
-        fn = getattr(c, "function", None)
-        calls.append({
-            "id": getattr(c, "id", "") or "",
-            "name": getattr(fn, "name", "") or "",
-            "arguments": getattr(fn, "arguments", "") or "{}",
-        })
-    return {"content": _message_content_to_text(getattr(msg, "content", None)), "tool_calls": calls}
+    return chat_with_tools(messages, tools or [], max_tokens=max_tokens, timeout=timeout)
 
 
 def _native_setting() -> str:
@@ -818,6 +1087,7 @@ _ASIDE_LOOKUPS = {
     "look_around": "looked around",
     "faction_standing": "weighed up group ties",
     "open_favors": "went over open favors and requests",
+    "what_i_know": "went over what they know",
 }
 
 
@@ -832,6 +1102,13 @@ def _aside_step(call: Dict[str, Any], partner: str) -> str:
     if name == "search_memory":
         found = "" if result.get("memories") else " (nothing came to mind)"
         return f'tried to remember "{_clip(str(args.get("query") or ""), 40)}"{found}'
+    if name == "where_is":
+        return f'thought about where {_clip(str(args.get("thing") or "it"), 40)} is'
+    if name == "check_item":
+        return f'checked whether there is any {_clip(str(args.get("name") or "such thing"), 40)} around'
+    if name == "check_bag" and args.get("person"):
+        who = str(args["person"])
+        return f"looked at what {'you carry' if who == partner else who + ' carries'}"
     if name == "relationships":
         who = str(args.get("person") or "")
         return f"thought about how they stand with {'you' if who == partner else who or 'people'}"
@@ -874,14 +1151,19 @@ def tools_intro(box: NpcToolbox, max_calls: int, *, native: bool) -> str:
     known = (
         "What you carry, what is here and next door, the recipes you know, your situation and memory hints are "
         "already written below: "
-        "never call a tool to re-check them. " if box.phase == "talk" else ""
+        "never call a tool to re-check them. " if box.phase == "talk" else
+        "Your situation and memory hints are already written below: never call a tool to re-check them. "
+        if box.phase == "open" else ""
+    )
+    grounded = (
+        "Never mention or ask for a thing check_item says is not around.\n" if box.phase in ("open", "talk") else ""
     )
     head = (
         "=== Tools (optional) ===\n"
         + known
         + "Most of the time you need no tool at all: just answer. Call one only when your answer really depends "
-        "on something not shown below (an older memory, an open favor, how you stand with someone). "
-        f"At most {max_calls}; one is usually enough.\n" + acting
+        "on something not shown below (an older memory, an open favor, where something is, how you stand with "
+        f"someone). At most {max_calls}; one is usually enough.\n" + grounded + acting
     )
     if native:
         return head + "Then answer exactly in the format asked below.\n\n"
@@ -906,8 +1188,12 @@ def run_tool_loop(
     meta: Optional[Dict[str, Any]] = None,
     max_tokens: Optional[int] = None,
     timeout: Optional[float] = None,
+    final_note: str = "",
+    time_budget: Optional[float] = None,
 ) -> ToolRun:
-    """有上限的工具循环。chat 不给就用主模型；native=None 按 AITOWN3_NPC_TOOLS_NATIVE（auto）。"""
+    """有上限的工具循环。chat 不给就用主模型；native=None 按 AITOWN3_NPC_TOOLS_NATIVE（auto）。
+    final_note：查完要作答时的提醒（如「回答对方刚说的话」），免得查完资料就跑题。
+    time_budget：最多花几秒查东西（默认 TIME_BUDGET），过了就不再给工具。"""
     global _native_broken
 
     max_calls = MAX_CALLS if max_calls is None else max(0, int(max_calls))
@@ -917,12 +1203,14 @@ def run_tool_loop(
     if native is None:
         native = setting == "native" or (setting == "auto" and not _native_broken)
     t0 = time.perf_counter()
-    run = _loop(prompt, box, chat, native=native, max_calls=max_calls, system=system)
+    budget = TIME_BUDGET if time_budget is None else float(time_budget)
+    kw = dict(max_calls=max_calls, system=system, final_note=final_note, budget=budget)
+    run = _loop(prompt, box, chat, native=native, **kw)
     if run.error and native and not run.rounds and setting == "auto" and run.error.startswith("unsupported"):
         # provider 不认 tools 参数：记住，改用 JSON 协议重来
         _native_broken = True
         logger.info("native tool calling unavailable (%s); using JSON tool protocol", run.error)
-        run = _loop(prompt, box, chat, native=False, max_calls=max_calls, system=system)
+        run = _loop(prompt, box, chat, native=False, **kw)
     run.done = list(box.done)
     try:
         from trace_util import record_trace
@@ -951,8 +1239,12 @@ def _loop(
     native: bool,
     max_calls: int,
     system: Optional[str],
+    final_note: str = "",
+    budget: float = TIME_BUDGET,
 ) -> ToolRun:
     run = ToolRun(mode="native" if native else "json")
+    t0 = time.perf_counter()
+    note = f"{final_note}\n" if final_note else ""
     messages: List[Dict[str, Any]] = []
     if system:
         messages.append({"role": "system", "content": system})
@@ -961,6 +1253,11 @@ def _loop(
     used = 0
     # 每轮至少消耗一次调用，所以 max_calls + 1 轮之内必有最终答复（最后一轮不再给工具）
     for _ in range(max_calls + 2):
+        if used < max_calls and time.perf_counter() - t0 > budget:
+            # 查太久了：不再给工具，叫它直接作答
+            used = max_calls
+            messages.append({"role": "user", "content": note + "No more tool calls: give your final answer now, "
+                                                                "in the format asked."})
         allow = used < max_calls
         try:
             resp = chat(messages, schemas if (native and allow) else None)
@@ -1023,12 +1320,12 @@ def _loop(
             else:
                 replies.append(f"Result of {name}: {_clip(result)}")
         left = max_calls - used
-        nudge = (
+        nudge = note + (
             f"Now give your final answer unless you truly need one more tool ({left} left)." if left > 0
             else "No more tool calls: give your final answer now, in the format asked."
         )
         if native:
-            if left <= 0:
+            if left <= 0 or note:
                 messages.append({"role": "user", "content": nudge})
         else:
             messages.append({"role": "user", "content": "\n".join(replies) + "\n" + nudge})

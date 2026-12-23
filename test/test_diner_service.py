@@ -357,59 +357,70 @@ def test_the_rest_of_a_plan_waits_on_an_order_but_eating_does_not():
     assert not waits_on_deal({"goal": "Give item", "target_entity": "Kai"}, [])
 
 
-def test_a_parked_plan_waits_for_the_order_then_carries_on(monkeypatch):
-    import deals
-    import intents
-
-    saved, deal = [], {"id": "d1", "status": "open", "terms": [
+def _bowl_deal():
+    return {"id": "d1", "status": "open", "parties": ["Oskar", "Marta"], "terms": [
         {"kind": "pay", "by": "Oskar", "for": "Marta", "cash": 4, "state": "open"},
         {"kind": "goal", "by": "Marta", "for": "Oskar", "state": "open",
          "conditions": [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew", "count": 1}]}]}
-    monkeypatch.setattr(intents, "load", lambda world, who: [dict(i) for i in saved])
-    monkeypatch.setattr(intents, "save", lambda world, who, items: saved.__setitem__(slice(None), items))
+
+
+def _waiting_loop(monkeypatch, deal):
+    """Oskar 的计划走到等那碗炖菜：不连库的世界里一个够用的游戏循环。"""
+    import deals
+    import intents
+    from game_loop import AgentState, GameLoop
+    from test_intents import People
+
     monkeypatch.setattr(intents, "helpers", lambda world, who: [])
     monkeypatch.setattr(deals, "load", lambda world, i: deal if i == "d1" else None)
-    goal = {"goal": "Give item", "target_entity": "Kai", "args": ["kind:bowl_of_stew"], "reason": "a gift"}
-    assert intents.park(None, "Oskar", goal, missing="waiting", now=100.0, deal="d1")
+    monkeypatch.setattr(deals, "open_deals", lambda world: [])
+    loop = GameLoop.__new__(GameLoop)
+    loop.verbose, loop.sim_time, loop.world = False, 10.0, People()
+    loop.logged, loop.pushed = [], []
+    loop._is_player = lambda st: False
+    loop._log = lambda st, kind, text, **k: loop.logged.append(text)
+    loop._push_triggers = lambda st, new: loop.pushed.extend(new)
+    state = AgentState(agent=type("A", (), {"name": "Oskar"})())
+    state.last_goal = {"goal": "Collect item", "target_entity": "kind:pie", "reason": "a gift", "source": "llm"}
+    return loop, state
+
+
+def test_a_parked_plan_waits_for_the_order_then_carries_on(monkeypatch):
+    import intents
+    import todos
+
+    deal = _bowl_deal()
+    loop, state = _waiting_loop(monkeypatch, deal)
+    assert loop._block_on_deal(state, "d1") and state.last_goal["todo_key"]
     assessed = []
 
     def assess(g):
         assessed.append(g)
-        return type("R", (), {"ok": True, "plan": [("give", [])], "already_satisfied": False})()
+        return type("R", (), {"ok": True, "plan": [("give", ["Oskar"])], "already_satisfied": False, "engine": ""})()
 
-    it, res, gone = intents.resume(None, "Oskar", assess, now=500.0)
-    assert (it, assessed, gone) == (None, [], []), "the order is still open: wait, don't look for another way"
-    assert saved[0]["since"] == 500.0, "waiting does not count towards giving up"
-    assert intents.waiting_on(None, "Oskar", saved[0]) == [{"kind": "bowl_of_stew", "by": "Marta"}]
-    assert "Marta promised to get you bowl_of_stew" in intents.lines(None, "Oskar")[0]
-    assert intents.settled_waits(None, "Oskar") == [], "still open: nobody to wake"
-    deal["status"] = "done"
-    woke = intents.settled_waits(None, "Oskar")
-    assert [w["deal_status"] for w in woke] == ["done"] and "bowl of stew" in woke[0]["deal_text"]
-    assert intents.settled_waits(None, "Oskar") == [], "woken once"
-    it, res, gone = intents.resume(None, "Oskar", assess, now=510.0)
-    assert it is not None and it["goal_data"]["target_entity"] == "Kai" and len(assessed) == 1, "the bowl came: go on"
-    assert "deal" not in saved[0]
-
-
-def test_the_one_waiting_is_woken_when_the_deal_settles(monkeypatch):
-    import intents
-    from game_loop import GameLoop
-
-    loop = GameLoop.__new__(GameLoop)
-    loop.verbose, loop.sim_time, loop.world = False, 10.0, None
-    logged, pushed = [], []
-    loop._is_player = lambda st: False
-    loop._log = lambda st, kind, text, **k: logged.append(text)
-    loop._push_triggers = lambda st, new: pushed.extend(new)
-    state = type("S", (), {"agent": type("A", (), {"name": "Oskar"})()})()
-    monkeypatch.setattr(intents, "settled_waits", lambda world, who: [
-        {"goal_data": {"goal": "Give item", "target_entity": "Kai"}, "deal": "d1", "deal_status": "done", "deal_text": "Oskar pays Marta 4 cash"},
-        {"goal_data": {"goal": "Use item", "target_entity": "Stove"}, "deal": "d2", "deal_status": "off", "deal_text": ""}])
+    assert intents.resume(loop.world, "Oskar", assess, now=500.0) == (None, None, []) and not assessed, "wait"
+    [it] = intents.load(loop.world, "Oskar")
+    assert intents.waiting_on(loop.world, "Oskar", it) == [{"kind": "bowl_of_stew", "by": "Marta"}]
+    assert "waiting on: Marta: bowl_of_stew" in todos.lines(loop.world, "Oskar")[0]
     loop._wake_waiting(state)
-    assert [t.kind for t in pushed] == ["deal_settled", "deal_settled"]
-    assert "go on with Give item -> Kai" in pushed[0].text and "find another way to Use item -> Stove" in pushed[1].text
-    assert pushed[0].priority < 0.8, "doesn't break off what she's doing"
+    assert loop.pushed == [], "still open: nobody to wake"
+    deal["status"] = "done"
+    loop._wake_waiting(state)
+    [t] = loop.pushed
+    assert t.kind == "deal_settled" and "go on with Get kind:pie" in t.text and t.priority < 0.8
+    loop._wake_waiting(state)
+    assert len(loop.pushed) == 1, "woken once"
+    it, res, _ = intents.resume(loop.world, "Oskar", assess, now=510.0)
+    assert it["goal_data"]["target_entity"] == "kind:pie" and len(assessed) == 1, "the bowl came: go on"
+
+
+def test_the_one_waiting_is_told_when_the_deal_falls_through(monkeypatch):
+    deal = _bowl_deal()
+    loop, state = _waiting_loop(monkeypatch, deal)
+    loop._block_on_deal(state, "d1")
+    deal["status"] = "cancelled"
+    loop._wake_waiting(state)
+    assert "find another way to Get kind:pie" in loop.pushed[0].text
 
 
 # ---------------------------------------------------------------------
@@ -494,7 +505,8 @@ def test_at_the_wait_step_she_goes_on_parks_or_replans(monkeypatch):
     loop = GameLoop.__new__(GameLoop)
     loop.verbose, loop.sim_time, loop.world = False, 10.0, None
     parked, finished = [], []
-    loop._wait_on_deal = lambda st, goal, deal, rest: parked.append((deal, rest))
+    loop._block_on_deal = lambda st, deal: parked.append(deal) or True
+    loop._log = lambda *a, **k: None
     loop._plan_finished = lambda st, said: (finished.append(said), setattr(st, "current_plan", None))
     loop._check_plan_step = lambda agent, n, a: (False, "stop here")  # 走到下一步就停：只看 await 这一步
     loop._queue_failure_conflict = lambda *a, **k: None
@@ -512,7 +524,7 @@ def test_at_the_wait_step_she_goes_on_parks_or_replans(monkeypatch):
     st = at_wait("done")
     assert st.plan_index == 1 and st.plan_error == "stop here", "went on to the give"
     st = at_wait("open")
-    assert parked == [("d1", [("give", ["Oskar", "Bowl1", "Kai", "Diner"])])] and st.current_plan is None
+    assert parked == ["d1"] and st.current_plan is None
     st = at_wait("off")
     assert st.status == "failed" and "off" in st.replan_reason and st.current_plan, "replans"
 
@@ -520,17 +532,17 @@ def test_at_the_wait_step_she_goes_on_parks_or_replans(monkeypatch):
 def test_goals_that_are_conditions_keep_them_and_tell_apart_by_them(monkeypatch):
     """Achieve 的目标就是那几个条件：记打算时留着，不同条件是不同的事。"""
     import intents
+    import todos
     from game_loop import _goal_key
+    from test_intents import People
 
     stew = {"goal": "Achieve", "target_entity": "", "conditions": ORDER}
     pie = dict(stew, conditions=[{"op": "has_item", "person": "Oskar", "item": "kind:pie"}])
-    assert intents.key(stew) != intents.key(pie) and _goal_key(stew) != _goal_key(pie)
+    assert todos.own_key(stew) != todos.own_key(pie) and _goal_key(stew) != _goal_key(pie)
     assert _goal_key({"goal": "Go to location", "target_entity": "Diner"}) == "Go to location|Diner||", "others as before"
-    saved = []
-    monkeypatch.setattr(intents, "load", lambda world, who: [dict(i) for i in saved])
-    monkeypatch.setattr(intents, "save", lambda world, who, items: saved.__setitem__(slice(None), items))
-    assert intents.park(None, "Oskar", stew, missing="no money", now=1.0)
-    assert saved[0]["goal_data"]["conditions"] == ORDER
+    w = People()
+    assert intents.park(w, "Oskar", stew, missing="no money", now=1.0)
+    assert intents.load(w, "Oskar")[0]["goal_data"]["conditions"] == ORDER
 
 
 def test_hungry_enough_to_eat_anything_she_orders_waits_and_eats(kitchen, monkeypatch):
@@ -543,3 +555,28 @@ def test_hungry_enough_to_eat_anything_she_orders_waits_and_eats(kitchen, monkey
     goal = {"goal": "Use item", "target_entity": "kind:food", "item_kind": "food", "craft": True, "source": "survival"}
     res = assess_goal(Here(), "Oskar", goal)
     assert res.ok and res.plan == [ORDER_STEP, WAIT_STEP, ("use_item", ["Oskar", "kind:food"])], res.plan
+
+
+def test_asking_someone_is_a_way_the_planner_takes_only_when_told(kitchen, monkeypatch):
+    """Get + method ask：规划器的 ask_help（走到她那儿托她）/ post_request（挂委托板），各带一步等它办成。
+    没点名要托人时规划器不给这两种办法（平面规划按步数，托人总是更少几步）。"""
+    import asking
+    import goal_planner
+
+    _rules_see(monkeypatch, cafe(oskar_at="Square"))
+    _counter(kitchen)
+    kitchen.objects["Square"] = ("Location", {})
+    kitchen.location["Oskar"] = "Square"
+    kitchen.edges.setdefault("ADJACENT_TO", set()).update({("Square", "Diner"), ("Diner", "Square")})
+    kitchen.edges["CONTAINS"] = set()  # 没菜料、没钱：自己做不了，也点不起
+    monkeypatch.setattr(asking, "askable", lambda w, who, kind, now=None, only="":
+                        [p for p in [("Marta", "Diner")] if not only or p[0] == only])
+    goal = [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew"}]
+    text = '[{"item":"kind:bowl_of_stew","op":"has_item","person":"Oskar"}]'
+    assert not goal_planner._plan_compiled(Here(), "Oskar", goal, {}).success  # 没让她托人
+    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {}, {"method": "ask_help", "ask_from": "Marta"})
+    assert res.success, res.error
+    assert res.plan == [("move", ["Oskar", "Square", "Diner"]), ("ask_help", ["Oskar", "Marta", text]),
+                        ("await_deal", ["Oskar", "Marta", text])]
+    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {}, {"method": "post_request"})
+    assert res.success and res.plan == [("post_request", ["Oskar", text]), ("await_deal", ["Oskar", "", text])]

@@ -57,3 +57,37 @@ def test_opening_line_sees_earlier_lines(monkeypatch):
     assert "Earlier you already told Keeper" in prompts[0]
     assert "Can you spare two turnip seeds?" in prompts[0]
     assert len(text) <= NPC_LINE_MAX and not text.endswith(" ")
+
+
+def test_verbal_tic_goes_before_the_final_punctuation():
+    from dialogue_service import with_tic
+
+    assert with_tic("炖菜好了！", "喵") == "炖菜好了喵！"
+    assert with_tic("在下明白了", "是也") == "在下明白了是也"
+    assert with_tic("Stew's ready!", "nya") == "Stew's ready, nya!"
+    assert with_tic('Come in..."', "nya") == 'Come in, nya..."'
+
+
+def test_verbal_tic_not_doubled_or_added_when_empty():
+    from dialogue_service import with_tic
+
+    assert with_tic("炖菜好了喵！", "喵") == "炖菜好了喵！"
+    assert with_tic("Hello.", "") == "Hello."
+    assert with_tic("", "喵") == ""
+
+
+def test_verbal_tic_note_only_when_set():
+    from dialogue_service import tic_note
+
+    assert tic_note("") == ""
+    assert '"喵"' in tic_note("喵")
+
+
+def test_world_file_verbal_tic_reaches_the_person():
+    from director.blueprint import EventBlueprint
+
+    bp = EventBlueprint.from_dict({
+        "locations": [{"name": "Camp"}],
+        "persons": [{"name": "Mimi", "located_at": "Camp", "verbal_tic": " 喵 "}],
+    }).normalized()
+    assert bp.persons[0].verbal_tic == "喵"

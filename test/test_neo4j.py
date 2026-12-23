@@ -175,3 +175,11 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def test_tests_use_their_own_database(neo4j_world):
+    """图测试会清库重建：只能在测试库里，不能是游戏用的默认库（conftest 设的 NEO4J_DATABASE）。"""
+    from conftest import TEST_DATABASE
+
+    assert neo4j_world.database == TEST_DATABASE
+    assert neo4j_world.run_query("CALL db.info() YIELD name RETURN name")[0]["name"] == TEST_DATABASE

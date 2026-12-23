@@ -14,7 +14,6 @@ LABEL_COLORS: Dict[str, str] = {
     "Item": "#4a3a22",
     "Quest": "#2e2438",
     "Fact": "#3a241c",
-    "Rumor": "#2a2620",
     "Meta": "#242018",
     "Entity": "#2a2620",
 }
@@ -25,11 +24,10 @@ LABEL_SHAPES: Dict[str, str] = {
     "Item": "triangle",
     "Quest": "diamond",
     "Fact": "star",
-    "Rumor": "star",
     "Meta": "square",
 }
 
-_LABEL_PRIORITY = ("Person", "Location", "Item", "Quest", "Fact", "Rumor", "Meta")
+_LABEL_PRIORITY = ("Person", "Location", "Item", "Quest", "Fact", "Meta")
 
 
 def _primary_label(labels: List[str]) -> str:

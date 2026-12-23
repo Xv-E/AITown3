@@ -35,8 +35,8 @@ class PersonSpec:
     background: str = ""
     goal: str = ""
     mood: str = "calm"
-    secret: str = ""
     speech_style: str = ""
+    verbal_tic: str = ""
     role: str = "npc"
     # 每日日程（同 routine.py 的槽位：start / end 小时、location、activity）；没有就只靠自己决策
     routine: List[Dict[str, Any]] = field(default_factory=list)
@@ -44,11 +44,10 @@ class PersonSpec:
 
 @dataclass
 class PersonUpdate:
-    """给已有的人加动机 / 秘密（不改名字、位置）。"""
+    """给已有的人加动机（不改名字、位置）。"""
 
     name: str
     goal: str = ""
-    secret: str = ""
     background: str = ""
 
 
@@ -115,7 +114,7 @@ class StartSpec:
     都不写 = 一写进世界就开始（旧行为）。
     """
 
-    hear: List[str] = field(default_factory=list)   # 线索：玩家听说了（KNOWS_FACT / BELIEVES）
+    hear: List[str] = field(default_factory=list)   # 线索：玩家听说了（KNOWS 这条 Fact）
     find: List[str] = field(default_factory=list)   # 物品：玩家拿到了（小纸条、信物……）
     visit: List[str] = field(default_factory=list)  # 地点：玩家走到了
     when: List[Dict[str, Any]] = field(default_factory=list)     # 条件（同阶段 complete_when），全部成立

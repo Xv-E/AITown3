@@ -25,6 +25,7 @@ class GoalTerm(Enum):
     FULFIL_REQUEST = "Fulfil request"
     DO_TODO = "Do to-do"
     DROP_TODO = "Drop to-do"
+    ASIDE_TODO = "Set aside to-do"
     ASK_HELP = "Ask for help"
     ORDER = "Order"
 
@@ -142,6 +143,12 @@ GOAL_DEFINITIONS: Dict[GoalTerm, GoalDefinition] = {
         pddl_predicates=[],
         example="Do to-do 2",
     ),
+    GoalTerm.ASIDE_TODO: GoalDefinition(
+        term=GoalTerm.ASIDE_TODO,
+        description="待办清单上的一件先不管（args=[序号]，reason 写为什么）：还留着，想做了用 Do to-do 再拿起来；托给别人的照常进行",
+        pddl_predicates=[],
+        example="Set aside to-do 3",
+    ),
     GoalTerm.DROP_TODO: GoalDefinition(
         term=GoalTerm.DROP_TODO,
         description="不再办自己待办清单上答应别人的一件（args=[序号]，reason 写为什么）：放不放弃由你定，不会自己过期；分内的活不能放下",
@@ -178,7 +185,7 @@ def goal_term_exists(term: str) -> bool:
     return get_goal_definition(term) is not None
 
 
-ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do", "Drop to-do", "Ask for help", "Order")  # 决策里可以带 args 的目标
+ARG_GOALS = ("Perform action", "Fulfil request", "Do to-do", "Set aside to-do", "Drop to-do", "Ask for help", "Order")  # 决策里可以带 args 的目标
 # 没有 target_entity 就没法办的目标（Use item 写了 item_kind 也行）
 NEEDS_TARGET = ("Use item", "Collect item", "Go to location", "Fulfil request", "Defeat enemy")
 
@@ -193,7 +200,8 @@ def missing_target(goal: Dict[str, Any]) -> str:
         return ""
     if term == "Use item" and str(goal.get("item_kind") or "").strip():
         return ""
-    return (f'"{term}" needs a target_entity (what or who it is about); you gave none. '
+    said = str((goal.get("decision") or {}).get("final_goal") or term)  # 她选的是 Get / Go……：用她的说法
+    return (f'"{said}" needs a target_entity (what or who it is about); you gave none. '
             "If there is nothing you need right now, choose something else to do.")
 
 
@@ -217,8 +225,8 @@ def performable_actions() -> List[Dict[str, Any]]:
         params = spec.get("params") or []
         if not params or (params[0].get("source") or "") != "self":
             continue
-        if content.capability_of(name) or spec.get("rpg"):
-            continue
+        if content.capability_of(name) or spec.get("rpg") or spec.get("planning") is False:
+            continue  # planning: false 的（成交、等约定办成）只是规划器排出来的步骤，不是能选的事
         rest = [p for p in params[1:] if not auto_param(p)]
         out.append({
             "name": name,

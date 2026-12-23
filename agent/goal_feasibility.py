@@ -37,11 +37,12 @@ class FeasibilityResult:
     engine: str = ""
     gaps: List[Dict[str, Any]] = field(default_factory=list)  # 做不成时缺的那几环（goal_planner.PlanResult.gaps）
     ledger: Optional[Any] = None  # 计划的得失（goal_planner.PlanResult.ledger）
+    outline: List[str] = field(default_factory=list)  # 先去远处看看时，到了以后大致做什么
 
 
 def _entity_exists(world: "Neo4jWorld", name: str, label: str) -> bool:
-    names = world.list_entities(label) or []
-    return name in names
+    # 按名字查（名字有索引），不把这个标签的全部名字列出来
+    return bool(world.run_query(f"MATCH (n:{label} {{name: $n}}) RETURN 1 AS x LIMIT 1", n=name))
 
 
 def _is_dead(world: "Neo4jWorld", person: str) -> bool:
@@ -163,6 +164,18 @@ def sanitize_goal_target(
     if goal in USE_SELF_GOALS:
         if not _entity_exists(world, t, "Item"):
             return None, f"Unknown item: {t}"
+        rows = world.run_query(
+            "MATCH (i:Item {name: $n}) RETURN coalesce(i.portable, true) AS portable LIMIT 1", n=t,
+        )
+        if rows and rows[0].get("portable") is False:
+            # 固定的东西拿不起来，"用"它只能是从它那儿取东西（水龙头 → 用一份水）；
+            # 照原样规划会卡在"拿不起来"，还会被当成缺线索记成打算，一直挂着
+            from rpg_content import gather_yield_kind
+
+            made = gather_yield_kind(world, t)
+            if made:
+                return f"kind:{made}", None
+            return None, f"{t} is fixed in place and can't be used up; use Use item on or Interact instead"
         return t, None
 
     if goal in ITEM_GOALS:
@@ -454,6 +467,7 @@ def assess_goal(
         plan=list(plan_result.plan),
         engine=plan_result.engine,
         ledger=getattr(plan_result, "ledger", None),
+        outline=list(getattr(plan_result, "outline", None) or []),
     )
 
 

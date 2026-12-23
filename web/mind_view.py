@@ -60,13 +60,11 @@ def memories_view(memory, name: str, *, query: str = "", kind: str = "", limit: 
 def knows_view(world, name: str) -> Dict[str, Any]:
     from narration import pretty
 
-    facts: List[Dict[str, str]] = []
-    for kind, rel, label in (("fact", "KNOWS_FACT", "Fact"), ("rumor", "BELIEVES", "Rumor")):
-        rows = world.run_query(
-            f"MATCH (:Person {{name: $n}})-[:{rel}]->(f:{label}) RETURN f.name AS name, coalesce(f.text, '') AS text ORDER BY name",
-            n=name,
-        ) or []
-        facts += [{"kind": kind, "text": r.get("text") or r.get("name") or ""} for r in rows]
+    from knowledge import facts_of
+
+    known = facts_of(world, name)
+    facts: List[Dict[str, str]] = [{"kind": k, "text": f["text"]} for k in ("fact", "rumor")
+                                   for f in known if f["kind"] == k]
 
     places: List[str] = []
     seen: List[str] = []
@@ -141,7 +139,7 @@ PROFILE_FIELDS = (
     ("goal", "Long-term goal"),
     ("mood", "Mood"),
     ("speech_style", "Speech style"),
-    ("secret", "Secret"),
+    ("verbal_tic", "Verbal tic"),
 )
 
 
@@ -233,9 +231,19 @@ def _todo_row(t: Dict[str, Any], now: Optional[float]) -> Dict[str, Any]:
     elif todos.is_chore(t):
         kind = "chore"
         parts = ["their work", "" if todos.doable_now(t) else "not now: outside working hours"]
+    elif todos.is_own(t):
+        import deps
+        import intents
+
+        kind = "task"
+        leg = next((r for r in t.get("blocked_by") or [] if r.get("kind") == deps.LEG), None)
+        c = deps.clue(t)
+        parts = ["their own idea", "set aside for now" if t.get("aside") else "",
+                 f"on the way to {leg['place']}" if leg and not t.get("aside") else "", intents.short(c) if c else ""]
     else:
         kind = "task" if todos.is_task(t) else "deliver"
-        parts = [f"promised {t.get('for')}" if t.get("for") else "", todos._age(t.get("since"), now), pay]
+        parts = [f"promised {t.get('for')}" if t.get("for") else "", todos._age(t.get("since"), now), pay,
+                 f"not yet: {t['waiting']}" if t.get("waiting") else ""]  # 约定里后面的一步：等前面的办成
     return {
         "kind": kind,
         "text": label[:1].upper() + label[1:],

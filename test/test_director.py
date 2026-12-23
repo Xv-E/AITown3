@@ -167,7 +167,23 @@ class TestWorldTemplates(unittest.TestCase):
 
     def test_the_diner_is_the_default_world(self):
         self.assertEqual(default_world_id(), "diner")
-        self.assertEqual([w["id"] for w in list_worlds()], ["diner", "lab_survival"])
+        self.assertEqual([w["id"] for w in list_worlds()], ["diner", "lab_journey", "lab_survival", "tiled_demo"])
+
+    def test_a_world_is_read_with_its_own_packs_whatever_is_loaded(self):
+        """在游戏里从别的世界切过来：鱼塘还是鱼塘（跑出来的毛病：没了类型，被当成普通东西捡走）。"""
+        import content
+
+        content.use_packs(["base"])
+        running = content.get_content()
+        for world in list_worlds():
+            bp = load_world(world["id"])
+            known = content.content_for(bp.packs).archetypes
+            for item in bp.items:
+                if item.archetype:
+                    self.assertIn(item.archetype, known, world["id"])
+        pool, rod = (next(i for i in load_world("lab_journey").items if i.name == n) for n in ("FishPool", "Rod"))
+        self.assertEqual((pool.item_kind, pool.portable, rod.item_kind), ("fishing_spot", False, "rod"))
+        self.assertIs(content.get_content(), running)  # 只是读文件：不换掉正在跑的世界的内容
 
     def test_unknown_world(self):
         with self.assertRaises(ValueError):

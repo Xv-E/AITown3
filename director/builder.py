@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def _entity_label_for_name(world: "Neo4jWorld", name: str) -> Optional[str]:
-    for label in ("Person", "Location", "Item", "Quest", "Fact", "Rumor", "Faction"):
+    for label in ("Person", "Location", "Item", "Quest", "Fact", "Faction"):
         try:
             if world.get_entity_by_name(name, label=label):
                 return label
@@ -213,6 +213,7 @@ def build_from_blueprint(
             "role": person.role,
             "is_player": person.role == "player",
             "speech_style": person.speech_style or "",
+            "verbal_tic": getattr(person, "verbal_tic", "") or "",
             "secret_policy": person.secret_policy or "share_gossip",
             "brain": getattr(person, "brain", "llm") or "llm",
             "trader": bool(getattr(person, "trader", False)),
@@ -224,13 +225,11 @@ def build_from_blueprint(
             props["faction"] = person.faction
         if getattr(person, "guard", False):
             props["guard"] = True
-        if getattr(person, "secret", ""):
-            props["secret"] = person.secret
         if person.accepts_from:
             props["accepts_from"] = json.dumps(list(person.accepts_from), ensure_ascii=False)
         if getattr(person, "routine", None):
             props["routine"] = json.dumps(list(person.routine), ensure_ascii=False)
-        for key in ("desire", "fear", "secret"):
+        for key in ("desire", "fear"):
             if getattr(person, key, ""):
                 props[key] = getattr(person, key)
         for key, value in (getattr(person, "props", None) or {}).items():
@@ -350,27 +349,16 @@ def build_from_blueprint(
     # Factions（先于 Fact：内情可挂在势力上）
     _build_factions(world, bp.factions)
 
-    # Facts
+    # Facts，再是传言（rumor 的 Fact：可以 ABOUT_FACT 它说的那件真事，所以真事先建）。谁知道都连 KNOWS
+    from knowledge import add_fact
+
     for fact in bp.facts:
-        fact_props: Dict[str, Any] = {"text": fact.text, "secret_level": fact.secret_level}
-        if getattr(fact, "faction", None):
-            fact_props["faction"] = fact.faction
-        world.add_entity(fact.name, entity_type="Fact", **fact_props)
-        for person in fact.known_by:
-            if world.get_entity_by_name(person, label="Person"):
-                world.link_entities(person, "Person", fact.name, "Fact", "KNOWS_FACT")
-
-    # Rumors
+        add_fact(world, fact.name, fact.text, secret_level=fact.secret_level,
+                 faction=getattr(fact, "faction", None), known_by=fact.known_by)
     for rumor in bp.rumors:
-        props: Dict[str, Any] = {"text": rumor.text}
-        world.add_entity(rumor.name, entity_type="Rumor", **props)
-        if rumor.about and world.get_entity_by_name(rumor.about, label="Fact"):
-            world.link_entities(rumor.name, "Rumor", rumor.about, "Fact", "ABOUT_FACT")
-        for person in rumor.believed_by:
-            if world.get_entity_by_name(person, label="Person"):
-                world.link_entities(person, "Person", rumor.name, "Rumor", "BELIEVES")
+        add_fact(world, rumor.name, rumor.text, rumor=True, about=rumor.about, known_by=rumor.believed_by)
 
-    # Social：人和人之间的（认识、一家人、朋友 / 对头）、人物的 bonds、trust_toward_player、群体的 standing
+    # Social：人和人之间的（认识、一家人、朋友 / 对头）、trust_toward_player、群体的 standing
     # 都是开局前的往事，写进关系档案（agent/dossier.py）；人和物之间的（LIKES 某样东西）照旧是边
     item_names = {i.name for i in bp.items}
     for a, rel, b in bp.social:
@@ -390,6 +378,20 @@ def build_from_blueprint(
         # 先把地点落到同一张地形上（手画的地图直接用，否则按连接关系生成），再摆物品、给人落脚点
         if bp.terrain:
             save_authored_terrain(world, bp.terrain)
+            # 图上画了人站在哪（director/tiled.py）：先放上去，place_people 只给没位置的找落脚点
+            for name, cell in (bp.terrain.get("people") or {}).items():
+                world.run_query("MATCH (p:Person {name: $n}) SET p.x = $x, p.y = $y", n=name, x=int(cell[0]), y=int(cell[1]))
+            # 美术贴图（Tiled 画的世界）：游戏客户端照着画地面和墙（GET /api/art）
+            if bp.terrain.get("art"):
+                import uuid
+
+                world.run_query("MERGE (a:TileArt {name: 'world'}) SET a.json = $j, a.version = $v",
+                                j=json.dumps(bp.terrain["art"]), v=uuid.uuid4().hex)
+            # 物品的坐标是相对它所在地点的（外接矩形左上角），地形存好了才知道
+            for name, cell in (bp.terrain.get("items") or {}).items():
+                world.run_query(
+                    "MATCH (i:Item {name: $n})-[:LOCATED_AT]->(l:Location) WHERE l.area_x IS NOT NULL "
+                    "SET i.x = $x - l.area_x, i.y = $y - l.area_y", n=name, x=int(cell[0]), y=int(cell[1]))
         layout_regions(world)
         place_unplaced(world)
         place_people(world)
@@ -519,7 +521,7 @@ def plan_and_build(
 
 
 # 世界文件里这些是开局的往事，不是 Person 的属性（写进关系档案）
-_NOT_PROPS = {"name", "bonds", "trust_toward_player"}
+_NOT_PROPS = {"name", "trust_toward_player"}
 # 世界文件里的关系边 → （称呼，有多挂心，一句往事）
 _HISTORY = {"FRIENDS_WITH": ("an old friend", 5.0, "An old friend."),
             "LIKES": ("a well-liked friend", 3.0, "Someone you like."),
@@ -539,7 +541,7 @@ def _start_label(value: float, *, group: str = "") -> str:
 
 
 def seed_dossiers(world, bp) -> None:
-    """开局前的往事进关系档案：认识 / 一家人 / 朋友 / 对头（social）、人物的 bonds（一段话）、
+    """开局前的往事进关系档案：认识 / 一家人 / 朋友 / 对头（social）、
     对玩家的初始好感（trust_toward_player）、群体成员对某人的看法（faction standing）。
     数字不存：只用来挑开局的称呼（label）和有多挂心（history 的分量取绝对值）。"""
     import dossier
@@ -569,13 +571,6 @@ def seed_dossiers(world, bp) -> None:
                     label.setdefault((m["name"], who), _start_label(float(value), group=f.name))
     for p in bp.persons:
         props = getattr(p, "props", None) or {}
-        bonds = dict(getattr(p, "bonds", None) or {})
-        if isinstance(props.get("bonds"), dict):
-            bonds.update({str(k): str(v) for k, v in props["bonds"].items()})
-        for other, text in bonds.items():
-            if other in persons and other != p.name and text:
-                summary[(p.name, other)] = str(text)
-                amount.setdefault((p.name, other), 0.0)
         start = props.get("trust_toward_player", getattr(p, "trust_toward_player", 0))
         try:
             start = float(start or 0)

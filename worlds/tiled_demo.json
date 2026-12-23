@@ -1,0 +1,27 @@
+{
+  "id": "tiled_demo",
+  "packs": [
+    "base"
+  ],
+  "title": "Tiled demo",
+  "premise": "A tiny world drawn in Tiled: a yard, a locked cottage and a garden.",
+  "tiled": "tiled_demo/town_iso.tmj",
+  "persons": [
+    {
+      "name": "Keeper",
+      "background": "You keep the cottage."
+    },
+    {
+      "name": "Mira",
+      "personality": "cheerful gardener",
+      "background": "Tends the garden next door.",
+      "goal": "Water the vegetables"
+    }
+  ],
+  "items": [
+    {
+      "name": "Chest",
+      "description": "An old wooden chest."
+    }
+  ]
+}

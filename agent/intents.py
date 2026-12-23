@@ -1,18 +1,25 @@
 """
-打算：自己决定要做、眼下却做不成的事（缺线索：不知道东西在哪、不知道去哪、还缺一步……）。
+打算：自己决定要做、眼下却做不完的事。不另外存：就是待办清单上的一条（todos.py，自己的念头 own = True，
+或者答应别人的那条本身），在等什么记在它的 blocked_by 里（deps.py），等到了再展开成计划：
 
+  clue    缺线索（不知道东西在哪、还缺一步……）：每次做决定前重新规划一遍，做得成了就接着做
+  leg     要先去远处看看：走到了再把剩下的展开成下一段（被打断了就从眼下的地方重新展开）
+  deal    在等一笔约定办完；todo 在等自己先补的一步：等到了 deps.sweep 叫醒她
+
+  ensure  把一个目标记成清单上的一条（已经在清单上就是那条）
   park    大模型选的目标规划不出来：记下来，连同卡在哪（规划器的原话，如 "as far as you know"）
-  resume  每次做决定前把记着的打算再规划一遍：能做了（找到线索了）就接着做；
-          已经成了就放下；还不行就更新卡在哪
-  lines   决策提示词里的一段：哪些事还卡着、缺什么，先去补（探索 / 问人 / 读 / 学）
+  resume  每次做决定前把能展开的重新规划一遍：能做了就接着做；已经成了就划掉；还不行就更新卡在哪
+  load    还卡着的那些（对话、界面、碰见用）
+
+不会过期：不想管了由她自己先放下（todos.set_aside）或放弃（todos.drop）。
+防打转：到过一处、情况一点没变（sign）又要去那里，就不再自动接着做，告诉她，让她自己定。
 
 托人帮忙：卡在一样东西上（目标就是要它，或缺口是不知道在哪 / 不会做），可以选 Ask for help 托人给她弄来，
 就是一份 deliver 契约（contracts.py）：当面问某人（他答应了就是对话里的 promise），或挂上委托板。
-打算本身不记托了谁，每次从契约里查（waiting_on）：别人答应了 / 挂着委托，提示词里写在等谁，等着的时候不过期；
-东西交到她手上，下次重新规划就做得成了；对方放弃 / 委托撤下，就又是单纯卡着。
+谁答应了什么每次从契约里查（waiting_on）；东西交到她手上，下次重新规划就做得成了。
 
-存在 Person.intents（JSON 列表，最多 MAX_INTENTS 件，过 KEEP_HOURS 小时还没成就算了）。
-内容无关：任何目标都可以挂，判断能不能做、做没做成全交给 goal_feasibility.assess_goal。
+内容无关：任何目标都可以记，判断能不能做、做没做成全交给 goal_feasibility.assess_goal。
+旧存档里记在 Person.intents 上的由 migrate 搬进待办。
 """
 
 from __future__ import annotations
@@ -20,28 +27,20 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-MAX_INTENTS = 3
-KEEP_HOURS = 36.0
 MISSING_CHARS = 400  # 卡在哪（规划失败原因）存多长；开头是没读的东西和说明，后面的 PDDL 错误先被截
-KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions")
 SKIP_GOALS = frozenset({"", "Gain information"})  # 去找人聊不算打算：聊天本身就是找线索
+# 这些来源的目标自己会再冒出来（饿了、到点了、东西着火了）：不记成念头
+PASSING = frozenset({"survival", "routine", "social_interrupt", "shop", "item_script", "fire_emergency",
+                     "ephemeral_action"})
 
 
-def _hours(h: float) -> float:
-    from routine import DAY_LENGTH_SECONDS
-
-    return h * DAY_LENGTH_SECONDS / 24.0
-
-
-def key(goal_data: Dict[str, Any]) -> str:
-    args = ",".join(str(a) for a in goal_data.get("args") or [])
-    conds = json.dumps(goal_data["conditions"], sort_keys=True) if goal_data.get("conditions") else ""  # Achieve：按条件分
-    return (f"{goal_data.get('goal')}|{goal_data.get('target_entity') or ''}|{goal_data.get('interact_action') or ''}|{args}"
-            + (f"|{conds}" if conds else ""))
-
-
-def text(intent: Dict[str, Any]) -> str:
+def text(intent: Dict[str, Any], *, decision_words: bool = False) -> str:
+    """打算的说法。decision_words：进决策提示词时用她选目标时的词（Collect item → Get）。"""
     g = intent.get("goal_data") or {}
+    if decision_words:
+        from decision_goals import phrase
+
+        return phrase(g)
     out = str(g.get("goal") or "?")
     if g.get("target_entity"):
         out += f" -> {g['target_entity']}"
@@ -50,118 +49,294 @@ def text(intent: Dict[str, Any]) -> str:
     return out
 
 
-def load(world: Any, who: str) -> List[Dict[str, Any]]:
-    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.intents AS v", n=who) or []
-    raw = rows[0].get("v") if rows else None
-    try:
-        items = json.loads(raw) if raw else []
-    except (TypeError, ValueError):
-        return []
+def _view(todo: Dict[str, Any]) -> Dict[str, Any]:
+    """清单上的一条 → 打算的样子：{goal_data（带 todo_key）, key, why, missing, gaps, blocked_by}。"""
+    import deps
+    import todos
+
+    c = deps.clue(todo) or {}
+    k = todos.key(todo)
+    return {"goal_data": dict(todos.goal_of(todo), todo_key=k), "key": k, "why": str(todo.get("why") or ""),
+            "missing": str(c.get("missing") or ""), "gaps": list(c.get("gaps") or []),
+            "since": todo.get("since"), "blocked_by": list(todo.get("blocked_by") or [])}
+
+
+def _kept(goal: Dict[str, Any]) -> bool:
+    """值不值得记：找人聊不算；没写对象的目标（"Use item" 没说用什么）不是缺线索，是本来就办不了。"""
     from goal_terms import missing_target
 
-    # 没写对象的目标（"Use item" 没说用什么）不是缺线索，是本来就办不了：不留着反复试
-    return [i for i in items if isinstance(i, dict) and isinstance(i.get("goal_data"), dict)
-            and not missing_target(i["goal_data"])]
+    return str(goal.get("goal") or "") not in SKIP_GOALS and not missing_target(goal)
 
 
-def save(world: Any, who: str, items: List[Dict[str, Any]]) -> None:
-    world.run_query("MATCH (p:Person {name: $n}) SET p.intents = $v", n=who,
-                    v=json.dumps(items[-MAX_INTENTS:], ensure_ascii=False))
+def load(world: Any, who: str) -> List[Dict[str, Any]]:
+    """还卡着的：缺线索的，和自己的念头里在等别的事的。先放下的、正往那儿走的不算。"""
+    import deps
+    import todos
+
+    return [_view(t) for t in todos.load(world, who)
+            if not t.get("aside") and (deps.clue(t) or (todos.is_own(t) and deps.blocked(t)))]
+
+
+def aside(world: Any, who: str) -> List[Dict[str, Any]]:
+    """先放下的那些。"""
+    import todos
+
+    return [dict(_view(t), aside=dict(t["aside"])) for t in todos.load(world, who) if t.get("aside")]
+
+
+def reminders(world: Any, who: str, here: Optional[str]) -> List[Tuple[Dict[str, Any], str]]:
+    """先放下的事里，眼下有了相关的由头的：[(那件, 由头)]。同一个由头只提一次；提过的排到放下的最前面。
+    由头：人就在它说的那个地方 / 要找的人在这里；又知道了哪里有它缺的那样东西。"""
+    import todos
+
+    items = todos.load(world, who)
+    out: List[Tuple[Dict[str, Any], str]] = []
+    changed = False
+    for t in items:
+        a = t.get("aside")
+        if not a:
+            continue
+        it, why = _view(t), ""
+        near = [str(it["goal_data"].get("target_entity") or "")] + [
+            p for g in it["gaps"] if g.get("kind") in ("reach", "explore", "again")
+            for p in str(g.get("what") or "").split(", ")]
+        if here and here in near:
+            why = f"you are at {here}"
+        elif here and near[0] and world.run_query(
+                "MATCH (p:Person {name: $n})-[:LOCATED_AT]->(:Location {name: $l}) RETURN 1 AS x", n=near[0], l=here):
+            why = f"{near[0]} is here"
+        kinds = wants(world, it)
+        known = sorted({str(r["i"]) for r in world.run_query(
+            "MATCH (:Person {name: $n})-[r:KNOWS]->(i:Item) WHERE (toLower(coalesce(i.item_kind, '')) IN $ks "
+            "OR toLower(coalesce(i.archetype, '')) IN $ks) AND (coalesce(r.loc, '') <> '' OR coalesce(r.holder, '') <> '') "
+            "RETURN i.name AS i", n=who, ks=kinds) or [] if r.get("i")}) if kinds else []
+        fresh = [i for i in known if i not in a.get("knew", known)]  # 第一次看：放下时就知道的不算
+        if a.get("knew") != known:
+            a["knew"] = known
+            changed = True
+        if not why and fresh:
+            why = f"you now know of {fresh[0]}"
+        if why and a.get("told") != why:
+            a["told"] = why
+            a["t"] = max([float((x.get("aside") or {}).get("t") or 0) for x in items]) + 1  # 排到最前
+            changed = True
+            out.append((it, why))
+    if changed:
+        todos.save(world, who, items)
+    return out
+
+
+def find(world: Any, who: str, goal: Dict[str, Any]) -> str:
+    """这个目标是清单上的哪一条（没有就是 ""）：记着 todo_key 的按它，其余按同一件事。"""
+    import todos
+
+    items = todos.load(world, who)
+    k = str(goal.get("todo_key") or "")
+    if k and any(todos.key(t) == k for t in items):
+        return k
+    if not goal.get("goal"):
+        return ""
+    want = todos.own_key(goal)
+    hit = next((t for t in items if todos.is_own(t) and todos.key(t) == want), None)
+    if hit is None:
+        same = todos.goal_key(goal)
+        hit = next((t for t in items if t.get("for") and t.get("source") != "leg" and not t.get("waiting")
+                    and todos.goal_key(todos.goal_of(t)) == same), None)
+    return todos.key(hit) if hit else ""
+
+
+def ensure(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> str:
+    """把 goal 记成清单上的一条（已经在就用那条），返回它的 key；不该记的返回 ""。
+    念头太多（MAX_WISHES 的两倍）：最久的那件替她先放下，不丢。"""
+    import deps
+    import todos
+
+    k = find(world, who, goal)
+    if k:
+        return k
+    if not _kept(goal) or str(goal.get("source") or "") in PASSING:
+        return ""
+    mine = [t for t in todos.load(world, who) if todos.is_own(t) and not t.get("aside")]
+    if len(mine) >= 2 * todos.MAX_WISHES:
+        old = next((t for t in mine if not deps.blocked(t)), mine[0])
+        todos.put_aside(world, who, todos.key(old), now=now, why="too much on your mind")
+    t = todos.add_self_task(world, who, goal, now=now, why=str(goal.get("reason") or ""),
+                            extra={"own": True, "source": "own"})
+    return todos.key(t) if t else ""
+
+
+def _set_clue(world: Any, who: str, todo_key: str, missing: str, gaps: Optional[List[Dict[str, Any]]],
+              mark: Optional[str] = None) -> bool:
+    """记上（或更新）卡在哪。返回是不是刚卡住的。"""
+    import deps
+    import todos
+
+    items = todos.load(world, who)
+    t = next((x for x in items if todos.key(x) == todo_key), None)
+    if t is None:
+        return False
+    old = deps.clue(t)
+    new = {"kind": deps.CLUE, "clue": (old or {}).get("clue", "") if mark is None else mark,
+           "missing": str(missing or "")[:MISSING_CHARS], "gaps": list(gaps or [])}
+    if old == new:
+        return False
+    deps.without(t, deps.CLUE)
+    t.setdefault("blocked_by", []).append(new)
+    todos.save(world, who, items)
+    return old is None
 
 
 def park(world: Any, who: str, goal_data: Dict[str, Any], *, missing: str, now: float,
-         gaps: Optional[List[Dict[str, Any]]] = None, mark: str = "", deal: str = "") -> bool:
-    """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是新记的。
-    gaps：缺的那几环的结构化版本（goal_planner.PlanResult.gaps），界面和对话用。
-    deal：她做到一半成交了一笔要人办的约定（点了菜），后面的步骤等它办完再做：约定开着就等着、不重新规划。"""
-    goal = {k: goal_data[k] for k in KEYS if goal_data.get(k)}
-    from goal_terms import missing_target
-
-    if str(goal.get("goal") or "") in SKIP_GOALS or missing_target(goal):
+         gaps: Optional[List[Dict[str, Any]]] = None, mark: str = "") -> bool:
+    """记下一件做不成的打算（同一件就更新卡在哪）。返回是不是刚卡住的。
+    gaps：缺的那几环的结构化版本（goal_planner.PlanResult.gaps），界面和对话用。"""
+    if not _kept(goal_data):
         return False
-    items = load(world, who)
-    k = key(goal)
-    for it in items:
-        if key(it["goal_data"]) == k:
-            it["missing"] = missing[:MISSING_CHARS]
-            it["gaps"] = list(gaps or [])
-            if deal:
-                it["deal"] = deal
-            save(world, who, items)
-            return False
-    items.append({"goal_data": goal, "why": str(goal_data.get("reason") or "")[:200],
-                  "missing": missing[:MISSING_CHARS], "gaps": list(gaps or []), "since": float(now),
-                  "mark": mark, **({"deal": deal} if deal else {})})
-    save(world, who, items)
-    return True
+    k = ensure(world, who, goal_data, now=now)
+    return bool(k) and _set_clue(world, who, k, missing, gaps, mark)
 
 
 def new_leads(world: Any, who: str, mark: str) -> List[Dict[str, Any]]:
     """还卡着、而她从上次想这件事以来又知道了新东西（knowledge.mark 变了）的打算。
     返回它们（已经把指纹记成现在的：同一批线索只提醒一次）。"""
+    import deps
+    import todos
+
     if not mark:
         return []
-    items = load(world, who)
-    out = [it for it in items if it.get("mark") != mark]
+    items = todos.load(world, who)
+    out = []
+    for t in items:
+        c = None if t.get("aside") else deps.clue(t)
+        if c and c.get("clue") != mark:
+            c["clue"] = mark
+            out.append(_view(t))
     if out:
-        for it in out:
-            it["mark"] = mark
-        save(world, who, items)
+        todos.save(world, who, items)
     return out
 
 
-def drop(world: Any, who: str, goal_data: Dict[str, Any]) -> None:
-    k = key(goal_data)
-    items = load(world, who)
-    kept = [i for i in items if key(i["goal_data"]) != k]
-    if len(kept) != len(items):
-        save(world, who, kept)
+def take_up(world: Any, who: str, todo_key: str, *, whole: bool = False) -> None:
+    """接着做了：不再算卡着的（还在清单上，办完了才划掉）。
+    whole：剩下的整件事都排出来了，不是又要去远处看看：之前去过哪里也不用再记着防打转。"""
+    import deps
+    import todos
+
+    items = todos.load(world, who)
+    t = next((x for x in items if todos.key(x) == todo_key), None)
+    if t is not None and (deps.clue(t) or (whole and (t.get("tried") or t.get("outline")))):
+        deps.without(t, deps.CLUE)
+        if whole:
+            t.pop("tried", None)
+            t.pop("outline", None)
+        todos.save(world, who, items)
+
+
+def finish(world: Any, who: str, goal: Dict[str, Any]) -> bool:
+    """这件事办完了：同一件的念头划掉（记成 done，下次 todos.review 了结）；答应别人的由代码按结果核销，只是不再算卡着。"""
+    import todos
+
+    keys = {str(goal.get("todo_key") or ""), todos.own_key(goal)}
+    hit = False
+    for t in todos.load(world, who):
+        if todos.key(t) not in keys:
+            continue
+        if todos.is_own(t):
+            hit = todos.mark_done(world, who, todos.key(t)) or hit
+        else:
+            take_up(world, who, todos.key(t))
+    return hit
+
+
+# ---------- 防打转 ----------
+
+def sign(world: Any, who: str, place: str) -> str:
+    """跟"再去一趟 place 有没有用"有关的情况：她认识的地方和会的动作、手上有什么、以为 place 有什么。
+    去过一趟、这些一点没变，再去也是白去。"""
+    from knowledge import mark
+
+    try:
+        held = world.run_query("MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) RETURN i.name AS i", n=who) or []
+        there = world.run_query("MATCH (:Person {name: $n})-[r:KNOWS]->(i:Item) WHERE r.loc = $l RETURN i.name AS i",
+                                n=who, l=place) or []
+        known = mark(world, who)
+    except Exception:  # noqa: BLE001
+        return ""
+    return json.dumps([known, sorted(str(r.get("i")) for r in held), sorted(str(r.get("i")) for r in there)],
+                      ensure_ascii=False)
+
+
+def far_place(plan: Any, engine: Any) -> str:
+    """这份计划只排到走到远处的哪里（goal_planner.LOOK）；整件事都排完了就是 ""。"""
+    from goal_planner import LOOK
+
+    if not plan or not str(engine or "").endswith(LOOK):
+        return ""
+    return str(plan[-1][1][-1]) if plan[-1][1] else ""
+
+
+def _in_circles(world: Any, who: str, todo: Dict[str, Any], place: str) -> bool:
+    been = next((x for x in todo.get("tried") or [] if x.get("place") == place), None)
+    return been is not None and been.get("sign") == sign(world, who, place)
 
 
 def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
            now: float) -> Tuple[Optional[Dict[str, Any]], Any, List[Dict[str, Any]]]:
-    """按记下的先后再规划一遍：返回 (能接着做的那件, 它的评估, 这次发现已经成了 / 过期放下的)。"""
-    items = load(world, who)
-    if not items:
-        return None, None, []
-    keep: List[Dict[str, Any]] = []
-    gone: List[Dict[str, Any]] = []
-    found: Tuple[Optional[Dict[str, Any]], Any] = (None, None)
-    owed = helpers(world, who)
-    for it in items:
-        if it.get("deal"):
-            if _open_deal(world, it):
-                it["since"] = float(now)  # 等约定办完：不过期，也不重新规划（免得另找门路再弄一份）
-                keep.append(it)
-                continue
-            it.pop("deal", None)  # 办完了（东西到手）或作废了：照常重新规划
-            it.pop("told", None)
-        since = it.get("since")
-        if waiting_on(world, who, it, owed):
-            it["since"] = since = float(now)  # 有人答应帮她：等着的时候不算过期，从现在重新算
-        if since is not None and now - float(since) > _hours(KEEP_HOURS):
-            gone.append(dict(it, outcome="expired"))
+    """按记下的先后把能展开的重新规划一遍：返回 (能接着做的那件, 它的评估, 要告诉她的)。
+    要告诉她的每件带 outcome：done 已经成了；circles 又要去刚去过、什么都没变的地方（不接着做了，她自己定）。"""
+    import deps
+    import todos
+
+    said: List[Dict[str, Any]] = []
+    for t in todos.load(world, who):
+        if not (todos.is_own(t) or t.get("blocked_by")) or t.get("source") == "leg" or not todos.doable_now(t, now):
             continue
-        if found[0] is not None:
-            keep.append(it)
-            continue
+        it, k = _view(t), todos.key(t)
         try:
-            res = assess(dict(it["goal_data"], reason=it.get("why") or "", source="intent"))
+            res = assess(dict(it["goal_data"], reason=it["why"], source="intent"))
         except Exception as e:  # noqa: BLE001
-            it["missing"] = str(e)[:MISSING_CHARS]
-            keep.append(it)
+            _set_clue(world, who, k, str(e), None)
             continue
         if getattr(res, "already_satisfied", False):
-            gone.append(dict(it, outcome="done"))
+            said.append(dict(it, outcome="done"))
+            if todos.is_own(t):
+                todos.close(world, who, k, status="done")
+            else:
+                take_up(world, who, k)  # 答应别人的：办没办成由 todos.review 按结果看
             continue
-        keep.append(it)
-        if getattr(res, "ok", False) and getattr(res, "plan", None):
-            found = (it, res)
-        else:
-            it["missing"] = str(getattr(res, "reason", "") or "no plan yet")[:MISSING_CHARS]
-            it["gaps"] = list(getattr(res, "gaps", None) or [])
-    save(world, who, keep)  # missing 可能更新了
-    return found[0], found[1], gone
+        if not (getattr(res, "ok", False) and getattr(res, "plan", None)):
+            _set_clue(world, who, k, str(getattr(res, "reason", "") or "no plan yet"),
+                      list(getattr(res, "gaps", None) or []))
+            continue
+        place = far_place(res.plan, getattr(res, "engine", ""))
+        if place and _in_circles(world, who, t, place):
+            gaps = [{"kind": "again", "what": place}]
+            if _set_clue(world, who, k, gap_text(gaps[0]), gaps) or (deps.clue(t) or {}).get("gaps") != gaps:
+                said.append(dict(it, outcome="circles", gaps=gaps))
+            continue
+        _not_in_vain(world, who, k, res.plan)
+        return it, res, said
+    return None, None, said
+
+
+def _not_in_vain(world: Any, who: str, todo_key: str, plan: Any) -> None:
+    """这份计划先在眼下的地方动手（不是抬脚就走）：来这里没白来。没做完就被叫走了，还可以再来，不算打转。"""
+    import todos
+    from registry import act
+
+    try:
+        if plan[0][0] == act("travel"):
+            return
+        here = (world.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l",
+                                n=who) or [{}])[0].get("l")
+    except Exception:  # noqa: BLE001
+        return
+    items = todos.load(world, who)
+    t = next((x for x in items if todos.key(x) == todo_key), None)
+    left = [x for x in (t or {}).get("tried") or [] if x.get("place") != here]
+    if t is not None and len(left) != len(t.get("tried") or []):
+        t["tried"] = left
+        todos.save(world, who, items)
 
 
 def gap_text(gap: Dict[str, Any]) -> str:
@@ -181,6 +356,8 @@ def gap_text(gap: Dict[str, Any]) -> str:
         return f"I don't know where to find {gap.get('what')}"
     if kind == "explore":
         return f"I haven't looked around {gap.get('what')} yet"
+    if kind == "again":
+        return f"I already went to {gap.get('what')} for this and nothing has changed since"
     return ""
 
 
@@ -234,51 +411,17 @@ def helpers(world: Any, who: str) -> List[Dict[str, Any]]:
         return []
 
 
-def _open_deal(world: Any, intent: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """这件打算在等的约定（还开着的话）。"""
-    if not intent.get("deal"):
-        return None
-    try:
-        import deals
-
-        d = deals.load(world, str(intent["deal"]))
-    except Exception:  # noqa: BLE001
-        return None
-    return d if d and d.get("status") == "open" else None
-
-
-def settled_waits(world: Any, who: str) -> List[Dict[str, Any]]:
-    """在等约定的打算里，那笔已经了结（办成 / 撤了 / 作废）、还没告诉过她的：返回它们（带 deal_status），
-    并记下已经告诉过（每笔只叫醒一次）。"""
-    items = load(world, who)
-    out = []
-    for it in items:
-        if not it.get("deal") or it.get("told"):
-            continue
-        try:
-            import deals
-
-            d = deals.load(world, str(it["deal"]))
-        except Exception:  # noqa: BLE001
-            d = None
-        status = str((d or {}).get("status") or "gone")
-        if status == "open":
-            continue
-        it["told"] = True
-        out.append(dict(it, deal_status=status, deal_text=deals.summary(d) if d else ""))
-    if out:
-        save(world, who, items)
-    return out
-
-
 def waiting_on(world: Any, who: str, intent: Dict[str, Any],
                owed: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """这件打算在等谁：做到一半成交的约定还没办完；或者她缺的东西有人答应了 / 挂在委托板上。"""
-    deal = _open_deal(world, intent)
-    if deal is not None:
+    for r in intent.get("blocked_by") or []:
+        if not r.get("deal"):
+            continue
         import deals
 
-        return deals.waiting_for(deal, who) or [{"kind": "their part of the deal", "by": "the other side"}]
+        d = deals.load(world, str(r["deal"]))
+        if d and d.get("status") == deals.OPEN:
+            return deals.waiting_for(d, who) or [{"kind": "their part of the deal", "by": "the other side"}]
     want = set(wants(world, intent))
     if not want:
         return []
@@ -294,23 +437,27 @@ def waiting_text(waits: List[Dict[str, Any]]) -> str:
     return "; ".join(said)
 
 
-def lines(world: Any, who: str) -> List[str]:
-    """决策提示词：还卡着的打算和缺什么；有人在帮的写上在等谁，缺一样东西的提一句可以托人。"""
-    out = []
-    items = load(world, who)
-    owed = helpers(world, who) if items else []
-    for it in items:
-        why = f" (why: {it['why']})" if it.get("why") else ""
-        line = f"- {text(it)}{why}: can't yet, {it.get('missing') or 'something is missing'}"
-        waits = waiting_on(world, who, it, owed)
-        if waits:
-            line += f" — waiting: {waiting_text(waits)}"
-        else:
-            want = wants(world, it)
-            if want:
-                line += f" — someone could get you {', '.join(want)} (Ask for help)"
-        out.append(line)
-    return out
+def tail(world: Any, who: str, todo: Dict[str, Any], owed: Optional[List[Dict[str, Any]]] = None) -> str:
+    """待办清单那一行的后半句：正往哪儿去、之后大致做什么；卡在哪、在等谁，缺一样东西的提一句可以托人。"""
+    import deps
+
+    out = ""
+    leg = next((r for r in todo.get("blocked_by") or [] if r.get("kind") == deps.LEG), None)
+    if leg:
+        out += f" — on the way to {leg.get('place')} first"
+        if todo.get("outline"):
+            out += f", then roughly: {', '.join(todo['outline'])}"
+    if not deps.clue(todo):
+        return out
+    it = _view(todo)
+    out += f" — can't yet, {it['missing'] or 'something is missing'}"
+    if deps.blocked(todo):
+        return out  # 在等什么另写
+    waits = waiting_on(world, who, it, owed)
+    if waits:
+        return out + f" — waiting: {waiting_text(waits)}"
+    want = wants(world, it)
+    return out + (f" — someone could get you {', '.join(want)} (Get with method 'ask')" if want else "")
 
 
 ASK_HELP = "Ask for help"
@@ -357,3 +504,33 @@ def ask(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> Tuple[Opti
     _, said = contract_types.place(world, who, "", contract_types.thing_goal(who, kind), now=now, why=why)
     contract_types.just_made(who)
     return None, said
+
+
+# ---------- 旧存档 ----------
+
+def migrate(world: Any) -> int:
+    """旧存档里记在 Person.intents 上的打算搬进待办清单。返回搬了几件。"""
+    rows = world.run_query("MATCH (p:Person) WHERE p.intents IS NOT NULL RETURN p.name AS n, p.intents AS v") or []
+    import deps
+
+    moved = 0
+    for r in rows:
+        try:
+            items = json.loads(r.get("v") or "[]")
+        except (TypeError, ValueError):
+            items = []
+        for it in items if isinstance(items, list) else []:
+            goal = it.get("goal_data") if isinstance(it, dict) else None
+            if not isinstance(goal, dict) or not _kept(goal):
+                continue
+            now = float(it.get("since") or 0)
+            k = ensure(world, r["n"], dict(goal, reason=it.get("why") or ""), now=now)
+            if not k:
+                continue
+            moved += 1
+            if it.get("deal"):
+                deps.block(world, r["n"], k, {"deal": str(it["deal"]), "for": r["n"]}, kind="promise")
+            elif it.get("missing"):
+                _set_clue(world, r["n"], k, it["missing"], it.get("gaps"), str(it.get("mark") or ""))
+        world.run_query("MATCH (p:Person {name: $n}) REMOVE p.intents", n=r["n"])
+    return moved

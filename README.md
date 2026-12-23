@@ -46,6 +46,11 @@ OPENAI_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
 OPENAI_MODEL=qwen-flash            # NPC decisions and dialogue: frequent calls, cheap and fast
 OPENAI_CREATIVE_MODEL=qwen-plus    # Director / Storyteller / object actions: rare calls, need quality
 
+# Optional decision-model (yes/no and pick-one judgments, ~50 ms, no text): what a hungry or thirsty NPC has, did a talk strike a deal,
+# which action to take on an item. Unset = those judgments use the wording rules / OPENAI_MODEL as before.
+# DASHSCOPE_WORKSPACE_ID=your_workspace_id   # endpoint https://<id>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/systemone
+# DASHSCOPE_REGION=ap-southeast-1           # or DECISION_MODEL_URL=<full systemone URL>; DECISION_MODEL=0 turns it off
+
 # Optional local LlamaCpp (GBNF repair only)
 # DEFAULT_MODEL_PATH=Models/your-model.gguf
 
@@ -59,6 +64,11 @@ DEFAULT_EMBEDDING_MODEL_PATH=sentence-transformers/all-MiniLM-L6-v2
 ```
 
 Password must match your Neo4j instance or you will get `Unauthorized`.
+
+The game uses the server's default database (`neo4j`; set `NEO4J_DATABASE` to use another). The tests
+wipe and rebuild their database, so they always run in a separate one, `aitowntest` (override with
+`NEO4J_TEST_DATABASE`), which they create on first run. That needs Neo4j Enterprise / Desktop (several
+databases); where it can't be created, the graph tests are skipped rather than touching the game's world.
 
 ## Run the play client
 
@@ -104,15 +114,26 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 |----|--------|
 | `diner` | The Copper Pot — a small diner town (owner Marta, her regulars and passers-by); the default world |
 | `lab_survival` | A tiny survival test map (one NPC, a tap and a chest) |
+| `lab_journey` | Long-term goals: Ada wants a fish, the rod and the pier are further off than one plan reaches (see below) |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
 (a person, an item, a place…) can instead be a path to a JSON file, relative to the world file:
 `"persons": [{"name": "Traveller", ...}, "diner/marta.json"]`. The file holds one object or a list of them.
 
+### Goal lab: watch a long-term goal unfold
+
+`worlds/lab_journey.json`, always in its own database `aitownlab` (created if missing, wiped every run; the game's database is not touched).
+
+```
+python scripts/goal_lab.py              # all four scenes, no LLM: trip, interrupt, gone, aside (or name one)
+python scripts/goal_lab.py free --llm   # nothing arranged: the LLM decides (uses your configured LLM)
+.\scripts\play.ps1 -Lab                 # the same world in the game client, port 8766, saves in saves/lab
+```
+
 ### NPC lab: debug a character by editing its file
 
 An NPC is just text. Each person in `worlds/diner.json` is a file in `worlds/diner/` (e.g. `marta.json`:
-personality, background, goal, desire, fear, secret, speech style, and rule properties such as `work`, `skills`,
+personality, background, goal, desire, fear, speech style, verbal tic, and rule properties such as `work`, `skills`,
 `hunger`). Edit the file and run:
 
 ```bash
@@ -130,7 +151,7 @@ Ask an NPC for something in conversation. If she promises (the reply's
 `promise` field), the engine records a deal she owes you (`content/base/rules/promises.pl`), and her goal
 becomes `Fulfil request`. Nothing says how: the planner works it out from the actions, recipes and contracts
 (fetch it, cook it, order it from the diner, buy it). Planning needs a planning engine:
-`pip install up-fast-downward` (no Java; see Requirements). Small whole-number counters (logs a site still needs, logs left on a tree) are unrolled into levels so those problems stay classical too; numeric problems (and, by default, counts of alike items: planning.json `count_as: "numbers"`) need `up-enhsp` + Java. They go to one resident ENHSP JVM (`planner/enhsp_service/`, started on first use; each solve reloads ENHSP's own classes because it keeps static state); if it can't start, planning fails with "the ENHSP service failed to start: ..." and the error is logged. `AITOWN3_ENHSP_SERVICE=0` goes back to one JVM per solve (`AITOWN3_ENHSP_CDS=0` turns off the class archive kept in `~/.cache/aitown3` for that).
+`pip install up-fast-downward` (no Java; see Requirements). Small whole-number counters (logs a site still needs, logs left on a tree) are unrolled into levels so those problems stay classical too; numeric problems (and, by default, counts of alike items: planning.json `count_as: "numbers"`) need `up-enhsp` + Java. Classical problems are translated by Fast Downward inside the server process and searched by its `downward` binary directly (no new Python process per solve; `AITOWN3_FD_INPROCESS=0` goes back to the driver). They go to one resident ENHSP JVM (`planner/enhsp_service/`, started on first use; each solve reloads ENHSP's own classes because it keeps static state); if it can't start, planning fails with "the ENHSP service failed to start: ..." and the error is logged. `AITOWN3_ENHSP_SERVICE=0` goes back to one JVM per solve (`AITOWN3_ENHSP_CDS=0` turns off the class archive kept in `~/.cache/aitown3` for that).
 
 Without an LLM the decisions are the rule-based ones (reproducible, free); the prompt an LLM would get is still printed.
 The script rebuilds the Neo4j database.
@@ -144,13 +165,15 @@ Persons may carry optional fields that drive emotional dialogue and motivated re
   "name": "Ash",
   "desire": "To get through one night without waking in a panic.",
   "fear": "The dark — the fire went out the night the old camp burned.",
-  "secret": "Sometimes burns tomorrow's wood just to keep the light high.",
-  "bonds": { "Rowan": "owes him their life; hates begging him for wood" }
+  "verbal_tic": "喵"
 }
 ```
 
-- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written label such as "oldest friend" or "a bitter rival", a summary, up to five key events, recent dealings and counts; see `content/README.md`). Whether to confide the secret is the NPC's own call from who the listener is to them; no score gates it.
-- `bonds` and `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers, with a starting label ("an old friend", "a well-liked friend", "an old rival"; labels carry no pronouns, so "Lin: a thief" reads right in the player's Relations menu).
+- `verbal_tic` is a word the person ends every sentence with ("是也", "喵", "nya"). The dialogue prompt asks for it, and
+  if the model forgets, each line gets it added before its final punctuation ("炖菜好了！" → "炖菜好了喵！").
+
+- Dialogue prompts include desire / fear and the speaker's **relationship dossier** on the listener (an LLM-written label such as "oldest friend" or "a bitter rival", a summary, up to five key events, recent dealings and counts; see `content/README.md`).
+- `FRIENDS_WITH` / `LIKES` / `RIVALS_WITH` in a world file are history before the game starts: the builder writes them into both people's dossiers, with a starting label ("an old friend", "a well-liked friend", "an old rival"; labels carry no pronouns, so "Lin: a thief" reads right in the player's Relations menu).
 - When an NPC genuinely asks for help, the reply may carry a `favor` → a `Quest` (`kind=favor`) whose description is the personal reason. It completes when the asker holds the item; helping as the player is remembered in their dossier.
 - Dialogue may also update the speaker's `mood`.
 - Social relations also accept `RIVALS_WITH`, `FAMILY_OF` and `KNOWS`; they become dossier history too (`FAMILY_OF` is a memory that never fades, labelled "family"; `KNOWS` a bare `met`). There are no person-to-person edges besides `REGARD`, and **no affection score**: who someone is to you is the label the LLM writes when it summarises the dossier, and no rule reads it. The rules only count dealings and let them fade.
@@ -352,7 +375,7 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 
 **Plan conflicts** (`agent/conflicts.py`): when an NPC takes or uses up an item that someone else's plan relies on — after that person decided on the plan — the other plan is interrupted and replanned, both get a trigger, and the loser's dossier records `took_needed` against the taker. Grudges show up through dossiers in each NPC's LLM prompt and feed the Storyteller. Recent conflicts are in `simulation.conflicts`.
 
-**NPC tool calls** (`agent/npc_tools.py`, off by default): with `AITOWN3_NPC_TOOLS=on` (or `talk` / `decide`, or a per-NPC `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "on"}`) an LLM NPC can call tools before it decides or replies: `recent_history`, `search_memory`, `check_bag`, `look_around`, `relationships`, `faction_standing` (groups, read from the rules), `open_favors`, and, only while replying in a conversation, `give_item` / `give_cash` plus one `do_<action>` tool per content action marked `"talk": true` (base: `pick_up`, `drop`; see `content/README.md`). A new in-talk behaviour is usually just that flag on an action plus its rules — no Python. Hand-overs go through the action registry (`give`'s rules) and the same after-effects as a planned give (`relations.after_action`: `job_board.on_give` closes a matching request — including one promised in talk — and the content rules' `after(give(...))` effects fire; then favors settle), so a refused give changes nothing. At most `AITOWN3_NPC_TOOL_CALLS` (4) calls per turn and 2 hand-overs; native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). In the chat box the client shows what the NPC looked up or did as a small grey aside above the reply (`dialogue.aside`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected.
+**NPC tool calls** (`agent/npc_tools.py`, on by default) — one tool set for everything an LLM NPC says or decides. Before it decides, opens a conversation, or replies, it can call tools to look things up: `recent_history`, `search_memory`, `check_bag` (its own, or what someone standing here carries), `look_around`, `where_is` (a thing, place or person, as far as it knows: items where it last saw them, places with the way there), `check_item` (is it within reach, before mentioning or asking for it), `what_i_know` (facts and rumours on a topic, marking secrets not to tell the listener), `relationships`, `faction_standing` (groups, read from the rules), `open_favors` (favors, requests, errands, quests). Only while replying in a conversation it can also act: `give_item` / `give_cash` plus one `do_<action>` tool per content action marked `"talk": true` (base: `pick_up`, `drop`; see `content/README.md`). A new in-talk behaviour is usually just that flag on an action plus its rules — no Python. Hand-overs go through the action registry (`give`'s rules) and the same after-effects as a planned give (`relations.after_action`: `job_board.on_give` closes a matching request — including one promised in talk — and the content rules' `after(give(...))` effects fire; then favors settle), so a refused give changes nothing. Switch it with `AITOWN3_NPC_TOOLS=on|off|talk|decide` (`talk` covers both the opening line and replies) or per NPC with `Person.tools`, settable with `POST /api/characters/{name}/brain` `{"brain": "llm", "tools": "off"}`; the player never uses them. Limits: `AITOWN3_NPC_TOOL_CALLS` (4) calls per decision, `AITOWN3_NPC_TOOL_CALLS_TALK` (2) per line, 2 hand-overs, and `AITOWN3_NPC_TOOL_BUDGET` (15) seconds of looking up before it must answer. Native function calling is used when the provider accepts `tools`, otherwise a JSON `{"tool": ..., "args": ...}` protocol (`AITOWN3_NPC_TOOLS_NATIVE=auto|1|0`). In the chat box the client shows what the NPC looked up or did as a small grey aside above the reply (`dialogue.aside`). Calls show in the NPC's History and in `/inspect` as `npc_tools` traces. Dialogue prefetched in the background only looks things up, it never hands anything over. Rule mode (no LLM) is unaffected; any tool failure falls back to the single prompt.
 
 ## Performance knobs
 
@@ -365,7 +388,7 @@ LLM calls run off the tick thread and apply on a later tick. Without an LLM (rul
 | `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for the Director, Storyteller and object-action generation |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
 | `AITOWN3_STORY_HOURS` | `4` | Game hours between story beats |
-| `AITOWN3_NPC_TOOLS` | `off` | `on` / `talk` / `decide`: LLM NPCs call tools (look things up, hand items over) — see *NPC tool calls* |
+| `AITOWN3_NPC_TOOLS` | `on` | `off` / `talk` / `decide`: LLM NPCs call tools (look things up, hand items over) — see *NPC tool calls* |
 | `AITOWN3_NPC_TOOL_CALLS` | `4` | Max tool calls per decision / reply |
 
 Within a tick, identical read queries hit Neo4j once (`Neo4jWorld.read_cache`); any write query invalidates the cache.

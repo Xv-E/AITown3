@@ -216,15 +216,13 @@ def ephemeral_action_goal_candidates(
     from action import get_person_location
 
     actor_loc = get_person_location(world, actor)
-    items: List[str] = []
-    for name in world.list_entities("Item") or []:
-        if not is_interactive_item(world, name):
-            continue
-        if same_location_only:
-            loc = _item_loc(world, name)
-            if not loc or loc != actor_loc:
-                continue
-        items.append(name)
+    if same_location_only:  # 只看她这里的东西（按地点查），不把全世界的物品逐个过一遍
+        names = [r["name"] for r in world.run_query(
+            "MATCH (:Location {name: $loc})<-[:LOCATED_AT]-(i:Item) RETURN DISTINCT i.name AS name ORDER BY name",
+            loc=actor_loc) or [] if r.get("name")] if actor_loc else []
+    else:
+        names = world.list_entities("Item") or []
+    items = [name for name in names if is_interactive_item(world, name)]
 
     ctx = dict(context or {})
     ctx.setdefault("actor", actor)
@@ -794,6 +792,39 @@ def _first_doable(world: "Neo4jWorld", actor: str, item: str, actions: List[Any]
     return pick[0].id if pick else ""
 
 
+def _pick_state(world: "Neo4jWorld", actor: str, item: str) -> Dict[str, Any]:
+    """decision-model 挑动作时看的处境：谁、什么性格、身体怎样、现在想干什么。查不到的就不写。"""
+    state: Dict[str, Any] = {"person": actor, "thing": item}
+    if world is None:
+        return state
+    try:
+        from dossier import _persona
+        from survival import describe_needs
+
+        state["personality"] = _persona(world, actor) or "-"
+        needs = describe_needs(world, actor)
+        if needs:
+            state["body"] = needs
+        rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.goal AS g", n=actor) or []
+        goal = rows[0].get("g") if rows else None
+        if goal:
+            state["current_goal"] = str(goal)[:300]
+    except Exception:  # noqa: BLE001
+        pass
+    return state
+
+
+def _action_text(a: Any) -> str:
+    """一个临时动作给 decision-model 看的说明：叫什么、会怎样。"""
+    bits = [str(a.label or a.id)]
+    if getattr(a, "narrative", ""):
+        bits.append(str(a.narrative)[:160])
+    effects = getattr(a, "effects", None) or []
+    if effects:
+        bits.append("effects: " + json.dumps(effects, ensure_ascii=False)[:200])
+    return "; ".join(bits)
+
+
 def _pick_action_id(
     world: "Neo4jWorld",
     actor: str,
@@ -813,6 +844,19 @@ def _pick_action_id(
         return actions[0].id
     ids = [a.id for a in actions]
     labels = [{"id": a.id, "label": a.label} for a in actions]
+    try:
+        import decision_model
+
+        oid = decision_model.choose(
+            _pick_state(world, actor, item),
+            f"Which of these is {actor} most likely to do with {item} right now, given who they are, "
+            "what their body needs and what each action does?",
+            {a.id: _action_text(a) for a in actions},
+        )
+        if oid in ids:
+            return oid
+    except Exception:  # noqa: BLE001
+        pass
     prompt = f"""Pick ONE temporary action for {actor} on {item}.
 Actions: {json.dumps(labels, ensure_ascii=False)}
 Respond JSON only: {{"id": "one_id"}}

@@ -20,6 +20,7 @@ from enum import Enum
 from agent_profile import AgentProfile
 from prompt_builder import PromptBuilder
 from goal_terms import ARG_GOALS, get_all_goal_terms, goal_term_exists, get_goal_definition
+from decision_goals import ACHIEVE, CARRIED, decision_terms, goal_terms_text, to_internal
 from model_instances import is_primary_configured
 from gbnf import (
     collect_entities_by_type,
@@ -206,7 +207,7 @@ class MultiStepDecider:
         last_action_result: Optional[str] = None,
         verbose: bool = False,
     ) -> Dict[str, Any]:
-        """一次 LLM 调用选出唯一目标。"""
+        """一次 LLM 调用选出唯一目标（Go / Get / Use / Do / Talk / Fight，或待办清单上的一件）。"""
         self._trace_step = "decide"
         personality = ", ".join(self._safe_get_list(agent, "personality", [])) or "none"
         values = ", ".join(self._safe_get_list(agent, "values", [])) or "none"
@@ -215,7 +216,7 @@ class MultiStepDecider:
             situation = self.prompt_builder.build_situation_block(agent)
         except Exception as e:
             situation = f"(situation unavailable: {e})"
-        prompt = f"""You choose the single best next goal for a character in a text adventure.
+        prompt = f"""You choose the one result a character in a text adventure wants most right now (a planner works out every step to it).
 
 === Character (fixed persona — not a checklist goal) ===
 Name: {agent.name}
@@ -228,47 +229,53 @@ Last action result: {last_action_result or "None"}
 
 {situation}
 
-=== Available Goal Terms ===
-{self._format_goal_terms()}
+=== Goals You Can Choose ===
+{self._format_decision_terms()}
 
 === Valid Entity Names (exact spelling required) ===
-{self._format_valid_entities()}
+{self._format_valid_entities()}{self._format_sources(agent.name)}
 
 === Rules ===
 1. Return exactly ONE goal: the OUTCOME you want, not a step toward it. The planner works out
    the steps (walking there, taking things out of containers, gathering, making, buying).
-   If someone asked you for something and you will do it, choose "Fulfil request" right away;
-   don't choose "Go to location" or "Collect item" as a first step toward it.
-2. final_goal MUST be one of the Available Goal Terms.
-3. target_entity MUST be an EXACT name from Valid Entity Names (kind:<kind> entries included), or null — except for
-   "Perform action", where it is the action name and what it acts on goes in "args"
-   (and "Fulfil request", where "args" names what that person asked you for: only what
-   THEY asked for, never something you mentioned yourself; and "Do to-do" / "Drop to-do", where
-   "args" is the number of the item on Your To-Do List, e.g. ["2"]; and
-   "Ask for help", where "args" names the thing you want someone to get you and target_entity is
-   the person to ask, or null to post it on the job board).
+   If someone asked you for something and you will do it, choose "Get" with "for" set to them right away;
+   don't choose "Go" or "Get" for yourself as a first step toward it.
+   It may be far away or take many steps, and you needn't have what it takes yet: if you want bread and
+   the flour is at the mill, choose "Get" kind:bread, not "Go" to the mill or "Get" the flour. You go one
+   leg at a time and the outcome stays on Your To-Do List until it is done; a mere step is forgotten.
+2. final_goal MUST be one of the goals above.
+3. target_entity MUST be an EXACT name from Valid Entity Names (kind:<kind> entries included), or null —
+   except for "Do", where it is the action name and what it acts on goes in "args".
+   "for", "on" and "from" are exact names too. For "Get" with "for" someone else: only what THEY asked for,
+   never something you mentioned yourself.
 4. Decide from Nearby Graph + Known Facts + Recent Memories; persona only colors how
    you choose, it is not a fixed quest script.
-5. Do not invent entities, facts, or goal terms.
-6. Do NOT repeatedly Gain information from the same NPC if Known Facts / memories
-   already contain their advice — act on it (choose the outcome it points to).
+5. Do not invent entities, facts, or goals.
+6. Do NOT "Talk" to the same person again about the same thing if Known Facts / memories
+   already contain their answer — act on it (choose the outcome it points to).
 7. You may keep, refine, or replace the current goal when the situation changes.
-8. If Temporary Actions are listed (e.g. OakTree.chop), prefer final_goal="Interact with"
-   with that target_entity and interact_action id (chop), not a vague interact.
+8. If Temporary Actions are listed (e.g. OakTree.chop), prefer "Do" with that action
+   (target_entity "chop", args ["OakTree"]), not a vague goal.
 9. Leave "method" null and the planner picks the easiest way (make it, buy it, pick it up...).
-   Name a method only when you have a reason to insist (e.g. "buy" because you'd rather not spend the time).
+   Name a method only when you have a reason to insist (e.g. "ask" because you can't get it yourself).
 10. If you have a To-Do List, you decide what comes first: an item on it ("Do to-do"), or something
    for yourself (you are thirsty, tired...). Weigh who is waiting and how much it matters to them.
-   Promises never lapse on their own: to give one up, choose "Drop to-do" and say why in "reason".
+   Nothing on it lapses on its own: to leave one for later, choose "Set aside to-do"; to give one up,
+   choose "Drop to-do". Say why in "reasoning".
 
 === Response Format ===
-Respond with a single JSON object:
+Respond with a single JSON object (leave out the fields your goal doesn't use):
 {{
-    "final_goal": "one of the goal terms above",
-    "target_entity": "exact entity name or null",
-    "interact_action": "temporary action id when Interact with (e.g. chop), else null",
-    "args": "list of names for Perform action (e.g. [\"Cookbook\"] for read), else []",
-    "method": "optional: the action you insist on using to get it (e.g. buy, or a craft_ action), else null",
+    "want": "what you want to have or have done in the end, once every step is behind you",
+    "final_goal": "one of the goals above: the one that gives you exactly that, not the first step toward it",
+    "target_entity": "exact entity name, kind:<kind>, an action name for Do, or null",
+    "args": "list: what a Do action names (e.g. [\"Cookbook\"] for read), the number for a to-do, else []",
+    "for": "Get: who it is for (null = you)",
+    "count": "Get: how many (default 1)",
+    "on": "Use: what you use it on, else null",
+    "method": "Get: null, or ask / order to insist; else null",
+    "from": "Get with method ask: who to ask (null = the job board)",
+    "topic": "Talk: what you want to ask or tell them",
     "reasoning": "brief why this is what you want now",
     "confidence": 0.0-1.0,
     "contributing_factors": {{
@@ -289,10 +296,15 @@ Respond with a single JSON object:
                 response = parsed
         answered_by_tools = bool(response)
         if not response:
-            response = self._invoke_llm_synthesis_json(prompt, include_priority=True, agent=agent)
+            response = self._invoke_llm_synthesis_json(prompt, include_priority=True, agent=agent,
+                                                       terms=decision_terms())
+        # 6 个决策目标（Go / Get / Use / Do / Talk / Fight）换成规划器、待办认的老写法
+        response = to_internal(response if isinstance(response, dict) else {}, world=self.world, me=agent.name)
         synthesis = self._parse_synthesis_result(response)
         final_goal = synthesis.final_goal
-        if not goal_term_exists(final_goal):
+        if final_goal == ACHIEVE and response.get("conditions"):
+            pass  # Get 几件：条件目标
+        elif not goal_term_exists(final_goal):
             if verbose:
                 print(f"⚠️ 目标术语 '{final_goal}' 无效，回退 Gain information")
             final_goal = "Gain information"
@@ -314,6 +326,9 @@ Respond with a single JSON object:
             goal_data["args"] = list(synthesis.args)
         if synthesis.method:
             goal_data["method"] = synthesis.method
+        for k in CARRIED:
+            if response.get(k) not in (None, "", []):
+                goal_data[k] = response[k]
         if isinstance(response, dict):
             ia = str(response.get("interact_action") or "").strip()
             if ia and ia.lower() not in ("null", "none", "-"):
@@ -910,9 +925,10 @@ Respond with a JSON object:
         *,
         include_priority: bool = False,
         agent: Optional[AgentProfile] = None,
+        terms: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """第5步：Qwen 主路径；失败时本地 GBNF 约束 final_goal / target_entity。"""
-        goal_terms = get_all_goal_terms()
+        """第5步：Qwen 主路径；失败时本地 GBNF 约束 final_goal / target_entity。terms：能选的目标（默认老写法全套）。"""
+        goal_terms = list(terms or get_all_goal_terms())
         entities = self._entities_for_grammar(agent) if agent else None
         grammar_str = generate_synthesis_grammar(
             goal_terms,
@@ -1116,6 +1132,32 @@ Respond with a JSON object:
                     lines.append("    Actions you can perform this way (anything else is not a goal):\n" + acts)
 
         return "\n".join(lines)
+
+    def _format_decision_terms(self) -> str:
+        """单次决策能选的目标（decision_goals）：Do 下面列出能做的动作。"""
+        from goal_terms import performable_actions_text
+
+        return goal_terms_text(actions_text=performable_actions_text())
+
+    def _format_sources(self, who: str) -> str:
+        """她知道的采集点能弄来什么（鱼、野菜……）：还没生出来的东西不在图里，不写出来她就只会一步步去凑。"""
+        if not self.world:
+            return ""
+        try:
+            from content import get_content
+
+            nodes = {str(r.get("k") or "").lower() for r in self.world.run_query(
+                "MATCH (p:Person {name: $n}) MATCH (i:Item) "
+                "WHERE coalesce(p.knows_all, false) OR (p)-[:KNOWS]->(i) RETURN DISTINCT i.item_kind AS k", n=who) or []}
+            got = set()
+            for spec in get_content().actions.values():
+                rpg = spec.get("rpg") or {}
+                if rpg.get("system") == "gather" and rpg.get("node") in nodes:
+                    out = rpg.get("yield") or {}
+                    got.add(f"kind:{str(out.get('archetype') or out.get('item_kind')).lower()}")
+            return f"\nYou can also Get, from where they are found: {', '.join(sorted(got))}" if got else ""
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _format_valid_entities(self) -> str:
         """列出图中合法实体名，供 LLM 在 target_entity 中精确引用。"""

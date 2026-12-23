@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 import threading
@@ -99,6 +100,10 @@ class ExecuteActionRequest(BaseModel):
     message: str = ""  # Player dialogue line for talk actions
     # Earlier lines of the same chat (player typing in the dialogue box), oldest first
     history: List[Dict[str, str]] = Field(default_factory=list)
+
+
+class LangRequest(BaseModel):
+    lang: str = "en"
 
 
 class ChatEndRequest(BaseModel):
@@ -473,7 +478,88 @@ def api_relations():
             c = dossier.card(world, str(r["o"]), name)
             if c:
                 people.append({**c, "who": str(r["o"])})  # 列表里是「谁」对你，不是关于谁
-        return {"player": name, "people": people}
+        return {"player": name, "people": people, "cards": _person_cards(world, name)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+@app.get("/api/quests")
+def api_quests():
+    """客户端 Quests 面板：玩家和别人谈成的约定 / 委托，一步一步（done / current / waiting）。"""
+    try:
+        import sys as _sys
+        agent_path = str(_AITOWN3 / "agent")
+        if agent_path not in _sys.path:
+            _sys.path.insert(0, agent_path)
+        import quests
+
+        world = get_world()
+        player = get_player(world)
+        name = player["name"] if player else ""
+        return {"player": name, "quests": quests.for_player(world, name)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+def _person_cards(world, player: str) -> list:
+    """Everyone alive but the player, for the Relations cards: who they are, and who you are to them."""
+    import dossier
+
+    rows = world.run_query(
+        """
+        MATCH (o:Person)
+        WHERE coalesce(o.dead, false) = false AND o.name <> $p
+        OPTIONAL MATCH (o)-[r:REGARD]->(:Person {name: $p})
+        OPTIONAL MATCH (o)-[:LOCATED_AT]->(l)
+        RETURN o.name AS name, coalesce(o.work, o.occupation, '') AS work, coalesce(o.mood, '') AS mood,
+               coalesce(o.trader, false) AS trader, coalesce(l.name, '') AS at,
+               coalesce(r.last_at, 0) AS last
+        ORDER BY last DESC, name
+        """,
+        p=player,
+    ) or []
+    cards = []
+    for r in rows:
+        who = str(r["name"])
+        to_you = dossier.card(world, who, player) if player else {}
+        cards.append({
+            "name": who,
+            "work": str(r.get("work") or ""),
+            "mood": str(r.get("mood") or ""),
+            "trader": bool(r.get("trader")),
+            "at": str(r.get("at") or ""),
+            "to_you": to_you or None,
+        })
+    return cards
+
+
+@app.get("/api/relations/{name}")
+def api_relations_of(name: str):
+    """How one person sees everyone they have dealt with (their dossier cards), most recent first."""
+    try:
+        import sys as _sys
+        agent_path = str(_AITOWN3 / "agent")
+        if agent_path not in _sys.path:
+            _sys.path.insert(0, agent_path)
+        import dossier
+
+        world = get_world()
+        player = get_player(world)
+        player_name = player["name"] if player else ""
+        rows = world.run_query(
+            """
+            MATCH (:Person {name: $n})-[r:REGARD]->(o:Person)
+            RETURN o.name AS o, coalesce(o.dead, false) AS dead ORDER BY coalesce(r.last_at, 0) DESC
+            """,
+            n=name,
+        ) or []
+        views = []
+        for r in rows:
+            other = str(r["o"])
+            c = dossier.card(world, name, other)
+            if c:
+                views.append({**c, "who": other, "is_player": other == player_name, "dead": bool(r.get("dead"))})
+        return {"name": name, "views": views}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -616,6 +702,12 @@ def player_chat_start(req: ChatEndRequest):
     """玩家打开了（或还开着）和 NPC 的对话框：NPC 站着等，世界停表（客户端开着框时隔一会儿再报一次）。"""
     get_world_simulator().chat(req.npc, req.player)
     return {"ok": True}
+
+
+@app.get("/api/player/chat_log")
+def player_chat_log(player: str, npc: str):
+    """玩家和 NPC 之前聊过的话（一段一段，旧的在前）：聊天框打开时拉下来，可以往回翻。"""
+    return {"conversations": get_world_simulator().chat_log(player, npc)}
 
 
 @app.post("/api/player/chat_end")
@@ -833,7 +925,7 @@ def api_character_memories(name: str, limit: int = 50, query: Optional[str] = No
 
 class BrainRequest(BaseModel):
     brain: str  # llm | routine
-    # 工具调用（agent/npc_tools.py）：on | off | talk | decide；不给就不改（默认看 AITOWN3_NPC_TOOLS）
+    # 工具调用（agent/npc_tools.py）：on | off | talk | decide；不给就不改（默认看 AITOWN3_NPC_TOOLS，它默认 on）
     tools: Optional[str] = None
 
 
@@ -1236,6 +1328,7 @@ def _resume_last_session() -> None:
     """重启服务器：数据库里还是上次存下的那个世界，就接着那次的进度（NPC 的计划、历史……）。"""
     from savegame import matching_save
 
+    _sync_world_id()
     try:
         world = get_world()
         try:  # 旧世界里的钱（人身上的 coins 数、铜板）换成钞票（agent/money.py）
@@ -1250,12 +1343,24 @@ def _resume_last_session() -> None:
             job_board.migrate(world)
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] request migration failed: {e}")
+        try:  # 旧世界里记在 Person.intents 上的打算：搬进待办清单（agent/intents.py）
+            import intents
+
+            intents.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] intents migration failed: {e}")
         try:  # 旧世界里的好感 / 信任 / 矛盾 / 心动：丢掉，看法改由关系档案记（agent/dossier.py）
             import dossier
 
             dossier.migrate(world)
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] relationship migration failed: {e}")
+        try:  # 旧世界里的 KNOWS_PLACE / SAW / KNOWS_FACT / BELIEVES / :Rumor 换成一种 KNOWS（agent/knowledge.py）
+            import knowledge
+
+            knowledge.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] knowledge migration failed: {e}")
         body = matching_save(world)
         if body is None:
             return
@@ -1296,6 +1401,7 @@ async def api_load_save(slot: str):
         await _stop_simulation()
     try:
         meta = await asyncio.get_running_loop().run_in_executor(_executor, _load_now, slot)
+        _sync_world_id()
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except ValueError as e:
@@ -1361,6 +1467,53 @@ def _clear_memories_on_rebuild() -> Dict[str, Any]:
         }
 
 
+def _remember_world_id(world, world_id: str) -> None:
+    """Which template world is loaded (on WorldMeta, so saves carry it): picks its translations."""
+    import game_lang
+
+    try:
+        world.run_query("MATCH (m {name: 'WorldMeta'}) SET m.world_id = $w", w=world_id)
+    except Exception:
+        pass  # older graphs without WorldMeta: the language still works, minus world names
+    game_lang.set_world(world_id)
+
+
+def _sync_world_id() -> str:
+    """Read the loaded world's id back (after a restart or a loaded save)."""
+    import game_lang
+
+    try:
+        rows = get_world().run_query(
+            "MATCH (m {name: 'WorldMeta'}) RETURN m.world_id AS w LIMIT 1"
+        ) or []
+        game_lang.set_world(str((rows[0].get("w") if rows else "") or ""))
+    except Exception:
+        pass
+    return game_lang.world_id()
+
+
+@app.get("/api/lang")
+def api_get_lang():
+    """The game language and the translations the client needs for it (server, content, world)."""
+    import game_lang
+
+    _sync_world_id()
+    lang = game_lang.current()
+    return {"lang": lang, "languages": game_lang.LANGUAGES, "world": game_lang.world_id(), "table": game_lang.tables(lang)}
+
+
+@app.post("/api/lang")
+def api_set_lang(body: LangRequest):
+    """Switch the language NPCs, the storyteller and the server's messages use."""
+    import game_lang
+
+    try:
+        game_lang.set_language(body.lang)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return api_get_lang()
+
+
 @app.get("/api/worlds")
 def api_list_worlds():
     """List template worlds from worlds/*.json."""
@@ -1380,7 +1533,9 @@ async def api_load_world(world_id: str, clear: bool = True):
 
         def _work():
             bp = load_world(world_id)
-            return build_from_blueprint(world, bp, clear=clear)
+            built = build_from_blueprint(world, bp, clear=clear)
+            _remember_world_id(world, world_id)
+            return built
 
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(_executor, _work)
@@ -1405,6 +1560,33 @@ async def api_load_world(world_id: str, clear: bool = True):
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
+
+
+_ART_PNG: dict = {}
+
+
+@app.get("/api/art")
+def api_art():
+    """这个世界的美术贴图（用 Tiled 画的世界，director/tiled.py）：每层贴图按世界格子排好，
+    贴图集的图片（PNG，base64）一起给，游戏客户端照着画地面和墙。没有美术的世界：{"version": ""}。"""
+    import base64
+
+    from director.tiled import WORLDS_DIR
+
+    rows = get_world().run_query("MATCH (a:TileArt {name: 'world'}) RETURN a.json AS j, a.version AS v LIMIT 1") or []
+    if not rows or not rows[0].get("j"):
+        return {"version": ""}
+    art = json.loads(rows[0]["j"])
+    root = WORLDS_DIR.resolve()
+    for ts in art.get("tilesets") or []:
+        path = (root / str(ts.get("image") or "")).resolve()
+        if root not in path.parents or path.suffix.lower() != ".png" or not path.is_file():
+            raise HTTPException(status_code=404, detail=f"tileset image missing: {ts.get('image')}")
+        key = (str(path), path.stat().st_mtime)
+        if key not in _ART_PNG:
+            _ART_PNG[key] = base64.b64encode(path.read_bytes()).decode("ascii")
+        ts["png"] = _ART_PNG[key]
+    return {**art, "version": str(rows[0].get("v") or "")}
 
 
 @app.get("/api/maps")

@@ -366,3 +366,103 @@ def social_interrupt_goal(social_target: str, *, activity: str = "") -> Dict[str
         "confidence": 0.85,
         "source": "social_interrupt",
     }
+
+
+# ---------- 日期：记忆、待办、约定上带的「几日几点」 ----------
+
+def stamp(sim_time: Any, *, day_length: float = DAY_LENGTH_SECONDS) -> str:
+    """模拟时间 → 「Day 3 14:05」（进提示词、记忆、待办的写法）。认不得返回 ""。"""
+    try:
+        t = float(sim_time)
+    except (TypeError, ValueError):
+        return ""
+    h = hour_of_day(t, day_length=day_length)
+    return f"Day {day_index(t, day_length=day_length)} {int(h) % 24:02d}:{int((h - int(h)) * 60):02d}"
+
+
+def dated(text: str, sim_time: Any) -> str:
+    """一句记忆前面加上几日几点：「[Day 2 08:30] Bea asked me for water.」。没有时间就原样。"""
+    text = str(text or "").strip()
+    when = stamp(sim_time) if sim_time not in (None, "") else ""
+    return f"[{when}] {text}" if when and text else text
+
+
+def memory_line(hit: Dict[str, Any]) -> str:
+    """一条记忆（Neo4jMemory.search / list 的一项）给大模型看的那一行：带上几日几点。"""
+    meta = hit.get("metadata") or {}
+    return dated(str(hit.get("text") or ""), meta.get("t"))
+
+
+def sim_time_of(day: int, hour: float, *, day_length: float = DAY_LENGTH_SECONDS) -> float:
+    """第 day 天 hour 点 → 模拟时间（stamp 的反过来）。"""
+    absolute_hours = (int(day) - 1) * 24.0 + float(hour) - DAY_HOUR_OFFSET
+    return max(0.0, absolute_hours / 24.0 * float(day_length))
+
+
+_WORD_HOURS = {"dawn": 6.0, "morning": 9.0, "noon": 12.0, "midday": 12.0, "lunch": 12.5, "afternoon": 15.0,
+               "evening": 18.0, "dusk": 17.5, "dinner": 19.0, "supper": 19.0, "tonight": 20.0, "night": 21.0,
+               "midnight": 0.0}
+
+
+def parse_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) -> Optional[float]:
+    """嘴上说的时间 → 模拟时间：「day 3 14:00」「Day 3 at 2pm」「14:00」「3pm」「tomorrow morning」「tonight」
+    「in 2 hours」「noon」。没说哪天：今天还没到那个钟点就是今天，过了就是明天。认不得返回 None。"""
+    import re
+
+    s = str(text or "").strip().lower()
+    if not s:
+        return None
+    if isinstance(text, (int, float)):
+        return float(text)
+    m = re.search(r"\bin\s+(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|min|mins|minutes?)\b", s)
+    if m:
+        n = float(m.group(1))
+        hours = n / 60.0 if m.group(2).startswith("m") else n
+        return float(now) + hours * day_length / 24.0
+    today = day_index(now, day_length=day_length)
+    day: Optional[int] = None
+    m = re.search(r"\bday\s*(\d+)\b|第\s*(\d+)\s*[天日]", s)
+    if m:
+        day = int(m.group(1) or m.group(2))
+    elif "day after tomorrow" in s or "后天" in s:
+        day = today + 2
+    elif "tomorrow" in s or "明天" in s:
+        day = today + 1
+    elif re.search(r"\btoday\b|\btonight\b|\bthis (morning|afternoon|evening)\b|今天|今晚", s):
+        day = today
+    rest = re.sub(r"\bday\s*\d+\b|第\s*\d+\s*[天日]", " ", s)
+    hour: Optional[float] = None
+    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|点|时)?", rest)
+    if m and (m.group(2) or m.group(3) or re.search(r"\bat\s+\d", rest) or re.fullmatch(r"\s*\d{1,2}\s*", rest)):
+        h, mins = int(m.group(1)), int(m.group(2) or 0)
+        ap = (m.group(3) or "").replace(".", "")
+        if ap == "pm" and h < 12:
+            h += 12
+        elif ap == "am" and h == 12:
+            h = 0
+        if 0 <= h <= 24 and 0 <= mins < 60:
+            hour = (h % 24) + mins / 60.0
+    if hour is None:
+        for word, h in _WORD_HOURS.items():
+            if re.search(rf"\b{word}\b", rest):
+                hour = h
+                break
+    if hour is None and day is None:
+        return None
+    if hour is None:
+        hour = 9.0 if day != today else hour_of_day(now, day_length=day_length)
+    if day is None:
+        t = sim_time_of(today, hour, day_length=day_length)
+        return t if t > float(now) else t + day_length
+    return sim_time_of(day, hour, day_length=day_length)
+
+
+def until_text(target: float, now: Optional[float], *, day_length: float = DAY_LENGTH_SECONDS) -> str:
+    """离那个时刻还有多久 / 过了多久：「in 40 min」「in 3 h」「2 h ago」。"""
+    if now is None:
+        return ""
+    hours = (float(target) - float(now)) / (day_length / 24.0)
+    ahead = hours >= 0
+    hours = abs(hours)
+    span = f"{int(round(hours * 60))} min" if hours < 1 else (f"{hours:.0f} h" if hours < 24 else f"{hours / 24:.0f} d")
+    return f"in {span}" if ahead else f"{span} ago"

@@ -9,7 +9,7 @@ use std::{
 use crate::adapter::thought_line;
 use crate::icons::{Icon, IconAtlas};
 use crate::container::{open_container, ContainerView, Other};
-use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
+use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, DirectorData, DraftSummary, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
 const TOAST_DURATION: Duration = Duration::from_secs(4);
@@ -19,14 +19,25 @@ const HISTORY_ENTRIES: usize = 40;
 const MENU_WIDTH: f32 = 320.0;
 /// Manual save slots (the server also keeps an "autosave").
 const SAVE_SLOTS: [&str; 3] = ["slot1", "slot2", "slot3"];
-/// Chat lines kept on screen (older ones scroll away).
-const CHAT_SHOWN: usize = 12;
+/// How far PgUp / PgDn move the chat log (pixels).
+const CHAT_PAGE: f32 = 220.0;
 /// Longest line the player can type.
 const CHAT_MAX_CHARS: usize = 200;
 /// While a chat box is open, remind the server this often (it stops the clock while we chat).
 const CHAT_HEARTBEAT: Duration = Duration::from_secs(15);
 /// Re-plan the walk to a moving target this often.
 const APPROACH_REPATH: Duration = Duration::from_millis(700);
+
+/// The open Relations window: the cards, the card turned over (whose views), and those views.
+pub struct RelationsView {
+    pub data: RelationsData,
+    pub detail: Option<String>,
+    pub views: HashMap<String, Result<Vec<crate::net::DossierCard>, String>>,
+    /// Bumped on every change, so the window knows to rebuild.
+    pub rev: u64,
+    /// Pixels the wheel asked to scroll (applied and cleared by the window).
+    pub scroll: f32,
+}
 
 #[derive(Resource)]
 pub struct UiState {
@@ -40,6 +51,8 @@ pub struct UiState {
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
+    /// The Relations cards (crate::relation_cards), while open.
+    pub relations: Option<RelationsView>,
     /// Director tab (same panel spot as the NPC history; tabs switch between them).
     pub director: Option<DirectorView>,
     pub sim_running: bool,
@@ -81,6 +94,7 @@ impl Default for UiState {
             dialogue: None,
             menu: None,
             history: None,
+            relations: None,
             director: None,
             sim_running: false,
             build: None,
@@ -328,6 +342,38 @@ impl UiState {
         self.open_menu(menu, None);
     }
 
+    /// Quests: the player's deals and commissions, each with its steps (done / doing now / not yet).
+    /// The server writes them in English; each piece is translated on its own here, because a
+    /// whole line ("[1/2] Ada will read Letter for Bo  -  with Ada") matches no template.
+    pub fn open_quests_menu(&mut self, list: Vec<QuestView>) {
+        use crate::i18n::tr;
+        let open = list.iter().filter(|q| q.status == "open").count();
+        let yours = list.iter().filter(|q| q.status == "open" && q.mine).count();
+        let mut menu = Menu::new("Quests", format!("{open} going  ·  {yours} waiting on you"));
+        for q in &list {
+            let total = q.steps.iter().map(|s| s.n).max().unwrap_or(0).max(1);
+            let done = q.steps.iter().filter(|s| s.state == "done" || s.state == "moot").map(|s| s.n).max().unwrap_or(0);
+            let head = if q.status != "open" {
+                format!("({})", tr(&q.status_text))
+            } else if q.mine {
+                tr("[you]")
+            } else {
+                format!("[{done}/{total}]")
+            };
+            let title = tr(&q.title);
+            let with = if q.with_whom.is_empty() { String::new() } else { format!("  -  {}", tr(&format!("with {}", q.with_whom))) };
+            menu.add(
+                format!("{head} {}{with}", trim_line(&title, 70)),
+                Command::Examine { title: trim_line(&title, 60), text: quest_text(q) },
+            );
+        }
+        if list.is_empty() {
+            menu.add("(no deals yet - agree on something with someone)", Command::Close);
+        }
+        menu.add("Close", Command::Close);
+        self.open_menu(menu, None);
+    }
+
     /// A trader's shop: buy their goods, sell yours for half their worth.
     pub fn open_trade_menu(&mut self, view: TradeView) {
         let npc = view.npc.clone();
@@ -382,21 +428,12 @@ impl UiState {
 
     /// Pick a template world; loading it (after a confirmation) clears the current one.
     /// Everyone who has dealt with you and what they make of you; pick one for their whole dossier.
-    pub fn open_relations_menu(&mut self, data: RelationsData) {
-        let mut menu = Menu::new(
-            "Relations",
-            if data.people.is_empty() {
-                "Nobody has had any dealings with you yet."
-            } else {
-                "Who you are to each of them, in their own words"
-            },
-        );
-        for d in &data.people {
-            let label = format!("{}: {}", d.who, d.label);
-            menu.add(trim_line(&label, 40), Command::Submenu(Box::new(relation_detail(d))));
-        }
-        menu.add("Close", Command::Close);
-        self.open_menu(menu, None);
+    /// The Relations cards: everyone in town; a card's back shows how they see the others.
+    pub fn open_relations(&mut self, data: RelationsData) {
+        self.menu = None;
+        let detail = self.relations.as_ref().and_then(|v| v.detail.clone());
+        let rev = self.relations.as_ref().map_or(0, |v| v.rev + 1);
+        self.relations = Some(RelationsView { data, detail, views: HashMap::new(), rev, scroll: 0.0 });
     }
 
     /// Tools for looking under the hood: NPC minds, the director, the clock, other worlds.
@@ -515,11 +552,52 @@ pub struct DialogueView {
     pub input: String,
     /// Text still being composed in the input method (e.g. pinyin), not yet committed.
     pub preedit: String,
+    /// What was said in earlier chats with this person (from the server), shown above `lines`.
+    /// Not sent back as this chat's history.
+    pub earlier: Vec<(String, String)>,
+    /// Pixels to scroll the chat log back (positive) or forward, taken by the chat window next frame.
+    pub scroll_request: f32,
+    /// Jump to the newest line next frame (just opened, or the player just spoke).
+    pub to_bottom: bool,
 }
 
 impl DialogueView {
     pub fn shown(partner: impl Into<String>, lines: Vec<(String, String)>) -> Self {
-        Self { partner: partner.into(), lines, waiting: false, chat: false, input: String::new(), preedit: String::new() }
+        Self {
+            partner: partner.into(),
+            lines,
+            waiting: false,
+            chat: false,
+            input: String::new(),
+            preedit: String::new(),
+            earlier: Vec::new(),
+            scroll_request: 0.0,
+            to_bottom: true,
+        }
+    }
+
+    /// The earlier chats arrived. The server log already has whatever this chat opened with
+    /// (what they came over to say), so the part that `lines` starts with is left out.
+    pub fn set_earlier(&mut self, mut earlier: Vec<(String, String)>) {
+        let overlap = (1..=earlier.len().min(self.lines.len()))
+            .rev()
+            .find(|&k| earlier[earlier.len() - k..] == self.lines[..k])
+            .unwrap_or(0);
+        earlier.truncate(earlier.len() - overlap);
+        if earlier.last().is_some_and(|(who, _)| who == ASIDE) {
+            earlier.pop(); // a "when, where" line with nothing left under it
+        }
+        self.earlier = earlier;
+    }
+
+    /// Everything the chat box can show, oldest first.
+    pub fn all_lines(&self) -> Vec<(String, String)> {
+        let mut all = self.earlier.clone();
+        if !all.is_empty() {
+            all.push((ASIDE.to_string(), "now".to_string()));
+        }
+        all.extend(self.lines.iter().cloned());
+        all
     }
 
     fn chat(partner: impl Into<String>) -> Self {
@@ -891,6 +969,17 @@ pub fn interaction_input(
         return;
     }
 
+    if let Some(view) = ui.relations.as_mut() {
+        if keys.just_pressed(KeyCode::Escape) || right {
+            if view.detail.take().is_some() {
+                view.rev += 1;
+            } else {
+                ui.relations = None;
+            }
+        }
+        return;
+    }
+
     if ui.dialogue.is_some() {
         let key = [KeyCode::Escape, KeyCode::Space, KeyCode::KeyE, KeyCode::Enter]
             .iter()
@@ -1204,17 +1293,26 @@ fn history_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut Ui
     }
 }
 
-/// Mouse wheel scrolls the history panel (one entry per notch; wheel up = newer).
+/// Mouse wheel scrolls the history panel (one entry per notch; wheel up = newer),
+/// or the open chat (wheel up = back to earlier lines).
 pub fn history_wheel(scroll: Res<AccumulatedMouseScroll>, mut ui: ResMut<UiState>) {
-    let Some(view) = ui.history.as_mut() else {
-        return;
-    };
     if scroll.delta.y == 0.0 {
         return;
     }
     let notches = match scroll.unit {
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+    };
+    if let Some(chat) = ui.dialogue.as_mut().filter(|d| d.chat) {
+        chat.scroll_request += notches * 48.0;
+        return;
+    }
+    if let Some(view) = ui.relations.as_mut() {
+        view.scroll -= notches * 60.0;
+        return;
+    }
+    let Some(view) = ui.history.as_mut() else {
+        return;
     };
     view.wheel -= notches;
     let whole = view.wheel.trunc();
@@ -1394,6 +1492,7 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             let mut view = DialogueView::chat(person.clone());
             view.lines = ui.waiting_chats.remove(&person).unwrap_or_default();
             ui.dialogue = Some(view);
+            net.fetch_chat_log(&world.player.name, &person);
         }
         Command::Act { action, params } => {
             ui.menu = None;
@@ -1407,38 +1506,6 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             net.execute(action, params);
         }
     }
-}
-
-/// One person's dossier on you: who you are to them, the summary, the key events, the counts.
-fn relation_detail(d: &crate::net::DossierCard) -> Menu {
-    let mut lines: Vec<String> = Vec::new();
-    lines.push(format!("To {}, you are \"{}\"", d.who, d.label));
-    // The dossier is written to its owner ("you" is them, not the player), so show it as their thoughts.
-    if !d.summary.is_empty() {
-        lines.push(String::new());
-        lines.push(format!("In {}'s head: \"{}\"", d.who, trim_line(&d.summary, 320)));
-    }
-    if !d.key_events.is_empty() {
-        lines.push(String::new());
-        lines.push("What stays with them:".to_string());
-        for e in &d.key_events {
-            lines.push(format!("- {} ({})", trim_line(&e.text, 110), e.when));
-        }
-    }
-    let mut tail = d.counts.clone();
-    if !d.last.is_empty() {
-        if !tail.is_empty() {
-            tail.push_str("; ");
-        }
-        tail.push_str(&format!("last {}", d.last));
-    }
-    if !tail.is_empty() {
-        lines.push(String::new());
-        lines.push(trim_line(&tail, 200));
-    }
-    let mut menu = Menu::new(d.who.clone(), lines.join("\n"));
-    menu.add("Back", Command::Back);
-    menu
 }
 
 /// One faction's page: who is in it, what it holds, who it fights, and join / leave.
@@ -1547,9 +1614,6 @@ pub struct ToastText;
 
 #[derive(Component)]
 pub struct MenuPanel;
-
-#[derive(Component)]
-pub struct DialoguePanel;
 
 #[derive(Component)]
 pub struct NightOverlay;
@@ -1687,31 +1751,6 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
         MenuPanel,
     ));
     commands.spawn((
-        Text::new(""),
-        TextFont {
-            font_size: 18.0,
-            ..default()
-        },
-        TextColor(Color::srgb(0.94, 0.95, 0.92)),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: px(20),
-            left: percent(10),
-            width: percent(80),
-            min_height: px(150),
-            padding: UiRect::all(px(18)),
-            border: UiRect::all(px(crate::skin::PANEL_BORDER)),
-            border_radius: crate::skin::rounded(),
-            ..default()
-        },
-        crate::skin::panel(),
-        Button,
-        UiButton(UiAction::CloseDialogue),
-        GlobalZIndex(8),
-        Visibility::Hidden,
-        DialoguePanel,
-    ));
-    commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             top: px(70),
@@ -1773,7 +1812,7 @@ fn short_clock(clock: &str) -> &str {
 }
 
 fn set_text(text: &mut Text, value: String) {
-    if text.0 != value {
+    if crate::i18n::differs(&text.0, &value) {
         text.0 = value;
     }
 }
@@ -1934,94 +1973,6 @@ pub fn update_toast(ui: Res<UiState>, mut query: Query<(&mut Text, &mut Visibili
 /// Speaker tag for an aside: what the NPC looked up or handed over before replying
 /// (server `dialogue.aside`, from agent/npc_tools.py). Shown small and grey, not as speech.
 pub const ASIDE: &str = "\u{1}aside";
-const ASIDE_COLOR: Color = Color::srgba(0.62, 0.66, 0.68, 0.85);
-
-/// One run of dialogue text; `aside` runs are drawn small and grey.
-#[derive(Clone, PartialEq)]
-pub struct DialogueRun {
-    text: String,
-    aside: bool,
-}
-
-fn push_run(runs: &mut Vec<DialogueRun>, text: impl Into<String>, aside: bool) {
-    let text = text.into();
-    match runs.last_mut() {
-        Some(last) if last.aside == aside => last.text.push_str(&text),
-        _ => runs.push(DialogueRun { text, aside }),
-    }
-}
-
-/// `you`: the player's own name, written as "You" (chat); empty to write every speaker as given.
-fn push_dialogue_line(runs: &mut Vec<DialogueRun>, speaker: &str, line: &str, you: &str, end: &str) {
-    if speaker == ASIDE {
-        push_run(runs, format!("({line}){end}"), true);
-    } else if speaker.is_empty() {
-        push_run(runs, format!("{line}{end}"), false);
-    } else {
-        let who = if !you.is_empty() && speaker == you { "You" } else { speaker };
-        push_run(runs, format!("{who}: {line}{end}"), false);
-    }
-}
-
-pub fn update_dialogue_panel(
-    mut commands: Commands,
-    ui: Res<UiState>,
-    world: Res<WorldSnapshot>,
-    mut query: Query<(Entity, &mut Text, &mut Visibility), With<DialoguePanel>>,
-    mut shown: Local<Vec<DialogueRun>>,
-) {
-    let me = world.player.name.clone();
-    let Ok((panel, mut text, mut vis)) = query.single_mut() else {
-        return;
-    };
-    let Some(view) = &ui.dialogue else {
-        set_visible(&mut vis, false);
-        return;
-    };
-    set_visible(&mut vis, true);
-    let mut runs: Vec<DialogueRun> = Vec::new();
-    if !view.partner.is_empty() {
-        push_run(&mut runs, format!("— {} —\n\n", view.partner), false);
-    }
-    if view.chat {
-        let first = view.lines.len().saturating_sub(CHAT_SHOWN);
-        for (speaker, line) in &view.lines[first..] {
-            push_dialogue_line(&mut runs, speaker, line, &me, "\n");
-        }
-        if view.lines.is_empty() {
-            push_run(&mut runs, "(Type what you want to say, then press Enter.)\n", false);
-        }
-        if view.waiting {
-            push_run(&mut runs, format!("{} is thinking...\n", view.partner), false);
-        }
-        let caret = if (ui.toast_at.elapsed().as_millis() / 500) % 2 == 0 { "|" } else { " " };
-        push_run(
-            &mut runs,
-            format!("\n> {}{}{caret}\n\n[Enter] say   [Esc / right-click] leave", view.input, view.preedit),
-            false,
-        );
-    } else if view.waiting {
-        push_run(&mut runs, "...", false);
-    } else {
-        for (speaker, line) in &view.lines {
-            push_dialogue_line(&mut runs, speaker, line, "", "\n\n");
-        }
-        push_run(&mut runs, "(click to close)", false);
-    }
-    if *shown == runs {
-        return;
-    }
-    // The panel's own text stays empty; every run is a child span so asides get their own style.
-    set_text(&mut text, String::new());
-    commands.entity(panel).despawn_related::<Children>();
-    commands.entity(panel).with_children(|p| {
-        for run in &runs {
-            let (size, color) = if run.aside { (14.0, ASIDE_COLOR) } else { (18.0, TEXT) };
-            p.spawn((TextSpan::new(run.text.clone()), TextFont { font_size: size, ..default() }, TextColor(color)));
-        }
-    });
-    *shown = runs;
-}
 
 pub fn update_debug_hud(
     world: Res<WorldSnapshot>,
@@ -2121,6 +2072,7 @@ pub enum UiAction {
     Bag,
     Craft,
     Requests,
+    Quests,
     SaveMenu,
     Worlds,
     Factions,
@@ -2154,6 +2106,12 @@ pub enum UiAction {
     ApplyQuestline,
     DiscardDraft,
     CloseDialogue,
+    /// Switch the game language (the client's text and what NPCs say).
+    Language,
+    /// Turn a Relations card over: how this person sees the others.
+    RelationCard(String),
+    RelationsBack,
+    CloseRelations,
 }
 
 #[derive(Component, Clone)]
@@ -2253,6 +2211,11 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 net.fetch_requests();
             }
         }
+        UiAction::Quests => {
+            if ensure_online(world, ui) {
+                net.fetch_quests();
+            }
+        }
         UiAction::Craft => {
             if ui.crafting_open && ui.menu.is_some() {
                 ui.menu = None;
@@ -2272,10 +2235,27 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
             }
         }
         UiAction::Relations => {
-            if ensure_online(world, ui) {
+            if ui.relations.is_some() {
+                ui.relations = None;
+            } else if ensure_online(world, ui) {
                 net.fetch_relations();
             }
         }
+        UiAction::RelationCard(name) => {
+            if let Some(view) = ui.relations.as_mut() {
+                view.detail = Some(name.clone());
+                view.views.remove(&name);
+                view.rev += 1;
+                net.fetch_relation_views(&name);
+            }
+        }
+        UiAction::RelationsBack => {
+            if let Some(view) = ui.relations.as_mut() {
+                view.detail = None;
+                view.rev += 1;
+            }
+        }
+        UiAction::CloseRelations => ui.relations = None,
         UiAction::DebugMenu => {
             if ui.menu.as_ref().is_some_and(|m| m.title == "Debug") {
                 ui.menu = None;
@@ -2293,6 +2273,10 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
             if ensure_online(world, ui) {
                 net.fetch_blueprints();
             }
+        }
+        UiAction::Language => {
+            crate::i18n::set_language(crate::i18n::next_language());
+            net.sync_language();
         }
         UiAction::Map => {
             ui.menu = None;
@@ -2458,7 +2442,7 @@ pub fn update_toolbar(
 ) {
     let Ok(bar) = bar.single() else { return };
     let bag = world.held_items().len();
-    let signature = format!("{}|{bag}", world.online);
+    let signature = format!("{}|{bag}|{}", world.online, crate::i18n::language());
     if *shown == signature {
         return;
     }
@@ -2473,6 +2457,7 @@ pub fn update_toolbar(
         icon_button(p, i(Icon::Bag), format!("Bag {bag}"), UiAction::Bag, false);
         icon_button(p, i(Icon::Tool), "Craft", UiAction::Craft, false);
         icon_button(p, i(Icon::Scroll), "Requests", UiAction::Requests, false);
+        icon_button(p, i(Icon::Star), "Quests", UiAction::Quests, false);
         icon_button(p, i(Icon::House), "Build", UiAction::Build, false);
         icon_button(p, i(Icon::Map), "Map", UiAction::Map, false);
         icon_button(p, i(Icon::Heart), "Relations", UiAction::Relations, false);
@@ -2480,6 +2465,7 @@ pub fn update_toolbar(
         icon_button(p, i(Icon::Disk), "Save", UiAction::SaveMenu, false);
         // NPC minds, the director, run / pause, +1h, worlds: one level down
         icon_button(p, i(Icon::Dial), "Debug", UiAction::DebugMenu, false);
+        icon_button(p, i(Icon::Globe), crate::i18n::switch_label(), UiAction::Language, false);
     });
 }
 
@@ -2774,6 +2760,7 @@ pub fn chat_typing(
     world: Res<WorldSnapshot>,
     mut ui: ResMut<UiState>,
     net: Res<NetBridge>,
+    layout: Res<crate::chat_window::ChatLayout>,
 ) {
     use bevy::input::keyboard::Key;
     use bevy::window::Ime;
@@ -2786,7 +2773,7 @@ pub fn chat_typing(
             window.ime_enabled = chatting || searching;
         }
         if chatting {
-            let at = Vec2::new(window.width() * 0.12, window.height() - 60.0);
+            let at = layout.input_at().unwrap_or(Vec2::new(window.width() * 0.12, window.height() - 60.0));
             if window.ime_position != at {
                 window.ime_position = at;
             }
@@ -2819,6 +2806,8 @@ pub fn chat_typing(
                 view.input.pop();
             }
             Key::Escape => {}
+            Key::PageUp => view.scroll_request += CHAT_PAGE,
+            Key::PageDown => view.scroll_request -= CHAT_PAGE,
             _ => {
                 if let Some(text) = &event.text {
                     if text.chars().all(|c| !c.is_control()) {
@@ -2840,6 +2829,7 @@ pub fn chat_typing(
     }
     let history = view.lines.clone();
     view.lines.push((world.player.name.clone(), message.clone()));
+    view.to_bottom = true;
     view.input.clear();
     view.waiting = true;
     let mut params = HashMap::new();
@@ -3803,4 +3793,39 @@ mod menu_tests {
         assert_eq!(item_base("Lantern"), "Lantern");
         assert_eq!(item_base("Fish 12"), "Fish");
     }
+}
+
+/// A quest's steps for the Examine box: one line each, marked done / doing now / not yet.
+fn quest_text(q: &QuestView) -> String {
+    use crate::i18n::tr;
+    let mut out = Vec::new();
+    if !q.with_whom.is_empty() {
+        out.push(tr(&format!("With {}  ·  {}", q.with_whom, q.status_text)));
+    }
+    for t in &q.terms {
+        out.push(format!("  {}", tr(t)));
+    }
+    for s in &q.steps {
+        let mark = match s.state.as_str() {
+            "done" => "[x]",
+            "current" => "[>]",
+            "moot" => "[-]",
+            _ => "[ ]",
+        };
+        let you = if s.mine { format!("  {}", tr("(you)")) } else { String::new() };
+        let wait = if s.waiting.is_empty() {
+            String::new()
+        } else {
+            let first: Vec<String> = s.waiting.split("; ").map(tr).collect();
+            format!("\n        {} {}", tr("not yet:"), first.join("; "))
+        };
+        out.push(format!("{mark} {}. {}{you}{wait}", s.n, tr(&s.text)));
+        for sub in &s.subs {
+            out.push(format!("        -> {}", tr(sub)));
+        }
+    }
+    if !q.why.is_empty() {
+        out.push(tr(&format!("Why it ended: {}", q.why)));
+    }
+    out.join("\n")
 }

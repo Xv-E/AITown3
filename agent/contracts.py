@@ -1,10 +1,13 @@
 """
-契约：两个人之间「谁欠谁一件事」，存在图里（:Contract），双方都看得到。
+契约（委托）：「谁欠谁一件事」，存在图里（:Contract），双方都看得到。
+一个人手上该办的事全是委托：待办清单（todos.py）就是 to = 她、还开着的那些，不另外存。
+委托人可以是她自己（from = to）：分内的杂务、自己日程上的班——没有对方，不付钱，了结了也不报给规则（没有好感、名声的后果）。
 
   (:Contract {id, name, from, to, kind, key, status, since, item, data})
-    from    请她办事的人（答应了谁 / 挂委托的人）；自己的日程安排没有 from
+    from    请她办事的人（答应了谁 / 挂委托的人）；自己给自己的（杂务、自己的日程）from = to
     to      要去办的人；委托板上还没人接的委托为 ""
     kind    task（对话里答应做的事）| shift（日程上的一班）| deliver（给他弄一样东西：对话里答应的，或委托板上的）
+            | chore（分内的杂务：内容规则 chore/2 这一刻列出来的；规则不再列出就算办成。同一件杂务一直用同一个节点）
             | arrangement（长期约定：日程上的一段，每天照它生成一班 shift；见 arrangements.py）
             | deal（两个人谈成的一笔：一串条款，要人办的条款各是一份 deliver / task；见 deals.py）
             | sale（卖货委托：to 卖这一类东西 item，谁买都行；挂着就是在卖。见 sales.py）
@@ -27,7 +30,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Iterable, List, Optional
 
-KINDS = ("task", "shift", "deliver")
+KINDS = ("task", "shift", "deliver", "chore")
 ARRANGEMENT = "arrangement"  # 长期约定（不在待办清单上：清单上的是它每天生成的 shift）
 OFFER = ""  # 委托板上还没人接：to 为空
 OPEN = "open"
@@ -36,6 +39,11 @@ SHOW_CLOSED = 4  # 别人欠我的：最近了结的列几件
 
 def is_contract(todo: Dict[str, Any]) -> bool:
     return todo.get("type") in KINDS
+
+
+def is_self(contract: Dict[str, Any]) -> bool:
+    """自己给自己的委托（杂务、自己日程上的班）：data 里没写委托人（for）。"""
+    return not contract.get("for")
 
 
 def is_deliver(todo: Dict[str, Any]) -> bool:
@@ -63,7 +71,7 @@ def closed_status(todo: Dict[str, Any]) -> str:
 
 def contract_id(who: str, todo: Dict[str, Any], key: str) -> str:
     # 班一天一份（key 里带着第几天）；答应的事同一件可以办完再答应一次，带上答应的时间
-    if todo.get("type") == "shift":
+    if todo.get("type") in ("shift", "chore"):  # 杂务：同一件一直是这一个节点（规则再列出时重新打开）
         return f"{who}|{key}"
     if todo.get("type") == ARRANGEMENT:  # 同一段可以结束了以后再约一次：带上约定的时间
         return f"arrangement|{who}|{key}|{float(todo.get('since') or 0):g}"
@@ -107,7 +115,7 @@ def known_keys(world: Any, to: str, keys: List[str]) -> set:
 
 
 def put(world: Any, who: str, todo: Dict[str, Any], *, key: str, status: Optional[str] = None) -> None:
-    """记下 / 更新一份契约（待办那一条原样存进 data）。"""
+    """记下 / 更新一份契约（待办那一条原样存进 data）。没写委托人（for）的是她自己给自己的：from = to。"""
     todo.setdefault("cid", contract_id(who, todo, key))
     st = status or status_of(todo)
     world.run_query(
@@ -115,7 +123,7 @@ def put(world: Any, who: str, todo: Dict[str, Any], *, key: str, status: Optiona
         "SET c.name = $id, c.from = $frm, c.to = $to, c.kind = $kind, c.key = $key, c.status = $status, "
         "c.since = $since, c.item = $item, c.data = $data, c.waiting = $waiting, c.deal = $deal",
         waiting=str(todo.get("waiting") or ""), deal=str(todo.get("deal") or ""),
-        id=todo["cid"], frm=str(todo.get("for") or ""), to=who, kind=str(todo.get("type")), key=key,
+        id=todo["cid"], frm=str(todo.get("for") or who or ""), to=who, kind=str(todo.get("type")), key=key,
         status=st, since=float(todo.get("since") or 0), item=str(todo.get("kind") or "") if is_deliver(todo) else "",
         data=json.dumps(todo, ensure_ascii=False),
     )
@@ -139,11 +147,11 @@ def deliveries(world: Any, *, status: Optional[str] = OPEN, limit: int = 0) -> L
 
 
 def owed_to(world: Any, frm: str) -> List[Dict[str, Any]]:
-    """别人欠 frm 的：还没了结的全列，了结了的列最近几件。每件带 to（谁欠的）和 status。"""
+    """别人欠 frm 的：还没了结的全列，了结了的列最近几件。每件带 to（谁欠的）和 status。自己给自己的不算。"""
     if not frm:
         return []
     rows = world.run_query(
-        "MATCH (c:Contract {from: $frm}) WHERE NOT c.kind IN ['arrangement', 'deal', 'sale'] "
+        "MATCH (c:Contract {from: $frm}) WHERE NOT c.kind IN ['arrangement', 'deal', 'sale'] AND c.to <> $frm "
         "RETURN c.data AS d, c.status AS s, c.to AS to ORDER BY c.since",
         frm=frm,
     ) or []

@@ -28,9 +28,6 @@ class Board(Town):
             return []
         if "(m:MarketGood {name: $k})" in q:
             return [{"p": 3}]
-        if "RETURN p.intents AS v" in q:
-            got = getattr(self, "intents", {}).get(k["n"])
-            return [{"v": json.dumps(got)}] if got else []
         return super().run_query(q, **k)
 
 
@@ -69,25 +66,21 @@ def test_a_posted_request_is_an_offer_nobody_has_taken(board):
 
 
 def test_someone_getting_it_for_another_does_not_post_it_again(board):
-    """Lin 打算去办 Bo 的委托（还没接下），自己弄不到：不能把同一类东西再挂一张——那只是原样转发。"""
+    """Lin 决定去办 Oren 的委托（Fulfil request），自己弄不到：不能把同一类东西再挂一张——那只是原样转发。"""
     import contract_types
     import job_board
     import todos
 
     board.cash["Lin"] = 5
     job_board.post(board, "Oren", "water", at=0)
-    board.intents = {"Lin": [{"goal_data": {"goal": "Fulfil request", "target_entity": "Oren"},
-                              "missing": "Compiled PDDL: no plan found"}]}
+    todos.add_goal(board, "Lin", {"goal": "Fulfil request", "target_entity": "Oren"}, now=3)
     assert job_board.helping_with(board, "Lin", "water") == "Oren"
     assert job_board.post(board, "Lin", "water", at=5) is None
     deal, said = contract_types._post(board, "Lin", [{"op": "has_item", "person": "Lin", "item": "kind:water"}],
                                       now=5, price=None)
     assert deal is None and "Oren asked for" in said
     assert job_board.helping_with(board, "Lin", "bread") == ""  # 别的东西照样能求人
-
-    board.intents = {}
-    todos.add(board, "Ada", "Oren", "water", now=10)  # 接下了的人也一样
-    assert job_board.post(board, "Ada", "water", at=11) is None
+    assert job_board.helping_with(board, "Ada", "water") == ""  # 没接的人也照样能求
     assert [c["from"] for c in contracts_of(board)] == ["Oren"]
 
 
@@ -136,7 +129,7 @@ def test_a_promise_in_dialogue_is_a_contract_without_pay(board):
     todos.add(board, "Ada", "Oren", "beans", now=0, source="promise")
     (c,) = contracts_of(board)
     assert (c["from"], c["to"], c["kind"], c["status"]) == ("Oren", "Ada", "deliver", "open")
-    assert "Ada promised to get you beans (just now) — not brought yet" in todos.owed_lines(board, "Oren", now=0)[0]
+    assert "Ada promised to get you beans (on Day 1 06:00, just now) — not brought yet" in todos.owed_lines(board, "Oren", now=0)[0]
     todos.drop(board, "Ada", ["1"], why="no tins left")
     assert "gave up (no tins left)" in todos.owed_lines(board, "Oren", now=0)[0]
 

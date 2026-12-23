@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import random
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
@@ -87,8 +87,10 @@ def tick_survival(
     *,
     hour: float,
     rng: Optional[random.Random] = None,
+    people: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    """推进所有活人的生存数值；返回 {"events": [...]}（死亡带 announce）。"""
+    """推进所有活人的生存数值；返回 {"events": [...]}（死亡带 announce）。
+    people：只推进这几个人（远近分级：离玩家远的人时间停住，agent/lod.py）；None 是所有人。"""
     report: Dict[str, Any] = {"events": []}
     hours = _hours(dt)
     if hours <= 0 or not survival_enabled(world):
@@ -104,7 +106,7 @@ def tick_survival(
     rows = world.run_query(
         """
         MATCH (p:Person)
-        WHERE coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0
+        WHERE coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0 AND ($everyone OR p.name IN $people)
         OPTIONAL MATCH (p)-[:LOCATED_AT]->(l:Location)
         OPTIONAL MATCH (f:Item)-[:LOCATED_AT]->(l)
         WHERE coalesce(f.lit, false) = true
@@ -117,7 +119,7 @@ def tick_survival(
                coalesce(l.tags, '') AS tags,
                coalesce(l.indoor, false) AS indoor,
                count(f) AS fires
-        """
+        """, everyone=people is None, people=sorted(people or []),
     ) or []
 
     updates: List[Dict[str, Any]] = []
@@ -388,6 +390,170 @@ def _consumable_kinds(world: "Neo4jWorld", prop: str, person: str) -> List[Dict[
     return list(kinds.values())
 
 
+_DECIDED: Dict[Tuple[Any, ...], str] = {}  # 同一个人、同样的处境问过就不再问（每拍都会排一次候选）
+
+
+def _kind_names() -> Dict[str, List[str]]:
+    """item_kind → 这一类有哪些东西（原型的名字 / 说明），给 decision-model 看这类到底是什么。"""
+    out: Dict[str, List[str]] = {}
+    try:
+        from content import get_content
+
+        for key, proto in get_content().archetypes.items():
+            kind = str(proto.get("item_kind") or "")
+            if kind:
+                desc = str(proto.get("description") or "").split(".")[0].strip()
+                out.setdefault(kind, []).append(desc or str(proto.get("name") or key))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _prices(world: "Neo4jWorld") -> Dict[str, Tuple[int, str]]:
+    """item_kind → (最便宜几张钞票, 在哪买)：交互表里「Buy …」那种用法。"""
+    out: Dict[str, Tuple[int, str]] = {}
+    try:
+        from content import get_content
+        from world_interactions import list_interactions, spawned_archetype, target_location, use_label
+
+        protos = get_content().archetypes
+        for inter in list_interactions() or []:
+            label, thing = use_label(inter), spawned_archetype(inter)
+            kind = str((protos.get(thing) or {}).get("item_kind") or "") if thing else ""
+            if not kind or not label.startswith("Buy "):
+                continue
+            m = re.search(r"\((\d+)\s", label)  # 同 dialogue_service.SALE_PRICE："Buy stew (2 cash)"
+            price = int(m.group(1)) if m else 1
+            if kind not in out or price < out[kind][0]:
+                out[kind] = (price, str(target_location(world, inter.target) or inter.target))
+    except Exception:  # noqa: BLE001
+        pass
+    try:  # 店里柜台上摆着卖的（shop 容器里的东西，buy_from 按 value 付钱）
+        rows = world.run_query(
+            """
+            MATCH (box:Item)-[:CONTAINS]->(i:Item)
+            WHERE coalesce(box.shop, false) = true AND coalesce(i.item_kind, '') <> ''
+            OPTIONAL MATCH (box)-[:LOCATED_AT]->(l:Location)
+            RETURN i.item_kind AS kind, min(coalesce(i.value, 1)) AS price, coalesce(l.name, box.name) AS at
+            """
+        ) or []
+        for r in rows:
+            kind, price = str(r.get("kind") or ""), int(r.get("price") or 1)
+            if kind and (kind not in out or price < out[kind][0]):
+                out[kind] = (price, str(r.get("at") or ""))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _world_kinds(world: "Neo4jWorld", kinds: List[str]) -> Dict[str, List[str]]:
+    """这几类里世界上真有的：item_kind → 这里那些东西的说明（按原型，去重）。内容包是全局装的，
+    别的包里的罐头、河鱼这里不一定有。"""
+    names = _kind_names()
+    out: Dict[str, List[str]] = {}
+    try:
+        from content import get_content
+
+        protos = get_content().archetypes
+        rows = world.run_query(
+            "MATCH (i:Item) WHERE i.item_kind IN $kinds "
+            "RETURN DISTINCT i.item_kind AS kind, coalesce(i.archetype, '') AS arch, "
+            "coalesce(i.description, '') AS d, i.name AS name",
+            kinds=list(kinds),
+        ) or []
+        for r in rows:
+            kind, arch = str(r["kind"]), str(r.get("arch") or "")
+            desc = str(r.get("d") or (protos.get(arch) or {}).get("description") or "").split(".")[0].strip()
+            out.setdefault(kind, [])
+            one = desc or str(r.get("name") or arch)
+            if one not in out[kind]:
+                out[kind].append(one)
+        # 现在没有、但这里能弄到的：采集点（水龙头打水、菜地摘菜……）产的那类
+        gather: Dict[str, str] = {}  # 采集点种类 → 产出的原型
+        for spec in get_content().actions.values():
+            rpg = spec.get("rpg") or {}
+            arch = str((rpg.get("yield") or {}).get("archetype") or "")
+            if rpg.get("system") == "gather" and rpg.get("node") and arch:
+                gather[str(rpg["node"])] = arch
+        nodes = world.run_query(
+            "MATCH (i:Item) WHERE i.item_kind IN $nodes OR i.archetype IN $nodes "
+            "RETURN DISTINCT coalesce(i.archetype, i.item_kind) AS node, i.item_kind AS kind, i.name AS name",
+            nodes=list(gather),
+        ) or []
+        for r in nodes:
+            arch = gather.get(str(r.get("node") or "")) or gather.get(str(r.get("kind") or ""))
+            proto = protos.get(arch or "") or {}
+            kind = str(proto.get("item_kind") or "")
+            if kind in kinds:
+                desc = str(proto.get("description") or arch).split(".")[0].strip()
+                one = f"{desc} (get one at the {r.get('name')})"
+                have = out.setdefault(kind, [])
+                if desc in have:
+                    have.remove(desc)  # 同一样东西：说清在哪弄就够了
+                if one not in have:
+                    have.append(one)
+    except Exception:  # noqa: BLE001
+        return {k: names.get(k, []) for k in kinds}
+    return out
+
+
+def _decide_kind(world: "Neo4jWorld", name: str, need: str, s: Dict[str, Any],
+                 kinds: List[Dict[str, Any]]) -> Optional[str]:
+    """需求低（还没到危急）时让 decision-model 从这几类里挑一类；没配 / 只有一类 / 出错是 None。"""
+    if len(kinds) < 2:
+        return None
+    try:
+        import decision_model
+
+        if not decision_model.available():
+            return None
+        import money
+        from dossier import _persona
+
+        prices = _prices(world)
+        real = _world_kinds(world, [k["kind"] for k in kinds])
+        offered = [k for k in kinds if k["kind"] in real or k["kind"] in prices][:12]
+        if len(offered) < 2:
+            return None
+        options: Dict[str, str] = {}
+        for k in offered:
+            what = ""
+            for one in dict.fromkeys(real.get(k["kind"], [])):  # 整条整条地拼，别截在半个词上
+                if len(what) + len(one) > 160:
+                    break
+                what = f"{what}; {one}" if what else one
+            where = "in hand" if k["held"] else "one is right here" if k["here"] else "elsewhere"
+            bits = [what or k["kind"], f"restores about {k['gain']:.0f} {need}", where]
+            if k["kind"] in prices and not k["held"] and not k["here"]:  # 手上 / 身边有的就不说价钱，免得当成要买
+                bits.append(f"sold for {prices[k['kind']][0]} cash at {prices[k['kind']][1]}")
+            if k["risk"] > 0:
+                bits.append(f"{k['risk']:.0%} chance of making you ill")
+            options[k["kind"]] = ", ".join(bits)
+        cash = money.have(world, name)
+        d = need_def(need)
+        state = {
+            "person": name,
+            "personality": _persona(world, name) or "-",
+            "condition": f"{d.get('low_text') or need} ({d.get('label') or need} {s[need]:.0f}/{s[need + '_max']:.0f})",
+            "cash": cash,
+        }
+        key = (name, need, cash, tuple(sorted(options.items())))
+        if key in _DECIDED:
+            return _DECIDED[key] or None
+        pick = decision_model.choose(
+            state,
+            f"{name} is {d.get('low_text') or 'in need'}. Which of these would {name} go and have now, "
+            f"given their personality, their cash, and how far and how risky each one is?",
+            options,
+        )
+        if len(_DECIDED) > 512:
+            _DECIDED.clear()
+        _DECIDED[key] = pick or ""
+        return pick
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def survival_goal_candidates(world: "Neo4jWorld", name: str) -> List[Dict[str, Any]]:
     """需求低 / 生病时的 "Use item" 候选，按紧急程度排序；未启用或身体无碍时为空。"""
     s = person_survival(world, name)
@@ -413,6 +579,10 @@ def survival_goal_candidates(world: "Neo4jWorld", name: str) -> List[Dict[str, A
             kinds = [k for k in kinds if k["gain"] >= min_gain]
             # 补得多的优先（按 10 点分档），同档里手上 / 身边的优先
             kinds.sort(key=lambda k: (k["risk"] > 0.2, -(k["gain"] // 10), not k["held"], not k["here"], -k["gain"]))
+            # decision-model 按这个人、身上的钱、东西在哪、多少钱挑一种排到最前；问不到就照上面的规则排
+            pick = _decide_kind(world, name, need, s, kinds)
+            if pick:
+                kinds.sort(key=lambda k: k["kind"] != pick)
         for k in kinds:
             out.append({
                 "goal": "Use item",

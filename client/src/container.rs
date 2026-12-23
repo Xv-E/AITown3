@@ -1206,7 +1206,7 @@ pub fn update_item_windows(
         match (&hovered, cursor) {
             (Some((side, item)), Some(at)) => {
                 let line = describe(item, &me, *side);
-                if text.0 != line {
+                if crate::i18n::differs(&text.0, &line) {
                     text.0 = line;
                 }
                 node.left = px((at.x + 18.0).min(screen.x - 330.0).max(4.0));
@@ -1232,7 +1232,7 @@ pub fn update_item_windows(
                 }
                 if let Ok(root) = ghost_root.single() {
                     for (mut text, parent) in &mut ghost_text {
-                        if parent.parent() == root && text.0 != d.label {
+                        if parent.parent() == root && crate::i18n::differs(&text.0, &d.label) {
                             text.0 = d.label.clone();
                         }
                     }

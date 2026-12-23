@@ -20,6 +20,10 @@
 :- dynamic service/2, duty/4, duty_text/3.
 :- discontiguous chore/2, context/2.
 
+reads(label('Person')).
+reads(label('Item', [item_kind])).
+reads(rel('LOCATED_AT')).
+
 serves(P, Job, D) :- node('Person', P), prop(P, work, Job), service(Job, D), living(P).
 
 service_place(P, L) :- serves(P, _, D), place_of(D, L).

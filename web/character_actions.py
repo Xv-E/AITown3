@@ -978,8 +978,10 @@ def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
         tiles = []
         decor = []
     # decor：装饰层（土路、石板、麦田……只管好看），和 tiles 一样每行一串
+    # art_version：这个世界有美术贴图（Tiled 画的，GET /api/art）；变了客户端就重新取
+    art = world.run_query("MATCH (a:TileArt {name: 'world'}) RETURN a.version AS v LIMIT 1") or []
     return {"width": width, "height": height, "regions": regions, "items": items, "persons": persons,
-            "tiles": tiles, "decor": decor}
+            "tiles": tiles, "decor": decor, "art_version": str(art[0]["v"] or "") if art else ""}
 
 
 def get_play_state(world) -> Dict[str, Any]:
@@ -1112,47 +1114,18 @@ def get_play_state(world) -> Dict[str, Any]:
 
 
 def _player_known_clues(world, person: str) -> List[Dict[str, Any]]:
-    """Known Facts and believed Rumors for the player, for the clues panel."""
-    out: List[Dict[str, Any]] = []
+    """What the player knows (facts first, then rumors), for the clues panel."""
     try:
-        facts = world.run_query(
-            """
-            MATCH (p:Person {name: $n})-[:KNOWS_FACT]->(f:Fact)
-            RETURN f.name AS name, coalesce(f.text, '') AS text,
-                   coalesce(f.secret_level, 0) AS secret_level
-            ORDER BY name
-            """,
-            n=person,
-        ) or []
-        for r in facts:
-            if not r.get("name"):
-                continue
-            out.append({
-                "kind": "fact",
-                "name": r["name"],
-                "text": r.get("text") or "",
-                "secret_level": int(r.get("secret_level") or 0),
-            })
-        rumors = world.run_query(
-            """
-            MATCH (p:Person {name: $n})-[:BELIEVES]->(r:Rumor)
-            RETURN r.name AS name, coalesce(r.text, '') AS text
-            ORDER BY name
-            """,
-            n=person,
-        ) or []
-        for r in rumors:
-            if not r.get("name"):
-                continue
-            out.append({
-                "kind": "rumor",
-                "name": r["name"],
-                "text": r.get("text") or "",
-                "secret_level": 0,
-            })
+        from knowledge import facts_of
+
+        known = facts_of(world, person)
     except Exception:
-        pass
-    return out
+        return []
+    return [
+        {"kind": k, "name": f["name"], "text": f.get("text") or "",
+         "secret_level": int(f.get("secret_level") or 0) if k == "fact" else 0}
+        for k in ("fact", "rumor") for f in known if f["kind"] == k
+    ]
 
 
 def _use_on_catalog_safe() -> Dict[str, Any]:

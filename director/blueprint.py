@@ -88,30 +88,6 @@ class AdjacencySpec:
         return AdjacencySpec(a=a_n, b=b_n, locked=locked, key=key_n if locked else "")
 
 
-def _clean_bonds(raw: Any) -> Dict[str, str]:
-    """bonds 接受 {name: text} 或 [{with/name, feeling, history}]。"""
-    if isinstance(raw, dict):
-        pairs = list(raw.items())
-    elif isinstance(raw, list):
-        pairs = []
-        for x in raw:
-            if not isinstance(x, dict):
-                continue
-            who = x.get("with") or x.get("name") or x.get("b") or ""
-            text = "; ".join(
-                str(x.get(k)).strip() for k in ("feeling", "history") if str(x.get(k) or "").strip()
-            )
-            pairs.append((who, text))
-    else:
-        return {}
-    out: Dict[str, str] = {}
-    for who, text in pairs:
-        who = str(who or "").strip()
-        text = str(text or "").strip()
-        if who and text:
-            out[_clean_name(who)] = text
-    return out
-
 
 @dataclass
 class PersonSpec:
@@ -128,6 +104,8 @@ class PersonSpec:
     works_at: Optional[str] = None
     role: str = "npc"  # npc | player | antagonist
     speech_style: str = ""
+    # 口癖：每句话末尾都带的词（如 "是也"、"喵"）；对话里由代码补上，见 dialogue_service.with_tic
+    verbal_tic: str = ""
     secret_policy: str = "share_gossip"
     trust_toward_player: int = 0
     accepts_from: List[str] = field(default_factory=list)  # 可被哪些工具 use_on
@@ -146,13 +124,9 @@ class PersonSpec:
     # 商店：卖哪几类东西、每类备几件（缺了他会自己去采集 / 制造 / 收购）
     sells: List[str] = field(default_factory=list)
     shop_stock: int = 1
-    # 只有他自己知道的事（进他的决策 / 对话 prompt；玩家在 Profile 页看得到）
-    secret: str = ""
-    # 内心：深层渴望 / 恐惧 / 不愿说出口的秘密；对话与求助都从这里长出来
+    # 内心：深层渴望 / 恐惧；对话与求助都从这里长出来
     desire: str = ""
     fear: str = ""
-    # 与他人的羁绊：{对方名字: "感受 + 共同经历"}
-    bonds: Dict[str, str] = field(default_factory=dict)
     # 内容包规则要用的其它属性（职业 work、爱好 hobby、技能 skills、饥饿 hunger……），原样写到人物身上
     props: Dict[str, Any] = field(default_factory=dict)
 
@@ -193,6 +167,7 @@ class PersonSpec:
             works_at=_clean_name(self.works_at) if self.works_at else None,
             role=(self.role or "npc").strip().lower(),
             speech_style=(self.speech_style or "").strip(),
+            verbal_tic=(self.verbal_tic or "").strip(),
             secret_policy=(self.secret_policy or "share_gossip").strip(),
             trust_toward_player=int(self.trust_toward_player or 0),
             accepts_from=[_clean_name(str(x)) for x in (self.accepts_from or []) if x],
@@ -205,10 +180,8 @@ class PersonSpec:
             guard=bool(self.guard),
             sells=[str(k).strip().lower() for k in (self.sells or []) if str(k).strip()],
             shop_stock=max(1, int(self.shop_stock or 1)),
-            secret=(self.secret or "").strip(),
             desire=(self.desire or "").strip(),
             fear=(self.fear or "").strip(),
-            bonds=_clean_bonds(self.bonds),
             props=dict(self.props or {}),
         )
 
@@ -861,6 +834,7 @@ class EventBlueprint:
                     works_at=works,
                     role=p.role,
                     speech_style=p.speech_style,
+                    verbal_tic=getattr(p, "verbal_tic", ""),
                     secret_policy=p.secret_policy,
                     trust_toward_player=p.trust_toward_player,
                     accepts_from=list(p.accepts_from or []),
@@ -873,10 +847,8 @@ class EventBlueprint:
                     guard=getattr(p, "guard", False),
                     sells=list(getattr(p, "sells", []) or []),
                     shop_stock=getattr(p, "shop_stock", 1),
-                    secret=getattr(p, "secret", ""),
                     desire=p.desire,
                     fear=p.fear,
-                    bonds=dict(p.bonds or {}),
                     props=dict(getattr(p, "props", None) or {}),
                 )
             )
@@ -1053,6 +1025,7 @@ class EventBlueprint:
                 works_at=x.get("works_at"),
                 role=str(x.get("role", "npc")),
                 speech_style=str(x.get("speech_style", "")),
+                verbal_tic=str(x.get("verbal_tic") or ""),
                 secret_policy=str(x.get("secret_policy", "share_gossip")),
                 trust_toward_player=int(x.get("trust_toward_player", 0) or 0),
                 accepts_from=list(x.get("accepts_from") or []),
@@ -1065,10 +1038,8 @@ class EventBlueprint:
                 guard=bool(x.get("guard", False)),
                 sells=list(x.get("sells") or []),
                 shop_stock=int(x.get("shop_stock", 1) or 1),
-                secret=str(x.get("secret") or ""),
                 desire=str(x.get("desire") or ""),
                 fear=str(x.get("fear") or ""),
-                bonds=_clean_bonds(x.get("bonds")),
                 props=dict(x.get("props") or {}) if isinstance(x.get("props"), dict) else {},
             )
             for x in (data.get("persons") or [])
@@ -1082,9 +1053,8 @@ class EventBlueprint:
             sys.path.insert(0, actions_path)
         from content import apply_archetype, content_for
 
-        # 原型按这个世界自己的包解析：进程里眼下加载的可能是上一个世界的包（里面没有这个世界的原型）
-        packs = [str(p).strip() for p in data.get("packs") or [] if str(p).strip()]
-        content = content_for(packs)
+        # 按这个世界自己的包展开，不是当前加载的：建世界时（builder）才换包，这时加载着的还是上一个世界的
+        content = content_for(data.get("packs"))
         raw_items = [apply_archetype(dict(x), content) for x in (data.get("items") or []) if isinstance(x, dict)]
         items = [
             ItemSpec(
@@ -1183,7 +1153,7 @@ class EventBlueprint:
             social=social,
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
-            packs=packs,
+            packs=[str(p).strip() for p in data.get("packs") or [] if str(p).strip()],
             factions=[
                 FactionSpec(
                     name=str(x.get("name", "")),

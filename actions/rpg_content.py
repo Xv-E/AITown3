@@ -314,6 +314,43 @@ def gather_yield_kinds() -> set:
     return out
 
 
+def gather_yields() -> dict:
+    """采集点种类 → 采出来的物品种类（water_tap → water）。"""
+    from content import apply_archetype, get_content
+
+    out = {}
+    for _name, spec in sorted(get_content().actions.items()):
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") != "gather" or not rpg.get("node"):
+            continue
+        y = dict(rpg.get("yield") or {})
+        if y.get("archetype"):
+            y = apply_archetype(y)
+        if y.get("item_kind"):
+            out.setdefault(str(rpg["node"]).lower(), str(y["item_kind"]).lower())
+    return out
+
+
+def gather_yield_kind(world, node: str) -> str:
+    """一个采集点（水龙头、浆果丛……）采出来的物品种类；不是采集点就是 ""。"""
+    from content import apply_archetype, get_content
+
+    rows = world.run_query("MATCH (i:Item {name: $n}) RETURN toLower(coalesce(i.item_kind, '')) AS k", n=node) or []
+    kind = rows[0]["k"] if rows else ""
+    if not kind:
+        return ""
+    for _name, spec in sorted(get_content().actions.items()):
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") != "gather" or rpg.get("node") != kind:
+            continue
+        y = dict(rpg.get("yield") or {})
+        if y.get("archetype"):
+            y = apply_archetype(y)
+        if y.get("item_kind"):
+            return str(y["item_kind"]).lower()
+    return ""
+
+
 def gather_node_kinds() -> set:
     from content import get_content
 

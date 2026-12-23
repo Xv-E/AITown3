@@ -25,6 +25,7 @@ import subprocess
 import hashlib
 import re
 import tempfile
+import sys
 import threading
 import time
 from collections import OrderedDict, deque
@@ -249,7 +250,9 @@ def solve_pddl(
         if engine == "unified_planning" and _ENHSP_SERVICE and ":numeric-fluents" in domain_str:
             result = _solve_numeric_service(domain_str, problem_str)
         elif engine == "unified_planning":
-            result = _solve_with_unified_planning_timeout(domain_str, problem_str)
+            result = _solve_classical_inprocess(domain_str, problem_str)
+            if result is None:
+                result = _solve_with_unified_planning_timeout(domain_str, problem_str)
         elif engine == "bfs":
             result = _solve_with_bfs(domain_str, problem_str)
         else:
@@ -291,23 +294,149 @@ def solve_pddl(
 _UPPER_SEARCH = os.environ.get("AITOWN3_UPPER_SEARCH", "eager_wastar([ff()],w=1)")
 
 
-def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _UP_TIMEOUT_SEC,
+                   search: Optional[str] = None) -> Dict[str, Any]:
     """带 action cost 的问题求代价小的计划（分层规划的上层）。默认 lama-first 不看代价，所以点名搜索方式；
-    AITOWN3_UPPER_SEARCH 为空就用最优搜索。结果按 domain + problem 文本缓存。"""
-    search = _UPPER_SEARCH or "astar(lmcut())"
+    AITOWN3_UPPER_SEARCH 为空就用最优搜索；search 给了就用它。结果按 domain + problem 文本缓存。"""
+    search = search or _UPPER_SEARCH or "astar(lmcut())"
     key = hashlib.sha1(f"fd-direct\0{search}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
     with _up_cache_lock:
         hit = _UP_CACHE.get(key)
         if hit is not None:
             _UP_CACHE.move_to_end(key)
             return copy.deepcopy(hit)
-    result = _solve_fast_downward_direct(domain_str, problem_str, search=search, timeout_sec=timeout_sec)
+    result = _solve_fast_downward_inprocess(domain_str, problem_str, search=search, timeout_sec=timeout_sec)
+    if result is None:
+        result = _solve_fast_downward_direct(domain_str, problem_str, search=search, timeout_sec=timeout_sec)
     if TIMEOUT_MARK not in str(result.get("error") or ""):
         with _up_cache_lock:
             _UP_CACHE[key] = copy.deepcopy(result)
             while len(_UP_CACHE) > _UP_CACHE_MAX:
                 _UP_CACHE.popitem(last=False)
     return result
+
+
+# Fast Downward 的翻译（PDDL → SAS，Python 写的）放在本进程里跑，搜索直接调 C++ 的 downward：
+# 省掉每次起一个 Python 解释器、重新 import 翻译器（上层一次约 170 ms → 约 85 ms，计划一样）。
+# 不找不变式（invariant）：这里的问题小，搜索只要几毫秒，找不变式却要几十毫秒；计划一样。
+# AITOWN3_FD_INPROCESS=0 回到每次起 fast-downward.py；出任何问题也自动回到那条路。
+_FD_INPROCESS = os.environ.get("AITOWN3_FD_INPROCESS", "1") != "0"
+_FD_TRANSLATE_OPTIONS = os.environ.get("AITOWN3_FD_TRANSLATE_OPTIONS", "--invariant-generation-max-candidates 0").split()
+_fd_translate_lock = threading.Lock()  # 翻译器的选项是全局的：一次只翻译一个
+_fd_translator: Any = None  # (options 模块, main 模块)；False = 用不了
+
+
+def _fd_translator_modules() -> Any:
+    global _fd_translator
+    if _fd_translator is None:
+        try:
+            import importlib
+            import pkgutil
+            import fast_downward.translate as pkg
+            from fast_downward.translate import main as fd_main
+            from fast_downward.translate import options as fd_options
+
+            import builtins
+
+            def quiet(*a: Any, **k: Any) -> None:
+                """翻译器到处 print 进度：往控制台的不打；写文件（SAS 就是 print(..., file=f) 写的）照常。"""
+                if k.get("file") not in (None, sys.stdout, sys.stderr):
+                    builtins.print(*a, **k)
+
+            # 在它自己的模块里换掉 print（不碰全局 stdout，别的线程照常打印）
+            for info in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
+                try:
+                    importlib.import_module(info.name).print = quiet
+                except Exception:  # noqa: BLE001
+                    pass
+            fd_main.print = quiet
+            _fd_translator = (fd_options, fd_main)
+        except Exception as e:  # noqa: BLE001
+            logger.info("Fast Downward translator can't run in-process (%s); using the driver", e)
+            _fd_translator = False
+    return _fd_translator
+
+
+def _solve_classical_inprocess(domain_str: str, problem_str: str) -> Optional[Dict[str, Any]]:
+    """经典问题（没有数值）不经过 unified-planning：本进程里翻译、直接调 downward，搜索方式跟原来一样（_FD_SEARCH）。
+    结果按 domain + problem 缓存。用不了返回 None，调用方照原来交给 unified-planning。"""
+    if not _FD_SEARCH or ":numeric-fluents" in domain_str:
+        return None
+    key = hashlib.sha1(f"fd-inprocess\0{_FD_SEARCH}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+    with _up_cache_lock:
+        hit = _UP_CACHE.get(key)
+        if hit is not None:
+            _UP_CACHE.move_to_end(key)
+            return copy.deepcopy(hit)
+    result = _solve_fast_downward_inprocess(domain_str, problem_str, search=_FD_SEARCH, timeout_sec=_UP_TIMEOUT_SEC)
+    if result is not None and TIMEOUT_MARK not in str(result.get("error") or ""):
+        with _up_cache_lock:
+            _UP_CACHE[key] = copy.deepcopy(result)
+            while len(_UP_CACHE) > _UP_CACHE_MAX:
+                _UP_CACHE.popitem(last=False)
+    return result
+
+
+def _fd_search_binary() -> str:
+    import up_fast_downward
+
+    return os.path.join(os.path.dirname(up_fast_downward.__file__), "downward", "builds", "release", "bin", "downward")
+
+
+def _solve_fast_downward_inprocess(domain_str: str, problem_str: str, *, search: str,
+                                   timeout_sec: float) -> Optional[Dict[str, Any]]:
+    """本进程里翻译、直接调 downward 搜索。用不了（没装、翻译出错……）返回 None，调用方走 _solve_fast_downward_direct。"""
+    engine = "fast-downward"
+    if not _FD_INPROCESS:
+        return None
+    mods = _fd_translator_modules()
+    if not mods:
+        return None
+    try:
+        binary = _fd_search_binary()
+    except ImportError:
+        return None
+    if not os.path.exists(binary):
+        return None
+    fd_options, fd_main = mods
+    names = {tok.lower(): tok for tok in re.findall(r"[A-Za-z][\w-]*", domain_str + "\n" + problem_str)}
+    with tempfile.TemporaryDirectory(prefix="aitown3-fd-") as tmp:
+        dom, prob, sas, plan_file = (os.path.join(tmp, n) for n in ("domain.pddl", "problem.pddl", "output.sas", "sas_plan"))
+        with open(dom, "w", encoding="utf-8") as f:
+            f.write(domain_str)
+        with open(prob, "w", encoding="utf-8") as f:
+            f.write(problem_str)
+        try:
+            with _fd_translate_lock:
+                fd_options.set_options([dom, prob, "--sas-file", sas] + _FD_TRANSLATE_OPTIONS)
+                fd_main.main()
+        except SystemExit:  # 翻译器发现问题（输入错、显然无解……）会 sys.exit：交给原来的路判断
+            return None
+        except Exception as e:  # noqa: BLE001
+            logger.info("in-process translate failed (%s); using the driver", e)
+            return None
+        try:
+            with open(sas, encoding="utf-8") as f:
+                proc = subprocess.run([binary, "--search", search, "--internal-plan-file", plan_file],
+                                      stdin=f, cwd=tmp, capture_output=True, text=True, timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            return {"success": False, "engine": engine, "plan": [], "raw": "",
+                    "error": f"the planner {TIMEOUT_MARK} (over {timeout_sec:.0f}s)"}
+        except OSError:
+            return None
+        if not os.path.exists(plan_file):
+            unsolvable = proc.returncode in (11, 12) or "Search stopped without finding a solution" in (proc.stdout or "")
+            if not unsolvable:
+                return None  # 别的错：交给原来的路（它会把错说清楚）
+            return {"success": False, "engine": engine, "plan": [], "raw": (proc.stdout or "")[-1500:],
+                    "error": "no plan found"}
+        with open(plan_file, encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f if ln.strip().startswith("(")]
+    plan: List[Tuple[str, List[str]]] = []
+    for ln in lines:
+        toks = ln.strip("()").split()
+        plan.append((names.get(toks[0], toks[0]), [names.get(t, t) for t in toks[1:]]))
+    return {"success": True, "engine": engine, "plan": plan, "raw": "\n".join(lines), "error": None}
 
 
 def _fast_downward_driver() -> str:
@@ -500,16 +629,19 @@ _SERVICE = _EnhspService()
 atexit.register(_SERVICE.close)
 
 
-def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
-    """数值问题交给常驻 ENHSP；结果跟别的求解一样按 domain + problem 缓存（超时的不缓存）。"""
-    key = hashlib.sha1(f"enhsp-service\0{_ENHSP_PARAMS}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
+def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float = _UP_TIMEOUT_SEC,
+                           params: Optional[str] = None) -> Dict[str, Any]:
+    """数值问题交给常驻 ENHSP；结果跟别的求解一样按 domain + problem 缓存（超时的不缓存）。
+    params：ENHSP 的参数（搜索方式、启发式），不给用 AITOWN3_ENHSP_PARAMS。"""
+    params = params or _ENHSP_PARAMS
+    key = hashlib.sha1(f"enhsp-service\0{params}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
     with _up_cache_lock:
         hit = _UP_CACHE.get(key)
         if hit is not None:
             _UP_CACHE.move_to_end(key)
             return copy.deepcopy(hit)
     try:
-        result = _SERVICE.solve(domain_str, problem_str, _ENHSP_PARAMS, timeout_sec)
+        result = _SERVICE.solve(domain_str, problem_str, params, timeout_sec)
     except EnhspServiceError as e:
         logger.error("ENHSP service failed to start: %s", e)
         return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
@@ -520,6 +652,12 @@ def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float
             while len(_UP_CACHE) > _UP_CACHE_MAX:
                 _UP_CACHE.popitem(last=False)
     return result
+
+
+def solve_numeric_cheapest(domain_str: str, problem_str: str, *, params: str,
+                           timeout_sec: float = _UP_TIMEOUT_SEC) -> Dict[str, Any]:
+    """带 action cost 的数值问题（下层不排走路：数量是数值、两地的代价查表）交给常驻 ENHSP。"""
+    return _solve_numeric_service(domain_str, problem_str, timeout_sec, params=params)
 
 
 # ---------- unified-planning ----------

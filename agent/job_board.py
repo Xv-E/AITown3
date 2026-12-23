@@ -82,23 +82,12 @@ def offer_for(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
 
 
 def helping_with(world, who: str, kind: str) -> str:
-    """who 正在替谁弄这类东西：接下了别人的这类委托，或打算着去办（Fulfil request）那人挂着的这类委托。
-    返回那人的名字（没有 = ""）。"""
+    """who 正在替谁弄这类东西：别人的这类委托 / 对话里答应的，在 who 名下还开着（决定去办 Fulfil request
+    就是接下了那张）。返回那人的名字（没有 = ""）。"""
     kind = (kind or "").strip().lower()
     if not who or not kind:
         return ""
-    others = [r for r in open_requests(world, exclude=who) if r["kind"] == kind]
-    taken = next((r["poster"] for r in others if r["taker"] == who), "")
-    if taken:
-        return taken
-    try:
-        import intents
-
-        aiming = {str((i.get("goal_data") or {}).get("target_entity") or "") for i in intents.load(world, who)
-                  if (i.get("goal_data") or {}).get("goal") == "Fulfil request"}
-    except Exception:  # noqa: BLE001
-        aiming = set()
-    return next((r["poster"] for r in others if not r["taker"] and r["poster"] in aiming), "")
+    return next((r["poster"] for r in open_requests(world, exclude=who) if r["kind"] == kind and r["taker"] == who), "")
 
 
 def fair_reward(world, kind: str) -> int:

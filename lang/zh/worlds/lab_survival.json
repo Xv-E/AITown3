@@ -1,0 +1,21 @@
+{
+  "_note": "The survival lab world (worlds/lab_survival.json).",
+  "NPC Lab: Survival": "NPC 实验室：生存",
+  "The lab with hunger, thirst and illness switched on (content/base/survival.json). Ada wakes up thirsty and hungry. Clean water comes from the tap in the yard: she fills a flask and drinks it. The only food is two tins of beans in the chest in the cottage: she goes in, takes one out and eats it. Run scripts/npc_lab.py --world lab_survival and watch satiety / hydration.": "打开了饥饿、口渴和疾病的实验室（content/base/survival.json）。艾达醒来又渴又饿。干净的水来自院子里的水龙头：她灌一壶喝掉。唯一的食物是小屋箱子里的两罐豆子：她进去拿出一罐吃掉。运行 scripts/npc_lab.py --world lab_survival，观察饱腹度和水分。",
+  "Yard": "院子",
+  "A small yard with a water tap.": "带水龙头的小院子。",
+  "Cottage": "小屋",
+  "A one-room cottage with a chest by the door.": "只有一个房间的小屋，门边放着一只箱子。",
+  "Keeper": "看守人",
+  "patient": "有耐心",
+  "You run the lab.": "你负责管理实验室。",
+  "calm": "平静",
+  "Ada": "艾达",
+  "practical, a little stubborn": "务实，有点倔",
+  "Lives at the lab camp and keeps it running.": "住在实验营地，维持营地运转。",
+  "Get through the day": "熬过今天",
+  "short sentences, dry humour": "说话简短，冷幽默",
+  "WaterTap": "水龙头",
+  "Chest": "箱子",
+  "Beans": "豆子罐头"
+}

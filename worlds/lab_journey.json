@@ -1,0 +1,317 @@
+{
+  "id": "lab_journey",
+  "packs": [
+    "base",
+    "rpg"
+  ],
+  "title": "NPC Lab: A Long Way for a Fish",
+  "premise": "Far more places than anyone can plan through in one go. Ada wants a fish, but the rod is in a shed 8 places from her cottage and the pier is further off still, down at the coast. She plans one leg at a time, keeps the goal on her to-do list, and can be called away, set it aside or find the rod gone. Run scripts/goal_lab.py.",
+  "locations": [
+    {
+      "name": "Cottage",
+      "description": "Ada's cottage.",
+      "tags": "home,rest",
+      "map": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Lane",
+      "description": "A stretch of the path: the lane.",
+      "tags": "outdoor",
+      "map": [
+        1,
+        0
+      ]
+    },
+    {
+      "name": "Mill",
+      "description": "A stretch of the path: the mill.",
+      "tags": "outdoor",
+      "map": [
+        2,
+        0
+      ]
+    },
+    {
+      "name": "Meadow",
+      "description": "A stretch of the path: the meadow.",
+      "tags": "outdoor",
+      "map": [
+        3,
+        0
+      ]
+    },
+    {
+      "name": "Bridge",
+      "description": "A stretch of the path: the bridge.",
+      "tags": "outdoor",
+      "map": [
+        4,
+        0
+      ]
+    },
+    {
+      "name": "Wood",
+      "description": "A stretch of the path: the wood.",
+      "tags": "outdoor",
+      "map": [
+        5,
+        0
+      ]
+    },
+    {
+      "name": "Crossroads",
+      "description": "Two paths meet: up to the hill, or out over the heath to the coast.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        0
+      ]
+    },
+    {
+      "name": "Hill",
+      "description": "A stretch of the path: the hill.",
+      "tags": "outdoor",
+      "map": [
+        7,
+        0
+      ]
+    },
+    {
+      "name": "OldShed",
+      "description": "A tumbledown shed full of old tools, a long walk from the cottage.",
+      "tags": "outdoor",
+      "map": [
+        8,
+        0
+      ]
+    },
+    {
+      "name": "Heath",
+      "description": "A stretch of the path: the heath.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        1
+      ]
+    },
+    {
+      "name": "Marsh",
+      "description": "A stretch of the path: the marsh.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        2
+      ]
+    },
+    {
+      "name": "Dunes",
+      "description": "A stretch of the path: the dunes.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        3
+      ]
+    },
+    {
+      "name": "Cove",
+      "description": "A stretch of the path: the cove.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        4
+      ]
+    },
+    {
+      "name": "Beach",
+      "description": "A stretch of the path: the beach.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        5
+      ]
+    },
+    {
+      "name": "Jetty",
+      "description": "A stretch of the path: the jetty.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        6
+      ]
+    },
+    {
+      "name": "Pier",
+      "description": "A wooden pier over deep water where fish gather, right at the end of the coast path.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        7
+      ]
+    },
+    {
+      "name": "Well",
+      "description": "A stone well just off the lane.",
+      "tags": "outdoor",
+      "map": [
+        1,
+        1
+      ]
+    },
+    {
+      "name": "Tower",
+      "description": "An old watchtower, off the coast path.",
+      "tags": "outdoor",
+      "map": [
+        7,
+        2
+      ]
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Cottage",
+      "b": "Lane"
+    },
+    {
+      "a": "Lane",
+      "b": "Mill"
+    },
+    {
+      "a": "Mill",
+      "b": "Meadow"
+    },
+    {
+      "a": "Meadow",
+      "b": "Bridge"
+    },
+    {
+      "a": "Bridge",
+      "b": "Wood"
+    },
+    {
+      "a": "Wood",
+      "b": "Crossroads"
+    },
+    {
+      "a": "Crossroads",
+      "b": "Hill"
+    },
+    {
+      "a": "Hill",
+      "b": "OldShed"
+    },
+    {
+      "a": "Crossroads",
+      "b": "Heath"
+    },
+    {
+      "a": "Heath",
+      "b": "Marsh"
+    },
+    {
+      "a": "Marsh",
+      "b": "Dunes"
+    },
+    {
+      "a": "Dunes",
+      "b": "Cove"
+    },
+    {
+      "a": "Cove",
+      "b": "Beach"
+    },
+    {
+      "a": "Beach",
+      "b": "Jetty"
+    },
+    {
+      "a": "Jetty",
+      "b": "Pier"
+    },
+    {
+      "a": "Lane",
+      "b": "Well"
+    },
+    {
+      "a": "Marsh",
+      "b": "Tower"
+    }
+  ],
+  "persons": [
+    {
+      "name": "Keeper",
+      "located_at": "Cottage",
+      "role": "player",
+      "personality": "patient",
+      "background": "You run the lab.",
+      "mood": "calm"
+    },
+    {
+      "name": "Ada",
+      "located_at": "Cottage",
+      "personality": "practical, a little stubborn",
+      "background": "Lives alone in the cottage. Has not had fresh fish in months. Knows there is a fishing rod in the old shed and that fish gather at the pier.",
+      "goal": "Have a fresh fish for supper",
+      "speech_style": "short sentences, dry humour",
+      "trust_toward_player": 3,
+      "knows": {
+        "places": [
+          "Cottage",
+          "Lane",
+          "Mill",
+          "Meadow",
+          "Bridge",
+          "Wood",
+          "Crossroads",
+          "Hill",
+          "OldShed",
+          "Heath",
+          "Marsh",
+          "Dunes",
+          "Cove",
+          "Beach",
+          "Jetty",
+          "Pier",
+          "Well"
+        ],
+        "items": [
+          "Rod",
+          "FishPool"
+        ]
+      }
+    },
+    {
+      "name": "Bea",
+      "located_at": "Well",
+      "personality": "friendly, talkative",
+      "background": "Lives by the well. Sometimes calls people over for a hand.",
+      "goal": "Chat with whoever passes the well",
+      "trust_toward_player": 2
+    }
+  ],
+  "items": [
+    {
+      "name": "Rod",
+      "archetype": "fishing_rod",
+      "located_at": "OldShed"
+    },
+    {
+      "name": "FishPool",
+      "archetype": "fishing_spot",
+      "located_at": "Pier"
+    },
+    {
+      "name": "SpareRod",
+      "archetype": "fishing_rod",
+      "located_at": "Tower"
+    }
+  ],
+  "quests": [],
+  "facts": [],
+  "rumors": [],
+  "social": [],
+  "factions": []
+}

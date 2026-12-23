@@ -4,7 +4,6 @@
 人物在图上可带（均可选，世界 JSON / 导演生成）：
   desire  深层渴望（不同于当天的 goal）
   fear    害怕失去 / 面对的东西
-  secret  不愿说出口的事；只在足够亲近时才会吐露
 
 对话里 NPC 若真心求人帮忙，可返回 favor {item, why, reward}，
 这里把它落成一个 Quest(kind=favor)：描述写「为什么」，而不只是「缺什么」。
@@ -30,11 +29,10 @@ class InnerLife:
     name: str
     desire: str = ""
     fear: str = ""
-    secret: str = ""
 
     @property
     def empty(self) -> bool:
-        return not (self.desire or self.fear or self.secret)
+        return not (self.desire or self.fear)
 
 
 def load_inner_life(world, name: str) -> InnerLife:
@@ -46,8 +44,7 @@ def load_inner_life(world, name: str) -> InnerLife:
             """
             MATCH (p:Person {name: $n})
             RETURN coalesce(p.desire, '') AS desire,
-                   coalesce(p.fear, '') AS fear,
-                   coalesce(p.secret, '') AS secret
+                   coalesce(p.fear, '') AS fear
             LIMIT 1
             """,
             n=name,
@@ -58,7 +55,6 @@ def load_inner_life(world, name: str) -> InnerLife:
         r = rows[0]
         inner.desire = str(r.get("desire") or "")
         inner.fear = str(r.get("fear") or "")
-        inner.secret = str(r.get("secret") or "")
     return inner
 
 
@@ -133,18 +129,12 @@ def inner_life_block(
     listener: str,
     world=None,
 ) -> str:
-    """对话 prompt 用：渴望 / 恐惧 / 秘密 / 和对方的交情（说不说秘密由 NPC 看交情自己定）。"""
+    """对话 prompt 用：渴望 / 恐惧 / 和对方的交情。"""
     lines: List[str] = []
     if inner.desire:
         lines.append(f"What you long for: {inner.desire}")
     if inner.fear:
         lines.append(f"What you fear: {inner.fear}")
-    if inner.secret:
-        lines.append(
-            f"Your secret: {inner.secret} (you only ever confide it in someone you truly trust — judge from who "
-            f"{listener} is to you, below. With anyone else: don't state it, don't hint at what it is about, don't "
-            "admit to hiding anything; at most hesitate or change the subject.)"
-        )
     lines.append(relationship_block(world, inner.name, listener) if world is not None
                  else f"You and {listener} have no history yet; first impressions matter.")
     others = others_in_heart(world, inner.name, exclude=listener) if world is not None else ""

@@ -34,13 +34,20 @@ def contract_query(world: Any, q: str, k: Dict[str, Any]) -> Optional[List[Dict[
     if "{to: $to, status: 'open'}" in q:
         return [{"d": c["data"], "s": c["status"]} for c in rows
                 if c["to"] == k["to"] and c["status"] == "open" and c["kind"] not in ("arrangement", "deal")]
+    if "{kind: $k}) WHERE c.from = $p OR c.to = $p" in q:  # quests：玩家参与的约定（不管结局）
+        return [{"d": c["data"], "s": c["status"]} for c in rows
+                if c["kind"] == k["k"] and k["p"] in (c["from"], c["to"])]
     if q.startswith("MATCH (c:Contract {id: $id}) RETURN c.data"):  # deals.load
         return [{"d": store[k["id"]]["data"]}] if k["id"] in store else []
+    if "{kind: $k, status: 'open'}) RETURN c.data" in q:  # deals.open_deals
+        return [{"d": c["data"]} for c in rows if c["kind"] == k["k"] and c["status"] == "open"]
+    if "{to: $w, key: $k}" in q:  # deps._status：最近那一份怎么了结的
+        return [{"s": c["status"]} for c in reversed(rows) if c["to"] == k["w"] and c["key"] == k["k"]][:1]
     if "c.key IN $keys" in q:
         return [{"k": c["key"]} for c in rows if c["to"] == k["to"] and c["key"] in k["keys"]]
     if "{from: $frm}" in q:
         return [{"d": c["data"], "s": c["status"], "to": c["to"]} for c in rows
-                if c["from"] == k["frm"] and c["kind"] not in ("arrangement", "deal")]
+                if c["from"] == k["frm"] and c["to"] != k["frm"] and c["kind"] not in ("arrangement", "deal")]
     if "c.kind = 'deliver'" in q:  # contracts.deliveries（委托板）
         got = [c for c in rows if c["kind"] == "deliver" and (not k.get("st") or c["status"] == k["st"])]
         if "DESC" in q:

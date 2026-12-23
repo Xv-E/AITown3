@@ -47,6 +47,8 @@ pub struct NetBridge {
     rx: Mutex<Receiver<NetResponse>>,
     server: String,
     state_in_flight: bool,
+    /// The server knows the game language and sent its translations (again after a load).
+    lang_synced: bool,
     last_state_sync: Instant,
     /// True while the `/api/stream` push channel is connected; polling pauses meanwhile.
     streaming: Arc<AtomicBool>,
@@ -80,6 +82,7 @@ impl NetBridge {
             rx: Mutex::new(response_rx),
             server: server.to_string(),
             state_in_flight: false,
+            lang_synced: false,
             last_state_sync: Instant::now() - SYNC_INTERVAL,
             streaming,
             position_tx,
@@ -177,6 +180,11 @@ impl NetBridge {
         self.send(NetRequestKind::FetchRequests);
     }
 
+    /// The player's deals and commissions, step by step.
+    pub fn fetch_quests(&self) {
+        self.send(NetRequestKind::FetchQuests);
+    }
+
     /// Hand the thing a request asks for to whoever posted it.
     pub fn deliver(&self, request_id: &str) {
         self.send(NetRequestKind::Social { path: format!("/api/requests/{}/deliver", url_encode(request_id)) });
@@ -258,6 +266,22 @@ impl NetBridge {
         self.send(NetRequestKind::FetchMind { name: name.to_string(), query: query.to_string(), kind: kind.to_string() });
     }
 
+    /// How `name` sees everyone they have dealt with (the Relations card's back).
+    pub fn fetch_relation_views(&self, name: &str) {
+        self.send(NetRequestKind::FetchRelationViews { name: name.to_string() });
+    }
+
+    /// Tell the server the game language; it answers with its translations (messages, world names).
+    pub fn sync_language(&mut self) {
+        self.lang_synced = true;
+        self.send(NetRequestKind::SyncLanguage { lang: crate::i18n::language() });
+    }
+
+    /// What the player and `npc` said to each other before (the chat box shows it above the new lines).
+    pub fn fetch_chat_log(&self, player: &str, npc: &str) {
+        self.send(NetRequestKind::FetchChatLog { player: player.to_string(), npc: npc.to_string() });
+    }
+
     pub fn fetch_history(&self, name: &str) {
         self.send(NetRequestKind::FetchHistory {
             name: name.to_string(),
@@ -308,10 +332,17 @@ enum NetRequestKind {
     },
     FetchSaves,
     FetchWorlds,
+    FetchRelationViews {
+        name: String,
+    },
+    SyncLanguage {
+        lang: String,
+    },
     LoadWorld {
         id: String,
     },
     FetchFactions,
+    FetchArt,
     FetchRelations,
     FactionOp {
         name: String,
@@ -319,6 +350,7 @@ enum NetRequestKind {
     },
     FetchCrafting,
     FetchRequests,
+    FetchQuests,
     Social {
         path: String,
     },
@@ -349,6 +381,10 @@ enum NetRequestKind {
     FetchHistory {
         name: String,
     },
+    FetchChatLog {
+        player: String,
+        npc: String,
+    },
     FetchBlueprints,
     Build {
         archetype: String,
@@ -368,6 +404,7 @@ enum NetResponse {
     Simulation(Result<bool, String>),
     Time(Result<String, String>),
     History(String, Result<History, String>),
+    ChatLog(String, Result<Vec<(String, String)>, String>),
     Blueprints(Result<Vec<Blueprint>, String>),
     Build(Result<(bool, String), String>),
     /// Fire-and-forget requests: nothing to show.
@@ -377,12 +414,16 @@ enum NetResponse {
     Mind(String, Result<MindData, String>),
     Crafting(Result<Vec<RecipeView>, String>),
     Requests(Result<Vec<RequestView>, String>),
+    Quests(Result<Vec<QuestView>, String>),
     Trade(Result<TradeView, String>),
     Did(String, Result<(bool, String), String>),
     Saved(Result<String, String>),
     Loaded(Result<String, String>),
+    RelationViews(String, Result<Vec<DossierCard>, String>),
+    Language(String, Result<HashMap<String, String>, String>),
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
+    Art(Result<crate::art::ArtView, String>),
     Relations(Result<RelationsData, String>),
     FactionDone(Result<String, String>),
     Draft(Result<DraftSummary, String>),
@@ -475,6 +516,12 @@ fn handle_request(request: NetRequest) -> NetResponse {
                     .map_err(|err| format!("Bad requests JSON: {err}"))
             }),
         ),
+        NetRequestKind::FetchQuests => NetResponse::Quests(
+            http_json(server, "GET", "/api/quests", None).and_then(|v| {
+                serde_json::from_value::<Vec<QuestView>>(v.get("quests").cloned().unwrap_or(Value::Array(Vec::new())))
+                    .map_err(|err| format!("Bad quests JSON: {err}"))
+            }),
+        ),
         NetRequestKind::Social { path } => NetResponse::Did(
             "social".into(),
             http_json(server, "POST", &path, Some("{}".to_string())).map(|v| {
@@ -518,6 +565,10 @@ fn handle_request(request: NetRequest) -> NetResponse {
             http_json(server, "POST", &format!("/api/saves/{slot}/load"), Some("{}".to_string()))
                 .map(|v| v.get("message").and_then(Value::as_str).unwrap_or("Loaded.").to_string()),
         ),
+        NetRequestKind::FetchArt => NetResponse::Art(
+            http_json(server, "GET", "/api/art", None)
+                .and_then(|v| serde_json::from_value::<crate::art::ArtView>(v).map_err(|err| format!("Bad art JSON: {err}"))),
+        ),
         NetRequestKind::FetchFactions => NetResponse::Factions(
             http_json(server, "GET", "/api/factions", None)
                 .and_then(|v| serde_json::from_value::<FactionsData>(v).map_err(|err| format!("Bad factions JSON: {err}"))),
@@ -526,6 +577,14 @@ fn handle_request(request: NetRequest) -> NetResponse {
             http_json(server, "GET", "/api/relations", None)
                 .and_then(|v| serde_json::from_value::<RelationsData>(v).map_err(|err| format!("Bad relations JSON: {err}"))),
         ),
+        NetRequestKind::FetchRelationViews { name } => {
+            let path = format!("/api/relations/{}", url_encode(&name));
+            let result = http_json(server, "GET", &path, None).and_then(|v| {
+                serde_json::from_value::<Vec<DossierCard>>(v.get("views").cloned().unwrap_or_default())
+                    .map_err(|err| format!("Bad relations JSON: {err}"))
+            });
+            NetResponse::RelationViews(name, result)
+        }
         NetRequestKind::FactionOp { name, join } => {
             let path = format!("/api/factions/{}/{}", url_encode(&name), if join { "join" } else { "leave" });
             NetResponse::FactionDone(http_json(server, "POST", &path, Some("{}".to_string())).map(|v| {
@@ -584,6 +643,21 @@ fn handle_request(request: NetRequest) -> NetResponse {
                 v.get("message").and_then(Value::as_str).unwrap_or("Questline added to the world.").to_string()
             }),
         ),
+        NetRequestKind::SyncLanguage { lang } => {
+            let body = serde_json::json!({ "lang": lang }).to_string();
+            let result = http_json(server, "POST", "/api/lang", Some(body)).map(|v| {
+                v.get("table")
+                    .and_then(Value::as_object)
+                    .map(|t| t.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+                    .unwrap_or_default()
+            });
+            NetResponse::Language(lang, result)
+        }
+        NetRequestKind::FetchChatLog { player, npc } => {
+            let path = format!("/api/player/chat_log?player={}&npc={}", url_encode(&player), url_encode(&npc));
+            let result = http_json(server, "GET", &path, None).map(|v| chat_log_lines(&v));
+            NetResponse::ChatLog(npc, result)
+        }
         NetRequestKind::FetchHistory { name } => {
             let path = format!("/api/characters/{name}/history?limit=80");
             let result = http_json(server, "GET", &path, None).and_then(|value| {
@@ -788,6 +862,7 @@ pub fn receive_network_messages(
     mut world: ResMut<WorldSnapshot>,
     mut clock: ResMut<SimClock>,
     mut ui: ResMut<UiState>,
+    mut art: ResMut<crate::art::TileArt>,
 ) {
     let responses = {
         let rx = net.rx.lock().expect("network response receiver poisoned");
@@ -809,8 +884,17 @@ pub fn receive_network_messages(
                     ui.toast(format!("News: {}", latest.unwrap_or_default()));
                 }
                 clock.observe(&next.simulation);
+                // A world drawn in Tiled: fetch its tiles once per version
+                let wanted = next.world.art_version.clone();
+                if !wanted.is_empty() && art.requested != wanted {
+                    art.requested = wanted;
+                    net.send(NetRequestKind::FetchArt);
+                }
                 *world = next;
                 net.state_in_flight = false;
+                if !net.lang_synced {
+                    net.sync_language();
+                }
                 net.last_message = if net.is_streaming() {
                     "Live (server push).".to_string()
                 } else {
@@ -819,6 +903,7 @@ pub fn receive_network_messages(
             }
             NetResponse::State(Err(err)) => {
                 net.state_in_flight = false;
+                net.lang_synced = false;
                 net.last_message = format!("Offline: {err}");
                 if world.online {
                     world.online = false;
@@ -877,9 +962,20 @@ pub fn receive_network_messages(
             NetResponse::Blueprints(Ok(list)) => ui.open_build_menu(list),
             NetResponse::Saves(Ok(list)) => ui.open_save_menu(list),
             NetResponse::Worlds(Ok(list)) => ui.open_worlds_menu(list),
+            NetResponse::Art(Ok(view)) => art.arrived(view),
+            NetResponse::Art(Err(err)) => {
+                art.requested.clear(); // try again with the next state
+                net.last_message = format!("Can't load the map's tiles: {err}");
+            }
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
-            NetResponse::Relations(Ok(data)) => ui.open_relations_menu(data),
+            NetResponse::Relations(Ok(data)) => ui.open_relations(data),
+            NetResponse::RelationViews(name, result) => {
+                if let Some(view) = ui.relations.as_mut() {
+                    view.views.insert(name, result);
+                    view.rev += 1;
+                }
+            }
             NetResponse::Relations(Err(err)) => ui.toast(format!("Can't load relations: {err}")),
             NetResponse::FactionDone(result) => {
                 net.refresh_now();
@@ -895,6 +991,8 @@ pub fn receive_network_messages(
             NetResponse::Crafting(Ok(list)) => ui.open_craft_menu(list),
             NetResponse::Requests(Ok(list)) => ui.open_requests_menu(list),
             NetResponse::Requests(Err(err)) => ui.toast(format!("Can't load requests: {err}")),
+            NetResponse::Quests(Ok(list)) => ui.open_quests_menu(list),
+            NetResponse::Quests(Err(err)) => ui.toast(format!("Can't load quests: {err}")),
             NetResponse::Crafting(Err(err)) => ui.toast(format!("Can't load recipes: {err}")),
             NetResponse::Trade(Ok(view)) => ui.open_trade_menu(view),
             NetResponse::Trade(Err(err)) => ui.toast(format!("Can't trade: {err}")),
@@ -935,6 +1033,7 @@ pub fn receive_network_messages(
             }),
             NetResponse::Loaded(result) => {
                 net.refresh_now();
+                net.sync_language();
                 ui.sim_running = false;
                 ui.toast(match result {
                     Ok(msg) => format!("{msg} - NPCs are paused; start them from the bar."),
@@ -942,6 +1041,9 @@ pub fn receive_network_messages(
                 });
             }
             NetResponse::Done => {}
+            // An older server without /api/lang: the client's own table still works.
+            NetResponse::Language(lang, Ok(table)) => crate::i18n::set_server_table(&lang, table),
+            NetResponse::Language(_, Err(_)) => {}
             NetResponse::Director(result) => {
                 if let Some(view) = ui.director.as_mut() {
                     view.in_flight = false;
@@ -1009,6 +1111,14 @@ pub fn receive_network_messages(
             NetResponse::Time(Err(err)) => {
                 ui.toast(format!("Time skip failed: {err}"));
             }
+            NetResponse::ChatLog(npc, result) => match result {
+                Ok(earlier) => {
+                    if let Some(view) = ui.dialogue.as_mut().filter(|v| v.chat && v.partner == npc) {
+                        view.set_earlier(earlier);
+                    }
+                }
+                Err(err) => ui.toast(format!("Couldn't load the earlier chat: {err}")),
+            },
             NetResponse::History(name, result) => {
                 if let Some(view) = ui.history.as_mut().filter(|v| v.name == name) {
                     view.in_flight = false;
@@ -1313,6 +1423,9 @@ pub struct WorldView {
     /// 'w' wheat, 'v' vegetables, 'f' flowers, 'g' gravel, 's' stall ground, ' ' none.
     #[serde(default)]
     pub decor: Vec<String>,
+    /// The world has the artist's tiles (drawn in Tiled; `GET /api/art`); fetched again when it changes.
+    #[serde(default)]
+    pub art_version: String,
 }
 
 impl WorldView {
@@ -2369,8 +2482,27 @@ pub struct SaveInfo {
 /// GET /api/relations (the Relations menu): each card is what `who` makes of the player.
 #[derive(Deserialize, Clone, Default)]
 pub struct RelationsData {
+    /// Everyone alive but the player (the Relations cards), people you know first.
     #[serde(default)]
-    pub people: Vec<DossierCard>,
+    pub cards: Vec<PersonCard>,
+}
+
+/// One person on the Relations cards.
+#[derive(Deserialize, Clone, Default)]
+pub struct PersonCard {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub work: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub mood: String,
+    #[serde(default)]
+    pub trader: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub at: String,
+    /// Who you are to them (None: they have not dealt with you).
+    #[serde(default)]
+    pub to_you: Option<DossierCard>,
 }
 
 /// GET /api/factions (the Factions menu).
@@ -2464,6 +2596,35 @@ pub struct WorldInfo {
     pub title: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub premise: String,
+}
+
+/// `/api/player/chat_log` → lines to show: a small grey "when, where" line, then what each one said.
+fn chat_log_lines(value: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut last_when: Option<String> = None;
+    for convo in value.get("conversations").and_then(Value::as_array).into_iter().flatten() {
+        let clock = convo.get("clock").and_then(Value::as_str).unwrap_or("");
+        let place = convo.get("location").and_then(Value::as_str).unwrap_or("");
+        let when = match (clock.is_empty(), place.is_empty()) {
+            (false, false) => format!("{clock} · {place}"),
+            (false, true) => clock.to_string(),
+            (true, false) => place.to_string(),
+            (true, true) => "earlier".to_string(),
+        };
+        // Each thing the player says is its own exchange on the server; one "when, where" line per sitting.
+        if last_when.as_deref() != Some(when.as_str()) {
+            out.push((crate::ui::ASIDE.to_string(), when.clone()));
+            last_when = Some(when);
+        }
+        for line in convo.get("lines").and_then(Value::as_array).into_iter().flatten() {
+            let speaker = line.get("speaker").and_then(Value::as_str).unwrap_or("");
+            let text = line.get("text").and_then(Value::as_str).unwrap_or("").trim();
+            if !text.is_empty() {
+                out.push((speaker.to_string(), text.to_string()));
+            }
+        }
+    }
+    out
 }
 
 /// Percent-encode a query-string value (UTF-8, so Chinese searches work too).
@@ -2597,6 +2758,11 @@ pub struct DossierCard {
     pub counts: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub last: String,
+    /// In someone's views: this card is about the player.
+    #[serde(default)]
+    pub is_player: bool,
+    #[serde(default)]
+    pub dead: bool,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -2725,6 +2891,53 @@ pub struct TradeGood {
     pub price: i64,
     #[serde(default)]
     pub affordable: bool,
+}
+
+/// One step of a quest: "done" | "current" | "waiting" | "moot".
+#[derive(Deserialize, Clone, Default)]
+pub struct QuestStep {
+    #[serde(default)]
+    pub n: i64,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub state: String,
+    /// The player has to do this step.
+    #[serde(default)]
+    pub mine: bool,
+    /// For a waiting step: what has to happen first.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub waiting: String,
+    /// What the one doing this step set going for it: deals made with others, a step of their own first.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub subs: Vec<String>,
+}
+
+/// A deal or commission the player is part of, with its steps.
+#[derive(Deserialize, Clone, Default)]
+pub struct QuestView {
+    #[allow(dead_code)]
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub id: String,
+    #[serde(default, deserialize_with = "lenient_string", rename = "with")]
+    pub with_whom: String,
+    /// "open" | "done" | "broken" | "dropped" | "cancelled" ...
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub status_text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub title: String,
+    /// Money and rights ("Keeper pays Ada 3 cash").
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub terms: Vec<String>,
+    #[serde(default)]
+    pub steps: Vec<QuestStep>,
+    /// The player has something left to do in it.
+    #[serde(default)]
+    pub mine: bool,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub why: String,
 }
 
 /// A request someone posted ("needs stone - pays 3 coins").

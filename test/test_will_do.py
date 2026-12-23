@@ -174,3 +174,71 @@ def test_keep_will_do_records_tasks_and_memories(town):
     assert [t["goal"]["args"] for t in todos.load(town, "Ada")] == [["TornLetter"]]
     assert ("Ada", "I told Keeper at Cabin I would read TornLetter.") in mem.notes
     assert ("Keeper", "Ada told me at Cabin they would read TornLetter.") in mem.notes
+
+
+# ---------- 几件事一件接一件（分步委托）----------
+
+def test_deeds_said_one_after_another_are_steps_and_telling_back_is_one(town):
+    """「去读那封信，回来告诉我写了什么」：两步，第 2 步等第 1 步办成；告诉他 = 去找他聊，说到了才算办成。"""
+    import dialogue_service as ds
+    import todos
+
+    dialogue = {"will_do": [{"do": "read", "what": "the letter"},
+                            {"do": "tell", "what": "you", "about": "what the letter says"}]}
+    ds._keep_will_do(town, None, dialogue, "Keeper", "Ada", "Cabin")
+    read, tell = todos.load(town, "Ada")
+    assert read["goal"] == {"goal": "Perform action", "target_entity": "read", "args": ["TornLetter"]}
+    assert tell["goal"] == {"goal": "Gain information", "target_entity": "Keeper", "topic": "what the letter says"}
+    assert todos.text(tell) == "tell Keeper what the letter says"
+    assert not read.get("waiting") and tell["waiting"].startswith("first ")
+    assert [c["goal"] for c in todos.candidates(town, "Ada")] == ["Perform action"]  # 第 2 步还选不了
+    assert "not yet (first " in todos.owed_lines(town, "Keeper")[1]  # 请她办事的人看得到在等哪一步
+
+    todos.on_action(town, "Ada", "read", ["Ada", "TornLetter", "Cabin"])
+    for t in todos.review(town, "Ada"):
+        todos.settle(town, "Ada", t, "kept")  # 了结第 1 步：轮到第 2 步
+    [tell] = todos.load(town, "Ada")
+    assert not tell.get("waiting") and todos.candidates(town, "Ada")[0]["topic"] == "what the letter says"
+    assert todos.on_action(town, "Ada", "talk", ["Ada", "Keeper", "Cabin"]) == []  # 聊过不算，说到了才算
+    assert todos.on_talked(town, "Ada", "Keeper") and todos.review(town, "Ada")
+
+
+def test_tell_needs_someone_to_tell(town):
+    import todos
+
+    assert todos.task_goal(town, "Ada", "tell", "you", for_whom="Keeper")[0]["target_entity"] == "Keeper"
+    assert todos.task_goal(town, "Ada", "tell", "Keeper", about="the ruin")[1] == "tell Keeper about the ruin"
+    assert todos.task_goal(town, "Ada", "tell", "the moon")[0] is None
+    assert todos.task_goal(town, "Ada", "tell", "me")[0] is None  # 没说告诉谁、也不知道是谁托的
+
+
+def test_the_reply_prompt_asks_for_the_deeds_in_order():
+    from dialogue_service import will_do_list, will_do_note
+
+    note = will_do_note()
+    assert "in the order they said them" in note and '"do":"tell"' in note and "tell <person>" in note
+    got = will_do_list([{"do": "read", "what": "letter"}, {"do": "tell", "what": "Bea", "about": "what it says"}])
+    assert got[1] == {"do": "tell", "what": "Bea", "about": "what it says"}
+
+
+def test_quest_panel_shows_each_step_and_how_far_it_got(town):
+    """任务面板：Keeper（玩家）托 Ada 读信再回来说——两步，第 1 步在办、第 2 步等着；办完第 1 步就轮到第 2 步。"""
+    import dialogue_service as ds
+    import quests
+    import todos
+
+    ds._keep_will_do(town, None, {"will_do": [{"do": "read", "what": "the letter"},
+                                              {"do": "tell", "what": "you", "about": "what the letter says"}]},
+                     "Keeper", "Ada", "Cabin")
+    [q] = quests.for_player(town, "Keeper")
+    assert q["with"] == "Ada" and q["status"] == "open" and not q["mine"]
+    assert [(s["n"], s["state"]) for s in q["steps"]] == [(1, "current"), (2, "waiting")]
+    assert q["steps"][1]["waiting"] == q["steps"][0]["text"] and q["title"] == q["steps"][0]["text"]
+
+    todos.on_action(town, "Ada", "read", ["Ada", "TornLetter", "Cabin"])
+    for t in todos.review(town, "Ada"):
+        todos.settle(town, "Ada", t, "kept")
+    [q] = quests.for_player(town, "Keeper")
+    assert [s["state"] for s in q["steps"]] == ["done", "current"]
+    assert "Keeper" in q["title"]  # 现在在办的是"回来告诉 Keeper"
+    assert quests.for_player(town, "Ada")[0]["mine"]  # 从 Ada 那边看：是她要办的

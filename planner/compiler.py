@@ -25,7 +25,7 @@ import itertools
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 PlanStep = Tuple[str, List[str]]
 
@@ -125,6 +125,9 @@ class PlanningConfig:
     prune_objects: bool = True
     max_hops: Optional[int] = None
     max_per_kind: Optional[int] = None
+    # 视野（跳数）：这么近的地方按她知道的排到每一步；更远的只当"大概在那里"，计划排到走过去为止，
+    # 到了看清楚再接着规划（hierarchy._look_first）。None = 不分远近，整件事一次排完
+    horizon: Optional[int] = None
     # 这次规划临时加的动作（同内容包格式；可带 decode_as = {"action", "args"} 还原成哪个游戏动作），
     # 如委托板上的委托（agent/contract_types.py 的 planning_actions）
     extra_actions: List[Dict[str, Any]] = field(default_factory=list)
@@ -164,6 +167,7 @@ class PlanningConfig:
             prune_objects=bool(d.get("prune_objects", True)),
             max_hops=None if d.get("max_hops") is None else int(d["max_hops"]),
             max_per_kind=None if d.get("max_per_kind") is None else int(d["max_per_kind"]),
+            horizon=None if d.get("horizon") is None else int(d["horizon"]),
             extra_actions=[dict(a) for a in d.get("extra_actions") or [] if isinstance(a, dict) and a.get("name")],
         )
 
@@ -208,7 +212,7 @@ def load_snapshot(world) -> Snapshot:
         """
         MATCH (a)-[r]->(b)
         WHERE (a:Person OR a:Item OR a:Location) AND (b:Person OR b:Item OR b:Location)
-          AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'SAW', 'KNOWS_PLACE', 'READ']
+          AND NOT type(r) IN ['LOCATED_AT', 'HAS_ITEM', 'KNOWS', 'READ']
         RETURN type(r) AS t, a.name AS a, b.name AS b
         """
     ) or []:
@@ -390,6 +394,42 @@ def _selected(selectors: Any, idx: int, spec: Dict[str, Any]) -> bool:
 def _kind_cond(kind: str) -> Dict[str, Any]:
     """kind:<x>：item_kind（大类）或 archetype（具体是什么）是 x。"""
     return {"op": "any", "of": [{"op": "prop_in", "prop": p, "values": [kind]} for p in ("item_kind", "archetype")]}
+
+
+def _static_test(cond: Dict[str, Any]) -> Callable[[str, Dict[str, Any]], bool]:
+    """把属性条件预先变成判断函数，和 _eval_static 同义：编译时一个条件要对每个对象判断一遍，
+    prop_in（物品类别 / 原型名）先把取值转成小写集合，any 先把子条件都变好。其余照旧交给 _eval_static。"""
+    op = cond.get("op")
+    if op == "any":
+        tests = [_static_test(c) for c in cond.get("of") or []]
+        return lambda name, props: any(t(name, props) for t in tests)
+    if op == "prop_in" and not cond.get("prefix"):
+        prop = cond.get("prop")
+        values = frozenset(str(v).lower() for v in cond.get("values") or [])
+        if prop == "name":
+            return lambda name, props: str(name or "").lower() in values
+        return lambda name, props: str(props.get(prop) or "").lower() in values
+    if op in ("prop_eq", "prop_neq"):
+        prop, want = cond.get("prop"), cond.get("value")
+
+        def get(name: str, props: Dict[str, Any]) -> Any:
+            return name if prop == "name" else props.get(prop)
+
+        if isinstance(want, bool) and (op == "prop_eq" or not cond.get("strict")):
+            if op == "prop_eq":
+                return lambda name, props: bool(get(name, props)) == want
+            return lambda name, props: bool(get(name, props)) != want
+        if _is_number(want):
+            w = float(want)
+
+            def same(name: str, props: Dict[str, Any]) -> bool:
+                got = get(name, props)
+                return float(got) == w if _is_number(got) else got == want
+        else:
+            def same(name: str, props: Dict[str, Any]) -> bool:
+                return get(name, props) == want
+        return same if op == "prop_eq" else (lambda name, props: not same(name, props))
+    return lambda name, props: _eval_static(cond, name, props)
 
 
 def _eval_static(cond: Dict[str, Any], name: str, props: Dict[str, Any]) -> bool:
@@ -645,10 +685,15 @@ class Compiler:
     def _add_obj(self, name: str, typ: str, props: Dict[str, Any], pool: str = "") -> str:
         base = _ident(name)
         oid, n = base, 1
-        taken = {o.lower() for o in self.objs}
+        # 用过的 id（小写）：一路记着，不是每加一个都把全部对象过一遍（上万件东西时那是平方级）。
+        # objs 在别处增删过（剪枝、数量档位）就重建一次，跟每次现算的结果一样
+        taken = self.__dict__.get("_taken")
+        if taken is None or len(taken) != len(self.objs):
+            taken = self._taken = {o.lower() for o in self.objs}
         while oid.lower() in taken:
             n += 1
             oid = f"{base}_{n}"
+        taken.add(oid.lower())
         kind = str(props.get("item_kind") or "").strip().lower() if typ == "item" else ""
         ptype = _ident(f"k-{kind}").lower() if kind else typ
         self.objs[oid] = Obj(oid, name, typ, props, pool, ptype)
@@ -1351,7 +1396,8 @@ class Compiler:
                 tgt = Term("?target", "item")
                 params.append(("?target", "item"))
                 extra += self._static(_kind_cond(kind), tgt)[0]
-                targets = [o for o in self.objs.values() if o.type == "item" and _eval_static(_kind_cond(kind), o.name, o.props)]
+                is_kind = _static_test(_kind_cond(kind))
+                targets = [o for o in self.objs.values() if o.type == "item" and is_kind(o.name, o.props)]
                 label = kind
             else:
                 oid = self.by_name.get(target)
@@ -1686,6 +1732,7 @@ class Compiler:
         self._count_classes = {cls: members for cls, members in classes.items()}
         self._count_cap = self._levels_needed(classes, out_schemas + out_goals)
         self._count_start = self._count_places(classes)
+        self._taken = None  # objs 下面要改（_add_obj 的 id 集重建）
         for cls, members in classes.items():
             for m in members:
                 self.objs.pop(m.id, None)
@@ -2248,7 +2295,8 @@ class Compiler:
         out: Optional[Set[str]] = None
         if src and len(types) == 1:
             if src[0] == "static":
-                out = {o.id for o in self._of_type(types[0]) if _eval_static(src[1], o.name, o.props)}
+                test = _static_test(src[1])
+                out = {o.id for o in self._of_type(types[0]) if test(o.name, o.props)}
             elif src[0] == "tools":
                 out = set(src[1])
             elif src[0] == "pool":
@@ -2273,6 +2321,7 @@ class Compiler:
 
     def _narrow(self) -> None:
         """静态一元条件 → 收窄参数类型（物品类别）/ 只剩一个对象就代入常量 / 删掉恒真条件。"""
+        self._fitting: Dict[str, FrozenSet[str]] = {}
         kept: List[Schema] = []
         for s in self.schemas:
             n = self._narrow_schema(s)
@@ -2285,6 +2334,13 @@ class Compiler:
         if not goals:
             raise ValueError("Goal is impossible in this world")
         self.goals = goals
+
+    def _ids_fitting(self, typ: str) -> FrozenSet[str]:
+        """属于这个类型的对象。收窄时每个动作的每个参数都要问一遍：_narrow 期间对象表不变，按类型缓存。"""
+        hit = self._fitting.get(typ)
+        if hit is None:
+            hit = self._fitting[typ] = frozenset(o.id for o in self.objs.values() if self._fits(o, typ))
+        return hit
 
     def _narrow_schema(self, s: Schema) -> Optional[Schema]:
         types: Dict[str, str] = {}
@@ -2303,7 +2359,7 @@ class Compiler:
                 static_on.setdefault(args[0], []).append((lit, members))
         subst: Dict[str, str] = {}
         for var, lits in static_on.items():
-            allowed = {o.id for o in self.objs.values() if self._fits(o, types[var])}
+            allowed = set(self._ids_fitting(types[var]))
             for _, members in lits:
                 allowed &= members
             if not allowed:
@@ -2314,7 +2370,7 @@ class Compiler:
             ptypes = {self.objs[i].ptype for i in allowed}
             if len(ptypes) == 1 and self._narrower(next(iter(ptypes)), types[var]):
                 types[var] = ptypes.pop()
-            fitting = {o.id for o in self.objs.values() if self._fits(o, types[var])}
+            fitting = self._ids_fitting(types[var])
             rest += [lit for lit, members in lits if not fitting <= members]
 
         def sub(text: str) -> str:
@@ -2405,6 +2461,10 @@ class Compiler:
             return dist.get(loc, far)
 
         limit = far if cfg.max_hops is None else cfg.max_hops
+        # 没有哪个动作 / 目标能把别人当参数（交给谁、跟谁买……都剪掉了）：别人跟这次规划无关。
+        # 不去掉的话，她们在哪（located-at）还写进问题，每个人站的地方都成了上层停得着的地方（hierarchy._stops），
+        # 认识的人一多，两地代价表按停得着的地方两两展开，问题大小随人数平方涨
+        takes_people = any(t in ("person", "thing", "object") for s in schemas for _, t in s.params)
         drop: Dict[str, str] = {}
         for o in self.objs.values():
             if o.id in consts:
@@ -2413,7 +2473,9 @@ class Compiler:
                 if dist.get(o.name, far) > limit:
                     drop[o.id] = "range"
             elif o.type == "person":
-                if dist.get(snap.location.get(o.name), far) > limit:
+                if not takes_people:
+                    drop[o.id] = "kind"
+                elif dist.get(snap.location.get(o.name), far) > limit:
                     drop[o.id] = "range"
             elif o.ptype not in kinds:
                 drop[o.id] = "kind"
@@ -2430,6 +2492,7 @@ class Compiler:
                     drop[o.id] = "cap"
         self._fact_cache.clear()  # 上面看关系时记下的事实里还有要去掉的东西
         before = len(self.objs)
+        self._taken = None  # objs 下面要改（_add_obj 的 id 集重建）
         for oid in drop:
             obj = self.objs.pop(oid)
             if not obj.pool:
@@ -2520,7 +2583,8 @@ class Compiler:
         elif kind == "sym":
             out = [(o.id,) for o in self._of_type(typ) if str(o.props.get(src[1]) or "").lower() == str(src[2]).lower()]
         elif kind == "static":
-            out = [(o.id,) for o in self._of_type(typ) if _eval_static(src[1], o.name, o.props)]
+            test = _static_test(src[1])
+            out = [(o.id,) for o in self._of_type(typ) if test(o.name, o.props)]
         elif kind == "tools":
             out = [(i,) for i in sorted(src[1]) if i in self.objs]
         elif kind == "pool":

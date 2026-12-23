@@ -40,6 +40,8 @@ class PlanResult:
     # 这个计划的得失（planner/ledger.py 的 Ledger：交出 / 用掉 / 得到的东西 + 付出 / 收进的钱、几步）；
     # 编译 PDDL 规划出来的才有，规则规划的是 None
     ledger: Optional[Any] = None
+    # 只排到走到远处时（engine 以 LOOK 结尾）：到了以后大致还要做什么
+    outline: List[str] = field(default_factory=list)
 
 
 def _get_person_location(world: "Neo4jWorld", person: str) -> Optional[str]:
@@ -235,6 +237,8 @@ def _plan_use_on_compiled(
         if not got.success:
             errors.append(f"{ref}: {got.error}")
             continue
+        if got.engine.endswith(LOOK):
+            return got  # 先去远处看看：到了整件事（拿到再用）重新规划，后面那段不接
         tail = ChainPlanner(view, character)
         tail.loc = _end_location(list(got.plan), tail.loc)
         tail.held.append((ref, parse_kind_ref(ref) or view.kind_of(ref)))
@@ -685,15 +689,20 @@ def _maybe_append_give(
         """
         MATCH (:Person {name: $c})-[:HAS_ITEM]->(i:Item)
         RETURN i.name AS n, toLower(coalesce(i.item_kind, '')) AS kind,
-               coalesce(i.damage, 0) AS damage, coalesce(i.armor, 0) AS armor
+               coalesce(i.damage, 0) AS damage, coalesce(i.armor, 0) AS armor,
+               (coalesce(i.satiety, 0) > 0 OR coalesce(i.hydration, 0) > 0 OR coalesce(i.cure_power, 0) > 0
+                OR toLower(coalesce(i.item_kind, '')) IN ['food', 'meal', 'cooked', 'potion']) AS sustains
         """,
         c=character,
     ) or []
     keep = {
         r["n"] for r in rows
         if r.get("kind") in tool_kinds or (r.get("damage") or 0) > 0 or (r.get("armor") or 0) > 0
+        or r.get("sustains") or r.get("kind") == "cash"
     }
-    # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活
+    # 钱不当随手礼物（跑出来的毛病：聊完一句就把自己的一叠钞票送掉）；
+    # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活；
+    # 吃的、喝的、药也不送：她自己要靠它活（跑出来的毛病：每聊一次就把自己的水送掉一瓶）
     # 内容包规则也能说哪些还有用（keeps/2：种地的人留着种子……）
     try:
         from rulebook import keeps
@@ -1029,18 +1038,28 @@ def plan_for_goal(
 
 
 def hierarchy_mode() -> str:
-    """planning.json 的 hierarchy：diagnose（默认，失败时用上层找缺口）/ plan（先走两层规划）/ off。"""
+    """planning.json 的 hierarchy：plan（默认，先走两层规划）/ diagnose（平面规划，失败时用上层找缺口）/ off。"""
     try:
         from content import get_content
 
-        m = str(get_content().planning.get("hierarchy") or "diagnose").strip().lower()
+        m = str(get_content().planning.get("hierarchy") or "plan").strip().lower()
     except Exception:  # noqa: BLE001
-        return "diagnose"
-    return m if m in ("diagnose", "plan", "off") else "diagnose"
+        return "plan"
+    return m if m in ("diagnose", "plan", "off") else "plan"
 
 
 UNREAD_LIMIT = 3  # 规划失败时最多提几样没读的东西
 UNREAD_FALLBACK = 2  # 一样都跟目标对不上时留几样
+
+
+def _sim_now(world: Any) -> Optional[float]:
+    """模拟时间（托人时看谁最近拒绝过）；读不到是 None（就不按时间排除）。"""
+    try:
+        from combat import now
+
+        return float(now(world))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _plan_compiled(
@@ -1076,6 +1095,9 @@ def _method_action(goal_data: Optional[Dict[str, Any]]) -> str:
     return name if name in content.actions else ""
 
 
+LOOK = ":look"  # 计划的 engine 以它结尾：只排到走到远处那个地方，到了看清楚再接着规划
+
+
 def _plan_compiled_once(
     world: "Neo4jWorld",
     character: str,
@@ -1088,15 +1110,19 @@ def _plan_compiled_once(
 
     只按她知道的规划：地方、东西用信念（filter_snapshot），没读过的书里的配方不给规划器。
     连不通就如实说缺什么；去读、去找、去问由她自己（决策的大模型）决定，规划器不替她选。"""
-    from compiler import load_config, load_snapshot, plan_compiled
+    from compiler import load_config, plan_compiled
     from content import get_content
-    from knowledge import filter_snapshot, load_knowledge, news_for, unknown_actions
+    from knowledge import filter_snapshot, load_knowledge, load_known_snapshot, news_for, rule_scope, unknown_actions
 
     import money
 
     know = load_knowledge(world, character)
     # 钱数（手上几张钞票）在过滤前算：别人有没有钱买得起，和以前看得到的一样
-    snap = filter_snapshot(money.with_cash_counts(load_snapshot(world)), character, know)
+    # 按范围读（她知道的那些），不读整个世界：结果跟读整个再过滤一样（knowledge.load_known_snapshot）
+    raw = load_known_snapshot(world, character, know)
+    snap = filter_snapshot(money.with_cash_counts(raw), character, know)
+    # 问规则（能做哪几笔交易）也只看这个范围：范围外的人在她不知道的地方，在那里成交本来就排不进计划
+    scope = None if know.omniscient else rule_scope(world, raw)
     props = (snap.objects.get(character) or ("", {}))[1]
     hidden = set() if know.omniscient else unknown_actions(props, get_content())
     # 钱单独算（agent/money.py）：主规划去掉 coins、不带挣钱的动作；规划完再算账，不够再挑挣钱的办法
@@ -1113,7 +1139,16 @@ def _plan_compiled_once(
     # 代价 = 净付的钱 × coin_weight + 她要办的 + 要等别人办的）、接委托板上的有偿委托（交东西、拿酬劳）、
     # 挂委托求她要的东西（代价 = 酬劳 + 要等人接）、请人代做
     try:
-        offered, offer_costs = contract_types.planning_actions(world, character, conditions, weight=weight)
+        import asking
+
+        import rulebook
+
+        gd = goal_data or {}
+        with rulebook.scoped(scope):
+            offered, offer_costs = contract_types.planning_actions(
+                world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
+                ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world),
+                todo_key=str(gd.get("todo_key") or ""))
     except Exception:  # noqa: BLE001
         offered, offer_costs = [], {}
     if offered:
@@ -1142,8 +1177,9 @@ def _plan_compiled_once(
                                        pay=pay, coin_weight=weight, extra=extra)
         if two is not None and two.success:
             buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
-            done = PlanResult(success=True, plan=list(two.plan), engine="two-level",
-                              domain_str=two.lower_domain, problem_str=two.lower_problem,
+            # 视野外的一步（planner/hierarchy.py _look_first）：计划只排到走过去，到了再规划（game_loop._look_again）
+            done = PlanResult(success=True, plan=list(two.plan), engine="two-level" + (LOOK if two.lookahead else ""),
+                              domain_str=two.lower_domain, problem_str=two.lower_problem, outline=list(two.outline),
                               ledger=money.settle_ledger(two.ledger, two.plan, snap, spend, earn))
             return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf, extra) \
                 if use_money else done
@@ -1247,6 +1283,7 @@ def _cheaper_without(world, character: str, conditions: List[Dict[str, Any]],
 
 
 LEAD_PLACES = 4  # 没去看过的地方最多提几个
+LEAD_HOPS = 12  # "照实情做得成"只看她附近这么多步以内（和她知道的地方）的真实情况，不读整个世界
 
 
 def _lead_text(gap: Dict[str, Any]) -> str:
@@ -1264,9 +1301,11 @@ def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]]
     out: List[Dict[str, Any]] = []
     if not hidden:
         try:
-            from compiler import load_snapshot, plan_compiled
+            from compiler import plan_compiled
+            from knowledge import area_places, load_area_snapshot
 
-            truth = load_snapshot(world)
+            known = [n for n, (label, _) in snap.objects.items() if label == "Location"]
+            truth = load_area_snapshot(world, character, area_places(world, character, LEAD_HOPS, known))
             res = plan_compiled(world, character, conditions, overrides=overrides, snapshot=truth)
             kinds: List[str] = []
             for _, args in (res.get("plan") or []) if res.get("success") else []:
@@ -1477,7 +1516,8 @@ def _plan_for_goal_impl(
             if gather or goal_term in load_config().fallback:
                 got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": str(ref)}], buf)
                 if got.success:
-                    got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
+                    if not got.engine.endswith(LOOK):  # 先去远处看看的那段：到了再规划，吃 / 用那步不接
+                        got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]
                     return _finalize(got)
                 err = f"{err}; {got.error}"
         if steps is None:
@@ -1574,7 +1614,11 @@ def _plan_for_goal_impl(
         if target and goal_data.get("source") != "story":
             from inner_life import is_player_name, knows_player
 
-            if is_player_name(world, str(target)) and not knows_player(world, character, str(target)):
+            import todos
+
+            # 不主动去缠不熟的玩家；答应过回去跟他说的（约定里的 tell）不算缠
+            if (is_player_name(world, str(target)) and not knows_player(world, character, str(target))
+                    and not todos.owes_talk(world, character, str(target))):
                 return PlanResult(
                     success=False,
                     error=f"{target} is still a stranger; wait for them to come and talk",

@@ -5,7 +5,8 @@
 「你先把 produce 给我、我再给你炖一锅」「你把信借我、我读给你听」「我替你跑一趟、你付我两张」这种
 双方都有份、有先有后的，要这一问才列得全。问不到（没有大模型 / 出错）就用回话那方自己填的。
 
-什么时候问（need_extract）：回话那方填了 promise / will_do，或者双方谁的台词像是答应了、谈成了、报了价。
+什么时候问（need_extract）：回话那方填了 promise / will_do，或者 decision-model 判断这几句谈成了什么
+（P(是) >= AGREEMENT_DECIDE_MIN，默认 0.7：试玩时 0.5–0.7 之间多是拒绝或还没人接的开价）；decision-model 没配 / 出错时看台词像不像答应了、谈成了、报了价。
 """
 
 from __future__ import annotations
@@ -41,8 +42,30 @@ def looks_agreed(lines: List[Dict[str, Any]], who: str) -> bool:
 def need_extract(dialogue: Dict[str, Any], a: str, b: str) -> bool:
     """要不要问：回话那方填了答应的字段（整笔条款可能不止这些），或者哪一方的台词像是谈成了什么。"""
     lines = list(dialogue.get("lines") or [])
-    filled = bool(dialogue.get("promise") or dialogue.get("will_do"))
-    return filled or looks_agreed(lines, b) or looks_agreed(lines, a)
+    if dialogue.get("promise") or dialogue.get("will_do"):
+        return True
+    p = decided_agreed(dialogue, a, b)
+    if p is not None:
+        return p >= float(os.getenv("AGREEMENT_DECIDE_MIN", "0.7"))
+    return looks_agreed(lines, b) or looks_agreed(lines, a)
+
+
+def decided_agreed(dialogue: Dict[str, Any], a: str, b: str) -> Optional[float]:
+    """decision-model：这几句里 a、b 真谈成了一笔（答应、接单、讲定价）的概率；问不到是 None。"""
+    import decision_model
+
+    if not decision_model.available():
+        return None
+    rows = list(dialogue.get("_history") or []) + list(dialogue.get("lines") or [])
+    talk = decision_model.lines_text(rows[-8:])
+    if not talk:
+        return None
+    return decision_model.yes_prob(
+        talk,
+        f"In the last lines, did {a} and {b} actually agree on a deal: someone said yes to doing, giving, "
+        "lending or paying something for the other, took an order, or struck a bargain? "
+        "Offers still open, questions, refusals, small talk, or things already done in these lines are not deals.",
+    )
 
 
 AGREE_PROMPT = """Read this conversation between {a} and {b} at {location}.
@@ -51,15 +74,23 @@ List every deal they actually agreed on (said yes, took an order, struck a barga
 questions, refusals, or things already done in these lines.
 A deal is its terms, in the order they happen. Each term is one of:
   {{"step": 1, "by": "<who>", "pays": <cash, a whole number>}}
-  {{"step": 1, "by": "<who>", "gives": "<thing>", "count": 1}}      (hand over a thing they have or will get/make)
-  {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place or thing>"}}}}   verbs: {verbs}
+  {{"step": 1, "by": "<who>", "gives": "<thing>", "count": 1, "at": "<only if a day/time was set>"}}      (hand over a thing they have or will get/make)
+  {{"step": 1, "by": "<who>", "does": {{"do": "<verb>", "what": "<place, thing or person>", "about": "<for tell: what>", "at": "<only if a day/time was set, e.g. day 3 09:00>"}}}}   verbs: {verbs}
   {{"step": 1, "by": "<who>", "lends": "<their own thing>", "count": 1}}   (handed over, to be given back after)
   {{"step": 1, "by": "<who>", "lets_take": "<their own thing>", "count": 1}}   (the other may take it themselves)
-"by" is {a} or {b}; the term is for the other one. A term waits for every term with a smaller step;
+"by" is {a} or {b}: the one who will do or hand over that term, not the one who asked for it (an errand
+{a} asks of {b} is by {b}); the term is for the other one. A term waits for every term with a smaller step;
 terms with the same step can happen in any order.
 Examples: buying a bowl for one cash = [{{"step":1,"by":"<buyer>","pays":1}}, {{"step":2,"by":"<seller>","gives":"bowl of stew"}}];
 cooking someone's produce = [{{"step":1,"by":"<owner>","gives":"produce","count":2}}, {{"step":2,"by":"<cook>","gives":"pot of stew"}}];
 reading someone's letter = [{{"step":1,"by":"<owner>","lends":"letter"}}, {{"step":2,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}].
+Getting someone a thing (bring, fetch, buy, make it for them) is "gives", in its place in the order, not a deed
+(not "go" to where it is): "go to the tap and bring me water" = [{{"step":1,"by":"<helper>","gives":"water"}}].
+Several deeds asked for one after another are separate terms with growing steps, in the order they were said:
+"read the letter and come tell me" = [{{"step":1,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}, {{"step":2,"by":"<reader>","does":{{"do":"tell","what":"<asker>","about":"what the letter says"}}}}].
+A deed or a hand-over set for a day and time ("meet me at the market tomorrow at 9", "bring me bread tonight")
+keeps it in "at", as they said it.
+Only steps that were actually said.
 Return ONLY JSON: {{"deals": [{{"terms": [...]}}]}}  ({{"deals": []}} if nothing was agreed)
 JSON:"""
 
@@ -113,10 +144,17 @@ def _one_term(r: Dict[str, Any], a: str, b: str) -> Optional[Dict[str, Any]]:
     for key, kind in (("gives", "give"), ("lends", "lend"), ("lets_take", "let_take")):
         if r.get(key):
             things = promised_things(r.get(key))
-            return deals.term(kind, by, to, what=things[0], count=_count(r.get("count")), step=step) if things else None
+            if not things:
+                return None
+            t = deals.term(kind, by, to, what=things[0], count=_count(r.get("count")), step=step)
+            if kind == "give" and str(r.get("at") or "").strip():
+                t["at"] = str(r["at"]).strip()[:40]  # 约好几日几点交
+            return t
     if r.get("does"):
+        from dialogue_service import deed_term
+
         deeds = will_do_list(r.get("does"))
-        return deals.term("do", by, to, do=deeds[0], step=step) if deeds else None
+        return deed_term(by, to, deeds[0], step=step) if deeds else None
     return None
 
 

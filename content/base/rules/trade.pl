@@ -19,6 +19,7 @@ reads(label('Person')).
 reads(label('Contract')).
 reads(rel('CONTAINS')).
 reads(rel('OWNS')).
+reads(rel('HAS_ITEM')).
 
 :- discontiguous after/2.
 
