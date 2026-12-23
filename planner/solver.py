@@ -766,6 +766,14 @@ def _enhsp_class_cache() -> Optional[str]:
         return archive
 
 
+def _own_sas_file(planner) -> None:
+    """Fast Downward 的中间文件默认是当前目录下的 output.sas：几个人同时规划会互相盖掉（"no plan found"）。
+    改成跟着这一次的 plan 文件走（在它自己的临时目录里）。"""
+    base = getattr(planner, "_base_cmd", None)
+    if base is not None:
+        planner._base_cmd = lambda plan_file: base(plan_file) + ["--sas-file", f"{plan_file}.sas"]  # noqa: SLF001
+
+
 def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, problem_str: str,
                   timeout: Optional[float], planner_name: Optional[str], search: Optional[str] = None) -> Dict[str, Any]:
     from unified_planning.io import PDDLReader
@@ -792,6 +800,7 @@ def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, pro
     import warnings
 
     with planner_ctx as planner, warnings.catch_warnings():
+        _own_sas_file(planner)
         # 点名规划器时，UP 判断不了带 (dist ?l) 这种代价函数的问题它能不能解，会警告；实际能解
         warnings.simplefilter("ignore", UserWarning)
         result = planner.solve(problem, timeout=timeout)

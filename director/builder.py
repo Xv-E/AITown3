@@ -427,6 +427,22 @@ def build_from_blueprint(
         logger.warning("起始的钱失败: %s", e)
 
     try:
+        import job_board  # 要在发钱之后：酬劳不超过他手上的钱
+
+        for r in bp.requests:
+            job_board.post(world, str(r["poster"]), str(r["kind"]), reason=str(r.get("reason") or ""),
+                           reward=None if r.get("reward") is None else int(r["reward"]))
+    except Exception as e:
+        logger.warning("开局的委托失败: %s", e)
+
+    try:
+        from rulebook import happen
+
+        happen(world, "open_shops")  # 商人手上的、柜台里的货上架（content 规则 after）
+    except Exception as e:
+        logger.warning("开局上架失败: %s", e)
+
+    try:
         import arrangements  # agent/ 已在上面加进 sys.path
 
         # 日程上的每一段记成一份长期约定（契约），Person.routine 成了它的镜像；

@@ -50,7 +50,7 @@ def primary_model_name() -> str:
 
 
 def creative_model_name() -> str:
-    """写故事的调用（导演、Storyteller、物品动作）用的模型；没配就和 NPC 用同一个。
+    """写故事的调用（新事件蓝图、任务线、物品动作）用的模型；没配就和 NPC 用同一个。
 
     NPC 决策调用频繁，适合便宜快的模型；这几处调用少但要创意和稳定的 JSON。"""
     return os.getenv("OPENAI_CREATIVE_MODEL") or primary_model_name()

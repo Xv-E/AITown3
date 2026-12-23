@@ -18,7 +18,6 @@ class WorldDigest:
     items: List[Dict[str, Any]] = field(default_factory=list)
     tensions: List[Dict[str, Any]] = field(default_factory=list)
     quests: List[Dict[str, Any]] = field(default_factory=list)
-    story_arc: str = ""
     archetypes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     other_names: List[str] = field(default_factory=list)
 
@@ -33,7 +32,7 @@ class WorldDigest:
         )
 
 
-def read_digest(world, *, story_arc: str = "") -> WorldDigest:
+def read_digest(world) -> WorldDigest:
     from content import get_content
 
     def q(cypher: str, **params) -> List[Dict[str, Any]]:
@@ -91,7 +90,6 @@ def read_digest(world, *, story_arc: str = "") -> WorldDigest:
         items=items,
         tensions=tensions,
         quests=quests,
-        story_arc=story_arc,
         archetypes=dict(get_content().archetypes),
         other_names=others,
     )

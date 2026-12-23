@@ -20,10 +20,10 @@ pub enum Icon {
     Cart, Bell, Mushroom, Meat, Cup, Bottle, Toy, Figure, Plot, Rubble, Can, Sword, Axe, Stump,
     Drop, Tap, House, Well, Signpost, Rug,
     // Toolbar and HUD
-    Scroll, Bag, Map, People, Star, Flag, Play, Pause, Spark, Hourglass, Disk, Globe, Heart,
+    Scroll, Bag, Map, People, Star, Flag, Play, Pause, Spark, Hourglass, Disk, Globe, Heart, Gear,
 }
 
-pub const ALL: [Icon; 70] = [
+pub const ALL: [Icon; 71] = [
     Icon::Tree, Icon::Berry, Icon::Fire, Icon::Wood, Icon::Coin, Icon::Stone, Icon::Door,
     Icon::Key, Icon::Herb, Icon::Potion, Icon::Document, Icon::Tool, Icon::Lantern, Icon::Tent,
     Icon::Stall, Icon::Board, Icon::Stove, Icon::Field, Icon::Dial, Icon::Crate, Icon::Fish, Icon::Water,
@@ -35,6 +35,7 @@ pub const ALL: [Icon; 70] = [
     Icon::Rug,
     Icon::Scroll, Icon::Bag, Icon::Map, Icon::People, Icon::Star, Icon::Flag, Icon::Play, Icon::Pause,
     Icon::Spark, Icon::Hourglass, Icon::Disk, Icon::Globe, Icon::Heart,
+    Icon::Gear,
 ];
 
 /// Keyword → icon, checked in order (so "DoorKey" is a key, "StoneDial" a dial and a herb
@@ -1072,6 +1073,20 @@ fn pixels(icon: Icon) -> [&'static str; SIZE] {
             "..uuuuuuuu..",
             "....uuuu....",
         ],
+        Icon::Gear => [
+            ".....SS.....",
+            ".SS.SssS.SS.",
+            ".SsSssssSsS.",
+            "..SssssssS..",
+            ".SsssSSsssS.",
+            "SsssS..SsssS",
+            "SsssS..SsssS",
+            ".SsssSSsssS.",
+            "..SssssssS..",
+            ".SsSssssSsS.",
+            ".SS.SssS.SS.",
+            ".....SS.....",
+        ],
         Icon::Heart => [
             "............",
             ".rrrr..rrrr.",
@@ -1153,9 +1168,9 @@ pub struct IconAtlas {
 }
 
 /// Pictures that only stand for UI actions, not things in the world.
-const UI_ONLY: [Icon; 12] = [
+const UI_ONLY: [Icon; 13] = [
     Icon::Bag, Icon::Map, Icon::People, Icon::Star, Icon::Flag, Icon::Play, Icon::Pause,
-    Icon::Spark, Icon::Hourglass, Icon::Disk, Icon::Globe, Icon::Heart,
+    Icon::Spark, Icon::Hourglass, Icon::Disk, Icon::Globe, Icon::Heart, Icon::Gear,
 ];
 
 impl IconAtlas {

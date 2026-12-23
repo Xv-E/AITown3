@@ -65,6 +65,25 @@ def test_a_posted_request_is_an_offer_nobody_has_taken(board):
     assert job_board.prompt_text(board, "Oren") == ""  # 自己挂的不给自己看
 
 
+def test_someone_getting_it_for_another_does_not_post_it_again(board):
+    """Lin 决定去办 Oren 的委托（Fulfil request），自己弄不到：不能把同一类东西再挂一张——那只是原样转发。"""
+    import contract_types
+    import job_board
+    import todos
+
+    board.cash["Lin"] = 5
+    job_board.post(board, "Oren", "water", at=0)
+    todos.add_goal(board, "Lin", {"goal": "Fulfil request", "target_entity": "Oren"}, now=3)
+    assert job_board.helping_with(board, "Lin", "water") == "Oren"
+    assert job_board.post(board, "Lin", "water", at=5) is None
+    deal, said = contract_types._post(board, "Lin", [{"op": "has_item", "person": "Lin", "item": "kind:water"}],
+                                      now=5, price=None)
+    assert deal is None and "Oren asked for" in said
+    assert job_board.helping_with(board, "Lin", "bread") == ""  # 别的东西照样能求人
+    assert job_board.helping_with(board, "Ada", "water") == ""  # 没接的人也照样能求
+    assert [c["from"] for c in contracts_of(board)] == ["Oren"]
+
+
 def test_taking_it_claims_the_offer_with_its_pay(board):
     import job_board
     import todos

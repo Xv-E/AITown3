@@ -135,3 +135,22 @@ def test_the_world_file_loads_and_validates():
     assert [(s["start"], s["end"], s["activity"]) for s in ren] == [(9, 20, "cook")]
     assert not any("for" in s or "pay" in s for p in people.values() for s in p.routine), "no employment"
     assert sum(p.coins for p in bp.persons) == 58  # 钱只转手：这就是世上全部的钱
+
+
+def test_the_world_file_uses_its_own_packs_even_after_another_world():
+    """上一个世界的包还加载着（没有 diner）：读 diner 的世界文件，原型照样按 diner 自己的包展开。
+    不然菜园成了能揣走的普通东西，produce 也没了种类，谁都弄不到 produce。"""
+    sys.path.insert(0, str(ROOT))
+    from content import get_content
+    from director.world_loader import load_world
+
+    use_packs(["village"])
+    try:
+        bp = load_world("diner")
+        assert get_content().packs == ["base", "village"]  # 只是解析，不换掉眼下加载的
+    finally:
+        use_packs(["rpg", "diner"])
+    items = {i.name: i for i in bp.items}
+    assert items["ProducePatch"].archetype == "produce_patch" and items["ProducePatch"].portable is False
+    assert items["Produce3"].item_kind == "produce"
+    assert items["Counter"].item_kind == "diner_counter"

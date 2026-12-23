@@ -763,6 +763,7 @@ def ensure_story_consistency(bp: "EventBlueprint") -> "EventBlueprint":
         factions=list(bp.factions),
         packs=list(getattr(bp, "packs", []) or []),
         survival=bp.survival,
+        requests=[dict(r) for r in bp.requests],
     )
 
 
@@ -805,6 +806,8 @@ class EventBlueprint:
     packs: List[str] = field(default_factory=list)
     # 生存数值（饱食度 / 水分 / 疾病，见 agent/survival.py）
     survival: bool = False
+    # 开局就挂在委托板上的（agent/job_board.py）：{"poster", "kind", "reward"（不写按市价算）, "reason"}
+    requests: List[Dict[str, Any]] = field(default_factory=list)
 
     def normalized(self) -> "EventBlueprint":
         locs = [x.normalized() for x in self.locations]
@@ -964,6 +967,7 @@ class EventBlueprint:
             factions=factions,
             packs=list(self.packs),
             survival=bool(self.survival),
+            requests=[dict(r) for r in self.requests],
         )
         # 故事一致性：悬空 involves / 文案中的剧情物件等
         return ensure_story_consistency(bp)
@@ -993,6 +997,7 @@ class EventBlueprint:
             "social": [{"a": a, "rel": r, "b": b} for a, r, b in bp.social],
             **({"terrain": bp.terrain} if bp.terrain else {}),
             **({"packs": list(bp.packs)} if bp.packs else {}),
+            **({"requests": [dict(r) for r in bp.requests]} if bp.requests else {}),
             "factions": [asdict(x) for x in bp.factions],
             "counts": {
                 "locations": len(bp.locations),
@@ -1166,6 +1171,8 @@ class EventBlueprint:
             social=social,
             source=str(data.get("source") or source),
             terrain=data.get("terrain") if isinstance(data.get("terrain"), dict) else None,
+            requests=[dict(x) for x in data.get("requests") or []
+                      if isinstance(x, dict) and x.get("poster") and x.get("kind")],
             packs=[str(p).strip() for p in data.get("packs") or [] if str(p).strip()],
             factions=[
                 FactionSpec(

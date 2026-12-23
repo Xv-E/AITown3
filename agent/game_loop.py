@@ -334,16 +334,13 @@ class GameLoop:
         self._plan_pool: Optional[ThreadPoolExecutor] = None
         # 还在后台决策的角色：name -> (state, future)；决策线程独占这个 AgentState，别的阶段先跳过
         self._inflight: Dict[str, Tuple[AgentState, Future]] = {}
-        # 计划冲突：谁抢走了谁要的东西（最近 HISTORY_LIMIT 条，给 UI / Storyteller）
+        # 计划冲突：谁抢走了谁要的东西（最近 HISTORY_LIMIT 条，给 UI）
         self.conflicts: List[Dict[str, Any]] = []
         # 并行决策线程里发现的冲突先排队，主线程统一生效（会改别人的状态）
         self._conflict_queue: List[Dict[str, Any]] = []
         self._conflict_lock = threading.Lock()
         # 物品最近被谁动过：item -> (agent, action, sim_time)
         self._touched: Dict[str, Tuple[str, str, float]] = {}
-        # 可选：定期推动剧情（见 storyteller.py）
-        self.storyteller = None
-        self._story_future: Optional[Future] = None
         # 预生成的对话：发起人 -> {"key": converse 参数, "future", "t0": 提交时刻, "timed_out"}
         # （不挂在 PendingAction 上：存档会 asdict 它，Future 拷不了）
         self._talk_pool: Optional[ThreadPoolExecutor] = None
@@ -536,7 +533,8 @@ class GameLoop:
         state.stuck_on = what
         target = str(wanted.get("target_entity") or "")
         if state.stuck_count >= REQUEST_AFTER and target.startswith("kind:"):
-            self._post_request(state, target[len("kind:"):], str(wanted.get("reason") or what))
+            self._post_request(state, target[len("kind:"):], str(
+                wanted.get("reason") or f"I keep trying to get some {target[len('kind:'):]} and can't find any"))
         if state.stuck_count >= STUCK_LIMIT and not self.force_mock and _llm_configured():
             row = self._person_flags(state) or {}
             if normalize_brain(row.get("brain")) == "routine":
@@ -1573,38 +1571,6 @@ class GameLoop:
         state = self.get_agent_state(agent.name)
         return self.force_mock if state is None else self._rule_based(state)
 
-    def _story_errand_goal(self, state: AgentState) -> Optional[Dict[str, Any]]:
-        """Storyteller 交代的差事：去找某人当面说件事（或开口求助）。过期 / 没有 / 剧情关了返回 None。"""
-        if self.storyteller is None:
-            return None  # 剧情关着：世界里留下的旧差事不再驱使人
-        try:
-            from storyteller import ERRAND_HOURS, _hours, read_errand
-
-            errand = read_errand(self.world, state.agent.name)
-        except Exception:  # noqa: BLE001
-            return None
-        if not errand or not errand.get("to") or errand.get("to") == state.agent.name:
-            return None
-        if errand.get("wait"):
-            return None  # 等对方来搭话，不专程去找
-        set_at = errand.get("set_at")
-        if set_at is not None and self.sim_time - float(set_at) > _hours(ERRAND_HOURS):
-            return None
-        return {
-            "goal": "Gain information", "target_entity": errand["to"], "priority": 0.9, "source": "story",
-            "reason": f"Talk to {errand['to']}: {errand.get('topic') or ''}"[:200],
-        }
-
-    def _story_talk(self, a: str, b: str) -> bool:
-        """这段话是剧情差事（一方专门来找另一方）：规则模式下也用大模型写台词。"""
-        if self.storyteller is None:
-            return False
-        try:
-            from storyteller import read_errand
-
-            return any((read_errand(self.world, x) or {}).get("to") == y for x, y in ((a, b), (b, a)))
-        except Exception:  # noqa: BLE001
-            return False
 
     def _is_player(self, state: AgentState) -> bool:
         row = self._person_flags(state)
@@ -1691,7 +1657,6 @@ class GameLoop:
             if self.verbose:
                 print(f"[WARN] world_systems: {e}")
         self._record_announcements(world_report)
-        self._story_step()
         self._rules_step()
         self._economy_step()
         self._run_hooks()
@@ -3450,39 +3415,6 @@ class GameLoop:
                 self._log(state, "todo", n)
         self._push_triggers(state, new)
 
-    def _story_step(self) -> None:
-        """到点就让 Storyteller 出一拍剧情；LLM 在线程池里写，下一拍生效，不卡模拟。"""
-        st = self.storyteller
-        if st is None:
-            return
-        try:
-            st.tick_questlines(self)
-        except Exception as e:  # noqa: BLE001
-            if self.verbose:
-                print(f"[WARN] storyteller questline: {e}")
-        fut = self._story_future
-        if fut is not None:
-            if not fut.done():
-                return
-            self._story_future = None
-            try:
-                plan = fut.result()
-            except Exception as e:  # noqa: BLE001
-                if self.verbose:
-                    print(f"[WARN] storyteller: {e}")
-                plan = None
-            if plan:
-                st.apply(self, plan)
-            return
-        if not st.due(self.sim_time):
-            return
-        st.mark_started(self.sim_time)
-        digest = st.digest(self)
-        if self.force_mock or not st.use_llm or not _llm_configured():
-            st.apply(self, st.compose_template(digest))
-            return
-        self._story_future = self._pool().submit(st.compose_llm, digest)
-
     def record_conversation(self, a: str, b: str, location: str, lines: List[Any]) -> None:
         said = [
             {"speaker": str(ln.get("speaker") or ""), "text": str(ln.get("text") or "")}
@@ -3505,14 +3437,6 @@ class GameLoop:
         log.append({"t": round(self.sim_time, 2), "location": location, "lines": said})
         while len(log) > 1 and sum(len(c["lines"]) for c in log) > CHAT_LOG_LINES:
             log.pop(0)
-        # 剧情靠对话往前走：差事办成、玩家说的话，都记进 Storyteller 的线索
-        st = getattr(self, "storyteller", None)
-        if st is not None:
-            try:
-                st.on_conversation(self, a, b, location, said)
-            except Exception as e:  # noqa: BLE001
-                if self.verbose:
-                    print(f"[WARN] storyteller conversation: {e}")
         for hook in list(self.hooks):
             if hasattr(hook, "on_conversation"):
                 try:
@@ -3720,9 +3644,7 @@ class GameLoop:
         if old is not None:
             old["future"].cancel()
         # Rule-based NPCs (rule mode, or routine-only people) talk without the LLM: nothing to write ahead.
-        if action_name != act("converse") or len(args) < 3 or (
-            self._rule_based_name(state.agent) and not self._story_talk(args[0], args[1])
-        ):
+        if action_name != act("converse") or len(args) < 3 or self._rule_based_name(state.agent):
             return
         from dialogue_service import generate_talk_dialogue
 
@@ -4035,10 +3957,6 @@ class GameLoop:
                 "routine": routine_cands[0] if routine_cands else None,
                 "ephemeral_n": len(ephemeral_cands),
             }
-        # 剧情差事排在最前（UI 里看得到它为什么去找那个人）
-        errand_goal = self._story_errand_goal(state)
-        if errand_goal is not None:
-            candidates = [errand_goal] + list(candidates)
         state.candidate_goals = list(candidates)
         state.decision_steps = []
 
@@ -4077,13 +3995,6 @@ class GameLoop:
                 break
 
         picked = None
-        # 剧情靠对话往前走：Storyteller 派的差事优先于日程和自己的打算（物品告警 / 火情除外）
-        if errand_goal is not None and not any(
-            (rc or {}).get("source") in ("item_script", "fire_emergency") for rc in routine_cands
-        ):
-            assessed = assess_goal(self.world, agent.name, errand_goal, engines=self.plan_engines)
-            if assessed.ok and not assessed.already_satisfied and assessed.plan:
-                picked = assessed
         # 日程里到点进入持续状态的动作（上班、睡觉……哪些算由内容里动作的 enter_state 决定）：到点就去，
         # 之后只有急事打断，不让临时起意（看到有人来、听到新闻）把人从岗位上一趟趟叫走
         if picked is None and not any(
@@ -4491,7 +4402,7 @@ class GameLoop:
                         args[2],
                         memory=self.memory,
                         # 规则模式不调用大模型：不写台词（LLM 模式下背景 NPC 也照常说话，只是不用大模型做决定）
-                        force_mock=self.force_mock and not self._story_talk(args[0], args[1]),
+                        force_mock=self.force_mock,
                         # 跟玩家说话：只说自己这句，不替玩家回答
                         listener_speaks=not to_player,
                         loop=self,

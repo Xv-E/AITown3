@@ -193,7 +193,6 @@ def _apply_state(state, data: Dict[str, Any]) -> None:
 
 
 def loop_snapshot(loop: "GameLoop") -> Dict[str, Any]:
-    st = loop.storyteller
     return {
         "sim_time": loop.sim_time,
         "tick_count": loop.tick_count,
@@ -203,12 +202,6 @@ def loop_snapshot(loop: "GameLoop") -> Dict[str, Any]:
         "conversation_seq": getattr(loop, "_conversation_seq", 0),
         "chat_logs": getattr(loop, "chat_logs", {}),
         "touched": {k: list(v) for k, v in loop._touched.items()},  # noqa: SLF001
-        "storyteller": None if st is None else {
-            "arc": st.arc, "beats": st.beats, "last_at": st.last_at,
-            "template_turn": getattr(st, "_template_turn", 0),
-            "threads": getattr(st, "threads", []),
-            "last_questline_at": getattr(st, "last_questline_at", -1e9),
-        },
         "agents": [_state_to_dict(s) for s in loop.agents],
     }
 
@@ -222,18 +215,6 @@ def restore_loop(loop: "GameLoop", snap: Dict[str, Any]) -> None:
     loop._conversation_seq = int(snap.get("conversation_seq") or 0)  # noqa: SLF001
     loop.chat_logs = {str(k): list(v) for k, v in (snap.get("chat_logs") or {}).items()}
     loop._touched = {k: tuple(v) for k, v in (snap.get("touched") or {}).items()}  # noqa: SLF001
-    st, saved = loop.storyteller, snap.get("storyteller")
-    if st is not None and saved:
-        st.arc = saved.get("arc") or ""
-        st.beats = list(saved.get("beats") or [])
-        st.last_at = float(saved.get("last_at") or 0.0)
-        st._template_turn = int(saved.get("template_turn") or 0)  # noqa: SLF001
-        st.threads = [
-            # 存档时还在写的任务线不会接着写：让那条线索之后重新有机会
-            dict(t, questline="" if t.get("questline") == "(being written)" else t.get("questline", ""))
-            for t in saved.get("threads") or [] if isinstance(t, dict)
-        ]
-        st.last_questline_at = float(saved.get("last_questline_at", -1e9))
     for data in snap.get("agents") or []:
         state = loop.get_agent_state(data.get("name"))
         if state is not None:

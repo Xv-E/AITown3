@@ -232,9 +232,7 @@ app.add_middleware(_PushOnWrite)
 
 from quest_api import make_router as _questline_router  # noqa: E402
 
-app.include_router(
-    _questline_router(get_world, story_arc=lambda: get_world_simulator().story().get("arc", ""))
-)
+app.include_router(_questline_router(get_world))
 
 from rpg_api import make_router as _rpg_router  # noqa: E402
 
@@ -280,7 +278,13 @@ def _after_player_action(world, me: str, action: str, params: Dict[str, str]) ->
         pass
 
 
-app.include_router(_rpg_router(get_world, after_action=_after_player_action))
+def _commission_consequences(world, me: str, action: str, params: Dict[str, str]) -> str:
+    """委托面板里做的事：和直接做那个动作一样结算（足迹、规则的后果）。返回规则要告诉玩家的话。"""
+    _note_player_action(me, action, params.get("i") or params.get("with") or "")
+    return _player_consequences(world, action, params, "").removeprefix(" — ")
+
+
+app.include_router(_rpg_router(get_world, after_action=_after_player_action, consequences=_commission_consequences))
 
 
 @app.get("/api/stream")
@@ -815,7 +819,7 @@ async def api_execute(req: ExecuteActionRequest):
                 from inner_life import settle_favors
                 from llm_service import get_web_memory
 
-                settled = settle_favors(world, memory=get_web_memory())
+                settled = settle_favors(world, memory=get_web_memory(), brought_by=giver)
                 if settled:
                     reason = f"{reason} (favor kept: {'; '.join(settled)})"
             except Exception:
@@ -1409,22 +1413,6 @@ async def api_load_save(slot: str):
     return {"ok": True, "message": f"Loaded {slot} ({meta.get('clock')})", **meta}
 
 
-@app.get("/api/director")
-def director_status():
-    """导演选项卡：故事走向、最近几拍、冲突仇怨、任务线进度。"""
-    try:
-        world = get_world()
-    except Exception:  # noqa: BLE001
-        world = None
-    return get_world_simulator().director_view(world)
-
-
-@app.post("/api/director/nudge")
-def director_nudge():
-    """让导演下一拍就出手。"""
-    return {"ok": get_world_simulator().nudge_story()}
-
-
 @app.get("/api/simulation/status")
 def api_simulation_status():
     mgr = get_plan_manager()
@@ -1504,7 +1492,7 @@ def api_get_lang():
 
 @app.post("/api/lang")
 def api_set_lang(body: LangRequest):
-    """Switch the language NPCs, the storyteller and the server's messages use."""
+    """Switch the language NPCs and the server's messages use."""
     import game_lang
 
     try:

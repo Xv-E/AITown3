@@ -185,13 +185,17 @@ impl NetBridge {
         self.send(NetRequestKind::FetchQuests);
     }
 
-    /// Hand the thing a request asks for to whoever posted it.
-    pub fn deliver(&self, request_id: &str) {
-        self.send(NetRequestKind::Social { path: format!("/api/requests/{}/deliver", url_encode(request_id)) });
-    }
-
     pub fn fetch_crafting(&self) {
         self.send(NetRequestKind::FetchCrafting);
+    }
+
+    /// What this person offers and needs (buy, sell, requests, what is under way).
+    pub fn fetch_commissions(&self, npc: &str) {
+        self.send(NetRequestKind::FetchCommissions { npc: npc.to_string() });
+    }
+
+    pub fn do_commission(&self, npc: &str, id: &str) {
+        self.send(NetRequestKind::DoCommission { npc: npc.to_string(), id: id.to_string() });
     }
 
     pub fn fetch_trade(&self, npc: &str) {
@@ -240,25 +244,6 @@ impl NetBridge {
     /// Clear the current world (NPC progress and memories too) and build a template world.
     pub fn load_world(&self, id: &str) {
         self.send(NetRequestKind::LoadWorld { id: id.to_string() });
-    }
-
-    pub fn fetch_director(&self) {
-        self.send(NetRequestKind::FetchDirector);
-    }
-
-    /// Ask the storyteller to act on the next tick instead of waiting.
-    pub fn nudge_director(&self) {
-        self.send(NetRequestKind::NudgeDirector);
-    }
-
-    /// Have the LLM write a questline and check it with the planner (slow: up to a few minutes).
-    /// `theme`: what the player wants it to be about ("" = let the designer pick).
-    pub fn draft_questline(&self, theme: &str) {
-        self.send(NetRequestKind::DraftQuestline { theme: theme.to_string() });
-    }
-
-    pub fn apply_questline(&self) {
-        self.send(NetRequestKind::ApplyQuestline);
     }
 
     /// Memories (optionally one type, or searched by meaning) and what `name` knows.
@@ -351,9 +336,8 @@ enum NetRequestKind {
     FetchCrafting,
     FetchRequests,
     FetchQuests,
-    Social {
-        path: String,
-    },
+    FetchCommissions { npc: String },
+    DoCommission { npc: String, id: String },
     FetchTrade {
         npc: String,
     },
@@ -372,12 +356,6 @@ enum NetRequestKind {
     LoadGame {
         slot: String,
     },
-    FetchDirector,
-    NudgeDirector,
-    DraftQuestline {
-        theme: String,
-    },
-    ApplyQuestline,
     FetchHistory {
         name: String,
     },
@@ -409,12 +387,12 @@ enum NetResponse {
     Build(Result<(bool, String), String>),
     /// Fire-and-forget requests: nothing to show.
     Done,
-    Director(Result<DirectorData, String>),
     Saves(Result<Vec<SaveInfo>, String>),
     Mind(String, Result<MindData, String>),
     Crafting(Result<Vec<RecipeView>, String>),
     Requests(Result<Vec<RequestView>, String>),
     Quests(Result<Vec<QuestView>, String>),
+    Commissions(Result<CommissionsView, String>),
     Trade(Result<TradeView, String>),
     Did(String, Result<(bool, String), String>),
     Saved(Result<String, String>),
@@ -426,8 +404,6 @@ enum NetResponse {
     Art(Result<crate::art::ArtView, String>),
     Relations(Result<RelationsData, String>),
     FactionDone(Result<String, String>),
-    Draft(Result<DraftSummary, String>),
-    Applied(Result<String, String>),
 }
 
 fn handle_request(request: NetRequest) -> NetResponse {
@@ -522,13 +498,15 @@ fn handle_request(request: NetRequest) -> NetResponse {
                     .map_err(|err| format!("Bad quests JSON: {err}"))
             }),
         ),
-        NetRequestKind::Social { path } => NetResponse::Did(
-            "social".into(),
-            http_json(server, "POST", &path, Some("{}".to_string())).map(|v| {
-                (
-                    v.get("success").and_then(Value::as_bool).unwrap_or(false),
-                    v.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
-                )
+        NetRequestKind::FetchCommissions { npc } => NetResponse::Commissions(
+            http_json(server, "GET", &format!("/api/commissions/{}", url_encode(&npc)), None)
+                .and_then(|v| serde_json::from_value(v).map_err(|err| format!("Bad commissions JSON: {err}"))),
+        ),
+        NetRequestKind::DoCommission { npc, id } => NetResponse::Did(
+            "commission".to_string(),
+            http_json(server, "POST", &format!("/api/commissions/{}", url_encode(&npc)), Some(json!({ "id": id }).to_string())).map(|v| {
+                let ok = v.get("success").and_then(Value::as_bool).unwrap_or(false);
+                (ok, v.get("message").and_then(Value::as_str).unwrap_or("").to_string())
             }),
         ),
         NetRequestKind::FetchCrafting => NetResponse::Crafting(
@@ -616,32 +594,6 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::LoadWorld { id } => NetResponse::Loaded(
             http_json(server, "POST", &format!("/api/worlds/{}/load", url_encode(&id)), Some("{}".to_string()))
                 .map(|v| v.get("message").and_then(Value::as_str).unwrap_or("World loaded.").to_string()),
-        ),
-        NetRequestKind::FetchDirector => NetResponse::Director(
-            http_json(server, "GET", "/api/director", None).and_then(|v| {
-                serde_json::from_value::<DirectorData>(v).map_err(|err| format!("Bad director JSON: {err}"))
-            }),
-        ),
-        NetRequestKind::NudgeDirector => {
-            let _ = http_json(server, "POST", "/api/director/nudge", Some("{}".to_string()));
-            NetResponse::Done
-        }
-        NetRequestKind::DraftQuestline { theme } => NetResponse::Draft(
-            http_json(
-                server,
-                "POST",
-                "/api/questlines/draft",
-                Some(json!({ "theme": theme, "complete": true }).to_string()),
-            )
-            .and_then(|v| {
-                serde_json::from_value::<DraftSummary>(v.get("summary").cloned().unwrap_or(Value::Null))
-                    .map_err(|err| format!("Bad draft JSON: {err}"))
-            }),
-        ),
-        NetRequestKind::ApplyQuestline => NetResponse::Applied(
-            http_json(server, "POST", "/api/questlines/apply", Some("{}".to_string())).map(|v| {
-                v.get("message").and_then(Value::as_str).unwrap_or("Questline added to the world.").to_string()
-            }),
         ),
         NetRequestKind::SyncLanguage { lang } => {
             let body = serde_json::json!({ "lang": lang }).to_string();
@@ -991,6 +943,8 @@ pub fn receive_network_messages(
             NetResponse::Crafting(Ok(list)) => ui.open_craft_menu(list),
             NetResponse::Requests(Ok(list)) => ui.open_requests_menu(list),
             NetResponse::Requests(Err(err)) => ui.toast(format!("Can't load requests: {err}")),
+            NetResponse::Commissions(Ok(view)) => ui.open_commissions_menu(view),
+            NetResponse::Commissions(Err(err)) => ui.toast(format!("Can't load commissions: {err}")),
             NetResponse::Quests(Ok(list)) => ui.open_quests_menu(list),
             NetResponse::Quests(Err(err)) => ui.toast(format!("Can't load quests: {err}")),
             NetResponse::Crafting(Err(err)) => ui.toast(format!("Can't load recipes: {err}")),
@@ -998,6 +952,14 @@ pub fn receive_network_messages(
             NetResponse::Trade(Err(err)) => ui.toast(format!("Can't trade: {err}")),
             NetResponse::Did(action, result) => {
                 net.refresh_now();
+                // Done or not, the list they were picking from may have changed.
+                if action == "commission" && ui.menu.is_some() {
+                    if let Some(npc) = ui.commissions_of.clone() {
+                        net.fetch_commissions(&npc);
+                    } else if ui.board_open {
+                        net.fetch_requests();
+                    }
+                }
                 match result {
                     Ok((true, msg)) => {
                         ui.toast(msg);
@@ -1044,40 +1006,6 @@ pub fn receive_network_messages(
             // An older server without /api/lang: the client's own table still works.
             NetResponse::Language(lang, Ok(table)) => crate::i18n::set_server_table(&lang, table),
             NetResponse::Language(_, Err(_)) => {}
-            NetResponse::Director(result) => {
-                if let Some(view) = ui.director.as_mut() {
-                    view.in_flight = false;
-                    match result {
-                        Ok(data) => {
-                            view.data = Some(data);
-                            view.error.clear();
-                        }
-                        Err(err) => view.error = err,
-                    }
-                }
-            }
-            NetResponse::Draft(result) => {
-                if let Some(view) = ui.director.as_mut() {
-                    view.drafting = false;
-                    match result {
-                        Ok(draft) => view.draft = Some(draft),
-                        Err(err) => view.error = format!("Drafting failed: {err}"),
-                    }
-                }
-            }
-            NetResponse::Applied(result) => {
-                if let Some(view) = ui.director.as_mut() {
-                    view.applying = false;
-                    view.last_fetch = None;
-                    if result.is_ok() {
-                        view.draft = None;
-                    }
-                }
-                match result {
-                    Ok(msg) => ui.toast(msg),
-                    Err(err) => ui.toast(format!("Couldn't add the questline: {err}")),
-                }
-            }
             NetResponse::Blueprints(Err(err)) => ui.toast(format!("Can't load blueprints: {err}")),
             NetResponse::Build(Ok((success, message))) => {
                 net.refresh_now();
@@ -1999,8 +1927,7 @@ fn http_json(
 
     let mut stream = TcpStream::connect((host, port))
         .map_err(|err| format!("Could not connect to {host}:{port}: {err}"))?;
-    // Writing a questline is several LLM rounds plus planning: give it time.
-    let read_timeout = if path.contains("/questlines/") { 900 } else if method == "POST" { 90 } else { 15 };
+    let read_timeout = if method == "POST" { 90 } else { 15 };
     stream
         .set_read_timeout(Some(Duration::from_secs(read_timeout)))
         .map_err(|err| err.to_string())?;
@@ -2334,138 +2261,6 @@ mod tests {
 }
 
 
-/// Director tab: the storyteller's arc and recent moves, conflicts, grudges, questlines.
-#[derive(Deserialize, Clone, Default)]
-pub struct DirectorData {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub mode: String,
-    #[serde(default)]
-    pub thinking: bool,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub arc: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub next_clock: String,
-    #[serde(default)]
-    pub next_in_hours: Option<f32>,
-    #[serde(default)]
-    pub beats: Vec<DirectorLine>,
-    #[serde(default)]
-    pub conflicts: Vec<DirectorLine>,
-    #[serde(default)]
-    pub tensions: Vec<DirectorLine>,
-    #[serde(default)]
-    pub chronicle: Vec<DirectorLine>,
-    #[serde(default)]
-    pub questlines: Vec<QuestlineView>,
-    /// Prices by kind of thing (supply and demand).
-    #[serde(default)]
-    pub market: Vec<MarketRow>,
-    #[serde(default)]
-    pub requests: Vec<DirectorLine>,
-    /// Story threads the storyteller is developing (mostly through conversations).
-    #[serde(default)]
-    pub threads: Vec<StoryThreadView>,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct StoryThreadView {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub title: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub stakes: String,
-    /// "open" | "resolved" | "faded"
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub status: String,
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub people: Vec<String>,
-    /// Latest progress, oldest first ("clock what happened").
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub notes: Vec<String>,
-    /// The questline written from it ("(being written)", "-" = failed, "" = none yet).
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub questline: String,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct MarketRow {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub kind: String,
-    #[serde(default)]
-    pub price: i64,
-    #[serde(default)]
-    pub factor: f32,
-    #[serde(default)]
-    pub supply: i64,
-    #[serde(default)]
-    pub demand: f32,
-    /// "up" | "down" | ""
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub trend: String,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct DirectorLine {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub clock: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub line: String,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct QuestlineView {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub title: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub premise: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub state: String,
-    #[serde(default)]
-    pub stages: Vec<QuestStageView>,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct QuestStageView {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub title: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub objective: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub giver: String,
-    /// "done" | "current" | "todo"
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub state: String,
-}
-
-/// A questline the LLM just wrote (not in the world until applied).
-#[derive(Deserialize, Clone, Default)]
-pub struct DraftSummary {
-    #[serde(default)]
-    pub ok: bool,
-    #[serde(default)]
-    pub lines: Vec<String>,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub title: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub premise: String,
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub hook: String,
-    /// New places / people / items / clues / stages, each with its details.
-    #[serde(default)]
-    pub sections: Vec<DraftSection>,
-    #[serde(default)]
-    pub problems: Vec<String>,
-    #[serde(default)]
-    pub attempts: Option<u32>,
-}
-
-#[derive(Deserialize, Clone, Default)]
-pub struct DraftSection {
-    #[serde(default, deserialize_with = "lenient_string")]
-    pub title: String,
-    #[serde(default)]
-    pub lines: Vec<String>,
-}
-
 /// One save file (what the Save / Load menu shows).
 #[derive(Deserialize, Clone, Default)]
 pub struct SaveInfo {
@@ -2658,6 +2453,69 @@ pub struct MindData {
     pub routine: RoutineView,
     #[serde(default)]
     pub agenda: AgendaView,
+    #[serde(default)]
+    pub planning: PlanningView,
+}
+
+/// The Plan tab: what they mean to do and what each thing waits for, plus their last decision.
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct PlanningView {
+    /// The dependency tree in reading order; `depth` is the column it is drawn in.
+    #[serde(default)]
+    pub rows: Vec<PlanRow>,
+    #[serde(default)]
+    pub decision: DecisionView,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub error: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct PlanRow {
+    #[serde(default)]
+    pub depth: usize,
+    /// todo | leg | step | then | clue | promise | deal | term
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    /// current | open | waiting | stuck | aside | done | moot
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub state: String,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// Whose part this is, when it is someone else's ("" = their own).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub who: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct DecisionView {
+    /// "llm" or how the rules decided.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub mode: String,
+    /// What made them stop and think.
+    #[serde(default)]
+    pub triggers: Vec<String>,
+    #[serde(default)]
+    pub options: Vec<DecisionOption>,
+    /// Why no plan could be made ("" = there is one).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub error: String,
+    /// What comes after the plan in hand, roughly.
+    #[serde(default)]
+    pub later: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct DecisionOption {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub reason: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub source: String,
+    #[serde(default)]
+    pub picked: bool,
 }
 
 /// What they have to do and who owes whom: the to-do list (chores, promises, shifts) and what
@@ -2940,15 +2798,56 @@ pub struct QuestView {
     pub why: String,
 }
 
-/// A request someone posted ("needs stone - pays 3 coins").
+/// One person's commissions: what they sell, buy and need, and your open deals with them.
 #[derive(Deserialize, Clone, Default)]
-pub struct RequestView {
+pub struct CommissionsView {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub npc: String,
+    #[serde(default)]
+    pub my_coins: i64,
+    #[serde(default)]
+    pub npc_coins: i64,
+    #[serde(default)]
+    pub offers: Vec<CommissionOffer>,
+    #[serde(default)]
+    pub underway: Vec<QuestView>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct CommissionOffer {
     #[serde(default, deserialize_with = "lenient_string")]
     pub id: String,
     #[serde(default, deserialize_with = "lenient_string")]
-    pub poster: String,
+    pub line: String,
+    /// What can be done with it ("" = nothing right now), and the button for it.
     #[serde(default, deserialize_with = "lenient_string")]
-    pub kind: String,
+    pub act: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    /// Who, why, what, the pay, where it comes from, whether it can be done now.
+    #[serde(default)]
+    pub details: Vec<CommissionDetail>,
+    /// What else can be done with it (give it up).
+    #[serde(default)]
+    pub more: Vec<CommissionOffer>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct CommissionDetail {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+}
+
+/// A request someone posted ("needs stone - pays 3 coins").
+#[derive(Deserialize, Clone, Default)]
+pub struct RequestView {
+    /// The same row as in the poster's commissions, when you can do something about it.
+    #[serde(default)]
+    pub offer: Option<CommissionOffer>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub poster: String,
     /// "open" | "done" | "cancelled"
     #[serde(default, deserialize_with = "lenient_string")]
     pub status: String,
@@ -2958,9 +2857,6 @@ pub struct RequestView {
     pub taker: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub note: String,
-    /// Your items of that kind (you could deliver).
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub you_have: Vec<String>,
     #[serde(default, deserialize_with = "lenient_string")]
     pub line: String,
 }

@@ -14,10 +14,8 @@ class Who:
 
 def _loop(*names):
     from game_loop import AgentState, GameLoop
-    from storyteller import Storyteller
 
     loop = GameLoop(MagicMock(), verbose=False)
-    loop.storyteller = Storyteller(interval=60.0, use_llm=False)
     loop.agents = [AgentState(agent=Who(n)) for n in names]
     return loop
 
@@ -52,7 +50,6 @@ def test_a_running_simulation_comes_back_exactly(tmp_path, monkeypatch):
     loop.chronicle = [{"t": 100, "clock": "Day 1 08:00", "text": "A trader arrives."}]
     loop.conflicts = [{"loser": "Sage", "culprit": "Ash", "item": "Wood1", "t": 110}]
     loop._touched = {"Wood1": ("Ash", "pick_up", 110.0)}
-    loop.storyteller.arc, loop.storyteller.last_at = "Wood is scarce.", 90.0
     ash = loop.get_agent_state("Ash")
     ash.current_plan = [(act("move"), ["Ash", "Shelter", "Forest"]), (act("pick_up"), ["Ash", "Wood1", "Forest"])]
     ash.plan_index, ash.status = 1, "acting"
@@ -69,6 +66,7 @@ def test_a_running_simulation_comes_back_exactly(tmp_path, monkeypatch):
 
     fresh = _loop("Ash", "Sage")
     body = savegame.read_save("slot1")
+    body["sim"]["storyteller"] = {"arc": "Wood is scarce.", "threads": []}  # saves from before it was removed
     savegame.restore_loop(fresh, body["sim"])
     memory2 = FakeMemory()
     savegame.restore_memory(memory2, body["memory"])
@@ -77,7 +75,6 @@ def test_a_running_simulation_comes_back_exactly(tmp_path, monkeypatch):
     assert (fresh.sim_time, fresh.tick_count) == (123.5, 400)
     assert fresh.chronicle == loop.chronicle and fresh.conflicts == loop.conflicts
     assert fresh._touched == {"Wood1": ("Ash", "pick_up", 110.0)}
-    assert fresh.storyteller.arc == "Wood is scarce." and fresh.storyteller.last_at == 90.0
     assert back.current_plan == ash.current_plan and back.plan_index == 1 and back.status == "acting"
     assert back.pending_action == ash.pending_action, "mid-walk: same route, same timing"
     assert back.pending_triggers[0].data == {"with": "Sage"} and back.pending_triggers[0].kind == "news"
