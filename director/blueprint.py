@@ -1051,9 +1051,11 @@ class EventBlueprint:
         actions_path = str(Path(__file__).resolve().parent.parent / "actions")
         if actions_path not in sys.path:
             sys.path.insert(0, actions_path)
-        from content import apply_archetype
+        from content import apply_archetype, content_for
 
-        raw_items = [apply_archetype(dict(x)) for x in (data.get("items") or []) if isinstance(x, dict)]
+        # 按这个世界自己的包展开，不是当前加载的：建世界时（builder）才换包，这时加载着的还是上一个世界的
+        content = content_for(data.get("packs"))
+        raw_items = [apply_archetype(dict(x), content) for x in (data.get("items") or []) if isinstance(x, dict)]
         items = [
             ItemSpec(
                 name=str(x.get("name", "")),

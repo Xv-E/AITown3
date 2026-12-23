@@ -25,7 +25,7 @@ def _blueprint_archetypes() -> List[Tuple[str, Dict[str, Any]]]:
 
     out = []
     for name in sorted(get_content().archetypes):
-        proto = _resolve_archetype(name, depth=0) or {}
+        proto = _resolve_archetype(name, get_content(), depth=0) or {}
         bp = proto.get("blueprint")
         if isinstance(bp, dict):
             out.append((name, proto))
