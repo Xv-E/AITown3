@@ -138,6 +138,27 @@ def _deals_of(world: Any, player: str) -> List[Dict[str, Any]]:
     return out
 
 
+def _favor_views(world: Any, player: str) -> List[Dict[str, Any]]:
+    """对话里别人求玩家的（inner_life 的 favor 任务，不是契约）：一步，把东西带给他。"""
+    from inner_life import open_favors
+
+    out = []
+    for f in open_favors(world, player):
+        giver = str(f.get("giver") or "")
+        if giver == player:
+            continue
+        text = f"get {str(f.get('item') or '').replace('_', ' ')} for {giver}"  # 和 todos.text 同一种说法
+        out.append({
+            "id": str(f.get("name") or ""), "with": giver, "status": "open", "status_text": STATUS_WORDS["open"],
+            "title": text, "terms": [x for x in (str(f.get("why") or ""), f"{giver} offers: {f['reward']}" if f.get("reward") else "")
+                                      if x],
+            "steps": [{"n": 1, "text": text, "by": player, "for": giver, "state": "current", "mine": True,
+                       "waiting": "", "subs": []}],
+            "mine": True, "why": "", "since": 0.0,
+        })
+    return out
+
+
 def for_player(world: Any, player: str) -> List[Dict[str, Any]]:
     """玩家的任务：还开着的全列（玩家要办的在前），了结了的列最近几笔。"""
     if not player:
@@ -150,6 +171,7 @@ def for_player(world: Any, player: str) -> List[Dict[str, Any]]:
     for c in contracts.open_for(world, player):
         if not c.get("deal") and not contracts.is_self(c) and c.get("for"):
             views.append(_contract_view(c, by=player, for_whom=str(c.get("for")), player=player))
+    views += _favor_views(world, player)
     still = [v for v in views if v["status"] == "open"]
     still.sort(key=lambda v: (not v["mine"], -v["since"]))
     closed = sorted((v for v in views if v["status"] != "open"), key=lambda v: -v["since"])[:SHOW_CLOSED]

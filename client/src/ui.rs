@@ -1,4 +1,4 @@
-use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 use std::{
@@ -9,7 +9,7 @@ use std::{
 use crate::adapter::thought_line;
 use crate::icons::{Icon, IconAtlas};
 use crate::container::{open_container, ContainerView, Other};
-use crate::net::{trim_line, Blueprint, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, History, HistoryEntry, NetBridge, WorldSnapshot};
+use crate::net::{trim_line, Blueprint, CommissionOffer, CommissionsView, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
 const TOAST_DURATION: Duration = Duration::from_secs(4);
@@ -17,6 +17,10 @@ const HISTORY_POLL: Duration = Duration::from_secs(1);
 /// History entries shown at once (the wheel scrolls through the rest).
 const HISTORY_ENTRIES: usize = 40;
 const MENU_WIDTH: f32 = 320.0;
+/// The commission cards: each one's width, the gap between two, and the tallest they get.
+const CARD_WIDTH: f32 = 250.0;
+const CARD_GAP: f32 = 10.0;
+const CARD_HEIGHT: f32 = 420.0;
 /// Manual save slots (the server also keeps an "autosave").
 const SAVE_SLOTS: [&str; 3] = ["slot1", "slot2", "slot3"];
 /// How far PgUp / PgDn move the chat log (pixels).
@@ -71,6 +75,10 @@ pub struct UiState {
     pub menu_anchor: Option<Vec2>,
     /// The trader whose shop menu is open (refreshed after each buy / sell).
     pub trading_with: Option<String>,
+    /// Whose commissions the open menu shows (refreshed after each one).
+    pub commissions_of: Option<String>,
+    /// The Requests board is the open menu (refreshed after taking one on / delivering).
+    pub board_open: bool,
     /// The Craft panel is open (refreshed after each craft).
     pub crafting_open: bool,
     /// Container panel: your bag next to a chest / someone's pockets (drag between them).
@@ -104,6 +112,8 @@ impl Default for UiState {
             pointer_on_ui: false,
             menu_anchor: None,
             trading_with: None,
+            commissions_of: None,
+            board_open: false,
             crafting_open: false,
             container: None,
             bag_open: false,
@@ -250,6 +260,8 @@ impl UiState {
     pub fn open_container_panel(&mut self, other: Other) {
         self.menu = None;
         self.trading_with = None;
+        self.commissions_of = None;
+        self.board_open = false;
         self.crafting_open = false;
         self.cancel_travel();
         let was_open = self.bag_open || self.container.as_ref().is_some_and(|v| v.bag_was_open);
@@ -282,10 +294,18 @@ impl UiState {
         self.open_menu(menu, anchor);
     }
 
+    /// The menu on one person, as if clicked (the screenshot hook).
+    pub fn open_person_menu(&mut self, world: &WorldSnapshot, name: &str) {
+        let person = Interactive { name: name.to_string(), prompt: String::new(), radius: 0.0, kind: TargetKind::Person { name: name.to_string() } };
+        self.open_target(world, &person, None);
+    }
+
     fn open_menu(&mut self, menu: Menu, anchor: Option<Vec2>) {
         self.menu = Some(menu);
         self.menu_anchor = anchor;
         self.trading_with = None;
+        self.commissions_of = None;
+        self.board_open = false;
         self.crafting_open = false;
     }
 
@@ -322,26 +342,33 @@ impl UiState {
     pub fn open_requests_menu(&mut self, list: Vec<RequestView>) {
         let open = list.iter().filter(|r| r.status == "open").count();
         let mut menu = Menu::new("Requests", format!("{open} open  ·  bring the thing to whoever asked"));
-        for r in list.iter().filter(|r| r.status == "open") {
-            if r.you_have.is_empty() {
-                let why = if r.reason.is_empty() { String::new() } else { format!("\n\nWhy: {}", r.reason) };
-                menu.add(
-                    format!("{}  (you have none)", r.line),
-                    Command::Examine { title: r.line.clone(), text: format!("Get some {} and bring it to {}.{why}", r.kind, r.poster) },
-                );
-            } else {
-                menu.add(format!("Deliver: {}  (you have {})", r.line, r.you_have.join(", ")), Command::Deliver { id: r.id.clone() });
+        let (yours, rest): (Vec<_>, Vec<_>) = list.iter().filter(|r| r.status == "open").partition(|r| r.offer.is_some());
+        for r in yours.into_iter().chain(rest) {
+            match &r.offer {
+                Some(o) => menu.add_offer(&r.poster, o),
+                // Your own, or someone else is on it: nothing to do, still worth reading.
+                None => {
+                    let now = if r.taker.is_empty() { "Waiting for someone to take it on".to_string() } else { format!("{} has taken it on", r.taker) };
+                    menu.add_card(r.line.clone(), vec![("Why".into(), r.reason.clone()), ("Right now".into(), now)]);
+                }
             }
         }
         for r in list.iter().filter(|r| r.status != "open").take(5) {
-            let who = if r.taker.is_empty() { r.note.clone() } else { format!("by {}", r.taker) };
-            menu.add(format!("({}) {}  {who}", r.status, r.line), Command::Close);
+            let now = match (r.status.as_str(), r.taker.is_empty()) {
+                ("done", false) => format!("Done by {}", r.taker),
+                ("done", true) => "Done".to_string(),
+                _ if r.note.is_empty() => "Withdrawn".to_string(),
+                _ => format!("Withdrawn: {}", r.note),
+            };
+            menu.add_card(r.line.clone(), vec![("Why".into(), r.reason.clone()), ("Right now".into(), now)]);
         }
         if list.is_empty() {
             menu.add("(nobody needs anything right now)", Command::Close);
         }
         menu.add("Close", Command::Close);
+        menu.start_cards(self.menu.as_ref().filter(|_| self.board_open));
         self.open_menu(menu, None);
+        self.board_open = true;
     }
 
     /// Quests: the player's deals and commissions, each with its steps (done / doing now / not yet).
@@ -399,6 +426,30 @@ impl UiState {
         menu.add("Close", Command::Close);
         self.open_menu(menu, None);
         self.trading_with = Some(npc);
+    }
+
+    /// What one person will do business over: goods they sell or buy, what they need brought, and
+    /// what is still under way between you. The server words each line; each is translated on its own.
+    pub fn open_commissions_menu(&mut self, view: CommissionsView) {
+        use crate::i18n::tr;
+        let npc = view.npc.clone();
+        let mut menu = Menu::new(
+            format!("{npc}'s commissions"),
+            format!("You have {} coins  ·  {npc} has {}", view.my_coins, view.npc_coins),
+        );
+        for o in &view.offers {
+            menu.add_offer(&npc, o);
+        }
+        for q in &view.underway {
+            menu.add_card(trim_line(&tr(&q.title), 60), vec![("Under way".into(), quest_text(q))]);
+        }
+        if menu.cards.is_empty() {
+            menu.add("(nothing right now - talk to them, they may need something)", Command::Close);
+        }
+        menu.add("Close", Command::Close);
+        menu.start_cards(self.menu.as_ref().filter(|_| self.commissions_of.as_deref() == Some(npc.as_str())));
+        self.open_menu(menu, None);
+        self.commissions_of = Some(npc);
     }
 
     /// Every faction: pick one for its members, turf, rivals and what it takes to join.
@@ -635,9 +686,24 @@ pub struct NearbyInteract {
 pub struct Menu {
     title: String,
     subtitle: String,
+    /// Side by side in a strip that scrolls sideways (the commissions); options no card holds go below it.
+    cards: Vec<MenuCard>,
+    /// The lit card, and how far the strip is scrolled (logical pixels).
+    card: usize,
+    scroll: f32,
     options: Vec<MenuOption>,
     selected: usize,
     parent: Option<Box<Menu>>,
+}
+
+/// A commission in full: what it is about, and its own buttons.
+#[derive(Clone)]
+struct MenuCard {
+    title: String,
+    /// (heading, text)
+    details: Vec<(String, String)>,
+    /// Which of the menu's options are its buttons.
+    options: std::ops::Range<usize>,
 }
 
 #[derive(Clone)]
@@ -677,7 +743,13 @@ enum Command {
     Trade {
         person: String,
     },
-    Deliver {
+    /// Open what this person offers and needs.
+    Commissions {
+        person: String,
+    },
+    /// Do one of them (the server knows what the id stands for).
+    Commission {
+        person: String,
         id: String,
     },
     SaveGame(String),
@@ -703,6 +775,9 @@ impl Menu {
         Self {
             title: title.into(),
             subtitle: subtitle.into(),
+            cards: Vec::new(),
+            card: 0,
+            scroll: 0.0,
             options: Vec::new(),
             selected: 0,
             parent: None,
@@ -714,6 +789,47 @@ impl Menu {
             label: label.into(),
             command,
         });
+    }
+
+    fn add_card(&mut self, title: String, details: Vec<(String, String)>) {
+        let at = self.options.len();
+        let details = details.into_iter().filter(|(_, text)| !text.is_empty()).collect();
+        self.cards.push(MenuCard { title, details, options: at..at });
+    }
+
+    /// One commission: who, why, what, pay, where from, and a button for each thing you can do.
+    fn add_offer(&mut self, person: &str, o: &CommissionOffer) {
+        self.add_card(o.line.clone(), o.details.iter().map(|d| (d.label.clone(), d.text.clone())).collect());
+        for a in std::iter::once(o).chain(&o.more).filter(|a| !a.act.is_empty()) {
+            self.add(a.label.clone(), Command::Commission { person: person.to_string(), id: a.id.clone() });
+        }
+        if let Some(card) = self.cards.last_mut() {
+            card.options.end = self.options.len();
+        }
+    }
+
+    /// Light the first card, or stay where the same list (`before`, now refreshed) was.
+    fn start_cards(&mut self, before: Option<&Menu>) {
+        if let Some(b) = before {
+            self.scroll = b.scroll;
+        }
+        self.light_card(before.map_or(0, |b| b.card));
+    }
+
+    /// Light card `at`; its first button is the one E presses (none: E does nothing).
+    fn light_card(&mut self, at: usize) {
+        if self.cards.is_empty() {
+            return;
+        }
+        self.card = at.min(self.cards.len() - 1);
+        let own = &self.cards[self.card].options;
+        self.selected = if own.is_empty() { usize::MAX } else { own.start };
+    }
+
+    /// Scroll just enough to show the whole lit card in a strip `width` wide.
+    fn reveal_card(&mut self, width: f32) {
+        let left = self.card as f32 * (CARD_WIDTH + CARD_GAP);
+        self.scroll = self.scroll.min(left).max(left + CARD_WIDTH - width);
     }
 }
 
@@ -765,12 +881,13 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
                     subtitle.push_str(&format!("  ·  HOSTILE ({})", p.hostile));
                 }
             }
-            // Only three things: talk, their things (give / trade by dragging), attack. Who they are,
+            // Only four things: talk, commissions (buy, sell, what they need), their things (by dragging), attack. Who they are,
             // their schedule, to-dos and contracts live in the People panel.
             let mut menu = Menu::new(name.clone(), subtitle);
             if alive {
                 let label = if waiting.contains_key(name) { "Talk  (they have something to tell you)" } else { "Talk" };
                 menu.add(label, Command::Talk { person: name.clone() });
+                menu.add("Commissions", Command::Commissions { person: name.clone() });
                 menu.add("Items", Command::OpenItems(Other::Person(name.clone())));
                 menu.add("Attack", act("attack", &[("attacker", me), ("target", name), ("l", here)]));
             } else {
@@ -1342,6 +1459,17 @@ fn menu_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiSta
     let Some(menu) = ui.menu.as_mut() else {
         return;
     };
+    if !menu.cards.is_empty() {
+        cards_input(keys, menu);
+        let confirm = [KeyCode::KeyE, KeyCode::Enter, KeyCode::Space].iter().any(|k| keys.just_pressed(*k));
+        let selected = menu.selected;
+        if confirm && selected < menu.options.len() {
+            choose_menu_option(selected, world, ui, net);
+        } else if [KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyI, KeyCode::Tab].iter().any(|k| keys.just_pressed(*k)) {
+            ui.menu = None;
+        }
+        return;
+    }
     let count = menu.options.len().max(1);
     if keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::ArrowUp) {
         menu.selected = (menu.selected + count - 1) % count;
@@ -1384,6 +1512,20 @@ fn menu_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiSta
     }
     let selected = menu.selected;
     choose_menu_option(selected, world, ui, net);
+}
+
+/// A / D: the card before / after. W / S: its buttons.
+fn cards_input(keys: &ButtonInput<KeyCode>, menu: &mut Menu) {
+    let pressed = |a: KeyCode, b: KeyCode| keys.just_pressed(a) || keys.just_pressed(b);
+    let step = pressed(KeyCode::KeyD, KeyCode::ArrowRight) as isize - pressed(KeyCode::KeyA, KeyCode::ArrowLeft) as isize;
+    if step != 0 {
+        menu.light_card((menu.card as isize + step).max(0) as usize);
+    }
+    let own = menu.cards[menu.card].options.clone();
+    let turn = pressed(KeyCode::KeyS, KeyCode::ArrowDown) as usize + pressed(KeyCode::KeyW, KeyCode::ArrowUp) as usize * (own.len().max(1) - 1);
+    if turn > 0 && !own.is_empty() {
+        menu.selected = own.start + (menu.selected - own.start + turn) % own.len();
+    }
 }
 
 fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net: &NetBridge) {
@@ -1429,10 +1571,15 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
                 net.fetch_trade(&person);
             }
         }
-        Command::Deliver { id } => {
-            ui.menu = None;
+        Command::Commissions { person } => {
             if ensure_online(world, ui) {
-                net.deliver(&id);
+                net.fetch_commissions(&person);
+            }
+        }
+        Command::Commission { person, id } => {
+            // The list stays open and refreshes after the deal.
+            if ensure_online(world, ui) {
+                net.do_commission(&person, &id);
             }
         }
         Command::SaveGame(slot) => {
@@ -1728,6 +1875,8 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
             ..default()
         },
         crate::skin::panel(),
+        // Over the commission cards: what came of the button just pressed shows there.
+        GlobalZIndex(12),
         Visibility::Hidden,
         ToastText,
     ));
@@ -2420,13 +2569,27 @@ pub fn update_menu_panel(
     };
     set_visible(&mut vis, true);
     let labels: Vec<&str> = menu.options.iter().map(|o| o.label.as_str()).collect();
-    let signature = format!("{}|{}|{:?}|{}|{}", menu.title, menu.subtitle, ui.menu_anchor, menu.selected, labels.join("|"));
+    let signature = format!("{}|{}|{:?}|{:?}|{}|{}", menu.title, menu.subtitle, menu.cards.iter().map(|c| (&c.title, &c.details)).collect::<Vec<_>>(), (ui.menu_anchor, menu.card), menu.selected, labels.join("|"));
     if *shown == signature {
         return;
     }
     *shown = signature;
 
     let window = windows.single().ok().map(|w| Vec2::new(w.width(), w.height()));
+    node.width = px(MENU_WIDTH);
+    node.bottom = Val::Auto;
+    if !menu.cards.is_empty() {
+        let size = window.unwrap_or(Vec2::new(1280.0, 760.0));
+        let strip = menu.cards.len() as f32 * (CARD_WIDTH + CARD_GAP) - CARD_GAP;
+        let width = (strip + 48.0).max(MENU_WIDTH).min(size.x - 32.0);
+        node.width = px(width);
+        node.left = px((size.x - width) / 2.0);
+        node.right = Val::Auto;
+        node.top = percent(12);
+        commands.entity(entity).despawn_related::<Children>();
+        commands.entity(entity).with_children(|p| card_strip(p, menu, CARD_HEIGHT.min(size.y - 300.0)));
+        return;
+    }
     match (ui.menu_anchor, window) {
         (Some(at), Some(size)) => {
             let height = 80.0 + menu.options.len() as f32 * 34.0;
@@ -2455,6 +2618,127 @@ pub fn update_menu_panel(
             button(p, option.label.clone(), UiAction::MenuOption(i), 16.0, i == menu.selected, true);
         }
     });
+}
+
+/// The strip the cards sit in, and the bar under it that shows how far it is scrolled.
+#[derive(Component)]
+pub struct CardStrip;
+#[derive(Component)]
+pub struct CardThumb;
+
+fn card_strip(p: &mut ChildSpawnerCommands, menu: &Menu, height: f32) {
+    let skin = crate::skin::get();
+    let words = |text: &str, size: f32, color: Color| (Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color));
+    p.spawn(words(&menu.title, 19.0, TITLE));
+    if !menu.subtitle.is_empty() {
+        p.spawn(words(&menu.subtitle, 14.0, MUTED));
+    }
+    p.spawn((
+        Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: px(CARD_GAP),
+            margin: UiRect::top(px(8)),
+            overflow: Overflow::scroll_x(),
+            ..default()
+        },
+        ScrollPosition(Vec2::new(menu.scroll, 0.0)),
+        CardStrip,
+    ))
+    .with_children(|strip| {
+        for (at, card) in menu.cards.iter().enumerate() {
+            strip
+                .spawn((
+                    Node {
+                        width: px(CARD_WIDTH),
+                        min_height: px(220),
+                        max_height: px(height),
+                        flex_shrink: 0.0,
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::all(px(12)),
+                        ..default()
+                    },
+                    skin.slot_node(at == menu.card),
+                ))
+                .with_children(|c| {
+                    c.spawn((words(&card.title, 16.0, TITLE), Node { flex_shrink: 0.0, ..default() }));
+                    // Takes the room that is left, so the buttons line up at the bottom.
+                    c.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, min_height: px(0), overflow: Overflow::clip(), ..default() })
+                        .with_children(|d| {
+                            for (heading, text) in &card.details {
+                                d.spawn((words(heading, 12.0, MUTED), Node { margin: UiRect::top(px(5)), flex_shrink: 0.0, ..default() }));
+                                d.spawn((words(text, 14.0, TEXT), Node { flex_shrink: 0.0, ..default() }));
+                            }
+                        });
+                    c.spawn(Node { height: px(8), flex_shrink: 0.0, ..default() });
+                    for i in card.options.clone() {
+                        button(c, menu.options[i].label.clone(), UiAction::MenuOption(i), 15.0, i == menu.selected, true);
+                    }
+                });
+        }
+    });
+    p.spawn((
+        Node { width: percent(100), height: px(6), margin: UiRect::vertical(px(8)), border_radius: BorderRadius::all(px(3)), ..default() },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+        Visibility::Hidden,
+    ))
+    .with_children(|bar| {
+        bar.spawn((
+            Node { position_type: PositionType::Absolute, height: percent(100), border_radius: BorderRadius::all(px(3)), ..default() },
+            BackgroundColor(TITLE),
+            CardThumb,
+        ));
+    });
+    let used = menu.cards.last().map_or(0, |c| c.options.end);
+    p.spawn(Node { flex_direction: FlexDirection::Row, ..default() }).with_children(|row| {
+        for (i, option) in menu.options.iter().enumerate().skip(used) {
+            button(row, option.label.clone(), UiAction::MenuOption(i), 15.0, false, false);
+        }
+    });
+}
+
+/// Scroll the cards sideways: the wheel, dragging, or moving to a card with the keys.
+#[allow(clippy::too_many_arguments)]
+pub fn scroll_cards(
+    wheel: Res<AccumulatedMouseScroll>,
+    motion: Res<AccumulatedMouseMotion>,
+    mut ui: ResMut<UiState>,
+    panel: Query<&Interaction, With<MenuPanel>>,
+    mut strip: Query<(&mut ScrollPosition, &ComputedNode), With<CardStrip>>,
+    mut thumb: Query<(&mut Node, &ChildOf), With<CardThumb>>,
+    mut bars: Query<&mut Visibility, Without<MenuPanel>>,
+    mut lit: Local<usize>,
+) {
+    let Some(menu) = ui.bypass_change_detection().menu.as_mut().filter(|m| !m.cards.is_empty()) else {
+        *lit = 0;
+        return;
+    };
+    let Ok((mut at, node)) = strip.single_mut() else { return };
+    let scale = node.inverse_scale_factor();
+    let (seen, all) = (node.size().x * scale, node.content_size().x * scale);
+    if seen <= 0.0 {
+        return; // just drawn, not laid out yet
+    }
+    let step = if wheel.unit == MouseScrollUnit::Line { 90.0 } else { 1.0 };
+    menu.scroll += (wheel.delta.x - wheel.delta.y) * step;
+    if panel.iter().any(|i| *i == Interaction::Pressed) {
+        menu.scroll -= motion.delta.x * scale;
+    }
+    if *lit != menu.card {
+        *lit = menu.card;
+        menu.reveal_card(seen);
+    }
+    menu.scroll = menu.scroll.clamp(0.0, (all - seen).max(0.0));
+    if at.x != menu.scroll {
+        at.x = menu.scroll;
+    }
+    if let Ok((mut node, bar)) = thumb.single_mut() {
+        let part = (seen / all.max(1.0)).min(1.0);
+        node.width = percent(part * 100.0);
+        node.left = percent(menu.scroll / all.max(1.0) * 100.0);
+        if let Ok(mut vis) = bars.get_mut(bar.parent()) {
+            set_visible(&mut vis, part < 0.999);
+        }
+    }
 }
 
 fn entry_key(e: &HistoryEntry) -> String {
@@ -3756,4 +4040,53 @@ fn quest_text(q: &QuestView) -> String {
         out.push(tr(&format!("Why it ended: {}", q.why)));
     }
     out.join("\n")
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    fn offer(id: &str, act: &str) -> CommissionOffer {
+        CommissionOffer { id: id.into(), line: id.into(), act: act.into(), label: act.into(), ..default() }
+    }
+
+    fn menu() -> Menu {
+        let mut m = Menu::new("", "");
+        let taken = CommissionOffer { more: vec![offer("drop", "drop")], ..offer("b", "deliver") };
+        for o in [offer("a", "buy"), taken, offer("c", "")] {
+            m.add_offer("Tom", &o);
+        }
+        m.add("Close", Command::Close);
+        m.start_cards(None);
+        m
+    }
+
+    #[test]
+    fn each_card_presses_only_its_own_buttons() {
+        let mut m = menu();
+        assert_eq!((m.card, m.selected), (0, 0));
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyD);
+        cards_input(&keys, &mut m);
+        assert_eq!((m.card, m.selected), (1, 1));
+        keys.reset_all();
+        keys.press(KeyCode::KeyS);
+        cards_input(&keys, &mut m);
+        assert_eq!(m.selected, 2, "give it up");
+        cards_input(&keys, &mut m);
+        assert_eq!(m.selected, 1, "round to the first again, never another card's");
+        m.light_card(2);
+        assert!(m.selected >= m.options.len(), "nothing to press on a card you can't act on");
+    }
+
+    #[test]
+    fn a_refreshed_list_stays_where_it_was_and_shows_the_lit_card() {
+        let mut before = menu();
+        before.light_card(2);
+        before.reveal_card(300.0);
+        assert_eq!(before.scroll, 2.0 * (CARD_WIDTH + CARD_GAP) + CARD_WIDTH - 300.0);
+        let mut m = menu();
+        m.start_cards(Some(&before));
+        assert_eq!((m.card, m.scroll), (2, before.scroll));
+    }
 }

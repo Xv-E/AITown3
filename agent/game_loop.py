@@ -533,7 +533,8 @@ class GameLoop:
         state.stuck_on = what
         target = str(wanted.get("target_entity") or "")
         if state.stuck_count >= REQUEST_AFTER and target.startswith("kind:"):
-            self._post_request(state, target[len("kind:"):], str(wanted.get("reason") or what))
+            self._post_request(state, target[len("kind:"):], str(
+                wanted.get("reason") or f"I keep trying to get some {target[len('kind:'):]} and can't find any"))
         if state.stuck_count >= STUCK_LIMIT and not self.force_mock and _llm_configured():
             row = self._person_flags(state) or {}
             if normalize_brain(row.get("brain")) == "routine":

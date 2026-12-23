@@ -208,6 +208,12 @@ def _build(world, me: str, other: str, location: str, text: str) -> Subgraph:
                    me=me, lim=lim):
         sg.add(r, "known")
 
+    # 她挂在委托板上求的：哪怕没见过哪里有，也能开口要
+    for r in _rows(world, "MATCH (c:Contract {kind: 'deliver', status: 'open', from: $me}) WHERE c.to <> $me "
+                   "RETURN DISTINCT c.item AS k LIMIT $lim", me=me, lim=lim):
+        if r.get("k"):
+            sg.add({"name": r["k"], "archetype": r["k"], "kind": r["k"], "portable": True}, "quest")
+
     # 对方话里点名的东西：按词点查（走名字索引），不扫全表
     words = _candidate_words(text)
     if words:

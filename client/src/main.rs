@@ -112,7 +112,7 @@ fn main() {
                 ui::history_wheel,
                 ui::update_prompt,
                 ui::update_toast,
-                ui::update_menu_panel,
+                (ui::scroll_cards, ui::update_menu_panel).chain(),
                 ui::update_toolbar,
                 ui::button_hover,
                 chat_window::update_chat_window,
@@ -193,13 +193,14 @@ fn auto_screenshot(
     if std::env::var("AITOWN_SCREENSHOT_BAG").is_ok() && !world.online && t > 5.0 {
         container::screenshot_bag(&mut world, &mut ui, &mut items, t > 5.5);
     }
-    // AITOWN_SCREENSHOT_MENU=relations | debug | settings | factions, "/1" opens its first entry too.
+    // AITOWN_SCREENSHOT_MENU=relations | requests | debug | settings | factions, "/1" opens its first entry too.
     if let Ok(which) = std::env::var("AITOWN_SCREENSHOT_MENU") {
         let (name, pick) = which.split_once('/').unwrap_or((which.as_str(), ""));
         if t > 5.0 && !*menu_opened {
             *menu_opened = true;
             ui.queued_action = match name {
                 "relations" => Some(ui::UiAction::Relations),
+                "requests" => Some(ui::UiAction::Requests),
                 "debug" => Some(ui::UiAction::DebugMenu),
                 "settings" => Some(ui::UiAction::SettingsMenu),
                 "factions" => Some(ui::UiAction::Factions),
@@ -208,6 +209,31 @@ fn auto_screenshot(
         }
         if pick == "1" && t > 6.5 && t < 6.6 {
             keys.press(KeyCode::Digit1);
+        }
+    }
+    // AITOWN_SCREENSHOT_PERSON=Mara: the menu on that person; "Mara/2" picks its second entry,
+    // then d = the next commission card, e = its first button ("Mara/2/d/e").
+    if let Ok(person) = std::env::var("AITOWN_SCREENSHOT_PERSON") {
+        let (name, pick) = person.split_once('/').unwrap_or((person.as_str(), ""));
+        if t > 5.0 && !*menu_opened {
+            *menu_opened = true;
+            ui.open_person_menu(&world, name);
+        }
+        for (i, digit) in pick.split('/').enumerate() {
+            let at = 5.6 + i as f32 * 0.5;
+            let key = match digit {
+                "1" => KeyCode::Digit1,
+                "2" => KeyCode::Digit2,
+                "3" => KeyCode::Digit3,
+                "d" => KeyCode::KeyD,
+                "e" => KeyCode::KeyE,
+                _ => continue,
+            };
+            if t > at && t < at + 0.1 {
+                keys.press(key);
+            } else if t >= at + 0.1 && t < at + 0.3 {
+                keys.release(key);
+            }
         }
     }
     // AITOWN_SCREENSHOT_PANEL=Name/page: the People panel open on that person and page.
