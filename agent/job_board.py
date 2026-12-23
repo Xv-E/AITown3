@@ -81,6 +81,15 @@ def offer_for(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def helping_with(world, who: str, kind: str) -> str:
+    """who 正在替谁弄这类东西：别人的这类委托 / 对话里答应的，在 who 名下还开着（决定去办 Fulfil request
+    就是接下了那张）。返回那人的名字（没有 = ""）。"""
+    kind = (kind or "").strip().lower()
+    if not who or not kind:
+        return ""
+    return next((r["poster"] for r in open_requests(world, exclude=who) if r["kind"] == kind and r["taker"] == who), "")
+
+
 def put_back(world, taker: str, rid: str) -> bool:
     """接了又不干了（玩家）：那张放回委托板，谁都能再接。不算违约。返回放没放回。"""
     import contracts
@@ -109,11 +118,11 @@ def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "",
          reward: Optional[int] = None, contract: str = "request") -> Optional[Dict[str, Any]]:
     """挂一张委托（同一人同一类已经有就不再挂）：一份还没人接的 deliver 契约。返回新挂的（或 None）。
     这是一种合约（agent/contract_types.py 的 request：谁送来、他付酬劳），由 contract_types.make 调来；
-    reward 不给就按 reward_for 算。"""
+    reward 不给就按 reward_for 算。正在替别人弄这类东西的不挂：那只是把别人的委托原样再挂一遍。"""
     import contracts
 
     kind = (kind or "").strip().lower()
-    if not kind or open_request(world, poster, kind):
+    if not kind or open_request(world, poster, kind) or helping_with(world, poster, kind):
         return None
     reward = reward_for(world, poster, kind) if reward is None else max(0, min(int(reward), _coins(world, poster)))
     todo = {"type": "deliver", "for": poster, "kind": kind, "what": kind, "why": str(reason or "")[:200],

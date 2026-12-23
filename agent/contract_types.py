@@ -263,6 +263,10 @@ def _post(world: Any, client: str, goal: List[Dict[str, Any]], *, now: float,
     kind = kinds[0]
     if not job_board.known_kind(world, kind):
         return None, f"There is no such thing as {kind} here to ask for"
+    helped = job_board.helping_with(world, client, kind)
+    if helped:
+        return None, (f"{kind} is what {helped} asked for; putting it back on the board won't get it. "
+                      f"Get {kind} yourself, or drop the to-do")
     got = job_board.post(world, client, kind, at=now, reason=why, reward=price, contract=DEAL)
     if got is None:
         return None, f"Your request for {kind} is already on the board"
