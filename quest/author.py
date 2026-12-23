@@ -227,9 +227,6 @@ def render_digest(d: WorldDigest) -> str:
 === Existing quests ===
 {quests}
 
-=== Story so far ===
-{d.story_arc or '(nothing notable yet)'}
-
 === Item archetypes you may spawn ===
 {archetypes}"""
 

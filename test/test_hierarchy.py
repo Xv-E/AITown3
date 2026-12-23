@@ -307,23 +307,19 @@ def test_the_upper_level_tries_without_drop_first_and_still_puts_things_down_whe
 
 # ---------- 一个大一点的镇子（26 个地点，真实内容：餐厅、村子、钓鱼、锁着的金库） ----------
 
-@pytest.mark.parametrize("scenario, steps", [
-    ("site needs 6 (2 Sawmill+4 Forest)", 22),  # 计数类：下层不排走路（常驻 ENHSP），一趟两处拿齐
-    ("stew pot (pantry + garden)", 9),
-    ("gold in locked vault (key at Pier)", 12),  # 锁着的门：拿钥匙、开锁由下层补
-])
-def test_a_bigger_town_plans_as_short_as_before_and_the_upper_level_stays_small(every_pack, scenario, steps):
+def test_a_bigger_town_plans_as_short_as_before_and_the_upper_level_stays_small(every_pack):
     import hierarchy as h
     from big_town import SCENARIOS, town
 
-    name, who, goal, kw = next(sc for sc in SCENARIOS if sc[0] == scenario)
+    # 计数类：下层不排走路（常驻 ENHSP），一趟两处拿齐（炖菜、锁着的金库见下面几个）
+    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("site needs 6"))
     _, ab, res, _ = h._upper(town(**kw), who, goal, set(), None)
     assert res["success"]
     # 两地的代价只在一个动作上（不是每个动作都按"每两处"展开：那样这里是几千行，上层慢好几倍）
     assert ab.problem.count("(= (") <= 400
     out = h.plan_two_level(town(**kw), who, goal)
     assert out.success, out.error
-    assert len(out.plan) == steps
+    assert len(out.plan) == 22
 
 
 def test_people_no_action_can_use_dont_become_stops_of_the_upper_level(every_pack):

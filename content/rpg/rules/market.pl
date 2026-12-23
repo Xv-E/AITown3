@@ -100,6 +100,8 @@ after(Event, E) :-
     (   listed(Who, K, E)
     ;   format(atom(T), "Put ~w up for sale", [K]), E = _{op: note, text: T}
     ).
+% 世界刚建好（director/builder.py）：手上有货的商人一开门就在卖，不用等到第一个整点（没开模拟时永远等不到）
+after(open_shops, E) :- unlisted(P, K), listed(P, K, E).
 
 % ---------------------------------------------------------------------
 % 商人想做的事、提示词、导演面板

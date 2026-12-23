@@ -167,7 +167,7 @@ class TestWorldTemplates(unittest.TestCase):
 
     def test_the_diner_is_the_default_world(self):
         self.assertEqual(default_world_id(), "diner")
-        self.assertEqual([w["id"] for w in list_worlds()], ["diner", "lab_journey", "lab_survival", "tiled_demo"])
+        self.assertEqual([w["id"] for w in list_worlds()], ["diner", "lab_commissions", "lab_journey", "lab_survival", "tiled_demo"])
 
     def test_a_world_is_read_with_its_own_packs_whatever_is_loaded(self):
         """在游戏里从别的世界切过来：鱼塘还是鱼塘（跑出来的毛病：没了类型，被当成普通东西捡走）。"""

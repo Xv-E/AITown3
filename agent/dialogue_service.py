@@ -607,22 +607,10 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
             heart = f"{heart}\n{line}" if heart else line
     except Exception as e:
         logger.debug("context rules failed: %s", e)
-    # 剧情：心事，以及 Storyteller 派来找对方说的事 / 要的东西
-    ask_item = None
-    try:
-        from storyteller import story_context
-
-        story, ask_item = story_context(world, me, other)
-    except Exception:
-        story = ""
-    if story:
-        heart = f"{heart}\n{story}" if heart else story
     favor = ""
     try:
         if not _is_player(world, me):
             options = local_subgraph(world, me, other).options()
-            if ask_item and ask_item not in options:
-                options = [ask_item] + options
             if options:
                 favor = favor_prompt_block(options)
     except Exception:
@@ -1114,15 +1102,6 @@ def _checked_favor(world, favor: Optional[Dict[str, str]], speaker: str, listene
         return favor
     want = favor.get("item") or ""
     item = local_subgraph(world, speaker, listener).option_for(want)
-    if not item and os.environ.get("AITOWN3_STORYTELLER", "1") != "0":
-        try:
-            from storyteller import story_context
-
-            ask_item = story_context(world, speaker, listener)[1]
-        except Exception:  # noqa: BLE001
-            ask_item = None
-        if ask_item and str(ask_item).lower() == want.lower():
-            item = ask_item  # Storyteller 派来要的东西也算在她清单上
     return {**favor, "item": item} if item else None
 
 
@@ -1262,6 +1241,7 @@ def situation_brief(world, name: str, topic: str = "") -> str:
             lines.append(f"You meant to {intents.text(it)} but can't yet: {intents.short(it)}. "
                          f"If it fits the talk you may bring it up{ask}.")
         about.append(intents.text(it))
+    lines.extend(_selling_brief(world, name))
     around = surroundings_brief(world, name, " ".join(a for a in about if a))
     if around:
         lines.append(around)
@@ -1275,6 +1255,21 @@ def situation_brief(world, name: str, topic: str = "") -> str:
     if health:
         lines.append(health)
     return "\n".join(lines)
+
+
+def _selling_brief(world, name: str) -> List[str]:
+    """她卖什么、多少钱：玩家当面要买，她报得出真价钱。"""
+    try:
+        import commissions
+
+        rows = world.run_query("MATCH (p:Person) WHERE coalesce(p.is_player, false) OR p.role = 'player' "
+                               "RETURN p.name AS n LIMIT 1") or []
+        me = str(rows[0].get("n") or "") if rows else ""
+        goods = commissions.for_sale(world, me, name) if me and me != name else []
+    except Exception as e:  # noqa: BLE001
+        logger.debug("selling brief failed: %s", e)
+        return []
+    return ["You sell: " + ", ".join(f"{g['kind'].replace('_', ' ')} ({g['price']} cash each)" for g in goods) + "."] if goods else []
 
 
 def sold_here(world, name: str) -> List[Dict[str, Any]]:
@@ -1552,6 +1547,8 @@ def _build_dialogue_prompt(
         clue = clue[:600] + "…"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
+    # 格式里也得有 favor：只在上面说一句，模型照着格式填就把它漏了，求助落不成任务
+    favor_field = ',"favor":null' if favor_block else ""
     return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in ({_speech_language()} if unsure).
 {so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
 {face_to_face(speaker_a)}
@@ -1571,7 +1568,7 @@ Memory hints: {hints}
 {limits_block}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","promise":"","price":0,"will_do":[]}}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","promise":"","price":0,"will_do":[]{favor_field}}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
@@ -2521,6 +2518,25 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
         _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
 
 
+def _posted_for(world, giver: str, item: str) -> Optional[Dict[str, Any]]:
+    """giver 在委托板上挂着、还没人接的那张，要的就是 item。"""
+    try:
+        from job_board import offer_for
+        from todos import _kind
+
+        return offer_for(world, giver, item.lower()) or offer_for(world, giver, _kind(world, item))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("posted request lookup failed: %s", e)
+        return None
+
+
+def _tell_commission(dialogue: Dict[str, Any], giver: str, item: str, pay: int = 0) -> None:
+    """聊天框里的灰字：他求你的这件事在他的 Commissions 里。"""
+    thing = str(item).replace("_", " ")
+    note = f"Commission: {giver} needs {thing}" + (f" - pays {pay} cash" if pay else "")
+    dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), note) if x)
+
+
 def _apply_heart_outcomes(
     world,
     memory,
@@ -2543,6 +2559,10 @@ def _apply_heart_outcomes(
         favor = dialogue.get(key)
         if not favor:
             continue
+        posted = _posted_for(world, giver, str(favor.get("item") or ""))
+        if posted:  # 他已经挂在委托板上了：就是那一件，别再另记一个没有酬劳的
+            _tell_commission(dialogue, giver, posted["kind"], int(posted.get("pay") or 0))
+            continue
         try:
             quest = register_favor(world, giver, helper, favor, location=location)
         except Exception as e:
@@ -2550,13 +2570,9 @@ def _apply_heart_outcomes(
             quest = None
         if not quest:
             continue
-        try:
-            from storyteller import on_favor_registered
-
-            on_favor_registered(world, giver, helper, favor, quest)
-        except Exception as e:  # noqa: BLE001
-            logger.debug("story favor link failed: %s", e)
         dialogue.setdefault("quests_created", []).append(quest)
+        if _is_player(world, helper):
+            _tell_commission(dialogue, giver, favor["item"])
         if memory is None:
             continue
         why = favor.get("why") or ""

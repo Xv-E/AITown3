@@ -694,7 +694,6 @@ sees(W, P)                         % W 看得见 P（引擎的感知；规则问
 | `want(Me, Goal)` | 排 NPC 的目标时（和日程一起） | 想做的事：`goal`、`target`、`reason`、`priority`、`source`，如商店缺货去补货 |
 | `context(Me, Text)` / `context(Me, Other, Text)` | 写 NPC 的决策提示词 / 和 Other 对话的提示词时 | 加几行处境、关系，如属于哪些群体、欠了多少保护费 |
 | `panel(Viewer, Name, Card)` | 界面要一块面板时（如 `economy`、`market`） | 一个 dict，原样交给客户端 |
-| `plea(Dict)` | Storyteller 找剧情素材时 | 谁有难处、要什么：`who`、`need`（物品类别）、`severity`、`title`、`why`、`arc`、`stakes`、`note`、`people`、`reward` |
 | `forecast(Event, Text)` | NPC 决策前，对眼前的东西 | 给 NPC 的提示，原样放进提示词 |
 | `react(Me, Choice)` | 每个 NPC 大约每秒一次（正在做事时给 `busy_since(Me, T)`） | 要不要丢下手上的事马上行动：`goal`、`target`、`why`、`text`、`plan`（`[[能力名, [参数...]], ...]`，引擎换成动作名） |
 | `hostility(A, B, Why)` + `label/2` + `explain/4` | 战斗、界面、提示词判断敌对 | A 为什么敌视 B；标签给程序用，解释给提示词 / 界面 |

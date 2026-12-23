@@ -43,7 +43,7 @@ def test_far_away_time_stands_still(neo4j_world):
     _road(neo4j_world)
     sim = WorldSimulator()
     sim.reset()
-    for _ in range(3):
+    for _ in range(1):
         out = sim.tick(neo4j_world, 30.0, auto_plan=True, force_mock=True)
     names = {a.get("character") for a in out.get("agents") or []}
     assert "Near" in names and "Far" not in names

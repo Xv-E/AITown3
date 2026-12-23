@@ -74,8 +74,6 @@ def entry_line(entry: Dict[str, Any], viewer: str, world: Any = None) -> str:
         return f"News: {entry.get('text')}"
     if kind == "tool":
         return TOOL_LINES.get(str(entry.get("tool") or ""), "Looked something up") + "."
-    if kind == "story":
-        return f"Had a thought / heard a rumour: {entry.get('text')}"
     if kind == "conflict":
         text = str(entry.get("text") or "")
         m = re.match(r"Lost (\S+) to (\S+)", text)

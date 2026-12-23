@@ -90,6 +90,19 @@ def helping_with(world, who: str, kind: str) -> str:
     return next((r["poster"] for r in open_requests(world, exclude=who) if r["kind"] == kind and r["taker"] == who), "")
 
 
+def put_back(world, taker: str, rid: str) -> bool:
+    """接了又不干了（玩家）：那张放回委托板，谁都能再接。不算违约。返回放没放回。"""
+    import contracts
+
+    for c in contracts.deliveries(world):
+        if c.get("cid") == rid and c.get("owed_by") == taker and c.get("source") == "board":
+            for k in ("owed_by", "status", "taken_t"):
+                c.pop(k, None)
+            contracts.put(world, contracts.OFFER, c, key=f"{c['for']}|{c['kind']}")
+            return True
+    return False
+
+
 def fair_reward(world, kind: str) -> int:
     """像样的酬劳：市价 × 1.2（不看谁出）。"""
     return max(1, round(_price(world, kind) * REWARD_MARKUP))
@@ -208,6 +221,8 @@ def requests_view(world, viewer: str = "") -> List[Dict[str, Any]]:
             v=viewer,
         ) or []:
             held[r["k"]] = r["items"]
+    import commissions
+
     out = []
     for req in recent_requests(world, 20):
         out.append({
@@ -219,6 +234,8 @@ def requests_view(world, viewer: str = "") -> List[Dict[str, Any]]:
             "reason": req.get("reason") or "",
             "taker": req.get("taker") or "",
             "note": req.get("note") or "",
+            # 点开看的详情和能做的事（和点人 → Commissions 里的那一条一样）；做不了什么的没有
+            "offer": commissions.request_row(world, viewer, req) if viewer and req.get("status") == "open" else None,
             "you_have": [pretty(i) for i in held.get(req["kind"], [])],
             "line": f"{pretty(req['poster'])} needs {req['kind']}"
                     + (f" - pays {int(req.get('reward') or 0)} cash" if req.get("reward") else " - no pay, just a favour"),

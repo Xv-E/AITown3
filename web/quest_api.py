@@ -1,5 +1,5 @@
 """
-任务线接口（导演第二版）。server.py 只负责 include_router；世界和剧情走向通过参数注入，
+任务线接口。server.py 只负责 include_router；世界通过参数注入，
 这里不 import server，避免循环依赖。
 
     GET  /api/questlines          现有任务线和进度
@@ -28,7 +28,7 @@ class ApplyRequest(BaseModel):
     patch: Optional[Dict[str, Any]] = None
 
 
-def make_router(get_world: Callable[[], Any], story_arc: Callable[[], str]) -> APIRouter:
+def make_router(get_world: Callable[[], Any]) -> APIRouter:
     router = APIRouter(prefix="/api/questlines", tags=["questlines"])
     last: Dict[str, Any] = {}
     lock = threading.Lock()  # 同时只写一条，免得两次 apply 撞名
@@ -45,12 +45,12 @@ def make_router(get_world: Callable[[], Any], story_arc: Callable[[], str]) -> A
 
         world = get_world()
         result = await asyncio.to_thread(
-            draft_questline, world, req.theme, story_arc=story_arc(), complete=req.complete
+            draft_questline, world, req.theme, complete=req.complete
         )
         body = _result_body(result)
         if result.ok:
             last["patch"] = result.patch.to_dict()
-        from director_view import draft_summary
+        from questline_view import draft_summary
 
         body["summary"] = draft_summary(body)
         return body
