@@ -12,7 +12,8 @@
   Talk   去找某人说话（target_entity = 人；topic = 想问 / 想告诉他什么）
   Fight  跟某人打（target_entity = 人）
 
-  Do to-do / Drop to-do   待办清单上做哪一件 / 放下哪一件（args = [序号]），不是目标，是对清单的操作
+  Do to-do / Set aside to-do / Drop to-do   待办清单上做哪一件 / 先不管哪一件 / 放弃哪一件（args = [序号]），
+                          不是目标，是对清单的操作
 
 to_internal 把它换成规划器、待办、规则认的老写法（Go to location、Collect item、Fulfil request……），
 后面的代码不用改。老写法大模型写了也照收（原样交下去）。
@@ -24,9 +25,9 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 GO, GET, USE, DO, TALK, FIGHT = "Go", "Get", "Use", "Do", "Talk", "Fight"
-DO_TODO, DROP_TODO = "Do to-do", "Drop to-do"
+DO_TODO, DROP_TODO, ASIDE_TODO = "Do to-do", "Drop to-do", "Set aside to-do"
 GOALS = (GO, GET, USE, DO, TALK, FIGHT)
-LIST_OPS = (DO_TODO, DROP_TODO)
+LIST_OPS = (DO_TODO, ASIDE_TODO, DROP_TODO)
 ACHIEVE = "Achieve"  # 规划器的条件目标（几件东西）：不让大模型直接写，Get 换过去
 
 # 决策 JSON 里除了 final_goal / target_entity / args / method 之外，这几个目标会用到的字段
@@ -63,7 +64,10 @@ DEFINITIONS: Dict[str, DecisionGoal] = {
     FIGHT: DecisionGoal(FIGHT, "fight someone (target_entity)", '{"final_goal":"Fight","target_entity":"Guard"}'),
     DO_TODO: DecisionGoal(DO_TODO, "do one item on Your To-Do List: args [its number]",
                           '{"final_goal":"Do to-do","args":["2"]}'),
-    DROP_TODO: DecisionGoal(DROP_TODO, "give up a promise on Your To-Do List: args [its number], say why in "
+    ASIDE_TODO: DecisionGoal(ASIDE_TODO, "stop thinking about an item on Your To-Do List for now, without giving it "
+                                         "up: args [its number], say why in reasoning; Do to-do picks it up again",
+                             '{"final_goal":"Set aside to-do","args":["3"]}'),
+    DROP_TODO: DecisionGoal(DROP_TODO, "give up a promise or an idea of your own on Your To-Do List: args [its number], say why in "
                                        "reasoning (your work can't be dropped)",
                             '{"final_goal":"Drop to-do","args":["1"]}'),
 }

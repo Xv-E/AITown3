@@ -42,6 +42,7 @@ ACTION_GOALS = frozenset({
     "Do",
     "Perform action",
     "Do to-do",
+    "Set aside to-do",
     "Drop to-do",
     "Order",
 })

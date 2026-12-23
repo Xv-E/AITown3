@@ -37,6 +37,7 @@ class FeasibilityResult:
     engine: str = ""
     gaps: List[Dict[str, Any]] = field(default_factory=list)  # 做不成时缺的那几环（goal_planner.PlanResult.gaps）
     ledger: Optional[Any] = None  # 计划的得失（goal_planner.PlanResult.ledger）
+    outline: List[str] = field(default_factory=list)  # 先去远处看看时，到了以后大致做什么
 
 
 def _entity_exists(world: "Neo4jWorld", name: str, label: str) -> bool:
@@ -466,6 +467,7 @@ def assess_goal(
         plan=list(plan_result.plan),
         engine=plan_result.engine,
         ledger=getattr(plan_result, "ledger", None),
+        outline=list(getattr(plan_result, "outline", None) or []),
     )
 
 

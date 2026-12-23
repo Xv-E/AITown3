@@ -67,7 +67,7 @@ class PromptBuilder:
         todo = self._get_todos_text(agent, sim_time=sim_time)
         if todo:
             parts += [
-                "=== Your To-Do List (promises you made, your shifts, and your work) ===",
+                "=== Your To-Do List (promises you made, your shifts, your work, and your own ideas) ===",
                 todo,
                 "These stay on your list until they are done: a promise until the thing is in their hands or the "
                 "deed is done, work until it is seen to. To do one, choose final_goal \"Do to-do\" with args "
@@ -75,6 +75,8 @@ class PromptBuilder:
                 "whether something of your own comes before them, is up to you. Nothing drops off by itself: if you "
                 "won't keep a promise any more (too long ago, it no longer matters, it can't be done), choose "
                 "\"Drop to-do\" with args [its number] and say why in reason. Your work can't be dropped. "
+                "To leave something for later without giving it up (too far, too tired, no money yet), choose "
+                "\"Set aside to-do\"; what you asked others to do for it goes on. "
                 "A shift (where your day says to be, and when) leaves the list once you are there; "
                 "it is up to you whether you go. "
                 "A to-do \"booked at\" a day and time is to be done then, not before: until it says otherwise, "
@@ -83,6 +85,18 @@ class PromptBuilder:
                 "more to you and drop the other, saying why.",
                 "",
             ]
+            if "can't yet, " in todo:
+                parts += [
+                    "For the ones that say \"can't yet\" something is missing (where a thing is, a way there, "
+                    "something to learn first). Go find it: explore a place you haven't been, ask someone who may "
+                    "know, read or learn. As soon as it becomes possible you will pick it back up by yourself; "
+                    "don't choose it again now. "
+                    "If what's missing is a thing, you can also have someone get it for you: choose \"Get\" with "
+                    "method \"ask\" and \"from\" the person to ask (you go and ask them), or no \"from\" "
+                    "to post it on the job board (whoever brings it gets paid from your money). "
+                    "If someone is already getting it for you, wait for them.",
+                    "",
+                ]
         owed = self._get_owed_text(agent, sim_time=sim_time)
         if owed:
             parts += [
@@ -90,20 +104,6 @@ class PromptBuilder:
                 owed,
                 "These are facts: who came when, who left, who gave up and why. How you take it is up to you "
                 "(say something, let it go, stop counting on them).",
-                "",
-            ]
-        stuck = self._get_intents_text(agent)
-        if stuck:
-            parts += [
-                "=== Things You Mean To Do But Can't Yet ===",
-                stuck,
-                "Something is missing for these (where a thing is, a way there, something to learn first). "
-                "Go find it: explore a place you haven't been, ask someone who may know, read or learn. "
-                "As soon as it becomes possible you will pick it back up by yourself; don't choose it again now. "
-                "If what's missing is a thing, you can also have someone get it for you: choose \"Get\" with "
-                "method \"ask\" and \"from\" the person to ask (you go and ask them), or no \"from\" "
-                "to post it on the job board (whoever brings it gets paid from your money). "
-                "If someone is already getting it for you, wait for them.",
                 "",
             ]
         heart = self._get_heart_text(agent)
@@ -225,17 +225,6 @@ Respond with a JSON object:
         if shops:
             lines.append("To buy something, choose Get with that item; traders also buy what you make.")
         return "\n".join(lines)
-
-    def _get_intents_text(self, agent: "AgentProfile") -> str:
-        """卡住的打算（intents.py）：缺什么，先去补。"""
-        if self.world is None:
-            return ""
-        try:
-            from intents import lines
-
-            return "\n".join(lines(self.world, agent.name))
-        except Exception:
-            return ""
 
     def _get_owed_text(self, agent: "AgentProfile", *, sim_time: Optional[float] = None) -> str:
         """别人欠她的（契约，contracts.py）：答应了她什么、办得怎么样。"""
@@ -621,7 +610,6 @@ Respond with a JSON object:
     def _recall_query(self, agent: "AgentProfile") -> str:
         """眼下在想的事：目标、上一级目标、卡住的打算、触发原因、刚听到的话。"""
         bits = [getattr(agent, k, "") or "" for k in ("goal", "parent_goal", "_trigger_context", "_recent_talk")]
-        bits.append(self._get_intents_text(agent))
         bits.append(self._get_todos_text(agent))
         return " ".join(str(b) for b in bits if b)
 

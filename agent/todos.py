@@ -1,10 +1,14 @@
 """
-待办：NPC 手上该办的事，记在自己身上，直到办成或者明确放弃。四种：
+待办：NPC 手上该办的事，记在自己身上，直到办成或者明确放弃。五种：
   答应别人的（deliver）：替他弄一样东西交给他（for / kind）——对话里答应的，或接下的委托板上的委托（带酬劳 pay）
   答应别人的事（task）：替他做一件事，任何决策能选的目标（去哪、读什么、照料地、用什么……）（for / goal）
   分内的杂务（chore）：职业在乎的事没做到（储物处没饭、地要照料），由内容规则 chore/2 列出来
   日程上的班（shift）：几点到几点该在哪儿（Person.routine 的一段），可以写是对谁的约定（for）；
     去不去、晚不晚由她定（也能 Drop 说不去），代码只记几点到的、没去的
+  自己的念头（own：没有对方的 task，intents.py）：想做、现在一下子做不完的事——缺线索、在等人、要去远处；
+    等到了再展开成计划接着做（deps.py 的 blocked_by）
+不会过期。现在不想管的可以先放下（"Set aside to-do"，aside）：不占心思、不会自己接着做，想起来了再拿起来（"Do to-do"）；
+已经托给别人的约定照常进行。
 清单不排轻重：先办哪件、要不要先顾自己，由大模型决策时看着清单自己定（"Do to-do" + 序号）。
 放不放弃也由它定（"Drop to-do" + 序号，说为什么）：代码不设期限，清单上写着每件答应了多久。
 
@@ -46,6 +50,10 @@ MAX_TODOS = 8
 GOAL = "Fulfil request"
 DO_TODO = "Do to-do"
 DROP_TODO = "Drop to-do"
+ASIDE_TODO = "Set aside to-do"
+OWN_KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions", "topic")
+MAX_WISHES = 5  # 自己的念头同时惦记几件；再多就提醒她放下一件，到两倍了替她放下最久的（只是放下，不会丢）
+SHOW_ASIDE = 5  # 先放下的列几件
 # 物品是不是这类：item_kind 或 archetype（同 job_board.IS_KIND）
 IS_KIND = "(toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)"
 
@@ -88,9 +96,18 @@ def is_deliver(todo: Dict[str, Any]) -> bool:
     return todo.get("type") == "deliver" or (not todo.get("type") and bool(todo.get("for") and todo.get("kind")))
 
 
+def is_own(todo: Dict[str, Any]) -> bool:
+    """她自己的念头（不是答应谁的，也不是为别的待办补的一步）。"""
+    return is_task(todo) and bool(todo.get("own"))
+
+
 def listed(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """清单上给她看、按序号点的那些：到了岗 / 说了不去的班不再列（留着只为到点收尾）。"""
-    return [t for t in items if not (is_shift(t) and (t.get("arrived") or t.get("dropped")))]
+    """清单上给她看、按序号点的那些：到了岗 / 说了不去的班不再列（留着只为到点收尾），
+    去远处的一段路写在上一级那条里。先放下的排在最后。"""
+    shown = [t for t in items if not (is_shift(t) and (t.get("arrived") or t.get("dropped")))
+             and t.get("source") != "leg"]
+    return [t for t in shown if not t.get("aside")] + sorted(
+        (t for t in shown if t.get("aside")), key=lambda t: -float(t["aside"].get("t") or 0))
 
 
 def goal_key(goal: Dict[str, Any]) -> str:
@@ -104,6 +121,8 @@ def goal_key(goal: Dict[str, Any]) -> str:
 def key(todo: Dict[str, Any]) -> str:
     if is_chore(todo):
         return f"chore|{todo.get('key')}"
+    if is_own(todo):
+        return own_key(todo["goal"])
     if is_task(todo):
         tail = f"|{todo['deal']}#{todo.get('term')}" if todo.get("deal") else ""
         return f"task|{todo.get('for')}|{goal_key(todo['goal'])}{tail}"
@@ -112,6 +131,11 @@ def key(todo: Dict[str, Any]) -> str:
     if todo.get("deal"):  # 约定里的一条：跟别的答应分开算（同一样东西可以是两笔约定）
         return f"{todo.get('for')}|{todo.get('kind')}|{todo['deal']}#{todo.get('term')}"
     return f"{todo.get('for')}|{todo.get('kind')}"
+
+
+def own_key(goal: Dict[str, Any]) -> str:
+    """自己的念头认作同一件的写法（比 goal_key 多一个 interact_action）。"""
+    return f"own|{goal_key(goal)}|{goal.get('interact_action') or ''}".lower()
 
 
 def text(todo: Dict[str, Any]) -> str:
@@ -135,6 +159,9 @@ def memory_note(todo: Dict[str, Any], *, done: bool, why: str = "") -> str:
     if is_shift(todo):
         what = f" to {todo['activity']}" if todo.get("activity") else ""
         line = f"I was at {todo.get('location')}{what}." if done else f"I didn't go to {todo.get('location')}{what}."
+    elif is_own(todo):
+        what = todo.get("text") or goal_key(todo["goal"])
+        line = f"I did what I had set out to do: {what}." if done else f"I gave up on what I had set out to do: {what}."
     elif is_task(todo) and not who:
         what = todo.get("text") or goal_key(todo["goal"])
         line = f"I did {what}, to get on with something else." if done else f"I gave up on {what}."
@@ -156,7 +183,7 @@ def _valid(t: Any) -> bool:
     return isinstance(t, dict) and bool(
         (is_deliver(t) and t.get("for") and t.get("kind"))
         or (is_chore(t) and t.get("key") and isinstance(t.get("goal"), dict))
-        or (is_task(t) and (t.get("for") or t.get("parent_todo")) and isinstance(t.get("goal"), dict))
+        or (is_task(t) and (t.get("for") or t.get("parent_todo") or t.get("own")) and isinstance(t.get("goal"), dict))
         or (is_shift(t) and t.get("key") and t.get("location") and isinstance(t.get("goal"), dict)))
 
 
@@ -370,8 +397,7 @@ def add_self_task(world: Any, who: str, goal: Dict[str, Any], *, now: float, why
         return None
     from decision_goals import phrase
 
-    goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions", "interact_action", "topic")
-            if goal.get(k)}
+    goal = {k: goal[k] for k in OWN_KEYS if goal.get(k)}
     todo = {"type": "task", "for": "", "goal": goal, "text": phrase(goal)[:80], "why": str(why or "")[:200],
             "since": float(now), "source": "bridge"}
     todo.update(extra or {})
@@ -381,6 +407,52 @@ def add_self_task(world: Any, who: str, goal: Dict[str, Any], *, now: float, why
     items.append(todo)
     save(world, who, items)
     return todo
+
+
+# ---------- 先放下 / 再拿起来 ----------
+
+def set_aside(world: Any, who: str, args: List[Any], *, now: float, why: str = "",
+              shown: Optional[List[Dict[str, Any]]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+    """决策里的 "Set aside to-do"、args=[序号]：先不管这件。返回 (放下的那条, 放不下的原因)。"""
+    items = load(world, who)
+    t = _numbered(shown if shown is not None else listed(items), args)
+    if t is None or not any(key(x) == key(t) for x in listed(items)):
+        return None, f"no such to-do: {args}"
+    if is_chore(t) or is_shift(t):
+        return None, f"{text(t)} can't be set aside"
+    return put_aside(world, who, key(t), now=now, why=why), ""
+
+
+def put_aside(world: Any, who: str, todo_key: str, *, now: float, why: str = "") -> Optional[Dict[str, Any]]:
+    """放下这一条：她自己为它补的步子、走到一半的路不要了（再拿起来时重新想）；托给别人的约定不动。"""
+    import deps
+
+    for x in load(world, who):
+        if x.get("parent_todo") == todo_key:
+            close(world, who, key(x))
+    items = load(world, who)
+    t = next((x for x in items if key(x) == todo_key), None)
+    if t is None:
+        return None
+    deps.without(t, deps.LEG, "bridge")
+    t["aside"] = {"t": float(now), "why": str(why or "")[:200]}
+    save(world, who, items)
+    return t
+
+
+def take_back(world: Any, who: str, todo_key: str) -> bool:
+    """她又想做这件了：不再算放下的，之前去过哪里、卡在哪也不拦着（重新试一次）。返回原来是不是放下的。"""
+    import deps
+
+    items = load(world, who)
+    t = next((x for x in items if key(x) == todo_key), None)
+    if t is None or not (t.get("aside") or t.get("tried") or deps.clue(t)):
+        return False
+    was = bool(t.pop("aside", None))
+    t.pop("tried", None)
+    deps.without(t, deps.CLUE)
+    save(world, who, items)
+    return was
 
 
 # ---------- 对话里答应做的事（will_do）→ 决策目标 ----------
@@ -527,6 +599,8 @@ def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capabil
     done = []
     now = _now(world)
     for t in items:
+        if is_own(t) and t["goal"].get("goal") not in (*_PLACE_GOALS, "Perform action"):
+            continue  # 想要的结果，不是一个动作：计划做完了才算（game_loop._drop_done_intent）
         if is_task(t) and not t.get("done") and not too_early(t, now) \
                 and _matches(t["goal"], str(action or ""), args, capability):
             t["done"] = True
@@ -839,19 +913,25 @@ def prep_goal(todo: Dict[str, Any], who: str) -> Optional[Dict[str, Any]]:
 
 def prep_now(world: Any, who: str, todo: Dict[str, Any], now: Optional[float]) -> Optional[Dict[str, Any]]:
     """现在该去备的那件（还没到交的时候、离交不到 PREP_HOURS、手上还没备齐）；不用备返回 None。"""
+    import deps
+
     goal = prep_goal(todo, who)
     at = due_at(todo)
     if goal is None or now is None or not too_early(todo, now) or float(now) < at - _hours(PREP_HOURS):
         return None
-    if todo.get("waiting") or todo.get("blocked_by") or _conditions_hold(world, goal["conditions"]):
+    if todo.get("waiting") or todo.get("aside") or deps.blocked(todo) or _conditions_hold(world, goal["conditions"]):
         return None
     return goal
 
 
 def doable_now(todo: Dict[str, Any], now: Optional[float] = None) -> bool:
+    import deps
+
+    if todo.get("aside"):
+        return False  # 先放下了
     if too_early(todo, now):
         return False  # 约好了几点办的，还没到点
-    if todo.get("waiting") or todo.get("blocked_by"):
+    if todo.get("waiting") or deps.blocked(todo):
         return False  # 约定里还没轮到的一条（对方那几条先办）；在等托出去的 / 别人答应的 / 自己先补的那一步
     if is_task(todo):
         return not todo.get("done")
@@ -865,7 +945,8 @@ def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
     from combat import now as _now
 
     now = _now(world)
-    items = [t for t in load(world, who) if doable_now(t, now)]
+    # 自己的念头、去远处的一段路不在这里：intents.resume 接着展开
+    items = [t for t in load(world, who) if doable_now(t, now) and not is_own(t) and t.get("source") != "leg"]
     out = []
     for t in load(world, who):  # 约好几点交的东西：还没到点，先去备
         prep = prep_now(world, who, t, now)
@@ -894,11 +975,13 @@ def _numbered(items: List[Dict[str, Any]], args: List[Any]) -> Optional[Dict[str
 def pick(world: Any, who: str, args: List[Any], *, shown: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """决策里的 "Do to-do"、args=[序号]：换成清单上那一条的目标（对不上返回 None）。
     shown：大模型看到的那份清单（序号按它算；同一拍里先放下了一条，后面的序号也不会错位）。"""
+    import deps
+
     t = _numbered(shown if shown is not None else listed(load(world, who)), args)
     from combat import now as _now
 
     if t is None or not any(key(x) == key(t) for x in listed(load(world, who))) or t.get("waiting") \
-            or t.get("blocked_by"):
+            or deps.blocked(t):
         return None
     if too_early(t, _now(world)):
         prep = prep_now(world, who, t, _now(world))  # 交的时候还没到：能做的是先备好
@@ -1040,16 +1123,26 @@ def schedule_lines(world: Any, who: str, *, now: float, until: Optional[float] =
 
 def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
     """决策提示词：清单上的事，带序号；答应别人的写上答应了多久（放不放弃她自己看着办）。"""
+    import deps
+    import intents
+
     out = []
     items = load(world, who)
     shown = listed(items)
+    owed = intents.helpers(world, who) if any(deps.clue(t) for t in shown) else []
+    aside = [f"{n}. {text(t)}" + (f" ({t['aside']['why']})" if t["aside"].get("why") else "")
+             for n, t in enumerate(shown, 1) if t.get("aside")]
     for n, t in enumerate(shown, 1):
+        if t.get("aside"):
+            continue
         label = text(t)
         head = f"{n}. {label[0].upper()}{label[1:]}"
         if is_shift(t):
             tail = f" ({shift_when(t, now)})"
         elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
+        elif is_own(t):
+            tail = " (your own idea" + (f": {t['why']}" if t.get("why") else "") + ")"
         elif due_at(t) is not None and not t.get("for"):
             tail = f" ({when_text(t, now)})"
         elif not t.get("for"):
@@ -1067,13 +1160,17 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
             elif t.get("at_said"):
                 tail += f" — they wanted it \"{t['at_said']}\" (no clock time set: judge it yourself)"
         tail += _clash_text(world, who, t, shown, now, items)
-        if t.get("blocked_by"):
-            import deps
-
+        tail += intents.tail(world, who, t, owed)
+        if deps.blocked(t):
             tail += f" — waiting on: {deps.wait_lines(world, who, t)}"
             if int(t.get("bridge_fails") or 0) >= deps.MAX_FAILS:
                 tail += f" (tried {t['bridge_fails']} ways that fell through)"
         out.append(head + tail)
+    if aside:
+        more = f"; and {len(aside) - SHOW_ASIDE} more" if len(aside) > SHOW_ASIDE else ""
+        out.append(f"Set aside for now: {'; '.join(aside[:SHOW_ASIDE])}{more}")
+    if sum(1 for t in shown if is_own(t) and not t.get("aside")) > MAX_WISHES:
+        out.append("That is more ideas of your own than you can keep in mind: set one aside.")
     return out
 
 

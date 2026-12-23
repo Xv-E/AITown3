@@ -2,7 +2,11 @@
 依赖：一件事要等另一件办成才接着做。只有一种记法——待办上的一条 blocked_by 一串"它在等的东西"：
 
   {"deal": id}   一笔约定（她托出去的：sub；别人答应给她的：promise）
-  {"todo": key}  她自己的一条待办（为补上缺的一环自己先去办的小目标：bridge，from = to = 她）
+  {"todo": key}  她自己的一条待办（为补上缺的一环自己先去办的小目标：bridge，from = to = 她；
+                 去远处的一段路：leg，到了那里再把上一级展开成下一段）
+  {"clue": 指纹, missing, gaps}  线索：现在还规划不出来，缺什么（intents.park 记的）
+
+前两种是硬的（blocked：等到了才能接着做）；leg 和 clue 是软的：随时可以按眼下的情况重新展开（intents.resume）。
 
 谁在等什么，存在等的那条待办上（todo["blocked_by"]）；被等的那笔约定上记着它是为谁办的（deal["parent"]：
 {who, todo, deal, term}），任务面板按它把子约定挂在父那一步下面。
@@ -24,16 +28,23 @@ from typing import Any, Dict, List, Optional, Tuple
 
 MAX_DEPTH = 3
 MAX_FAILS = 3  # 同一条待办补了几次都黄了：提示她放下或者告诉对方
+CLUE, LEG = "clue", "leg"
+SOFT = (CLUE, LEG)  # 不拦着重新展开的
+MAX_TRIED = 6  # 记着最近去过哪几处（防打转）
 
 
 # ---------- 等的是什么 ----------
 
 def _ref_key(ref: Dict[str, Any]) -> str:
+    if ref.get("kind") == CLUE:
+        return CLUE
     return f"deal:{ref['deal']}" if ref.get("deal") else f"todo:{ref.get('todo')}"
 
 
 def _status(world: Any, who: str, ref: Dict[str, Any]) -> str:
     """open / done / 别的（黄了）。"""
+    if ref.get("kind") == CLUE:
+        return "open"  # 有没有线索要重新规划才知道（intents.resume），不在这里看
     if ref.get("deal"):
         import deals
 
@@ -55,13 +66,18 @@ def _status(world: Any, who: str, ref: Dict[str, Any]) -> str:
     k = str(ref.get("todo") or "")
     if any(todos.key(t) == k for t in todos.load(world, who)):
         return "open"
-    rows = world.run_query("MATCH (c:Contract {to: $w, key: $k}) RETURN c.status AS s LIMIT 1", w=who, k=k) or []
+    rows = world.run_query("MATCH (c:Contract {to: $w, key: $k}) RETURN c.status AS s ORDER BY c.since DESC LIMIT 1",
+                           w=who, k=k) or []  # 同一件事办过几回：看最近那回
     st = str(rows[0].get("s") or "") if rows else ""
     return "done" if st in ("done", "kept") else (st or "gone")
 
 
 def text(world: Any, who: str, ref: Dict[str, Any]) -> str:
     """提示词里的说法：在等什么。"""
+    if ref.get("kind") == CLUE:
+        import intents
+
+        return intents.short(ref)
     if ref.get("deal"):
         import deals
 
@@ -78,8 +94,27 @@ def text(world: Any, who: str, ref: Dict[str, Any]) -> str:
     return f"first {todos.text(t)}" if t else "a step of your own"
 
 
+def hard(todo: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """等不到就没法接着做的那几样（托出去的、别人答应的、自己先补的一步）。"""
+    return [r for r in todo.get("blocked_by") or [] if r.get("kind") not in SOFT]
+
+
 def blocked(todo: Dict[str, Any]) -> bool:
-    return bool(todo.get("blocked_by"))
+    return bool(hard(todo))
+
+
+def clue(todo: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """卡在缺线索上：{"clue": 指纹, "missing", "gaps"}；没卡着就 None。"""
+    return next((r for r in todo.get("blocked_by") or [] if r.get("kind") == CLUE), None)
+
+
+def without(todo: Dict[str, Any], *kinds: str) -> None:
+    """（改 todo 本身）拿掉这几种等待。"""
+    keep = [r for r in todo.get("blocked_by") or [] if r.get("kind") not in kinds]
+    if keep:
+        todo["blocked_by"] = keep
+    else:
+        todo.pop("blocked_by", None)
 
 
 # ---------- 记上 ----------
@@ -197,6 +232,61 @@ def add_bridge(world: Any, who: str, todo_key: str, goal: Dict[str, Any], *, now
     return t
 
 
+# ---------- 去远处的一段路：到了再把上一级展开成下一段 ----------
+
+def add_leg(world: Any, who: str, todo_key: str, place: str, *, now: float,
+            outline: Optional[List[str]] = None) -> str:
+    """那条待办要先去 place 看看（远处的只是信念）：记成它下面的一步，之前没走完的那段作废。
+    outline：到了以后大致还要做什么（只给她看，不当依赖）。返回这一步的 key（那条不在了就是 ""）。"""
+    import todos
+
+    items = todos.load(world, who)
+    parent = next((x for x in items if todos.key(x) == todo_key), None)
+    if parent is None or not place:
+        return ""
+    goal = {"goal": "Go to location", "target_entity": place}
+    old = [x for x in items if x.get("source") == LEG and x.get("parent_todo") == todo_key]
+    same = next((x for x in old if x["goal"].get("target_entity") == place), None)
+    for x in old:
+        if x is not same:
+            todos.close(world, who, todos.key(x))
+    k = todos.key(same) if same else ""
+    if same is None:
+        t = todos.add_self_task(world, who, goal, now=now, why=f"so I can {todos.text(parent)}",
+                                extra={"parent_todo": todo_key, "source": LEG})
+        if t is None:
+            return ""
+        k = todos.key(t)
+    items = todos.load(world, who)
+    parent = next(x for x in items if todos.key(x) == todo_key)
+    without(parent, LEG, CLUE)
+    parent.setdefault("blocked_by", []).append({"todo": k, "kind": LEG, "place": place})
+    if outline:
+        parent["outline"] = list(outline)
+    else:
+        parent.pop("outline", None)
+    todos.save(world, who, items)
+    return k
+
+
+def end_leg(world: Any, who: str, todo_key: str, place: str, sign: str) -> None:
+    """到了 place：这一段办成了，上一级可以展开下一段。
+    记下来过这里、来的时候的情况（sign，intents.sign）：情况没变又要来，就是在打转。"""
+    import todos
+
+    for x in todos.load(world, who):
+        if x.get("source") == LEG and x.get("parent_todo") == todo_key:
+            todos.close(world, who, todos.key(x), status="done")
+    items = todos.load(world, who)
+    parent = next((x for x in items if todos.key(x) == todo_key), None)
+    if parent is None:
+        return
+    without(parent, LEG)
+    tried = [x for x in parent.get("tried") or [] if x.get("place") != place]
+    parent["tried"] = (tried + [{"place": place, "sign": sign}])[-MAX_TRIED:]
+    todos.save(world, who, items)
+
+
 # ---------- 每拍看一遍 ----------
 
 def sweep(world: Any, who: str) -> Dict[str, List[Dict[str, Any]]]:
@@ -217,6 +307,8 @@ def sweep(world: Any, who: str) -> Dict[str, List[Dict[str, Any]]]:
             if st == "open":
                 keep.append(r)
                 continue
+            if r.get("kind") == LEG:
+                continue  # 路上的一段走到了 / 不走了：不用叫醒，她接着展开就是
             if st != "done":
                 t["bridge_fails"] = int(t.get("bridge_fails") or 0) + 1
             out["settled"].append({"todo": t, "ref": r, "status": st, "text": _settled_text(world, r)})
@@ -259,7 +351,8 @@ def _drop_unneeded(world: Any, who: str) -> List[Dict[str, Any]]:
         up = t.get("parent_todo")
         if up and up not in open_keys:
             todos.close(world, who, todos.key(t), status="cancelled")
-            out.append({"todo": todos.key(t), "text": todos.text(t), "notes": []})
+            if t.get("source") != LEG:
+                out.append({"todo": todos.key(t), "text": todos.text(t), "notes": []})
     return out
 
 
@@ -304,5 +397,4 @@ def claimed(world: Any, who: str, *, besides: str = "") -> set:
 
 
 def wait_lines(world: Any, who: str, todo: Dict[str, Any]) -> str:
-    refs = todo.get("blocked_by") or []
-    return "; ".join(text(world, who, r) for r in refs)
+    return "; ".join(text(world, who, r) for r in hard(todo))

@@ -37,7 +37,7 @@ def _wants(monkeypatch, *, intents_=(), todos_=(), board=(), held=None, cash=Non
 
 STEW_TODO = {"type": "deliver", "for": "Oren", "kind": "stew", "what": "stew", "since": 0.0}
 KALE_INTENT = {"goal_data": {"goal": "Collect item", "target_entity": "kind:kale"}, "_kinds": ["kale"]}
-BOB_INTENT = {"goal_data": {"goal": "Give item", "target_entity": "Bob", "args": ["Letter"]}}
+BOB_INTENT = {"goal_data": {"goal": "Give item", "target_entity": "Bob", "args": ["Letter"], "todo_key": "own|bob"}}
 
 
 def test_here_lists_things_on_the_ground_and_other_people():
@@ -95,19 +95,19 @@ def _loop(monkeypatch, scene, *, brain="llm", outcome=None, last_goal=None, in_p
     import game_loop
     from game_loop import GameLoop
 
-    calls = {"assess": [], "adopted": [], "triggers": [], "logs": [], "parked": [], "dropped": []}
+    calls = {"assess": [], "adopted": [], "triggers": [], "logs": [], "parked": [], "taken": []}
 
     def assess(world, name, goal, engines=None):
         calls["assess"].append(goal)
         plan, led = (outcome or {}).get(goal.get("source"), (None, None))
-        return NS(ok=bool(plan), plan=plan, already_satisfied=False, ledger=led, goal_data=goal, reason="")
+        return NS(ok=bool(plan), plan=plan, engine="", already_satisfied=False, ledger=led, goal_data=goal, reason="")
 
     monkeypatch.setattr(game_loop, "assess_goal", assess)
     import intents
     import knowledge
 
-    monkeypatch.setattr(intents, "park", lambda w, who, g, **k: calls["parked"].append((g, k["missing"])) or True)
-    monkeypatch.setattr(intents, "drop", lambda w, who, g: calls["dropped"].append(g))
+    monkeypatch.setattr(intents, "ensure", lambda w, who, g, **k: calls["parked"].append(g) or "k")
+    monkeypatch.setattr(intents, "take_up", lambda w, who, key, **k: calls["taken"].append(key))
     monkeypatch.setattr(knowledge, "mark", lambda w, who: "m")
     loop = GameLoop.__new__(GameLoop)
     loop.__dict__.update(
@@ -136,18 +136,18 @@ def test_she_takes_up_her_promise_when_she_finds_it_and_sets_aside_what_she_was_
     loop._encounter(state)
     [(goal, why)] = calls["adopted"]
     assert goal["todo_key"] == "Oren|stew" and why.startswith("Found Bowl1 here: you promised to get stew for Oren")
-    assert calls["parked"] == [(walk, "set aside: " + why)]
+    assert calls["parked"] == [walk]  # 手上的事记在清单上，办完这件再接着做
     # 眼前没变：不再对
     loop._encounter(state)
     assert len(calls["assess"]) == 1
 
 
-def test_a_parked_intent_is_picked_back_up_and_dropped_from_the_list(monkeypatch):
+def test_a_parked_intent_is_picked_back_up(monkeypatch):
     _wants(monkeypatch, intents_=[BOB_INTENT])
     loop, state, calls = _loop(monkeypatch, Scene(people=["Bob"]), outcome={"intent": (STEP, None)})
     loop._encounter(state)
     assert [g["target_entity"] for g, _ in calls["adopted"]] == ["Bob"]
-    assert calls["dropped"] == [dict(BOB_INTENT["goal_data"], source="intent")]
+    assert calls["taken"] == ["own|bob"] and calls["adopted"][0][0]["todo_key"] == "own|bob"
     assert calls["parked"] == []  # 手上没在做事：没什么要放一放的
 
 

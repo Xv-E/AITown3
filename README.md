@@ -114,10 +114,21 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 |----|--------|
 | `diner` | The Copper Pot — a small diner town (owner Marta, her regulars and passers-by); the default world |
 | `lab_survival` | A tiny survival test map (one NPC, a tap and a chest) |
+| `lab_journey` | Long-term goals: Ada wants a fish, the rod and the pier are further off than one plan reaches (see below) |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
 (a person, an item, a place…) can instead be a path to a JSON file, relative to the world file:
 `"persons": [{"name": "Traveller", ...}, "diner/marta.json"]`. The file holds one object or a list of them.
+
+### Goal lab: watch a long-term goal unfold
+
+`worlds/lab_journey.json`, always in its own database `aitownlab` (created if missing, wiped every run; the game's database is not touched).
+
+```
+python scripts/goal_lab.py              # all four scenes, no LLM: trip, interrupt, gone, aside (or name one)
+python scripts/goal_lab.py free --llm   # nothing arranged: the LLM decides (uses your configured LLM)
+.\scripts\play.ps1 -Lab                 # the same world in the game client, port 8766, saves in saves/lab
+```
 
 ### NPC lab: debug a character by editing its file
 

@@ -1,4 +1,4 @@
-"""打算：想做却缺线索做不成的事先记下，去找线索；能做了就接着做，成了 / 太久就放下。不连 Neo4j。"""
+"""打算：想做却缺线索做不成的事记在待办清单上，去找线索；能做了就接着做，办成了才划掉，不会过期。不连 Neo4j。"""
 
 from __future__ import annotations
 
@@ -6,19 +6,18 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from fake_contracts import contract_query
+
 
 class People:
-    """够 intents 用：Person.intents 的读写。"""
+    """够 intents 用：待办清单（契约）的读写。"""
 
     def __init__(self):
         self.props = {}
 
     def run_query(self, q, **k):
-        if "RETURN p.intents AS v" in q:
-            return [{"v": self.props.get(k["n"])}]
-        if "SET p.intents = $v" in q:
-            self.props[k["n"]] = k["v"]
-        return []
+        got = contract_query(self, q, k)
+        return got if got is not None else []
 
 
 STEW = {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["stew"], "reason": "Keeper wants stew"}
@@ -27,26 +26,29 @@ KALE = {"goal": "Collect item", "target_entity": "kind:kale", "reason": "for the
 
 def test_park_remembers_what_is_missing_once():
     import intents
+    import todos
 
     w = People()
     assert intents.park(w, "Ada", STEW, missing="no kale (as far as you know; explore or ask others)", now=0)
     assert not intents.park(w, "Ada", dict(STEW), missing="still no kale", now=5)  # 同一件只更新
     [it] = intents.load(w, "Ada")
-    assert it["goal_data"] == {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["stew"]}
+    assert it["goal_data"] == {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["stew"], "todo_key": it["key"]}
     assert it["why"] == "Keeper wants stew" and it["missing"] == "still no kale"
-    assert intents.lines(w, "Ada") == ["- Get stew for Keeper (why: Keeper wants stew): can't yet, still no kale"]
+    assert todos.lines(w, "Ada") == ["1. Get stew for Keeper (your own idea: Keeper wants stew) — can't yet, still no kale"]
     # 去找人聊不算打算
     assert not intents.park(w, "Ada", {"goal": "Gain information", "target_entity": "Keeper"}, missing="x", now=0)
 
 
-def test_keeps_only_the_latest_few():
+def test_too_many_ideas_sets_the_oldest_aside_and_loses_none():
     import intents
+    import todos
 
-    w = People()
-    for i in range(intents.MAX_INTENTS + 2):
+    w, full = People(), 2 * todos.MAX_WISHES
+    for i in range(full + 1):
         intents.park(w, "Ada", {"goal": "Go to location", "target_entity": f"Place{i}"}, missing="?", now=i)
-    names = [it["goal_data"]["target_entity"] for it in intents.load(w, "Ada")]
-    assert names == [f"Place{i}" for i in range(2, intents.MAX_INTENTS + 2)]
+    assert len(intents.load(w, "Ada")) == full
+    assert [it["goal_data"]["target_entity"] for it in intents.aside(w, "Ada")] == ["Place0"]
+    assert "set one aside" in todos.lines(w, "Ada")[-1]
 
 
 def test_resume_when_the_clue_turns_up():
@@ -70,19 +72,20 @@ def test_resume_when_the_clue_turns_up():
     assert it["goal_data"]["target_entity"] == "Keeper" and res.plan
 
 
-def test_done_and_stale_intents_are_let_go(monkeypatch):
+def test_done_ones_are_crossed_off_and_old_ones_stay():
     import intents
 
     w = People()
     intents.park(w, "Ada", STEW, missing="no kale", now=0)
-    intents.park(w, "Ada", KALE, missing="?", now=intents._hours(intents.KEEP_HOURS) + 50)
-    later = intents._hours(intents.KEEP_HOURS) + 60
-    done = NS(ok=True, plan=[], already_satisfied=True, reason="Goal already satisfied")
-    it, res, gone = intents.resume(w, "Ada", lambda g: done, now=later)
-    assert it is None
-    assert [(g["goal_data"]["goal"], g["outcome"]) for g in gone] == [("Fulfil request", "expired"),
-                                                                     ("Collect item", "done")]
-    assert intents.load(w, "Ada") == []
+    intents.park(w, "Ada", KALE, missing="?", now=1)
+
+    def assess(g):
+        done = g["goal"] == "Collect item"
+        return NS(ok=done, plan=[], already_satisfied=done, reason="no kale")
+
+    it, res, said = intents.resume(w, "Ada", assess, now=1e9)
+    assert it is None and [(g["goal_data"]["goal"], g["outcome"]) for g in said] == [("Collect item", "done")]
+    assert [g["goal_data"]["goal"] for g in intents.load(w, "Ada")] == ["Fulfil request"]  # 过了多久都还在
 
 
 @pytest.fixture
@@ -102,6 +105,7 @@ def loop(monkeypatch):
 def test_loop_parks_a_goal_it_cannot_plan_and_picks_it_up_later(loop, monkeypatch):
     import goal_feasibility
     import intents
+    import todos
 
     lp, state = loop
     world_has_kale = {"v": False}
@@ -121,7 +125,8 @@ def test_loop_parks_a_goal_it_cannot_plan_and_picks_it_up_later(loop, monkeypatc
     assert res is not None and res.plan
     assert intents.load(lp.world, "Ada")  # 只是能做了；真接手才拿掉
     lp._take_up_intent(state, res)
-    assert intents.load(lp.world, "Ada") == []
+    assert intents.load(lp.world, "Ada") == []  # 不卡着了，但还在清单上，办完才划掉
+    assert [t["goal"]["target_entity"] for t in todos.load(lp.world, "Ada")] == ["Keeper"]
     assert lp.logged[-1] == ("intent", "Picking it back up: Fulfil request -> Keeper (stew)")
 
 
@@ -147,14 +152,14 @@ def test_decision_prompt_lists_what_is_stuck():
     intents.park(w, "Ada", STEW, missing="no kale (as far as you know; explore or ask others)", now=0)
     pb = PromptBuilder.__new__(PromptBuilder)
     pb.world = w
-    assert pb._get_intents_text(NS(name="Ada")) == (
-        "- Get stew for Keeper (why: Keeper wants stew): can't yet, "
+    assert pb._get_todos_text(NS(name="Ada")) == (
+        "1. Get stew for Keeper (your own idea: Keeper wants stew) — can't yet, "
         "no kale (as far as you know; explore or ask others)")
 
 
 def test_a_stuck_promise_tells_her_what_she_doesnt_know(loop, monkeypatch):
     import goal_feasibility
-    import intents
+    import todos
 
     lp, state = loop
     why = "Compiled PDDL: no plan (there are things you haven't learned how to do yet; you haven't read: Cookbook)"
@@ -164,5 +169,5 @@ def test_a_stuck_promise_tells_her_what_she_doesnt_know(loop, monkeypatch):
                "reason": "I promised Keeper I would get them stew"}
     lp._park_intent(state, promise)
     # 决策提示词里写着卡在哪；读不读、什么时候读，由她自己选
-    assert intents.lines(lp.world, "Ada") == [
-        "- Get what Keeper asked for (why: I promised Keeper I would get them stew): can't yet, " + why]
+    assert todos.lines(lp.world, "Ada") == [
+        "1. Get what Keeper asked for (your own idea: I promised Keeper I would get them stew) — can't yet, " + why]
