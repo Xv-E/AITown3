@@ -3,6 +3,8 @@ RPG 系统接口：制造面板、交易面板，以及「替我挑好参数再�
 
     GET  /api/crafting            玩家能做的配方（缺什么、在不在工作台旁）
     GET  /api/trade/{npc}         和某个商人：他卖什么、你能卖什么、各多少钱
+    GET  /api/commissions/{npc}   这个人能跟你做的委托：他卖的、收的、求的、你们没办完的（agent/commissions.py）
+    POST /api/commissions/{npc}   {"id"}：做其中一条（买 / 卖 / 接下 / 交货 / 放弃）
     POST /api/do                  {"action", "target", "other"}：采集 / 制造 / 买 / 卖
                                   （具体用哪几件材料、哪把工具由服务端挑）
 
@@ -21,6 +23,10 @@ class DoRequest(BaseModel):
     action: str
     target: str = ""  # 采集点 / 要买卖的物品
     other: str = ""   # 交易对象
+
+
+class CommissionRequest(BaseModel):
+    id: str  # GET /api/commissions/{npc} 里那一条的 id
 
 
 def _player(world) -> str:
@@ -92,7 +98,8 @@ def trade_view(world, me: str, npc: str) -> Dict[str, Any]:
     }
 
 
-def make_router(get_world: Callable[[], Any], after_action: Optional[Callable[..., None]] = None) -> APIRouter:
+def make_router(get_world: Callable[[], Any], after_action: Optional[Callable[..., None]] = None,
+                consequences: Optional[Callable[..., str]] = None) -> APIRouter:
     router = APIRouter(prefix="/api", tags=["rpg"])
 
     @router.get("/crafting")
@@ -119,30 +126,44 @@ def make_router(get_world: Callable[[], Any], after_action: Optional[Callable[..
     @router.post("/requests/{rid}/deliver")
     def deliver(rid: str):
         """把委托要的东西交给发委托的人（要在他身边）。"""
-        from job_board import on_give, open_requests
-        from registry import get_registry
+        import commissions
+        from combat import now
+        from job_board import open_requests
 
         world = get_world()
         me = _player(world)
         req = next((r for r in open_requests(world) if r["id"] == rid), None)
         if req is None:
             return {"success": False, "message": "That request is no longer open."}
-        items = world.run_query(
-            """
-            MATCH (:Person {name: $me})-[:HAS_ITEM]->(i:Item) WHERE toLower(coalesce(i.item_kind, '')) = $k
-            RETURN i.name AS n ORDER BY n LIMIT 1
-            """,
-            me=me, k=req["kind"],
-        ) or []
-        if not items:
-            return {"success": False, "message": f"You don't have any {req['kind']}."}
-        ok, reason = get_registry().execute(
-            world, "give", giver=me, i=items[0]["n"], receiver=req["poster"], l=_here(world, me)
-        )
-        if not ok:
-            return {"success": False, "message": reason}
-        done = on_give(world, me, req["poster"], items[0]["n"])
-        return {"success": True, "message": done or f"You give {items[0]['n']} to {req['poster']}."}
+        return commissions.hand_over(world, me, req["poster"], req["kind"], now=now(world), memory=_memory(),
+                                     after=_after(world, me))
+
+    def _memory():
+        try:
+            from llm_service import get_web_memory
+
+            return get_web_memory()
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _after(world, me: str):
+        return (lambda action, params: consequences(world, me, action, params)) if consequences else None
+
+    @router.get("/commissions/{npc}")
+    def commissions_of(npc: str):
+        import commissions
+
+        world = get_world()
+        return commissions.view(world, _player(world), npc)
+
+    @router.post("/commissions/{npc}")
+    def commission_act(npc: str, req: CommissionRequest):
+        import commissions
+        from combat import now
+
+        world = get_world()
+        me = _player(world)
+        return commissions.act(world, me, npc, req.id, now=now(world), memory=_memory(), after=_after(world, me))
 
     @router.post("/do")
     def do(req: DoRequest):

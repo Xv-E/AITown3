@@ -277,7 +277,7 @@ def open_favors(world, person: str) -> List[Dict[str, Any]]:
               AND (g.name = $p OR q.helper = $p)
             RETURN q.name AS name, g.name AS giver, q.helper AS helper,
                    q.item AS item, coalesce(q.description, '') AS why,
-                   coalesce(q.reward, '') AS reward
+                   coalesce(q.reward, '') AS reward, coalesce(q.location, '') AS location
             ORDER BY name
             """,
             p=person,
@@ -326,7 +326,8 @@ def _all_open_favors(world) -> List[Dict[str, Any]]:
             """
             MATCH (g:Person)-[:GIVES_QUEST]->(q:Quest {kind: 'favor'})
             WHERE toLower(coalesce(q.state, 'active')) = 'active'
-            RETURN q.name AS name, g.name AS giver, q.helper AS helper, q.item AS item
+            RETURN q.name AS name, g.name AS giver, q.helper AS helper, q.item AS item,
+                   coalesce(q.reward, '') AS reward
             """
         ) or []
     except Exception:
@@ -349,12 +350,29 @@ def apply_mood(world, name: str, mood: Any) -> Optional[str]:
     return m
 
 
-def settle_favors(world, memory=None) -> List[str]:
-    """完成已兑现的人情：记入双方记忆，求助者的关系档案里记一笔「答应的事办成了」。"""
+_CASH_RE = re.compile(r"(\d+)\s*(?:cash|coins?|notes?|bucks|钱|块|元|张钞票)", re.IGNORECASE)
+
+
+def cash_offered(reward: Any) -> int:
+    """求助时许的酬劳里说的钱（"3 cash and my thanks" → 3）；没说数目就是 0。"""
+    m = _CASH_RE.search(str(reward or ""))
+    return int(m.group(1)) if m else 0
+
+
+def settle_favors(world, memory=None, *, brought_by: str = "") -> List[str]:
+    """完成已兑现的人情：记入双方记忆，求助者的关系档案里记一笔「答应的事办成了」。
+    brought_by：刚把东西交到他手上的人；就是他求的那个人，许过的钱当场付（他手上有多少付多少）。"""
     notes: List[str] = []
     for f in sync_favor_quests(world):
         giver, helper, item = f.get("giver"), f.get("helper"), f.get("item")
         notes.append(f"{f['name']}: {giver} got {item}")
+        owed = cash_offered(f.get("reward")) if helper and helper == brought_by else 0
+        if owed:
+            import money
+
+            paid = money.pay(world, giver, helper, owed)
+            if paid:
+                notes[-1] += f"; {giver} pays {helper} {paid} cash"
         if helper:
             try:
                 import dossier

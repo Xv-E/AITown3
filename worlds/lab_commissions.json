@@ -1,0 +1,178 @@
+{
+  "id": "lab_commissions",
+  "packs": [
+    "base",
+    "rpg"
+  ],
+  "title": "NPC Lab: Commissions",
+  "premise": "Every kind of commission within a few steps. Mara sells fish from her basket and buys what you bring for half its price. Bea's bread sits on her stall. Tom has a request on the board: he pays for firewood. Iris has posted nothing: ask her what is wrong and she asks you for herbs. The wood and the herbs lie in the Grove. Click someone and pick Commissions, or run scripts/commission_lab.py.",
+  "locations": [
+    {
+      "name": "Square",
+      "description": "A small market square: a fish basket, a bread stall and a cold hearth.",
+      "tags": "hub,social,trade",
+      "map": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Grove",
+      "description": "A quiet grove just off the square. Dry wood and herbs lie about.",
+      "tags": "outdoor",
+      "map": [
+        1,
+        0
+      ]
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Square",
+      "b": "Grove"
+    }
+  ],
+  "persons": [
+    {
+      "name": "Keeper",
+      "located_at": "Square",
+      "role": "player",
+      "personality": "patient",
+      "background": "You run the lab.",
+      "mood": "calm",
+      "coins": 30
+    },
+    {
+      "name": "Mara",
+      "located_at": "Square",
+      "coins": 20,
+      "trader": true,
+      "sells": [
+        "fish"
+      ],
+      "shop_stock": 2,
+      "personality": "cheerful, quick with numbers",
+      "background": "A fishmonger. Sells fish from her basket and buys whatever people bring her for half its price.",
+      "goal": "Sell the morning's catch",
+      "mood": "cheerful",
+      "speech_style": "short and friendly",
+      "props": {
+        "work": "fishmonger"
+      }
+    },
+    {
+      "name": "Bea",
+      "located_at": "Square",
+      "coins": 10,
+      "personality": "calm, proud of her bread",
+      "background": "A baker. The loaves on the stall are hers to sell.",
+      "goal": "Sell the bread while it is fresh",
+      "mood": "content",
+      "speech_style": "warm, unhurried",
+      "props": {
+        "work": "baker"
+      }
+    },
+    {
+      "name": "Tom",
+      "located_at": "Square",
+      "coins": 15,
+      "personality": "gruff but fair, pays his debts",
+      "background": "Keeps the hearth on the square. A bad knee keeps him from fetching wood himself.",
+      "goal": "Get the hearth burning before dark",
+      "mood": "worried",
+      "speech_style": "few words",
+      "props": {
+        "work": "hearth keeper"
+      }
+    },
+    {
+      "name": "Iris",
+      "located_at": "Square",
+      "coins": 3,
+      "personality": "gentle, tired, honest",
+      "background": "Her little brother has had a fever for two days. Herbs from the Grove would ease it, but she can't leave him alone long enough to pick them, so she needs someone to bring her herbs. She has not told anyone yet.",
+      "goal": "Find someone who will bring her herbs from the Grove",
+      "desire": "Herbs for her brother's fever",
+      "fear": "That the fever won't break",
+      "mood": "anxious",
+      "speech_style": "soft, direct when asked",
+      "knows": {
+        "places": [
+          "Grove"
+        ],
+        "items": [
+          "Herbs1"
+        ]
+      }
+    }
+  ],
+  "items": [
+    {
+      "name": "Fish1",
+      "archetype": "fish",
+      "held_by": "Mara"
+    },
+    {
+      "name": "Fish2",
+      "archetype": "fish",
+      "held_by": "Mara"
+    },
+    {
+      "name": "Fish3",
+      "archetype": "fish",
+      "held_by": "Mara"
+    },
+    {
+      "name": "Stall",
+      "archetype": "shop_stall",
+      "located_at": "Square",
+      "owned_by": "Bea"
+    },
+    {
+      "name": "Bread1",
+      "archetype": "bread",
+      "in": "Stall",
+      "owned_by": "Bea"
+    },
+    {
+      "name": "Bread2",
+      "archetype": "bread",
+      "in": "Stall",
+      "owned_by": "Bea"
+    },
+    {
+      "name": "Plank1",
+      "archetype": "plank",
+      "held_by": "Keeper"
+    },
+    {
+      "name": "Wood1",
+      "archetype": "firewood",
+      "located_at": "Grove"
+    },
+    {
+      "name": "Wood2",
+      "archetype": "firewood",
+      "located_at": "Grove"
+    },
+    {
+      "name": "Herbs1",
+      "archetype": "herbs",
+      "located_at": "Grove"
+    }
+  ],
+  "requests": [
+    {
+      "poster": "Tom",
+      "kind": "wood",
+      "reward": 9,
+      "reason": "The hearth is cold and my knee won't carry me to the Grove"
+    }
+  ],
+  "quests": [],
+  "facts": [],
+  "rumors": [],
+  "social": [],
+  "factions": []
+}

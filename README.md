@@ -114,6 +114,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 |----|--------|
 | `diner` | The Copper Pot — a small diner town (owner Marta, her regulars and passers-by); the default world |
 | `lab_survival` | A tiny survival test map (one NPC, a tap and a chest) |
+| `lab_commissions` | One person for every kind of commission: buy, sell, a posted request, a favour asked in a talk |
 | `lab_journey` | Long-term goals: Ada wants a fish, the rod and the pier are further off than one plan reaches (see below) |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
@@ -129,6 +130,24 @@ python scripts/goal_lab.py              # all four scenes, no LLM: trip, interru
 python scripts/goal_lab.py free --llm   # nothing arranged: the LLM decides (uses your configured LLM)
 .\scripts\play.ps1 -Lab                 # the same world in the game client, port 8766, saves in saves/lab
 ```
+
+### Commission lab: buy, sell and run errands
+
+Click a person and pick **Commissions**: what they sell (paid on the spot, or made to order), what they buy from you,
+what they posted on the board (take on, hand over, give up), what they asked you for in a talk, and your open deals with
+them. Each is a card - who, why, what, the pay, where it comes from, whether you can do it now - in a strip that
+scrolls sideways (wheel, drag, or A / D; E presses the lit card's button)
+(`agent/commissions.py`, `GET` / `POST /api/commissions/{npc}`). `worlds/lab_commissions.json` has one of each on one
+square, in the same separate database as the goal lab.
+
+```
+python scripts/commission_lab.py                # every kind once, checked, no LLM (or name one: buy, stall, sell, request, giveup, favor)
+python scripts/commission_lab.py talk           # real conversations (your configured LLM): what do they set off?
+python scripts/commission_lab.py talk --who Iris --say "What's wrong?"
+.\scripts\play.ps1 -CommissionLab              # the same world in the game client, port 8766
+```
+
+A world file can start with requests on the board: `"requests": [{"poster": "Tom", "kind": "wood", "reward": 9, "reason": "..."}]`.
 
 ### NPC lab: debug a character by editing its file
 

@@ -185,13 +185,17 @@ impl NetBridge {
         self.send(NetRequestKind::FetchQuests);
     }
 
-    /// Hand the thing a request asks for to whoever posted it.
-    pub fn deliver(&self, request_id: &str) {
-        self.send(NetRequestKind::Social { path: format!("/api/requests/{}/deliver", url_encode(request_id)) });
-    }
-
     pub fn fetch_crafting(&self) {
         self.send(NetRequestKind::FetchCrafting);
+    }
+
+    /// What this person offers and needs (buy, sell, requests, what is under way).
+    pub fn fetch_commissions(&self, npc: &str) {
+        self.send(NetRequestKind::FetchCommissions { npc: npc.to_string() });
+    }
+
+    pub fn do_commission(&self, npc: &str, id: &str) {
+        self.send(NetRequestKind::DoCommission { npc: npc.to_string(), id: id.to_string() });
     }
 
     pub fn fetch_trade(&self, npc: &str) {
@@ -332,9 +336,8 @@ enum NetRequestKind {
     FetchCrafting,
     FetchRequests,
     FetchQuests,
-    Social {
-        path: String,
-    },
+    FetchCommissions { npc: String },
+    DoCommission { npc: String, id: String },
     FetchTrade {
         npc: String,
     },
@@ -389,6 +392,7 @@ enum NetResponse {
     Crafting(Result<Vec<RecipeView>, String>),
     Requests(Result<Vec<RequestView>, String>),
     Quests(Result<Vec<QuestView>, String>),
+    Commissions(Result<CommissionsView, String>),
     Trade(Result<TradeView, String>),
     Did(String, Result<(bool, String), String>),
     Saved(Result<String, String>),
@@ -494,13 +498,15 @@ fn handle_request(request: NetRequest) -> NetResponse {
                     .map_err(|err| format!("Bad quests JSON: {err}"))
             }),
         ),
-        NetRequestKind::Social { path } => NetResponse::Did(
-            "social".into(),
-            http_json(server, "POST", &path, Some("{}".to_string())).map(|v| {
-                (
-                    v.get("success").and_then(Value::as_bool).unwrap_or(false),
-                    v.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
-                )
+        NetRequestKind::FetchCommissions { npc } => NetResponse::Commissions(
+            http_json(server, "GET", &format!("/api/commissions/{}", url_encode(&npc)), None)
+                .and_then(|v| serde_json::from_value(v).map_err(|err| format!("Bad commissions JSON: {err}"))),
+        ),
+        NetRequestKind::DoCommission { npc, id } => NetResponse::Did(
+            "commission".to_string(),
+            http_json(server, "POST", &format!("/api/commissions/{}", url_encode(&npc)), Some(json!({ "id": id }).to_string())).map(|v| {
+                let ok = v.get("success").and_then(Value::as_bool).unwrap_or(false);
+                (ok, v.get("message").and_then(Value::as_str).unwrap_or("").to_string())
             }),
         ),
         NetRequestKind::FetchCrafting => NetResponse::Crafting(
@@ -937,6 +943,8 @@ pub fn receive_network_messages(
             NetResponse::Crafting(Ok(list)) => ui.open_craft_menu(list),
             NetResponse::Requests(Ok(list)) => ui.open_requests_menu(list),
             NetResponse::Requests(Err(err)) => ui.toast(format!("Can't load requests: {err}")),
+            NetResponse::Commissions(Ok(view)) => ui.open_commissions_menu(view),
+            NetResponse::Commissions(Err(err)) => ui.toast(format!("Can't load commissions: {err}")),
             NetResponse::Quests(Ok(list)) => ui.open_quests_menu(list),
             NetResponse::Quests(Err(err)) => ui.toast(format!("Can't load quests: {err}")),
             NetResponse::Crafting(Err(err)) => ui.toast(format!("Can't load recipes: {err}")),
@@ -944,6 +952,14 @@ pub fn receive_network_messages(
             NetResponse::Trade(Err(err)) => ui.toast(format!("Can't trade: {err}")),
             NetResponse::Did(action, result) => {
                 net.refresh_now();
+                // Done or not, the list they were picking from may have changed.
+                if action == "commission" && ui.menu.is_some() {
+                    if let Some(npc) = ui.commissions_of.clone() {
+                        net.fetch_commissions(&npc);
+                    } else if ui.board_open {
+                        net.fetch_requests();
+                    }
+                }
                 match result {
                     Ok((true, msg)) => {
                         ui.toast(msg);
@@ -2782,15 +2798,56 @@ pub struct QuestView {
     pub why: String,
 }
 
-/// A request someone posted ("needs stone - pays 3 coins").
+/// One person's commissions: what they sell, buy and need, and your open deals with them.
 #[derive(Deserialize, Clone, Default)]
-pub struct RequestView {
+pub struct CommissionsView {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub npc: String,
+    #[serde(default)]
+    pub my_coins: i64,
+    #[serde(default)]
+    pub npc_coins: i64,
+    #[serde(default)]
+    pub offers: Vec<CommissionOffer>,
+    #[serde(default)]
+    pub underway: Vec<QuestView>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct CommissionOffer {
     #[serde(default, deserialize_with = "lenient_string")]
     pub id: String,
     #[serde(default, deserialize_with = "lenient_string")]
-    pub poster: String,
+    pub line: String,
+    /// What can be done with it ("" = nothing right now), and the button for it.
     #[serde(default, deserialize_with = "lenient_string")]
-    pub kind: String,
+    pub act: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    /// Who, why, what, the pay, where it comes from, whether it can be done now.
+    #[serde(default)]
+    pub details: Vec<CommissionDetail>,
+    /// What else can be done with it (give it up).
+    #[serde(default)]
+    pub more: Vec<CommissionOffer>,
+}
+
+#[derive(Deserialize, Clone, Default)]
+pub struct CommissionDetail {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub label: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+}
+
+/// A request someone posted ("needs stone - pays 3 coins").
+#[derive(Deserialize, Clone, Default)]
+pub struct RequestView {
+    /// The same row as in the poster's commissions, when you can do something about it.
+    #[serde(default)]
+    pub offer: Option<CommissionOffer>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub poster: String,
     /// "open" | "done" | "cancelled"
     #[serde(default, deserialize_with = "lenient_string")]
     pub status: String,
@@ -2800,9 +2857,6 @@ pub struct RequestView {
     pub taker: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub note: String,
-    /// Your items of that kind (you could deliver).
-    #[serde(default, deserialize_with = "lenient_vec")]
-    pub you_have: Vec<String>,
     #[serde(default, deserialize_with = "lenient_string")]
     pub line: String,
 }

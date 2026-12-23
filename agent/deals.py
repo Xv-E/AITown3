@@ -417,7 +417,10 @@ def make(world: Any, parties: Sequence[str], terms: List[Dict[str, Any]], *, now
         deal["contract"] = type_
     if deadline:
         deal["deadline"] = float(deadline)
-    deal["id"] = _id(deal)
+    deal["id"] = base = _id(deal)
+    again = 2
+    while (load(world, deal["id"]) or {}).get("status") == OPEN:  # 同一刻又谈一笔（表停着时玩家连着买）：别盖掉还没办完的，押着的钱会丢
+        deal["id"], again = f"{base}|{again}", again + 1
     for n, t in enumerate(out):
         t["n"] = n
         t.setdefault("state", OPEN)

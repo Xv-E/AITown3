@@ -278,7 +278,13 @@ def _after_player_action(world, me: str, action: str, params: Dict[str, str]) ->
         pass
 
 
-app.include_router(_rpg_router(get_world, after_action=_after_player_action))
+def _commission_consequences(world, me: str, action: str, params: Dict[str, str]) -> str:
+    """委托面板里做的事：和直接做那个动作一样结算（足迹、规则的后果）。返回规则要告诉玩家的话。"""
+    _note_player_action(me, action, params.get("i") or params.get("with") or "")
+    return _player_consequences(world, action, params, "").removeprefix(" — ")
+
+
+app.include_router(_rpg_router(get_world, after_action=_after_player_action, consequences=_commission_consequences))
 
 
 @app.get("/api/stream")
@@ -813,7 +819,7 @@ async def api_execute(req: ExecuteActionRequest):
                 from inner_life import settle_favors
                 from llm_service import get_web_memory
 
-                settled = settle_favors(world, memory=get_web_memory())
+                settled = settle_favors(world, memory=get_web_memory(), brought_by=giver)
                 if settled:
                     reason = f"{reason} (favor kept: {'; '.join(settled)})"
             except Exception:

@@ -16,6 +16,8 @@
   .\scripts\play.ps1 -NoBuild         # skip cargo build, run the last built client
   .\scripts\play.ps1 -Lab             # the long-term-goal lab (worlds/lab_journey.json), rebuilt from scratch in its
                                       # own database (aitownlab), port 8766, own saves: your game is not touched
+  .\scripts\play.ps1 -CommissionLab   # the commission lab (worlds/lab_commissions.json), same database and port as -Lab:
+                                      # people to buy from, sell to and run errands for, all on one square
   .\scripts\play.ps1 -StopServer      # stop the server this script started when the client closes
 #>
 param(
@@ -24,10 +26,13 @@ param(
     [switch]$NoBuild,
     [switch]$StopServer,
     [switch]$Lab,
+    [switch]$CommissionLab,
     [int]$WaitSeconds = 90
 )
 
 $ErrorActionPreference = "Stop"
+$labScript = if ($CommissionLab) { "commission_lab.py" } else { "goal_lab.py" }
+if ($CommissionLab) { $Lab = $true }
 $root = Split-Path -Parent $PSScriptRoot
 if ($Lab -and -not $PSBoundParameters.ContainsKey("Port")) { $Port = 8766 }
 $url = "http://127.0.0.1:$Port"
@@ -81,7 +86,7 @@ if ($Lab) {
 try {
 if ($Lab) {
     Write-Host "Building the lab world in database aitownlab..."
-    python (Join-Path $root "scripts\goal_lab.py") --build
+    python (Join-Path $root "scripts\$labScript") --build
     if ($LASTEXITCODE -ne 0) { throw "could not build the lab world" }
 }
 
@@ -102,6 +107,8 @@ if (Test-Server) {
         if ((Get-Date) -gt $deadline) { throw "The server did not answer at $url within $WaitSeconds s." }
         Start-Sleep -Milliseconds 500
     }
+    # The first state takes a while to put together; a client that starts before it shows an empty offline map
+    try { Invoke-RestMethod -Uri "$url/api/play/state" -TimeoutSec $WaitSeconds | Out-Null } catch { }
     Write-Host "Server is up." -ForegroundColor Green
 }
 
@@ -109,7 +116,7 @@ if (Test-Server) {
 $client = Join-Path $root "client"
 $profileDir = if ($Release) { "release" } else { "debug" }
 $exe = Join-Path $client "target\$profileDir\aitown3-bevy-client.exe"
-if ($Lab -and -not (Test-Path $exe)) {
+if ($Lab -and -not $CommissionLab -and -not (Test-Path $exe)) {
     # A worktree that never built the client: the main checkout's build will do
     $mainRoot = (git -C $root worktree list --porcelain | Select-Object -First 1) -replace '^worktree ', ''
     $built = Join-Path $mainRoot "client\target\$profileDir\aitown3-bevy-client.exe"
