@@ -118,6 +118,12 @@ def restore_graph(world, graph: Dict[str, Any]) -> Dict[str, int]:
         job_board.migrate(world)
     except Exception:  # noqa: BLE001
         pass
+    try:  # 旧存档里记在 Person.intents 上的打算：搬进待办清单
+        import intents
+
+        intents.migrate(world)
+    except Exception:  # noqa: BLE001
+        pass
     try:  # 旧存档里只有 Person.routine 的人：日程记成长期约定（契约）
         import arrangements
 

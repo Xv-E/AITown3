@@ -133,6 +133,7 @@ def test_a_way_that_couldnt_finish_it_is_said_in_her_words():
 
 def test_arriving_after_a_look_first_plan_keeps_the_goal_open(loop):
     import intents
+    import todos
     from goal_planner import LOOK
 
     lp, state = loop
@@ -144,8 +145,9 @@ def test_arriving_after_a_look_first_plan_keeps_the_goal_open(loop):
     state.plan_index = 2
     state.plan_engine = "two-level" + LOOK
     assert lp._look_again(state)
-    [it] = intents.load(lp.world, "Ada")
-    assert it["goal_data"]["target_entity"] == "kind:axe" and "Shed" in it["missing"]
+    assert intents.load(lp.world, "Ada") == []  # 不是卡住：还在清单上，接着展开
+    [t] = todos.load(lp.world, "Ada")
+    assert t["goal"]["target_entity"] == "kind:axe" and t["tried"][0]["place"] == "Shed" and not t.get("blocked_by")
     assert state.current_plan is None and state.status == "idle" and state.decision_cooldown_until == lp.sim_time
     # 一般的计划做完了：不归它管
     state.plan_engine = "two-level"

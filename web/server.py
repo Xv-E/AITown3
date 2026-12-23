@@ -1343,6 +1343,12 @@ def _resume_last_session() -> None:
             job_board.migrate(world)
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] request migration failed: {e}")
+        try:  # 旧世界里记在 Person.intents 上的打算：搬进待办清单（agent/intents.py）
+            import intents
+
+            intents.migrate(world)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] intents migration failed: {e}")
         try:  # 旧世界里的好感 / 信任 / 矛盾 / 心动：丢掉，看法改由关系档案记（agent/dossier.py）
             import dossier
 

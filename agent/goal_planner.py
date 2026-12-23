@@ -40,6 +40,8 @@ class PlanResult:
     # 这个计划的得失（planner/ledger.py 的 Ledger：交出 / 用掉 / 得到的东西 + 付出 / 收进的钱、几步）；
     # 编译 PDDL 规划出来的才有，规则规划的是 None
     ledger: Optional[Any] = None
+    # 只排到走到远处时（engine 以 LOOK 结尾）：到了以后大致还要做什么
+    outline: List[str] = field(default_factory=list)
 
 
 def _get_person_location(world: "Neo4jWorld", person: str) -> Optional[str]:
@@ -1177,7 +1179,7 @@ def _plan_compiled_once(
             buf["domain"], buf["problem"] = two.lower_domain, two.lower_problem
             # 视野外的一步（planner/hierarchy.py _look_first）：计划只排到走过去，到了再规划（game_loop._look_again）
             done = PlanResult(success=True, plan=list(two.plan), engine="two-level" + (LOOK if two.lookahead else ""),
-                              domain_str=two.lower_domain, problem_str=two.lower_problem,
+                              domain_str=two.lower_domain, problem_str=two.lower_problem, outline=list(two.outline),
                               ledger=money.settle_ledger(two.ledger, two.plan, snap, spend, earn))
             return _settle_money(world, snap, character, conditions, done, spend, earn, base, buf, extra) \
                 if use_money else done

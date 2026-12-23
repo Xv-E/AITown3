@@ -93,12 +93,33 @@ def test_the_prompt_and_grammar_offer_only_the_six_goals_and_the_list_ops():
     from decision_goals import decision_terms, goal_terms_text
     from gbnf import EntitiesByType, generate_synthesis_grammar
 
-    assert decision_terms() == ["Go", "Get", "Use", "Do", "Talk", "Fight", "Do to-do", "Drop to-do"]
+    assert decision_terms() == ["Go", "Get", "Use", "Do", "Talk", "Fight", "Do to-do", "Set aside to-do",
+                                "Drop to-do"]
     text = goal_terms_text(actions_text="      - read <item>")
     assert '"Get"' in text and "read <item>" in text and "Fulfil request" not in text
     g = generate_synthesis_grammar(decision_terms(), EntitiesByType(["Market"], ["Bea"], ["Cookbook"]))
     assert 'go_entity ::= "\\"Market\\"" | "\\"Bea\\"" | null' in g
     assert "Collect item" not in g
+
+
+def test_she_is_told_what_the_places_she_knows_can_give(monkeypatch):
+    """鱼还没钓上来、图里没有：不写出来，大模型就只会选去拿鱼竿、去码头，长远目标记不下来。"""
+    import content
+    import multi_step_decider as msd
+
+    monkeypatch.setattr(content, "get_content", lambda: content.load_packs(["base", "rpg"]))
+    d = msd.MultiStepDecider.__new__(msd.MultiStepDecider)
+
+    class Knows:
+        kinds = ["fishing_spot", "rod"]
+
+        def run_query(self, q, **k):
+            return [{"k": x} for x in self.kinds]
+
+    d.world = Knows()
+    assert d._format_sources("Ada").endswith("kind:fish")
+    d.world.kinds = ["rod"]
+    assert d._format_sources("Ada") == ""
 
 
 def test_a_single_decision_comes_back_in_the_planners_words(monkeypatch):

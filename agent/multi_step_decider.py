@@ -216,7 +216,7 @@ class MultiStepDecider:
             situation = self.prompt_builder.build_situation_block(agent)
         except Exception as e:
             situation = f"(situation unavailable: {e})"
-        prompt = f"""You choose the single best next goal for a character in a text adventure.
+        prompt = f"""You choose the one result a character in a text adventure wants most right now (a planner works out every step to it).
 
 === Character (fixed persona — not a checklist goal) ===
 Name: {agent.name}
@@ -233,13 +233,16 @@ Last action result: {last_action_result or "None"}
 {self._format_decision_terms()}
 
 === Valid Entity Names (exact spelling required) ===
-{self._format_valid_entities()}
+{self._format_valid_entities()}{self._format_sources(agent.name)}
 
 === Rules ===
 1. Return exactly ONE goal: the OUTCOME you want, not a step toward it. The planner works out
    the steps (walking there, taking things out of containers, gathering, making, buying).
    If someone asked you for something and you will do it, choose "Get" with "for" set to them right away;
    don't choose "Go" or "Get" for yourself as a first step toward it.
+   It may be far away or take many steps, and you needn't have what it takes yet: if you want bread and
+   the flour is at the mill, choose "Get" kind:bread, not "Go" to the mill or "Get" the flour. You go one
+   leg at a time and the outcome stays on Your To-Do List until it is done; a mere step is forgotten.
 2. final_goal MUST be one of the goals above.
 3. target_entity MUST be an EXACT name from Valid Entity Names (kind:<kind> entries included), or null —
    except for "Do", where it is the action name and what it acts on goes in "args".
@@ -257,12 +260,14 @@ Last action result: {last_action_result or "None"}
    Name a method only when you have a reason to insist (e.g. "ask" because you can't get it yourself).
 10. If you have a To-Do List, you decide what comes first: an item on it ("Do to-do"), or something
    for yourself (you are thirsty, tired...). Weigh who is waiting and how much it matters to them.
-   Promises never lapse on their own: to give one up, choose "Drop to-do" and say why in "reasoning".
+   Nothing on it lapses on its own: to leave one for later, choose "Set aside to-do"; to give one up,
+   choose "Drop to-do". Say why in "reasoning".
 
 === Response Format ===
 Respond with a single JSON object (leave out the fields your goal doesn't use):
 {{
-    "final_goal": "one of the goals above",
+    "want": "what you want to have or have done in the end, once every step is behind you",
+    "final_goal": "one of the goals above: the one that gives you exactly that, not the first step toward it",
     "target_entity": "exact entity name, kind:<kind>, an action name for Do, or null",
     "args": "list: what a Do action names (e.g. [\"Cookbook\"] for read), the number for a to-do, else []",
     "for": "Get: who it is for (null = you)",
@@ -1133,6 +1138,26 @@ Respond with a JSON object:
         from goal_terms import performable_actions_text
 
         return goal_terms_text(actions_text=performable_actions_text())
+
+    def _format_sources(self, who: str) -> str:
+        """她知道的采集点能弄来什么（鱼、野菜……）：还没生出来的东西不在图里，不写出来她就只会一步步去凑。"""
+        if not self.world:
+            return ""
+        try:
+            from content import get_content
+
+            nodes = {str(r.get("k") or "").lower() for r in self.world.run_query(
+                "MATCH (p:Person {name: $n}) MATCH (i:Item) "
+                "WHERE coalesce(p.knows_all, false) OR (p)-[:KNOWS]->(i) RETURN DISTINCT i.item_kind AS k", n=who) or []}
+            got = set()
+            for spec in get_content().actions.values():
+                rpg = spec.get("rpg") or {}
+                if rpg.get("system") == "gather" and rpg.get("node") in nodes:
+                    out = rpg.get("yield") or {}
+                    got.add(f"kind:{str(out.get('archetype') or out.get('item_kind')).lower()}")
+            return f"\nYou can also Get, from where they are found: {', '.join(sorted(got))}" if got else ""
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _format_valid_entities(self) -> str:
         """列出图中合法实体名，供 LLM 在 target_entity 中精确引用。"""

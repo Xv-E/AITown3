@@ -92,6 +92,7 @@ class TwoLevelResult:
     # later 是上层计划剩下的（到了那里按亲眼看到的再规划）
     lookahead: str = ""
     later: List[PlanStep] = field(default_factory=list)
+    outline: List[str] = field(default_factory=list)  # later 说成人话（大致思路，给她看的）："pick_up Rod at Alley3"
 
 
 # ---------- 抽象 ----------
@@ -925,6 +926,38 @@ def _look_first(compiled: Compiled, ab: _Abstract, snap: Snapshot, character: st
     return None
 
 
+def _outline(compiled: Compiled, ab: _Abstract, steps: List[PlanStep]) -> List[str]:
+    """上层计划的几步说成短话：做什么、对什么、在哪。直接过去的那几步不说（地点写在要做的事后面）。"""
+    comp = compiled.compiler
+    objs = {oid.lower(): o for oid, o in comp.objs.items()}
+    schemas = {s.name.lower(): s for s in comp.schemas}
+    out: List[str] = []
+    for name, args in steps:
+        key = str(name).lower()
+        action = ab.source.get(key)
+        if key == JUMP or not action:
+            continue
+        pos, const = ab.site.get(key, (-1, ""))
+        site = ab.loc_name.get(const) or ""
+        if not site and 0 <= pos < len(args):
+            o = objs.get(str(args[pos]).lower())
+            site = o.name if o is not None else ""
+        what: List[str] = []
+        for a in args:
+            o = objs.get(str(a).lower())
+            if o is None or o.type in ("location", "num") or o.name == comp.character:
+                continue
+            label = str(o.props.get("archetype") or o.props.get("item_kind") or o.name).lower() if o.pool else o.name
+            if label not in what:
+                what.append(label)
+        sch = schemas.get(str(ab.orig.get(key, key)).lower())
+        for t in (sch.decode if sch is not None else None) or []:  # 按数量算的那类不是对象，写在 decode 里：kind:<类>
+            if str(t).startswith("kind:") and str(t)[5:] not in what:
+                what.append(str(t)[5:])
+        out.append(" ".join([str(action), *what]) + (f" at {site}" if site else ""))
+    return out
+
+
 def _stitch(compiled: Compiled, ab: _Abstract, snap: Snapshot, plan: List[PlanStep]) -> Optional[List[PlanStep]]:
     """不排走路的计划 → 完整 domain 上的原始计划：每一步前按地图补上走路（最短的路，只走开着的路）。
     不模拟状态（数值的计划也行）：不排走路的计划除了"她在哪"跟完整 domain 一样，每一步在哪做、从哪来都写在参数里。
@@ -1249,6 +1282,7 @@ def plan_two_level(snap: Snapshot, character: str, goal: Any, *, hidden: Iterabl
                        first_only=one_step(goal, snap, character) != _goal_list(goal))
     if look is not None:
         raw, out.lookahead, out.later = look
+        out.outline = _outline(compiled, ab, out.later)
         comp = compiled.compiler
         out.lower_domain, out.lower_problem = compiled.domain, compiled.problem
         out.success, out.refined, out.plan = True, True, comp.decode(raw)

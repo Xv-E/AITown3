@@ -60,22 +60,14 @@ def test_semantic_mode_uses_the_embedder_and_falls_back(monkeypatch):
 
 def test_parked_reason_keeps_the_book_when_the_pddl_error_is_long():
     import intents
+    import todos
+    from test_intents import People
 
-    class W:
-        props = {}
-
-        def run_query(self, q, **k):
-            if "SET p.intents" in q:
-                self.props["intents"] = k["v"]
-            elif "RETURN p.intents" in q:
-                return [{"v": self.props.get("intents")}]
-            return []
-
-    w = W()
+    w = People()
     why = ("There are things you haven't learned how to do yet; you haven't read: Cookbook at Cottage (a stained, "
            "dog-eared cookbook: soups, stews, bread, pies, a tonic or two). Compiled PDDL: " + "x" * 600)
     intents.park(w, "Ada", {"goal": "Fulfil request", "target_entity": "Keeper"}, missing=why, now=0)
-    assert "a tonic or two)" in intents.lines(w, "Ada")[0]
+    assert "a tonic or two)" in todos.lines(w, "Ada")[0]
 
 
 # ---------- 用在台词上下文里 ----------

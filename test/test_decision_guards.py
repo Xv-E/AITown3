@@ -8,6 +8,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from fake_contracts import contract_query
+
 
 def test_a_goal_without_a_target_is_sent_back_not_planned():
     from goal_terms import missing_target
@@ -23,13 +25,16 @@ def test_a_goal_without_a_target_is_sent_back_not_planned():
 
 class People:
     def __init__(self, intents=None):
-        self.props = {"Ada": json.dumps(intents)} if intents else {}
+        self.old = {"Ada": json.dumps(intents)} if intents else {}
 
     def run_query(self, q, **k):
-        if "RETURN p.intents AS v" in q:
-            return [{"v": self.props.get(k["n"])}]
-        if "SET p.intents = $v" in q:
-            self.props[k["n"]] = k["v"]
+        got = contract_query(self, q, k)
+        if got is not None:
+            return got
+        if "p.intents IS NOT NULL" in q:
+            return [{"n": n, "v": v} for n, v in self.old.items()]
+        if "REMOVE p.intents" in q:
+            self.old.pop(k["n"], None)
         return []
 
 
@@ -39,10 +44,11 @@ def test_a_target_less_goal_is_not_kept_as_an_intent_and_old_ones_are_dropped():
     w = People()
     assert not intents.park(w, "Ada", {"goal": "Use item", "target_entity": None}, missing="x", now=0)
     assert intents.load(w, "Ada") == []
-    # 之前存进去的（修之前留下的）读出来就不算了
+    # 旧存档里记在 Person.intents 上的搬进清单；没写对象的那种不要
     old = People([{"goal_data": {"goal": "Use item"}, "missing": "Use item requires an item or item_kind"},
                   {"goal_data": {"goal": "Collect item", "target_entity": "kind:kale"}, "missing": "no kale"}])
-    assert [i["goal_data"]["goal"] for i in intents.load(old, "Ada")] == ["Collect item"]
+    assert intents.migrate(old) == 1 and old.old == {}
+    assert [(i["goal_data"]["goal"], i["missing"]) for i in intents.load(old, "Ada")] == [("Collect item", "no kale")]
 
 
 @pytest.fixture
