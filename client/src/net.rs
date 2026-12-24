@@ -2602,9 +2602,28 @@ pub struct ProfileView {
     pub fields: Vec<ProfileField>,
     #[serde(default)]
     pub status: Vec<String>,
+    /// What they carry, and what is theirs wherever it is.
+    #[serde(default)]
+    pub held: Vec<BelongingView>,
+    #[serde(default)]
+    pub owned: Vec<BelongingView>,
     /// "llm" (decides with the language model) | "routine" (background NPC) | "" (the player)
     #[serde(default, deserialize_with = "lenient_string")]
     pub brain: String,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+pub struct BelongingView {
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub name: String,
+    #[serde(default)]
+    pub count: usize,
+    /// Name, kind and archetype: picks its icon, as in the bag.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub looks: String,
+    /// Whose it is, or where it is now ("" = nothing to say).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub note: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
