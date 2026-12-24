@@ -2373,12 +2373,12 @@ def reply_terms(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str,
     # will_do 里点到的东西（{"do":"give"}）按它在差事里的位置办；promise 里另外的才排在最前
     in_seq = [_thing_key(d["what"]) for d in seq if d["do"] in GIVE_VERBS]
     for what in promised_things(dialogue.get("promise")) if things else []:
-        if not any(_same_thing(what, x) for x in in_seq):
+        if not any(_same_thing(what, x, world) for x in in_seq):
             terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
     # 答应做的几件按说的先后一件接一件（第 2 件等第 1 件办成才进待办）
     for i, deed in enumerate(seq):
         terms.append(deed_term(speaker_b, speaker_a, deed, step=step + i, things=things))
-    terms = [t for t in terms if t]
+    terms = merge_terms(world, [t for t in terms if t])
     return terms if len(terms) > (1 if price else 0) else []
 
 
@@ -2387,10 +2387,41 @@ def _thing_key(what: Any) -> str:
     return got[0] if got else ""
 
 
-def _same_thing(a: Any, b: Any) -> bool:
-    """同一样东西的两种说法："water" / "bottle_of_water"（一个是另一个的末尾那个词）。"""
+def _same_thing(a: Any, b: Any, world: Any = None) -> bool:
+    """同一样东西的两种说法："water" / "bottle_of_water"（一个是另一个的末尾那个词）；
+    给了 world 就看它们在世界里是不是同一样（refer.py）。"""
+    import refer
+
     a, b = _thing_key(a), _thing_key(b)
-    return bool(a and b) and (a == b or a.endswith("_" + b) or b.endswith("_" + a))
+    return bool(a and b) and (a == b or a.endswith("_" + b) or b.endswith("_" + a) or refer.same(world, a, b))
+
+
+def merge_terms(world: Any, terms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """一次谈话里，同一个人答应给同一个人的同一样东西只算一条（真要几件的写在 count 里），留先说的那一步。
+    约了不同时候的是两回。做的事只有挨着说了两遍才算重复：去一处、再回到那一处是两步。"""
+    out: List[Dict[str, Any]] = []
+    for t in terms:
+        near = next((x for x in reversed(out) if x["by"] == t["by"] and x["kind"] in ("give", "do")), None)
+        hit = None
+        for x in out:
+            if t["kind"] not in ("give", "do") or any(x.get(k) != t.get(k) for k in ("kind", "by", "for")):
+                continue
+            if t["kind"] == "do":
+                if x is near and x.get("do") == t.get("do"):
+                    hit = x
+            elif not (x.get("at") and t.get("at") and x["at"] != t["at"]) and _same_thing(
+                    x.get("item") or x.get("what"), t.get("item") or t.get("what"), world):
+                hit = x
+        if hit is None:
+            out.append(t)
+            continue
+        hit["step"] = min(int(hit.get("step") or 1), int(t.get("step") or 1))
+        if t["kind"] == "give":
+            hit["count"] = max(int(hit.get("count") or 1), int(t.get("count") or 1))
+        for k, v in t.items():
+            if v and not hit.get(k):
+                hit[k] = v
+    return out
 
 
 def deed_term(by: str, for_whom: str, deed: Dict[str, str], *, step: int, things: bool = True) -> Optional[Dict[str, Any]]:
@@ -2414,12 +2445,13 @@ def _handed_item(world, dialogue: Dict[str, Any], to: str, kind: str) -> str:
     items = [i for i in items if i and not i.startswith("$")]
     if not items:
         return ""
+    from goal_planner import resolve_item_kind
     from job_board import IS_KIND
 
     for item in items:
         rows = world.run_query(
             f"MATCH (i:Item) WHERE i.name IN $names AND {IS_KIND} RETURN count(i) AS n",
-            names=[item], k=kind.strip().lower(),
+            names=[item], k=resolve_item_kind(world, kind),
         ) or []
         if rows and int(rows[0].get("n") or 0) > 0:
             return item
@@ -2460,7 +2492,7 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
     import deals
     from combat import now
 
-    terms = [t for t in terms if not (t["kind"] == "do" and _is_player_name(world, t["by"]))]
+    terms = merge_terms(world, [t for t in terms if not (t["kind"] == "do" and _is_player_name(world, t["by"]))])
     _mark_handed(world, dialogue, terms, speaker_a, speaker_b)
     if not any(t["kind"] != "pay" for t in terms):
         return None
@@ -2527,12 +2559,12 @@ def _same_deed(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
     return do == "tell" or _same_thing(dx.get("what"), dy.get("what"))  # 回去说：一笔里只有一回
 
 
-def _same_term(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
+def _same_term(x: Dict[str, Any], y: Dict[str, Any], world: Any = None) -> bool:
     if x["kind"] != y["kind"]:
         return False
     if x["kind"] == "do":
         return _same_deed(x, y)
-    return _same_thing(x.get("what"), y.get("what"))
+    return _same_thing(x.get("what"), y.get("what"), world)
 
 
 def _fetches(t: Dict[str, Any], what: Any) -> bool:
@@ -2574,10 +2606,10 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
 
     anchor = None  # 她回话里前一件在合起来那份里的步数
     for m in mine:
-        hit = next((t for t in hers() if _same_term(t, m)), None)
+        hit = next((t for t in hers() if _same_term(t, m, world)), None)
         if hit is None and m["kind"] == "give":
             stand_in = next((t for t in hers() if _fetches(t, m.get("what")) and not any(
-                _same_term(t, x) for x in mine)), None)
+                _same_term(t, x, world) for x in mine)), None)
             if stand_in is not None:
                 step = int(stand_in.get("step") or 1)
                 stand_in.clear()

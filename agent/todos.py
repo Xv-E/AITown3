@@ -124,6 +124,19 @@ def goal_key(goal: Dict[str, Any]) -> str:
     return f"{goal.get('goal')}|{goal.get('target_entity') or ''}|{args}".lower()
 
 
+def wanted_thing(goal: Dict[str, Any]) -> str:
+    """这个目标就是自己要一样东西（Get X，或者 Achieve "我有一件 X"）：那样东西的说法；不是就是 ""。"""
+    if goal.get("goal") in ("Collect item", "Accumulate items"):
+        return str(goal.get("target_entity") or "")
+    conds = goal.get("conditions") or []
+    if goal.get("goal") != "Achieve" or len(conds) != 1:
+        return ""
+    c = conds[0]
+    if c.get("op") != "has_item" or c.get("person") != "@self" or int(c.get("count") or 1) > 1:
+        return ""
+    return str(c.get("item") or "")
+
+
 def key(todo: Dict[str, Any]) -> str:
     if is_chore(todo):
         return f"chore|{todo.get('key')}"

@@ -140,6 +140,11 @@ def find(world: Any, who: str, goal: Dict[str, Any]) -> str:
         return ""
     want = todos.own_key(goal)
     hit = next((t for t in items if todos.is_own(t) and todos.key(t) == want), None)
+    if hit is None and todos.wanted_thing(goal):  # 同一样东西换了个写法（BronzeSphere / kind:bronze_sphere）
+        import refer
+
+        hit = next((t for t in items if todos.is_own(t) and not t.get("done") and refer.same(
+            world, todos.wanted_thing(t["goal"]), todos.wanted_thing(goal))), None)
     if hit is None:
         same = todos.goal_key(goal)
         hit = next((t for t in items if t.get("for") and t.get("source") != "leg" and not t.get("waiting")
