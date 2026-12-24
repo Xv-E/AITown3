@@ -745,7 +745,7 @@ pub fn camera_zoom(
     ui: Res<UiState>,
     mut camera: Query<&mut Projection, With<Camera2d>>,
 ) {
-    if scroll.delta.y == 0.0 || (ui.follow.is_some() && ui.pointer_on_ui) || ui.history.is_some() || ui.dialogue.as_ref().is_some_and(|d| d.chat) || ui.world_map.is_some() || ui.menu.is_some() || ui.relations.is_some() {
+    if scroll.delta.y == 0.0 || ((ui.follow.is_some() || ui.history.is_some()) && ui.pointer_on_ui) || ui.dialogue.as_ref().is_some_and(|d| d.chat) || ui.world_map.is_some() || ui.menu.is_some() || ui.relations.is_some() {
         return;
     }
     let Ok(mut projection) = camera.single_mut() else { return };
@@ -767,6 +767,15 @@ fn on_map(at: Vec2, cells: IVec2) -> Vec2 {
     Vec2::new(at.x.clamp(0.0, size.x), at.y.clamp(-size.y, 0.0))
 }
 
+/// How far the camera stands from what it shows, so that this is in the middle of what the
+/// People panel (below) and the people cards (left) leave free.
+fn view_shift(ui: &UiState, window: Option<&Window>, zoom: f32) -> Vec2 {
+    let Some(window) = window.filter(|_| ui.history.is_some()) else { return Vec2::ZERO };
+    let left = crate::people_list::LIST_RIGHT;
+    let below = window.height() * (1.0 - ui.people_top / 100.0);
+    iso::from_screen(Vec2::new(-left, -below) / 2.0 * zoom)
+}
+
 /// Looking around: drag with the middle mouse button, or hold Shift with the move keys.
 /// Starts from what the camera shows now (also when it was following someone).
 #[allow(clippy::too_many_arguments)]
@@ -781,12 +790,12 @@ pub fn camera_pan(
     mut grabbed: Local<Option<Vec2>>,
 ) {
     let cursor = windows.single().ok().and_then(|w| w.cursor_position());
-    if ui.blocks_movement() || ui.relations.is_some() || !mouse.pressed(MouseButton::Middle) {
+    if ui.covers_world() || ui.relations.is_some() || !mouse.pressed(MouseButton::Middle) {
         *grabbed = None;
     } else if mouse.just_pressed(MouseButton::Middle) && !ui.pointer_on_ui {
         *grabbed = cursor;
     }
-    if ui.blocks_movement() || ui.relations.is_some() {
+    if ui.covers_world() || ui.relations.is_some() {
         return;
     }
     // Screen pixels, y up. The ground sticks to the mouse, so the view goes the other way.
@@ -795,7 +804,8 @@ pub fn camera_pan(
         moved += Vec2::new(from.x - to.x, to.y - from.y);
         *grabbed = Some(to);
     }
-    if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+    // (With the People panel open the keys are its own.)
+    if ui.history.is_none() && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
         let held = |a, b| keys.any_pressed([a, b]) as i32 as f32;
         let push = Vec2::new(
             held(KeyCode::KeyD, KeyCode::ArrowRight) - held(KeyCode::KeyA, KeyCode::ArrowLeft),
@@ -807,8 +817,9 @@ pub fn camera_pan(
         return;
     }
     let Ok((at, projection)) = camera.single() else { return };
-    let from = ui.look.unwrap_or(at.translation.truncate());
-    let to = from + iso::from_screen(moved * crate::world_map::zoom(projection));
+    let zoom = crate::world_map::zoom(projection);
+    let from = ui.look.unwrap_or(at.translation.truncate() - view_shift(&ui, windows.single().ok(), zoom));
+    let to = from + iso::from_screen(moved * zoom);
     let tiles = &world.world.tiles;
     let cells = IVec2::new(tiles.iter().map(|r| r.chars().count()).max().unwrap_or(0) as i32, tiles.len() as i32);
     ui.follow = None;
@@ -819,20 +830,23 @@ pub fn camera_pan(
 pub fn camera_follow(
     time: Res<Time>,
     ui: Res<UiState>,
+    windows: Query<&Window>,
     npcs: Query<(&crate::adapter::NpcAvatar, &Transform), (Without<PlayerAvatar>, Without<Camera2d>)>,
     player: Query<&Transform, (With<PlayerAvatar>, Without<Camera2d>)>,
-    mut camera: Query<&mut Transform, With<Camera2d>>,
+    mut camera: Query<(&mut Transform, &Projection), With<Camera2d>>,
 ) {
-    let (Ok(player), Ok(mut camera)) = (player.single(), camera.single_mut()) else {
+    let (Ok(player), Ok((mut camera, projection))) = (player.single(), camera.single_mut()) else {
         return;
     };
+    let shift = view_shift(&ui, windows.single().ok(), crate::world_map::zoom(projection));
     if let Some(at) = ui.look {
+        let at = at + shift;
         camera.translation.x = at.x;
         camera.translation.y = at.y;
         return;
     }
     let followed = ui.follow.as_ref().and_then(|name| npcs.iter().find(|(a, _)| a.name() == name));
-    let target = followed.map_or(player.translation, |(_, t)| t.translation).truncate();
+    let target = followed.map_or(player.translation, |(_, t)| t.translation).truncate() + shift;
     let current = camera.translation.truncate();
     let t = (CAMERA_FOLLOW * time.delta_secs()).min(1.0);
     let next = if current.distance(target) > TILE * 20.0 { target } else { current.lerp(target, t) };
@@ -891,6 +905,19 @@ pub fn draw_world_gizmos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_camera_shows_is_in_the_middle_of_the_free_part() {
+        let window = Window { resolution: (1280, 760).into(), ..default() };
+        let mut ui = UiState::default();
+        assert_eq!(view_shift(&ui, Some(&window), 1.0), Vec2::ZERO, "nothing in the way");
+        ui.open_people("Ada", "plan");
+        // Where the target is drawn, from the window's middle (y up).
+        let drawn = iso::to_screen(-view_shift(&ui, Some(&window), 0.5)) / 0.5;
+        let free_x = (crate::people_list::LIST_RIGHT + 1280.0) / 2.0 - 640.0;
+        let free_y = 380.0 - 760.0 * crate::ui::PEOPLE_TOP / 200.0;
+        assert!(drawn.distance(Vec2::new(free_x, free_y)) < 0.01, "{drawn}");
+    }
 
     #[test]
     fn looking_around_stays_on_the_map() {

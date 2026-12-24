@@ -46,7 +46,10 @@ become invisible (NPCs don't see you, come to you or fight you, and talking to t
 see-through; `POST /api/player/invisible`, `agent/stealth.py`), the debug overlay and refresh. People has a strip of
 cards on the left, one click to switch person; its **Follow** button turns you invisible and puts the camera on that
 person (click another card or person to switch, Esc / right-click / walking to stop; the people around them are
-simulated too, however far from you: `POST /api/player/watch`, `agent/lod.py`). In People, the **Plan** tab shows the plan in hand, every goal with
+simulated too, however far from you: `POST /api/player/watch`, `agent/lod.py`). The panel lies along the bottom (drag its
+top edge to make it higher or lower), so the
+game stays in view above it: the camera keeps its subject in the middle of the free part, clicking someone there turns the
+panel to them, and the wheel zooms there but scrolls over the panel. In People, the **Plan** tab shows the plan in hand, every goal with
 what it waits on as a graph, left to right (a place to go first, a missing clue, a deal and each side's part,
 followed into other people's lists; `web/planning_view.py`), and how they last decided. The keyboard shortcuts above still work.
 

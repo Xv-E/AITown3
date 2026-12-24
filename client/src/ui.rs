@@ -14,8 +14,11 @@ use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, 
 
 const TOAST_DURATION: Duration = Duration::from_secs(4);
 const HISTORY_POLL: Duration = Duration::from_secs(1);
-/// History entries shown at once (the wheel scrolls through the rest).
-const HISTORY_ENTRIES: usize = 40;
+/// Where the People panel starts at first, in % of the window height: the game stays in view above
+/// it. Its edge can be dragged (crate::panel_edge).
+pub const PEOPLE_TOP: f32 = 54.0;
+/// Wheel notches PgUp / PgDn move the People panel.
+const PEOPLE_PAGE: usize = 5;
 const MENU_WIDTH: f32 = 320.0;
 /// The commission cards: each one's width, the gap between two, and the tallest they get.
 const CARD_WIDTH: f32 = 250.0;
@@ -55,6 +58,8 @@ pub struct UiState {
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
+    /// Where the People panel starts now, in % of the window height.
+    pub people_top: f32,
     /// Debug: the camera is on this person instead of the player.
     pub follow: Option<String>,
     /// Looking around: the camera is on this spot (world position) until it is sent home.
@@ -104,6 +109,7 @@ impl Default for UiState {
             dialogue: None,
             menu: None,
             history: None,
+            people_top: PEOPLE_TOP,
             follow: None,
             look: None,
             relations: None,
@@ -252,11 +258,12 @@ impl UiState {
     }
 
     pub fn blocks_movement(&self) -> bool {
-        self.menu.is_some()
-            || self.container.is_some()
-            || self.dialogue.is_some()
-            || self.history.is_some()
-            || self.world_map.is_some()
+        self.history.is_some() || self.covers_world()
+    }
+
+    /// Something is open that takes the mouse from the world (the People panel leaves it in view).
+    pub fn covers_world(&self) -> bool {
+        self.menu.is_some() || self.container.is_some() || self.dialogue.is_some() || self.world_map.is_some()
     }
 
     /// A people card was clicked: the People panel turns to them (same page), and so does the
@@ -1200,8 +1207,18 @@ pub fn interaction_input(
             }
             return;
         }
-        if left || right {
+        if right {
             ui.history = None;
+            return;
+        }
+        if left {
+            // Someone in the view above the panel: the panel turns to them.
+            if let Some(cursor) = ui.cursor_world {
+                let here = crate::hover::under_cursor(cursor, targets.iter().map(|(t, i)| (t.translation.truncate(), i)));
+                if let Some((_, i)) = here.iter().find(|(_, i)| matches!(i.kind, TargetKind::Person { .. })) {
+                    ui.pick_person(i.name.clone());
+                }
+            }
             return;
         }
         history_input(&keys, &world, &mut ui);
@@ -1458,9 +1475,7 @@ fn history_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut Ui
     if step != 0 && !names.is_empty() {
         let idx = names.iter().position(|n| *n == view.name).unwrap_or(0) as isize;
         let next = (idx + step).rem_euclid(names.len() as isize) as usize;
-        let page = view.page;
-        *view = HistoryView::new(names[next].clone());
-        view.page = page;
+        ui.pick_person(names[next].clone());
         return;
     }
     if keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::ArrowUp) {
@@ -1470,17 +1485,17 @@ fn history_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut Ui
         view.scroll += 1;
     }
     if keys.just_pressed(KeyCode::PageUp) {
-        view.scroll = view.scroll.saturating_sub(HISTORY_ENTRIES / 2);
+        view.scroll = view.scroll.saturating_sub(PEOPLE_PAGE);
     }
     if keys.just_pressed(KeyCode::PageDown) {
-        view.scroll += HISTORY_ENTRIES / 2;
+        view.scroll += PEOPLE_PAGE;
     }
     if keys.just_pressed(KeyCode::Home) {
         view.scroll = 0;
     }
 }
 
-/// Mouse wheel scrolls the history panel (one entry per notch; wheel up = newer),
+/// Mouse wheel scrolls the People panel while the mouse is on it (else it zooms the game),
 /// or the open chat (wheel up = back to earlier lines).
 pub fn history_wheel(
     scroll: Res<AccumulatedMouseScroll>,
@@ -1501,6 +1516,9 @@ pub fn history_wheel(
     }
     if let Some(view) = ui.relations.as_mut() {
         view.scroll -= notches * 60.0;
+        return;
+    }
+    if !ui.pointer_on_ui {
         return;
     }
     let Some(view) = ui.history.as_mut() else {
@@ -1979,10 +1997,10 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: px(crate::people_list::LIST_TOP),
-            left: px(crate::people_list::LIST_LEFT + crate::people_list::LIST_WIDTH + 8.0),
-            right: percent(4),
-            bottom: px(64),
+            top: percent(PEOPLE_TOP),
+            left: px(crate::people_list::LIST_RIGHT + 8.0),
+            right: px(16),
+            bottom: px(crate::panel_edge::PANEL_BOTTOM),
             flex_direction: FlexDirection::Column,
             row_gap: px(2),
             padding: UiRect::all(px(14)),
@@ -2295,7 +2313,6 @@ pub enum UiAction {
     ToggleEntry(String),
     /// Show a card of the Plan tab large, with all of its text; None closes it.
     ZoomCard(Option<PlanCard>),
-    HistoryStep(isize),
     /// A card in the people list: show them in the People panel, or move the camera to them.
     PickPerson(String),
     /// Debug: the camera follows this person (the player turns invisible first).
@@ -2554,16 +2571,6 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 view.zoom = card;
             }
         }
-        UiAction::HistoryStep(step) => {
-            let names = npc_names(world);
-            if let (Some(view), false) = (ui.history.as_mut(), names.is_empty()) {
-                let idx = names.iter().position(|n| *n == view.name).unwrap_or(0) as isize;
-                let next = (idx + step).rem_euclid(names.len() as isize) as usize;
-                let page = view.page;
-                *view = HistoryView::new(names[next].clone());
-                view.page = page;
-            }
-        }
         UiAction::PickPerson(name) => ui.pick_person(name),
         UiAction::Follow(name) => {
             if ensure_online(world, ui) {
@@ -2572,7 +2579,6 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                     net.refresh_now();
                 }
                 ui.cancel_travel();
-                ui.history = None;
                 ui.look = None;
                 ui.follow = Some(name);
             }
@@ -2926,8 +2932,8 @@ pub fn update_history_panel(
     world: Res<WorldSnapshot>,
     icons: Res<IconAtlas>,
     mut panel: Query<(Entity, &mut Visibility), With<HistoryPanel>>,
-    plan_frame: Query<&ComputedNode, With<PlanFrame>>,
-    plan_content: Query<&ComputedNode, With<PlanContent>>,
+    page_frame: Query<&ComputedNode, With<PageFrame>>,
+    page_content: Query<&ComputedNode, With<PageContent>>,
     mut shown: Local<String>,
 ) {
     let Ok((entity, mut vis)) = panel.single_mut() else {
@@ -2942,21 +2948,16 @@ pub fn update_history_panel(
         return;
     };
     set_visible(&mut vis, true);
-    if view.page != NpcPage::History {
-        if matches!(view.page, NpcPage::Plan | NpcPage::Profile) {
-            // Stop with the end in view (sizes are 0 until a fresh page has been laid out).
-            if let (Ok(frame), Ok(content)) = (plan_frame.single(), plan_content.single()) {
-                if content.size.y > 0.0 {
-                    let over = (content.size.y - frame.size.y).max(0.0) * content.inverse_scale_factor;
-                    view.scroll = view.scroll.min((over / PLAN_SCROLL).ceil() as usize);
-                }
-            }
-            let columns = view.mind.as_ref().map_or(0, |m| plan_columns(&m.planning.rows));
-            view.pan = view.pan.min(columns.saturating_sub(PLAN_COLUMNS));
-        } else {
-            let rows = view.mind.as_ref().map_or(0, |d| d.memories.len().max(d.knows.seen.len()));
-            view.scroll = view.scroll.min(rows.saturating_sub(1));
+    // Stop with the end in view (sizes are 0 until a fresh page has been laid out).
+    if let (Ok(frame), Ok(content)) = (page_frame.single(), page_content.single()) {
+        if content.size.y > 0.0 {
+            let over = (content.size.y - frame.size.y).max(0.0) * content.inverse_scale_factor;
+            view.scroll = view.scroll.min((over / PAGE_SCROLL).ceil() as usize);
         }
+    }
+    if view.page != NpcPage::History {
+        let columns = view.mind.as_ref().map_or(0, |m| plan_columns(&m.planning.rows));
+        view.pan = view.pan.min(columns.saturating_sub(PLAN_COLUMNS));
         let body = world.character(&view.name).cloned();
         let plan = if view.page == NpcPage::Plan { view.data.as_ref().map(plan_signature) } else { None };
         let signature = format!(
@@ -2972,25 +2973,23 @@ pub fn update_history_panel(
         let view = &*view;
         commands.entity(entity).despawn_related::<Children>();
         commands.entity(entity).with_children(|p| {
-            title_row(p);
             npc_header(p, &view.name, view.page);
             match view.page {
                 NpcPage::Profile => profile_page(p, view, body.as_ref(), &icons),
                 NpcPage::Plan => plan_page(p, view),
-                NpcPage::Schedule => schedule_page(p, view),
-                NpcPage::Todo => todo_page(p, view),
-                NpcPage::Contracts => contracts_page(p, view),
-                NpcPage::Memories => memories_page(p, view),
-                _ => knows_page(p, view),
+                NpcPage::Schedule => scrolled(p, view, |p| schedule_page(p, view)),
+                NpcPage::Todo => scrolled(p, view, |p| todo_page(p, view)),
+                NpcPage::Contracts => scrolled(p, view, |p| contracts_page(p, view)),
+                NpcPage::Memories => scrolled(p, view, |p| memories_page(p, view)),
+                _ => scrolled(p, view, |p| knows_page(p, view)),
+            }
+            if let Some(card) = &view.zoom {
+                zoomed_card(p, card);
             }
         });
         return;
     }
     let entries = view.data.as_ref().map(listed_entries).unwrap_or_default();
-    view.scroll = view.scroll.min(entries.len().saturating_sub(1));
-    let end = (view.scroll + HISTORY_ENTRIES).min(entries.len());
-    let window = &entries[view.scroll.min(end)..end];
-
     let mut expanded: Vec<&String> = view.expanded.iter().collect();
     expanded.sort();
     let signature = format!(
@@ -3001,7 +3000,7 @@ pub fn update_history_panel(
         view.scroll,
         entries.len(),
         expanded,
-        window.iter().map(|e| entry_key(e)).collect::<Vec<_>>().join("\n"),
+        entries.iter().map(|e| entry_key(e)).collect::<Vec<_>>().join("\n"),
     );
     if *shown == signature {
         return;
@@ -3012,98 +3011,101 @@ pub fn update_history_panel(
     let view = &*view;
     commands.entity(entity).despawn_related::<Children>();
     commands.entity(entity).with_children(|p| {
-        title_row(p);
         npc_header(p, &name, view.page);
-        p.spawn((
-            Text::new("Newest first. Click an entry to see what was said and why; scroll with the wheel."),
-            TextFont { font_size: 13.0, ..default() },
-            TextColor(MUTED),
-        ));
-        let Some(data) = view.data.as_ref() else {
-            let text = if view.error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.error) };
-            p.spawn((Text::new(text), TextFont { font_size: 15.0, ..default() }, TextColor(TEXT)));
-            return;
-        };
-        let now = if data.goal_line.is_empty() { "nothing in particular" } else { data.goal_line.as_str() };
-        let mut now = format!("Right now: wants to {now}.");
-        if !data.goal_reason.is_empty() {
-            now.push_str(&format!("\nWhy: {}", trim_line(&data.goal_reason, 200)));
-        }
-        if data.steps.is_empty() && !data.goal.is_empty() {
-            now.push_str(&format!("\nGoal: {}", trim_line(&data.goal, 200)));
-        }
-        p.spawn((
-            Text::new(now),
-            TextFont { font_size: 15.0, ..default() },
-            TextColor(TEXT),
-            Node { margin: UiRect::vertical(px(6)), ..default() },
-        ));
-        plan_box(p, data);
-        if entries.is_empty() {
-            p.spawn((
-                Text::new("(nothing yet - start the NPCs from Debug, or press P)"),
-                TextFont { font_size: 15.0, ..default() },
-                TextColor(MUTED),
-            ));
-        }
-        for e in window {
-            let key = entry_key(e);
-            let open = view.expanded.contains(&key);
-            let (said, more) = entry_details(e);
-            let mut summary = entry_summary(e);
-            if !said.is_empty() {
-                summary.push_str(&format!("   [{} said - {}]", said.len(), if open { "hide" } else { "read" }));
-            } else {
-                summary.push_str(if open { "   [-]" } else { "   [+]" });
+        scrolled(p, view, |p| activity_page(p, view, &entries));
+    });
+}
+
+/// Activity tab: what they are at and their plan on the left, what they have been doing on the right.
+fn activity_page(p: &mut ChildSpawnerCommands, view: &HistoryView, entries: &[&HistoryEntry]) {
+    let Some(data) = view.data.as_ref() else {
+        let text = if view.error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.error) };
+        p.spawn((Text::new(text), TextFont { font_size: 15.0, ..default() }, TextColor(TEXT)));
+        return;
+    };
+    p.spawn(Node { width: percent(100), column_gap: px(18), ..default() }).with_children(|p| {
+        p.spawn(Node { flex_direction: FlexDirection::Column, width: percent(34), flex_shrink: 0.0, ..default() }).with_children(|p| {
+            let now = if data.goal_line.is_empty() { "nothing in particular" } else { data.goal_line.as_str() };
+            let mut now = format!("Right now: wants to {now}.");
+            if !data.goal_reason.is_empty() {
+                now.push_str(&format!("\nWhy: {}", trim_line(&data.goal_reason, 200)));
             }
-            let base = if open { Color::srgba(1.0, 0.86, 0.6, 0.12) } else { Color::srgba(0.0, 0.0, 0.0, 0.0) };
+            if data.steps.is_empty() && !data.goal.is_empty() {
+                now.push_str(&format!("\nGoal: {}", trim_line(&data.goal, 200)));
+            }
             p.spawn((
-                Button,
-                UiButton(UiAction::ToggleEntry(key)),
-                ButtonColors { base, hover: Color::srgba(1.0, 0.80, 0.5, 0.18) },
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    width: percent(100),
-                    padding: UiRect::axes(px(10), px(5)),
-                    border_radius: BorderRadius::all(px(8)),
-                    ..default()
-                },
-                BackgroundColor(base),
-            ))
-            .with_children(|b| {
-                b.spawn((Text::new(summary), TextFont { font_size: 15.0, ..default() }, TextColor(TEXT)));
-                let reason = entry_reason_line(e, if open { 600 } else { 150 });
-                if !reason.is_empty() {
-                    b.spawn((
-                        Text::new(format!("      {reason}")),
-                        TextFont { font_size: 13.0, ..default() },
-                        TextColor(MUTED),
-                    ));
-                }
-                if !open {
-                    return;
-                }
-                for line in said {
-                    b.spawn((
-                        Text::new(format!("    {line}")),
-                        TextFont { font_size: 15.0, ..default() },
-                        TextColor(SAID),
-                    ));
-                }
-                b.spawn((
-                    Text::new(more.iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n")),
-                    TextFont { font_size: 13.0, ..default() },
-                    TextColor(MUTED),
-                ));
-            });
-        }
-        if end < entries.len() {
+                Text::new(now),
+                TextFont { font_size: 15.0, ..default() },
+                TextColor(TEXT),
+                Node { margin: UiRect::vertical(px(6)), ..default() },
+            ));
+            plan_box(p, data);
+        });
+        p.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: px(0), min_width: px(0), ..default() }).with_children(|p| {
             p.spawn((
-                Text::new(format!("({} older - scroll down)", entries.len() - end)),
+                Text::new("Newest first. Click an entry to see what was said and why; scroll with the wheel."),
                 TextFont { font_size: 13.0, ..default() },
                 TextColor(MUTED),
             ));
-        }
+            if entries.is_empty() {
+                p.spawn((
+                    Text::new("(nothing yet - start the NPCs from Debug, or press P)"),
+                    TextFont { font_size: 15.0, ..default() },
+                    TextColor(MUTED),
+                ));
+            }
+            for e in entries {
+                let key = entry_key(e);
+                let open = view.expanded.contains(&key);
+                let (said, more) = entry_details(e);
+                let mut summary = entry_summary(e);
+                if !said.is_empty() {
+                    summary.push_str(&format!("   [{} said - {}]", said.len(), if open { "hide" } else { "read" }));
+                } else {
+                    summary.push_str(if open { "   [-]" } else { "   [+]" });
+                }
+                let base = if open { Color::srgba(1.0, 0.86, 0.6, 0.12) } else { Color::srgba(0.0, 0.0, 0.0, 0.0) };
+                p.spawn((
+                    Button,
+                    UiButton(UiAction::ToggleEntry(key)),
+                    ButtonColors { base, hover: Color::srgba(1.0, 0.80, 0.5, 0.18) },
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        width: percent(100),
+                        padding: UiRect::axes(px(10), px(5)),
+                        border_radius: BorderRadius::all(px(8)),
+                        ..default()
+                    },
+                    BackgroundColor(base),
+                ))
+                .with_children(|b| {
+                    b.spawn((Text::new(summary), TextFont { font_size: 15.0, ..default() }, TextColor(TEXT)));
+                    let reason = entry_reason_line(e, if open { 600 } else { 150 });
+                    if !reason.is_empty() {
+                        b.spawn((
+                            Text::new(format!("      {reason}")),
+                            TextFont { font_size: 13.0, ..default() },
+                            TextColor(MUTED),
+                        ));
+                    }
+                    if !open {
+                        return;
+                    }
+                    for line in said {
+                        b.spawn((
+                            Text::new(format!("    {line}")),
+                            TextFont { font_size: 15.0, ..default() },
+                            TextColor(SAID),
+                        ));
+                    }
+                    b.spawn((
+                        Text::new(more.iter().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n")),
+                        TextFont { font_size: 13.0, ..default() },
+                        TextColor(MUTED),
+                    ));
+                });
+            }
+        });
     });
 }
 
@@ -3339,15 +3341,6 @@ fn entry_reason_line(e: &HistoryEntry, max: usize) -> String {
 }
 
 /// The big panel's title and its Close button.
-fn title_row(p: &mut ChildSpawnerCommands) {
-    p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, margin: UiRect::bottom(px(6)), ..default() })
-        .with_children(|row| {
-            row.spawn((Text::new("People"), TextFont { font_size: 18.0, ..default() }, TextColor(TITLE)));
-            row.spawn(Node { flex_grow: 1.0, ..default() });
-            button(row, "Close", UiAction::CloseHistory, 15.0, false, false);
-        });
-}
-
 pub(crate) fn section(p: &mut ChildSpawnerCommands, title: &str) {
     p.spawn((
         Text::new(title.to_string()),
@@ -3365,13 +3358,11 @@ const MIND_POLL: Duration = Duration::from_secs(3);
 /// Memory types in the order the filter shows them (others follow alphabetically).
 const MEMORY_KINDS: [&str; 5] = ["dialogue", "fact", "action", "conflict", "event"];
 
-/// "< Sage >" and the History / Memories / Knows page buttons.
+/// Whose panel it is, the page buttons and Close.
 fn npc_header(p: &mut ChildSpawnerCommands, name: &str, page: NpcPage) {
-    p.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), ..default() })
+    p.spawn(Node { flex_direction: FlexDirection::Row, flex_shrink: 0.0, align_items: AlignItems::Center, column_gap: px(8), margin: UiRect::bottom(px(4)), ..default() })
         .with_children(|row| {
-            button(row, "<", UiAction::HistoryStep(-1), 16.0, false, false);
             row.spawn((Text::new(name.to_string()), TextFont { font_size: 20.0, ..default() }, TextColor(TITLE)));
-            button(row, ">", UiAction::HistoryStep(1), 16.0, false, false);
             row.spawn(Node { width: px(16), ..default() });
             for (label, which) in [
                 ("Profile", NpcPage::Profile),
@@ -3385,6 +3376,8 @@ fn npc_header(p: &mut ChildSpawnerCommands, name: &str, page: NpcPage) {
             ] {
                 button(row, label, UiAction::NpcPage(which), 15.0, page == which, false);
             }
+            row.spawn(Node { flex_grow: 1.0, ..default() });
+            button(row, "Close", UiAction::CloseHistory, 15.0, false, false);
         });
 }
 
@@ -3546,7 +3539,7 @@ fn memories_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     if data.memories.is_empty() {
         line(p, "  (nothing remembered yet)".into(), MUTED, 14.0);
     }
-    for m in data.memories.iter().skip(view.scroll) {
+    for m in &data.memories {
         p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(3)), ..default() })
             .with_children(|b| {
                 line(b, m.text.clone(), TEXT, 15.0);
@@ -3633,7 +3626,7 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     }
     if !k.seen.is_empty() {
         section(p, "Where they think things are (may be out of date)");
-        for s in k.seen.iter().skip(view.scroll) {
+        for s in &k.seen {
             line(p, format!("  {s}"), TEXT, 14.0);
         }
     }
@@ -3793,8 +3786,8 @@ fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     line(p, "The routine is a default: news, requests and emergencies can make them do something else.".into(), MUTED, 12.0);
 }
 
-/// Pixels one wheel notch moves the Plan tab.
-const PLAN_SCROLL: f32 = 48.0;
+/// Pixels one wheel notch moves a page of the People panel.
+const PAGE_SCROLL: f32 = 48.0;
 
 /// Columns of the plan graph that fit in the panel; deeper chains are reached with Shift + wheel.
 const PLAN_COLUMNS: usize = 5;
@@ -3803,9 +3796,9 @@ const PLAN_WIDTH: f32 = 66.0;
 const PLAN_GAP: f32 = 3.0;
 
 #[derive(Component)]
-pub struct PlanFrame;
+pub struct PageFrame;
 #[derive(Component)]
-pub struct PlanContent;
+pub struct PageContent;
 
 fn plan_columns(rows: &[crate::net::PlanRow]) -> usize {
     rows.iter().map(|r| r.depth + 1).max().unwrap_or(0)
@@ -3816,16 +3809,13 @@ fn plan_columns(rows: &[crate::net::PlanRow]) -> usize {
 fn plan_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = mind_or_wait(p, view) else { return };
     scrolled(p, view, |p| plan_body(p, view, &data.planning));
-    if let Some(card) = &view.zoom {
-        zoomed_card(p, card);
-    }
 }
 
 /// The rest of the panel, moved up by the mouse wheel.
 fn scrolled(p: &mut ChildSpawnerCommands, view: &HistoryView, body: impl FnOnce(&mut ChildSpawnerCommands)) {
     p.spawn((
         Node { width: percent(100), flex_grow: 1.0, flex_basis: px(0), min_height: px(0), overflow: Overflow::clip(), ..default() },
-        PlanFrame,
+        PageFrame,
     ))
         .with_children(|frame| {
             frame
@@ -3836,10 +3826,10 @@ fn scrolled(p: &mut ChildSpawnerCommands, view: &HistoryView, body: impl FnOnce(
                         height: Val::Auto,
                         flex_shrink: 0.0,
                         align_self: AlignSelf::FlexStart,
-                        top: px(-(view.scroll as f32) * PLAN_SCROLL),
+                        top: px(-(view.scroll as f32) * PAGE_SCROLL),
                         ..default()
                     },
-                    PlanContent,
+                    PageContent,
                 ))
                 .with_children(body);
         });
@@ -3925,7 +3915,7 @@ const DOING: Color = Color::srgb(0.45, 0.76, 1.0);
 const CAN_DO: Color = Color::srgb(0.56, 0.82, 0.52);
 const FAINT: Color = Color::srgba(0.66, 0.72, 0.74, 0.45);
 
-/// What a box of the Plan tab says, in full.
+/// What a box of the Plan, To-do or Contracts tab says, in full.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct PlanCard {
     tag: String,
@@ -3953,7 +3943,7 @@ fn card_line(text: &str) -> String {
     trim_line(&crate::i18n::tr(text), CARD_CHARS)
 }
 
-/// A box of the Plan tab; a click shows it large.
+/// A box of the Plan, To-do or Contracts tab; a click shows it large.
 fn small_card(p: &mut ChildSpawnerCommands, card: PlanCard, width: Val, font: f32, progress: Option<f32>) {
     let base = card_fill(card.color, card.strong);
     p.spawn((
@@ -3977,15 +3967,16 @@ fn small_card(p: &mut ChildSpawnerCommands, card: PlanCard, width: Val, font: f3
     });
 }
 
-/// A box shown large over the Plan tab with all of its text; a click anywhere puts it back.
+/// A box shown large over the panel (and up over the game if it is long) with all of its text; a click anywhere puts it back.
 fn zoomed_card(p: &mut ChildSpawnerCommands, card: &PlanCard) {
     p.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: px(0),
+            bottom: px(0),
             left: px(0),
             width: percent(100),
-            height: percent(100),
+            min_height: percent(100),
+            padding: UiRect::vertical(px(12)),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             ..default()
@@ -3993,6 +3984,7 @@ fn zoomed_card(p: &mut ChildSpawnerCommands, card: &PlanCard) {
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)),
         Button,
         UiButton(UiAction::ZoomCard(None)),
+        OverrideClip,
         FocusPolicy::Block,
         GlobalZIndex(6),
     ))
@@ -4194,64 +4186,145 @@ fn row_card(row: &crate::net::PlanRow) -> PlanCard {
     }
 }
 
+/// Boxes side by side, three to a row.
+fn card_wall(p: &mut ChildSpawnerCommands, cards: Vec<PlanCard>) {
+    p.spawn(Node { width: percent(100), flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), margin: UiRect::vertical(px(6)), ..default() })
+        .with_children(|p| {
+            for card in cards {
+                small_card(p, card, percent(32), 14.0, None);
+            }
+        });
+}
+
+/// Their list as boxes. How each thing stands comes from the plan graph, whose top rows are the same list.
+fn todo_cards(data: &crate::net::MindData) -> Vec<(&crate::net::TodoView, PlanCard)> {
+    let rows: Vec<_> = data.planning.rows.iter().filter(|r| r.depth == 0 && r.kind == "todo").collect();
+    let todos = &data.agenda.todos;
+    let same_list = rows.len() == todos.len();
+    todos
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let row = rows.iter().find(|r| r.text == t.text).or_else(|| rows.get(i).filter(|_| same_list));
+            let (state, color) = row.map_or(("", CAN_DO), |r| plan_state(r));
+            let tag = match t.kind.as_str() {
+                "chore" => "Work",
+                "shift" => "Shift",
+                "deliver" => "Fetch",
+                _ if t.r#for.is_empty() => "Goal",
+                _ => "Promise",
+            };
+            let mut notes = vec![t.detail.clone()];
+            notes.extend(row.iter().flat_map(|r| r.notes.clone()));
+            let card = PlanCard {
+                tag: tag.into(),
+                state: state.into(),
+                color,
+                strong: row.is_some_and(|r| r.state == "current"),
+                who: t.r#for.clone(),
+                text: t.text.clone(),
+                notes,
+            };
+            (t, card)
+        })
+        .collect()
+}
+
+/// A line of what others owe them ("Bea promised to ... (on Day 2, 3 days ago) — not done yet") as
+/// a box, and whether it is still to come.
+fn owed_card(line: &str) -> (bool, PlanCard) {
+    let (what, state) = line.split_once(" \u{2014} ").unwrap_or((line, ""));
+    let (what, age) = match what.rsplit_once(" (on ") {
+        Some((what, age)) if age.ends_with(')') => (what, format!("on {}", age.trim_end_matches(')'))),
+        _ => (what, String::new()),
+    };
+    let open = state.is_empty() || state.starts_with("not ") || state.starts_with("nobody");
+    let failed = state.starts_with("gave up") || state.starts_with("taken down");
+    let (tag, who, text) = if let Some(asked) = what.strip_prefix("On the board: ") {
+        ("On the board", "", asked)
+    } else if let Some((who, text)) = what.split_once(" promised to ") {
+        ("Promise", who, text)
+    } else {
+        ("", "", what)
+    };
+    let mut text = text.to_string();
+    if let Some(first) = text.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let color = if open { WAITING } else if failed { STUCK } else { FAINT };
+    let card = PlanCard { tag: tag.into(), state: state.into(), color, who: who.into(), text, notes: vec![age], ..default() };
+    (open, card)
+}
+
 /// To-do tab: shifts, work, promises and things to fetch on their list.
 fn todo_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = mind_or_wait(p, view) else { return };
-    let agenda = &data.agenda;
-    section(p, "To-do");
-    if agenda.todos.is_empty() {
+    let cards = todo_cards(data);
+    if cards.is_empty() {
         line(p, "  (nothing on their list)".into(), MUTED, 14.0);
     }
-    for t in &agenda.todos {
-        let tag = match t.kind.as_str() {
-            "chore" => "Work",
-            "shift" => "Shift",
-            "deliver" => "Fetch",
-            _ => "Promise",
-        };
-        p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(2)), ..default() })
-            .with_children(|b| {
-                line(b, format!("[{tag}] {}", t.text), TEXT, 14.0);
-                if !t.detail.is_empty() {
-                    line(b, format!("      {}", t.detail), MUTED, 12.0);
-                }
-            });
-    }
-    if !agenda.error.is_empty() {
-        line(p, format!("(could not read all of it: {})", agenda.error), MUTED, 12.0);
+    card_wall(p, cards.into_iter().map(|(_, card)| card).collect());
+    if !data.agenda.error.is_empty() {
+        line(p, format!("(could not read all of it: {})", data.agenda.error), MUTED, 12.0);
     }
 }
 
-/// Contracts tab: what they owe, what is owed to them.
+/// Contracts tab: what they owe, what is owed to them (what is over comes last).
 fn contracts_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = mind_or_wait(p, view) else { return };
-    let agenda = &data.agenda;
-    section(p, "Contracts");
-    let promised: Vec<&crate::net::TodoView> = agenda.todos.iter().filter(|t| !t.r#for.is_empty()).collect();
-    let nothing = agenda.owed.is_empty() && promised.is_empty();
-    if nothing {
+    let promised: Vec<PlanCard> = todo_cards(data).into_iter().filter(|(t, _)| !t.r#for.is_empty()).map(|(_, card)| card).collect();
+    let mut owed: Vec<(bool, PlanCard)> = data.agenda.owed.iter().map(|o| owed_card(o)).collect();
+    owed.sort_by_key(|(open, _)| !open);
+    if promised.is_empty() && owed.is_empty() {
         line(p, "  (no contracts with anyone)".into(), MUTED, 14.0);
     }
     if !promised.is_empty() {
-        line(p, "  They owe:".into(), MUTED, 12.0);
-        for t in promised {
-            line(p, format!("    {} -> {}", t.text, t.r#for), TEXT, 14.0);
-        }
+        section(p, "They owe");
+        card_wall(p, promised);
     }
-    if !agenda.owed.is_empty() {
-        line(p, "  Owed to them:".into(), MUTED, 12.0);
-        for o in &agenda.owed {
-            line(p, format!("    {o}"), TEXT, 14.0);
-        }
+    if !owed.is_empty() {
+        section(p, "Owed to them");
+        card_wall(p, owed.into_iter().map(|(_, card)| card).collect());
     }
-    if !agenda.error.is_empty() {
-        line(p, format!("(could not read all of it: {})", agenda.error), MUTED, 12.0);
+    if !data.agenda.error.is_empty() {
+        line(p, format!("(could not read all of it: {})", data.agenda.error), MUTED, 12.0);
     }
 }
 
 #[cfg(test)]
 mod menu_tests {
     use super::*;
+
+    #[test]
+    fn what_others_owe_becomes_a_box() {
+        let (open, card) = owed_card("Bea promised to go to Graveyard (on Day 2 13:32, 2 days ago) \u{2014} not yet (first Bea will rest)");
+        assert!(open);
+        assert_eq!((card.who.as_str(), card.text.as_str()), ("Bea", "Go to Graveyard"));
+        assert_eq!((card.state.as_str(), card.notes[0].as_str()), ("not yet (first Bea will rest)", "on Day 2 13:32, 2 days ago"));
+        let (open, card) = owed_card("On the board: you asked for shovel, pays 4 \u{2014} taken down (nobody came)");
+        assert!(!open && card.color == STUCK);
+        assert_eq!((card.tag.as_str(), card.text.as_str()), ("On the board", "You asked for shovel, pays 4"));
+        assert_eq!(owed_card("something else").1.text, "Something else");
+    }
+
+    #[test]
+    fn a_to_do_stands_as_the_plan_graph_says() {
+        let data: crate::net::MindData = serde_json::from_value(serde_json::json!({
+            "agenda": {"todos": [
+                {"kind": "task", "text": "Get kind:shovel", "detail": "their own idea", "for": ""},
+                {"kind": "task", "text": "Read it for Tess", "detail": "promised Tess", "for": "Tess"}]},
+            "planning": {"rows": [
+                {"depth": 0, "kind": "todo", "state": "stuck", "text": "Get some shovel", "notes": ["why: to dig"]},
+                {"depth": 1, "kind": "clue", "state": "stuck", "text": "no idea where"},
+                {"depth": 0, "kind": "todo", "state": "current", "text": "Read it for Tess"}]}
+        }))
+        .unwrap();
+        let cards = todo_cards(&data);
+        assert_eq!((cards[0].1.tag.as_str(), cards[0].1.state.as_str()), ("Goal", "stuck"));
+        assert_eq!(cards[0].1.notes, ["their own idea", "why: to dig"]);
+        assert_eq!((cards[1].1.tag.as_str(), cards[1].1.who.as_str()), ("Promise", "Tess"));
+        assert!(cards[1].1.strong, "being done now");
+    }
 
     #[test]
     fn similar_items_are_one_line() {

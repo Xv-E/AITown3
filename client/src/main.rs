@@ -12,6 +12,7 @@ mod mutter;
 mod net;
 mod hover;
 mod occlude;
+mod panel_edge;
 mod people_list;
 mod player_card;
 mod props;
@@ -69,7 +70,7 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
-        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, people_list::setup_people_list, player_card::setup_player_card, chat_window::setup_chat_window, relation_cards::setup_relations_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, people_list::setup_people_list, panel_edge::setup_panel_edge, player_card::setup_player_card, chat_window::setup_chat_window, relation_cards::setup_relations_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
         .add_systems(
             Update,
             (
@@ -164,6 +165,7 @@ fn main() {
                 .after(scene::render_scene),
         )
         .add_systems(Update, (auto_screenshot, scene::camera_zoom))
+        .add_systems(Update, panel_edge::drag_panel_edge.after(ui::interaction_input).before(ui::update_history_panel))
         .add_systems(Update, hover::hover_tile.after(ui::interaction_input))
         .add_systems(Update, (relation_cards::update_relations_window, relation_cards::light_relations_tiles).after(ui::interaction_input))
         .add_systems(
