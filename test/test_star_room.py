@@ -534,3 +534,27 @@ def test_what_is_for_someone_out_of_sight_is_got_ready_first(nora):
     got = assess_goal(nora, "Bram", {"goal": "Achieve", "conditions": [
         {"op": "has_item", "person": "Nora", "item": "kind:star_lantern", "count": 1, "base": 0}]})
     assert got.ok and [s[0] for s in got.plan][-1] == "craft_star_lantern"
+
+
+def test_the_player_sees_what_a_letter_says_once_it_is_read(nora, monkeypatch):
+    import asyncio
+
+    import server
+    from character_actions import get_play_state
+
+    monkeypatch.setattr(server, "get_world", lambda: nora)
+
+    def shown(name):
+        state = get_play_state(nora)
+        return next(i for i in state["inventory_detail"] + state["world"]["items"] if i["name"] == name)
+
+    nora.run_query("MATCH (:Person)-[r]->(i:Item {name: 'LastLetter'}) DELETE r WITH DISTINCT i "
+                   "MATCH (k:Person {name: 'Keeper'}) MERGE (k)-[:HAS_ITEM]->(i)")
+    before = shown("LastLetter")
+    assert before["unread"] and before["writing"] == "", "what it says is not given away before reading"
+    got = asyncio.run(server.api_execute(server.ExecuteActionRequest(
+        action="read", params={"c": "Keeper", "b": "LastLetter", "l": "Quay"})))
+    assert got["success"], got["message"]
+    after = shown("LastLetter")
+    assert not after["unread"] and "Whatever Aunt Vera left for Nora is in the StarRoom" in after["writing"]
+    assert got["reading"] == {"item": "LastLetter", "text": after["writing"]}

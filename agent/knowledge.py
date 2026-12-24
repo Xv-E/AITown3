@@ -193,6 +193,60 @@ def news_for(item_props: Optional[Dict[str, Any]], person_props: Optional[Dict[s
     }
 
 
+def written_text(item_props: Optional[Dict[str, Any]], fact_texts: Dict[str, str], content: Any = None) -> str:
+    """一件东西上写着什么，给玩家看：每件事一行（事实的原文），再是提到的地方、教的动作。"""
+    if content is None:
+        from content import get_content
+
+        content = get_content()
+    t = teaches(item_props, content)
+    lines = [fact_texts.get(f) or f for f in t["facts"]]
+    if t["places"]:
+        lines.append(f"It tells of: {', '.join(t['places'])}")
+    if t["actions"]:
+        labels = [str((content.actions.get(a) or {}).get("label") or a.replace("_", " ")) for a in t["actions"]]
+        lines.append(f"It teaches you to make or do: {', '.join(labels)}")
+    return "\n".join(lines)
+
+
+def writings(world: Any, me: str, names: Iterable[str]) -> Dict[str, Dict[str, Any]]:
+    """这些东西里写着字的：{物品: {"unread": 要读才知道, "writing": 写了什么}}。
+    没读过、又有新东西的只说 unread，内容不给；读过的（或者上面写的她本来就全知道）给原文。"""
+    from content import get_content
+
+    content = get_content()
+    names = sorted({str(n) for n in names if n})
+    if not me or not names:
+        return {}
+    archetypes = [a for a, body in (content.archetypes or {}).items() if (body or {}).get("teaches")]
+    rows = world.run_query(
+        """
+        MATCH (i:Item) WHERE i.name IN $names AND (i.teaches IS NOT NULL OR i.archetype IN $archs)
+        RETURN i.name AS n, properties(i) AS p,
+               size([(who:Person {name: $me})-[r]->(i) WHERE type(r) = 'READ' | 1]) > 0 AS read
+        """,
+        names=names, archs=archetypes, me=me,
+    ) or []
+    rows = [r for r in rows if any(teaches(r["p"], content).values())]
+    if not rows:
+        return {}
+    mine = (world.run_query(
+        """
+        MATCH (p:Person {name: $me})
+        RETURN properties(p) AS p, [(p)-[:KNOWS]->(l:Location) | l.name] AS places,
+               [(p)-[:KNOWS]->(f:Fact) | f.name] AS facts
+        """, me=me) or [{}])[0]
+    wanted = sorted({f for r in rows for f in teaches(r["p"], content)["facts"]})
+    texts = {r["n"]: r["t"] for r in world.run_query(
+        "MATCH (f:Fact) WHERE f.name IN $names RETURN f.name AS n, coalesce(f.text, f.name) AS t", names=wanted) or []}
+    out = {}
+    for r in rows:
+        unread = not r["read"] and any(news_for(r["p"], mine.get("p"), places=mine.get("places") or [],
+                                                facts=mine.get("facts") or [], content=content).values())
+        out[r["n"]] = {"unread": unread, "writing": "" if unread else written_text(r["p"], texts, content)}
+    return out
+
+
 def _is_mechanism(props: Dict[str, Any]) -> bool:
     """自带动作的固定物（绞盘、拉杆、转盘……）：不是人人想得到那里会有的东西。"""
     script = props.get("script")

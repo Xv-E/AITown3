@@ -916,6 +916,11 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
                 let label = if theirs { format!("Steal ({}'s)", thing.owner) } else { "Pick up".to_string() };
                 menu.add(label, act("pick_up", &[("c", me), ("i", name), ("l", here)]));
             }
+            if thing.unread {
+                menu.add("Read", act("read", &[("c", me), ("b", name), ("l", here)]));
+            } else if !thing.writing.is_empty() {
+                menu.add("Read", Command::Examine { title: name.to_string(), text: thing.writing.clone() });
+            }
             // The object's own actions: what you can do now, and why the rest can't be done.
             for action in &thing.actions {
                 if action.available {

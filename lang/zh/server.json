@@ -274,5 +274,7 @@
   "the way I picked ({}) can't get it all done": "选的办法（{}）办不全",
   "I don't know where to find {}": "不知道哪里有{}",
   "I haven't looked around {} yet": "还没在{}四处看看",
-  "I already went to {} for this and nothing has changed since": "为这事去过{}了，之后什么都没变"
+  "I already went to {} for this and nothing has changed since": "为这事去过{}了，之后什么都没变",
+  "It tells of: {}": "提到的地方：{}",
+  "It teaches you to make or do: {}": "教你做：{}"
 }
