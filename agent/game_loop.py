@@ -729,6 +729,17 @@ class GameLoop:
             self._log(state, "todo", f"Done: {todos.text(t)}")
             self._remember_todo(name, t, todos.memory_note(t, done=True))
             self._settle(state, t, "kept")
+        try:
+            gone = todos.not_needed(self.world, name)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] todos {name}: {e}")
+            return
+        for t in gone:
+            self._log(state, "todo", f"No longer needed: {todos.text(t)} ({t['for']} got it another way)")
+            if self.memory is not None:
+                self._remember_todo(name, t, f"{t['for']} got the {t.get('what') or t.get('kind')} another way, "
+                                             "so I didn't need to bring it.")
 
     def _sync_shifts(self, state: AgentState) -> Dict[str, List[Dict[str, Any]]]:
         """日程上的班进清单（用大模型的人）：快开工记上，到岗记几点到的，收工时没去的记一笔（日志 + 记忆）。
@@ -1041,10 +1052,30 @@ class GameLoop:
             out.append(said.split(": ", 1)[1] if ": " in said else said)  # "Keeper said to you at Yard: ..."
         return out
 
+    def _already_taken(self, state: AgentState, goal: Dict[str, Any]) -> str:
+        """这张委托别人已经接了（一张只能一个人接）：返回告诉她的话，还能接就是 ""。"""
+        import job_board
+
+        poster, args = str(goal.get("target_entity") or ""), goal.get("args") or []
+        if not poster:
+            return ""
+        what = str(args[0]) if args else ""
+        try:
+            taker = job_board.taken_from(self.world, state.agent.name, poster, what)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] taken {state.agent.name}: {e}")
+            return ""
+        thing = f" for {what.removeprefix('kind:')}" if what else ""
+        return f"{taker} has already taken on {poster}'s request{thing}; only one person can take a request on." if taker else ""
+
     def _unasked(self, state: AgentState, goal: Dict[str, Any]) -> str:
-        """大模型选了 Fulfil request、点名要送的东西对方没要过：返回告诉她的话（没问题就是 ""）。"""
+        """大模型选了 Fulfil request，可那张委托别人已经接了，或者点名要送的东西对方没要过：返回告诉她的话（没问题就是 ""）。"""
         if str(goal.get("goal") or goal.get("final_goal") or "") != "Fulfil request":
             return ""
+        taken = self._already_taken(state, goal)
+        if taken:
+            return taken
         args = goal.get("args") or []
         target = str(goal.get("target_entity") or "")
         if not args or not target:
@@ -4436,6 +4467,15 @@ class GameLoop:
             picked = by_profile()
         if not self._rule_based(state) and not self._is_player(state):
             picked = self._picked_lead(state, picked)
+
+        if picked is not None and picked.goal_data.get("goal") == "Fulfil request":
+            taken = self._already_taken(state, picked.goal_data)
+            if taken:  # 想的这会儿工夫，别人先接下了
+                from triggers import Trigger
+
+                self._log(state, "todo", taken)
+                self._push_triggers(state, [Trigger("event", "request_taken", taken, STUCK_TRIGGER_PRIORITY, self.sim_time)])
+                picked = None
 
         if picked is None:
             # wait + backoff

@@ -9,6 +9,7 @@
 - 有人决定去办（Fulfil request，todos.add）就接下了：契约的 to 换成他，进他的待办清单。
 - 谁把这类东西交给挂委托的人（give）就办成了：先找交东西的人自己接下的，再找还没人接的。
   付酬劳、好感这些后果在了结时由 todos.settle 和内容规则 after(contract(...)) 处理。
+- 一张只能一个人接：接下了，别人就接不了（taken_from），也不会变成没有酬劳的承诺；当面答应他的另算。
 - 没人接的一天后撤下（withdrawn）；他自己弄到了也撤下。接下了的不撤：放不放弃由办的人决定（Drop to-do）。
 - LLM 角色在决策 prompt 里看得到还没人接的委托，可以选目标 Fulfil request（target = 挂委托的人）。
 
@@ -79,6 +80,21 @@ def offer_for(world, poster: str, kind: str) -> Optional[Dict[str, Any]]:
             c.pop("status", None)
             return c
     return None
+
+
+def taken_from(world, who: str, poster: str, what: str = "") -> str:
+    """who 想接 poster 挂的那类委托（what 不写 = 他挂的随便哪张）：已经是别人的了就返回那人，还能接就是 ""。
+    who 自己本来就欠着他这类东西的（当面答应过），照样去办。"""
+    import contracts
+    import todos
+
+    word = str(what or "").strip().lower().removeprefix("kind:")
+    kinds = {word, todos._kind(world, word)} - {"", None} if word else set()
+    rows = [c for c in contracts.deliveries(world)
+            if c.get("for") == poster and (not kinds or str(c.get("kind") or "").lower() in kinds)]
+    if any(c.get("owed_by") == who or (c.get("source") == "board" and not c.get("owed_by")) for c in rows):
+        return ""
+    return next((str(c["owed_by"]) for c in rows if c.get("source") == "board"), "")
 
 
 def helping_with(world, who: str, kind: str) -> str:
