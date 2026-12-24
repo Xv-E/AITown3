@@ -38,13 +38,33 @@ def rule_files() -> Tuple[str, ...]:
     return tuple(files + ([data] if data else []))
 
 
+def spawned_kinds(spec: Any) -> List[str]:
+    """这份数据（动作、原型、物品的 effects_on / script……）里的 spawn_item 变得出哪几类东西（item_kind 和 archetype，小写）。"""
+    from content import apply_archetype
+
+    out, todo = set(), [spec]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, dict):
+            if x.get("op") == "spawn_item":
+                full = apply_archetype(dict(x)) if x.get("archetype") else x
+                out |= {str(v).strip().lower() for v in (x.get("archetype"), full.get("item_kind")) if v}
+            todo += x.values()
+        elif isinstance(x, (list, tuple)):
+            todo += x
+    return sorted(k for k in out if k and not k.startswith("@"))
+
+
 def _data_facts_file(content) -> str:
     """内容数据给规则看的事实，写成一个规则文件：
-      recipe(Id, _{at, needs, makes, skill})  配方只写在 recipes/*.json 一处：规划器从那里展开 craft_<id> 动作，规则从这里读。"""
+      recipe(Id, _{at, needs, makes, skill})  配方只写在 recipes/*.json 一处：规划器从那里展开 craft_<id> 动作，规则从这里读。
+      made(Kind)  做得出、采得到、用东西能变出来的种类（item_kind 和 archetype）：不在这里的是孤品，没了就没了。"""
     import hashlib
     import tempfile
 
-    lines = [":- multifile recipe/2."]
+    lines = [":- multifile recipe/2.", ":- dynamic made/1."]
+    sources = [list(content.actions.values()), list(content.archetypes.values())]
+    lines += [f"made({atom(k)})." for k in spawned_kinds(sources)]
     for name in sorted(content.actions):
         rpg = content.actions[name].get("rpg") or {}
         if rpg.get("system") != "craft":

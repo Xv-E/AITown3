@@ -188,8 +188,9 @@ def _is_player(world, who: str) -> bool:
 
 
 def tidy(world, *, now: float) -> List[str]:
-    """撤下没人接、过期的，和挂委托的人自己已经弄到的（还没人接的那些）。返回撤下的 id。"""
+    """撤下没人接、过期的，和挂委托的人自己已经弄到的（还没人接的那些）；还惦记着替他弄的人也不用再找了。返回撤下的 id。"""
     import contracts
+    import todos
 
     closed = []
     for c in contracts.deliveries(world):
@@ -201,6 +202,7 @@ def tidy(world, *, now: float) -> List[str]:
             c.pop("status", None)
             c["withdrawn"], c["note"] = True, "got it themselves" if got else "nobody came"
             contracts.put(world, contracts.OFFER, c, key=f"{c['for']}|{c['kind']}", status="withdrawn")
+            todos.call_off(world, c["for"], c["kind"])
             closed.append(c["cid"])
     return closed
 

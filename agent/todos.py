@@ -110,9 +110,15 @@ def listed(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         (t for t in shown if t.get("aside")), key=lambda t: -float(t["aside"].get("t") or 0))
 
 
+def _plain(word: Any) -> str:
+    """一样东西的各种写法认作一个：SilverKey、silver_key、kind:silver_key。"""
+    return "".join(ch for ch in str(word or "").lower().removeprefix("kind:") if ch.isalnum())
+
+
 def goal_key(goal: Dict[str, Any]) -> str:
-    """一个目标认作同一件事的写法：目标 | 对象 | 参数（不分大小写）。"""
-    args = ",".join(str(a) for a in goal.get("args") or [])
+    """一个目标认作同一件事的写法：目标 | 对象 | 参数（不分大小写；替人弄的东西怎么写都算一样）。"""
+    same = _plain if goal.get("goal") == GOAL else str
+    args = ",".join(same(a) for a in goal.get("args") or [])
     if goal.get("conditions"):  # Achieve：几条条件就是这件事
         args = json.dumps(goal["conditions"], sort_keys=True, ensure_ascii=False)
     return f"{goal.get('goal')}|{goal.get('target_entity') or ''}|{args}".lower()
@@ -349,6 +355,26 @@ def close(world: Any, who: str, todo_key: str, *, status: str = "cancelled") -> 
         contracts.put(world, who, hit, key=key(hit), status=status)
     save(world, who, [t for t in items if t is not hit])
     return hit
+
+
+def call_off(world: Any, poster: str, kind: str) -> List[str]:
+    """poster 不求 kind 了（委托撤下）：谁还惦记着替他弄（自己的念头，没接下那张）就一起作废。返回这些人。"""
+    import contracts
+
+    rows = world.run_query("MATCH (c:Contract {kind: 'task', status: 'open'}) WHERE c.from = c.to "
+                           "RETURN c.to AS to, c.data AS d") or []
+    out = []
+    for r in rows:
+        t = json.loads(r["d"])
+        goal = t.get("goal") or {}
+        if not is_own(t) or goal.get("goal") != GOAL or goal.get("target_entity") != poster:
+            continue
+        what = next((str(a) for a in goal.get("args") or []), "")
+        if what and _plain(what) != _plain(kind) and _kind(world, what) != kind:
+            continue
+        contracts.put(world, r["to"], t, key=key(t), status="cancelled")
+        out.append(r["to"])
+    return out
 
 
 def mark_done(world: Any, who: str, todo_key: str) -> bool:

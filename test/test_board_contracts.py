@@ -160,3 +160,23 @@ def test_old_request_nodes_become_contracts(board):
     got = sorted((c["from"], c["to"], c["status"], json.loads(c["data"]).get("pay")) for c in contracts_of(board))
     # r3 是对话里答应的：她身上本来就记着一条，不重复
     assert got == [("Oren", "", "open", 4), ("Pip", "Ada", "done", 2)]
+
+
+def test_when_a_request_comes_down_those_still_looking_stop_too(board):
+    """跑出来的：Milo 的悬赏撤了，Pell 和 Osric 还在替他找。没接下那张、只是记在心里的，也一起作废。"""
+    import intents
+    import job_board
+    import todos
+
+    job_board.post(board, "Oren", "water", at=0)
+    want = {"goal": "Fulfil request", "target_entity": "Oren"}
+    intents.park(board, "Ada", dict(want, args=["Water"]), missing="no water", now=1)
+    intents.park(board, "Lin", dict(want, args=["canned"]), missing="no cans", now=1)
+    intents.park(board, "Pip", {"goal": "Collect item", "target_entity": "kind:water"}, missing="no water", now=1)
+    job_board.tidy(board, now=2)
+    assert len(todos.load(board, "Ada")) == 1, "still up: she keeps looking"
+    job_board.tidy(board, now=job_board.EXPIRE_AFTER + 1)
+    assert todos.load(board, "Ada") == []
+    assert ("Ada", "Ada", "cancelled") in _status(board)
+    assert len(todos.load(board, "Lin")) == 1, "something else for him"
+    assert len(todos.load(board, "Pip")) == 1, "for himself"
