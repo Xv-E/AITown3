@@ -36,6 +36,10 @@ def after_action(world, actor: str, action: str, params: Dict[str, str], *, at: 
                 pass
     if world is None:
         return {}
+    if action == "ask_for":  # 主人递过来的（借给她用）：也是主人帮的忙
+        import inner_life
+
+        inner_life.favor_given(world, params.get("o") or "", actor, params.get("i") or "")
     try:
         import todos
 

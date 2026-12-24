@@ -140,6 +140,11 @@ def find(world: Any, who: str, goal: Dict[str, Any]) -> str:
         return ""
     want = todos.own_key(goal)
     hit = next((t for t in items if todos.is_own(t) and todos.key(t) == want), None)
+    if hit is None and todos.wanted_thing(goal):  # 同一样东西换了个写法（BronzeSphere / kind:bronze_sphere）
+        import refer
+
+        hit = next((t for t in items if todos.is_own(t) and not t.get("done") and refer.same(
+            world, todos.wanted_thing(t["goal"]), todos.wanted_thing(goal))), None)
     if hit is None:
         same = todos.goal_key(goal)
         hit = next((t for t in items if t.get("for") and t.get("source") != "leg" and not t.get("waiting")
@@ -162,8 +167,11 @@ def ensure(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> str:
     if len(mine) >= 2 * todos.MAX_WISHES:
         old = next((t for t in mine if not deps.blocked(t)), mine[0])
         todos.put_aside(world, who, todos.key(old), now=now, why="too much on your mind")
+    import purpose
+
+    aim = purpose.aim_of(world, who, goal, todos.load(world, who))  # 为了哪件卡住的事：那边不卡了，这件就不用办了
     t = todos.add_self_task(world, who, goal, now=now, why=str(goal.get("reason") or ""),
-                            extra={"own": True, "source": "own"})
+                            extra={"own": True, "source": "own", **({"so_that": aim} if aim else {})})
     return todos.key(t) if t else ""
 
 
@@ -356,7 +364,9 @@ def gap_text(gap: Dict[str, Any]) -> str:
         return f"the way I picked ({gap.get('what')}) can't get it all done"
     if kind == "find":
         return f"I don't know where to find {gap.get('what')}"
-    if kind in ("explore", "ask"):
+    if kind == "need":
+        return f"it takes {gap.get('what')}"
+    if kind in ("explore", "ask", "helper"):
         import leads
 
         return leads.lead_text(gap)
@@ -389,6 +399,7 @@ def wants(world: Any, intent: Dict[str, Any]) -> List[str]:
     if g.get("goal") in THING_GOALS:
         words += [str(g.get("target_entity") or ""), str(g.get("item_kind") or "")]
     words += [str(x.get("what") or "") for x in intent.get("gaps") or [] if x.get("kind") in THING_GAPS]
+    words += [str(x["needs"][0].get("item") or "") for x in intent.get("gaps") or [] if x.get("needs")]
     try:
         from job_board import known_kind
         from todos import _kind

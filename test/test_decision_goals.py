@@ -54,7 +54,8 @@ def test_get_for_herself_for_someone_or_by_asking(world):
     board = go(world, final_goal="Get", target_entity="kind:stew", method="ask")
     assert (board["final_goal"], board["method"], "ask_from" in board) == ("Achieve", "post_request", False)
     named = go(world, final_goal="Get", target_entity="Cookbook", method="ask", **{"from": "Bea"})
-    assert (named["final_goal"], named["target_entity"]) == ("Ask for help", "Bea")  # 点名的一件：照旧去问
+    assert (named["final_goal"], named["ask_from"]) == ("Achieve", "Bea")  # 点名的一件也一样
+    assert named["conditions"] == [{"op": "has_item", "person": "@self", "item": "Cookbook"}]
     order = go(world, final_goal="Get", target_entity="bowl_of_stew", method="order")
     assert (order["final_goal"], order["args"]) == ("Order", ["bowl_of_stew"])
     many = go(world, final_goal="Get", target_entity="kind:wood", count=3)
