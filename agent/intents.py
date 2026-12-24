@@ -56,7 +56,7 @@ def _view(todo: Dict[str, Any]) -> Dict[str, Any]:
 
     c = deps.clue(todo) or {}
     k = todos.key(todo)
-    return {"goal_data": dict(todos.goal_of(todo), todo_key=k), "key": k, "why": str(todo.get("why") or ""),
+    return {"goal_data": dict(todos.goal_of(todo), todo_key=k), "key": k, "why": str(todo.get("why") or "")[:todos.PROMPT_WHY],
             "missing": str(c.get("missing") or ""), "gaps": list(c.get("gaps") or []),
             "since": todo.get("since"), "blocked_by": list(todo.get("blocked_by") or [])}
 
@@ -365,15 +365,15 @@ def gap_text(gap: Dict[str, Any]) -> str:
     return ""
 
 
-def short(intent: Dict[str, Any]) -> str:
-    """卡在哪，一句话：有结构化的缺口就用它（没读的几样并成一句），没有就截一段规划器的原话。"""
+def short(intent: Dict[str, Any], limit: int = 120) -> str:
+    """卡在哪，一句话：有结构化的缺口就用它（没读的几样并成一句），没有就截一段规划器的原话（最多 limit 字）。"""
     gaps = list(intent.get("gaps") or [])
     unread = [str(g.get("what")) for g in gaps if g.get("kind") == "unread"]
     gaps = [g for g in gaps if g.get("kind") != "unread"] + ([{"kind": "unread", "what": ", ".join(unread)}] if unread else [])
     said = [t for t in (gap_text(g) for g in gaps) if t]
     if said:
         return "; ".join(said)
-    return str(intent.get("missing") or "something is missing")[:120]
+    return str(intent.get("missing") or "something is missing")[:limit]
 
 
 # ---------- 托别人帮忙：卡在一样东西上，可以请人给她弄来（一份 deliver 契约） ----------

@@ -251,6 +251,12 @@ fn auto_screenshot(
             let (name, page) = panel.split_once('/').unwrap_or((panel.as_str(), "activity"));
             ui.open_people(name, page);
         }
+        // AITOWN_SCREENSHOT_ZOOM=0: the first goal box of the Plan page shown large.
+        if let Some(n) = std::env::var("AITOWN_SCREENSHOT_ZOOM").ok().and_then(|n| n.parse().ok()) {
+            if t > 7.0 && t < 8.0 {
+                ui.zoom_plan_card(n);
+            }
+        }
     }
     // AITOWN_SCREENSHOT_ZOOM=0.4..1.4: how far the camera is zoomed (smaller is closer).
     if let Some(zoom) = std::env::var("AITOWN_SCREENSHOT_ZOOM").ok().and_then(|z| z.parse().ok()) {

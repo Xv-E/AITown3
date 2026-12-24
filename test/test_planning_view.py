@@ -133,3 +133,17 @@ def test_unreadable_lists_do_not_break_the_panel(monkeypatch):
 
     monkeypatch.setattr(todos, "load", boom)
     assert "db down" in planning_view(None, "Ada")["error"]
+
+
+def test_a_long_reason_is_shown_whole_but_prompts_get_only_its_start(lists):
+    import intents
+    import todos
+
+    why = "because " * 50
+    lists["Ada"] = [_own(why=why.strip())]
+    assert _rows(None, "Ada")[0]["notes"] == [f"why: {why.strip()}"]
+    assert intents._view(lists["Ada"][0])["why"] == why[:todos.PROMPT_WHY]
+    missing = "x" * 300
+    assert intents.short({"missing": missing}) == missing[:120]
+    lists["Ada"] = [_own(blocked_by=[{"kind": "clue", "clue": "", "missing": missing, "gaps": []}])]
+    assert _rows(None, "Ada")[1]["text"] == missing.capitalize()

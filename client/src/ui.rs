@@ -159,6 +159,8 @@ pub struct HistoryView {
     pub last_fetch: Option<Instant>,
     /// Entries clicked open (by key): they show what was said, why, the plan...
     pub expanded: HashSet<String>,
+    /// The card of the Plan tab shown large.
+    pub zoom: Option<PlanCard>,
     /// History / Memories / Knows.
     pub page: NpcPage,
     pub mind: Option<MindData>,
@@ -209,6 +211,15 @@ impl UiState {
     }
 }
 
+impl UiState {
+    /// For the screenshot hook: show the nth box of the plan graph large.
+    pub fn zoom_plan_card(&mut self, n: usize) {
+        if let Some(view) = self.history.as_mut() {
+            view.zoom = view.mind.as_ref().and_then(|m| m.planning.rows.get(n)).map(row_card);
+        }
+    }
+}
+
 impl HistoryView {
     fn new(name: impl Into<String>) -> Self {
         Self {
@@ -221,6 +232,7 @@ impl HistoryView {
             in_flight: false,
             last_fetch: None,
             expanded: HashSet::new(),
+            zoom: None,
             page: NpcPage::History,
             mind: None,
             mind_error: String::new(),
@@ -1425,7 +1437,11 @@ pub(crate) fn npc_names(world: &WorldSnapshot) -> Vec<String> {
 
 fn history_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut UiState) {
     if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::KeyH) {
-        ui.history = None;
+        // Esc puts a large card back first.
+        let card_open = ui.history.as_mut().is_some_and(|v| v.zoom.take().is_some());
+        if !card_open || keys.just_pressed(KeyCode::KeyH) {
+            ui.history = None;
+        }
         return;
     }
     let Some(view) = ui.history.as_mut() else {
@@ -2277,6 +2293,8 @@ pub enum UiAction {
     AdvanceTime,
     Refresh,
     ToggleEntry(String),
+    /// Show a card of the Plan tab large, with all of its text; None closes it.
+    ZoomCard(Option<PlanCard>),
     HistoryStep(isize),
     /// A card in the people list: show them in the People panel, or move the camera to them.
     PickPerson(String),
@@ -2531,6 +2549,11 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 }
             }
         }
+        UiAction::ZoomCard(card) => {
+            if let Some(view) = ui.history.as_mut() {
+                view.zoom = card;
+            }
+        }
         UiAction::HistoryStep(step) => {
             let names = npc_names(world);
             if let (Some(view), false) = (ui.history.as_mut(), names.is_empty()) {
@@ -2562,6 +2585,7 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
         UiAction::NpcPage(page) => {
             if let Some(view) = ui.history.as_mut() {
                 view.page = page;
+                view.zoom = None;
                 view.searching = false;
                 view.mind_fetch = None;
                 view.scroll = 0;
@@ -3471,8 +3495,8 @@ fn mind_signature(view: &HistoryView) -> String {
         )
     });
     format!(
-        "{}|{:?}|{}|{}|{}|{}|{}|{}|{:?}",
-        view.name, view.page, view.pan, view.mind_kind, view.mind_query, view.searching, view.mind_error,
+        "{:?}|{}|{:?}|{}|{}|{}|{}|{}|{}|{:?}",
+        view.zoom, view.name, view.page, view.pan, view.mind_kind, view.mind_query, view.searching, view.mind_error,
         view.scroll, data
     )
 }
@@ -3777,6 +3801,9 @@ fn plan_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
                 ))
                 .with_children(|p| plan_body(p, view, &data.planning));
         });
+    if let Some(card) = &view.zoom {
+        zoomed_card(p, card);
+    }
 }
 
 fn plan_body(p: &mut ChildSpawnerCommands, view: &HistoryView, planning: &crate::net::PlanningView) {
@@ -3786,12 +3813,12 @@ fn plan_body(p: &mut ChildSpawnerCommands, view: &HistoryView, planning: &crate:
             line(p, format!("Right now: wants to {}.", h.goal_line), TEXT, 15.0);
         }
         if !h.goal_reason.is_empty() {
-            line(p, format!("Why: {}", trim_line(&h.goal_reason, 200)), MUTED, 13.0);
+            line(p, format!("Why: {}", h.goal_reason), MUTED, 13.0);
         }
         plan_chain(p, h, &d.later);
     }
     if !d.error.is_empty() {
-        line(p, format!("Planning failed: {}", trim_line(&d.error, 300)), STUCK, 13.0);
+        line(p, format!("Planning failed: {}", d.error), STUCK, 13.0);
     }
 
     section(p, "Goals and what they depend on");
@@ -3833,19 +3860,22 @@ fn plan_body(p: &mut ChildSpawnerCommands, view: &HistoryView, planning: &crate:
         line(p, how.into(), MUTED, 13.0);
     }
     for t in &d.triggers {
-        line(p, format!("because: {}", trim_line(t, 240)), MUTED, 13.0);
+        line(p, format!("because: {t}"), MUTED, 13.0);
     }
     p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), margin: UiRect::top(px(4)), ..default() })
         .with_children(|p| {
             for o in &d.options {
                 let color = if o.picked { DOING } else { FAINT };
-                p.spawn(card_node(vw(20), color, o.picked)).with_children(|b| {
-                    card_head(b, if o.picked { "Chosen" } else { "" }, &o.source, color);
-                    line(b, trim_line(&o.text, 120), if o.picked { TEXT } else { MUTED }, 13.0);
-                    if !o.reason.is_empty() {
-                        line(b, trim_line(&o.reason, 160), MUTED, 11.0);
-                    }
-                });
+                let card = PlanCard {
+                    tag: if o.picked { "Chosen" } else { "" }.into(),
+                    state: o.source.clone(),
+                    color,
+                    strong: o.picked,
+                    text: o.text.clone(),
+                    notes: vec![o.reason.clone()],
+                    ..default()
+                };
+                small_card(p, card, vw(20), 13.0, None);
             }
         });
 }
@@ -3855,6 +3885,109 @@ const WAITING: Color = Color::srgb(0.96, 0.74, 0.30);
 const DOING: Color = Color::srgb(0.45, 0.76, 1.0);
 const CAN_DO: Color = Color::srgb(0.56, 0.82, 0.52);
 const FAINT: Color = Color::srgba(0.66, 0.72, 0.74, 0.45);
+
+/// What a box of the Plan tab says, in full.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct PlanCard {
+    tag: String,
+    state: String,
+    color: Color,
+    /// Filled in: being done now, or the one chosen.
+    strong: bool,
+    /// Whose it is ("" = their own).
+    who: String,
+    text: String,
+    notes: Vec<String>,
+}
+
+impl PlanCard {
+    fn text_color(&self) -> Color {
+        if self.color == FAINT { MUTED } else { TEXT }
+    }
+}
+
+/// Characters of a line that a small box shows; the rest is read by clicking it.
+const CARD_CHARS: usize = 120;
+
+/// Shortened for a small box. Translated first: the tables only know whole lines.
+fn card_line(text: &str) -> String {
+    trim_line(&crate::i18n::tr(text), CARD_CHARS)
+}
+
+/// A box of the Plan tab; a click shows it large.
+fn small_card(p: &mut ChildSpawnerCommands, card: PlanCard, width: Val, font: f32, progress: Option<f32>) {
+    let base = card_fill(card.color, card.strong);
+    p.spawn((
+        card_node(width, card.color, card.strong),
+        Button,
+        ButtonColors { base, hover: card.color.with_alpha(0.30) },
+        UiButton(UiAction::ZoomCard(Some(card.clone()))),
+    ))
+    .with_children(|b| {
+        card_head(b, &card.tag, &card.state, card.color, 11.0);
+        if !card.who.is_empty() {
+            line(b, card.who.clone(), TITLE, 12.0);
+        }
+        line(b, card_line(&card.text), card.text_color(), font);
+        for n in card.notes.iter().filter(|n| !n.is_empty()) {
+            line(b, card_line(n), MUTED, 11.0);
+        }
+        if let Some(progress) = progress {
+            line(b, progress_bar(progress), DOING, 11.0);
+        }
+    });
+}
+
+/// A box shown large over the Plan tab with all of its text; a click anywhere puts it back.
+fn zoomed_card(p: &mut ChildSpawnerCommands, card: &PlanCard) {
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(0),
+            left: px(0),
+            width: percent(100),
+            height: percent(100),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)),
+        Button,
+        UiButton(UiAction::ZoomCard(None)),
+        FocusPolicy::Block,
+        GlobalZIndex(6),
+    ))
+    .with_children(|p| {
+        p.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                width: percent(80),
+                row_gap: px(8),
+                padding: UiRect::axes(px(22), px(16)),
+                border: UiRect::all(px(3)),
+                border_radius: BorderRadius::all(px(10)),
+                ..default()
+            },
+            BorderColor::all(card.color),
+            BackgroundColor(Color::srgb(0.13, 0.09, 0.08)),
+        ))
+        .with_children(|b| {
+            card_head(b, &card.tag, &card.state, card.color, 15.0);
+            if !card.who.is_empty() {
+                line(b, card.who.clone(), TITLE, 17.0);
+            }
+            line(b, card.text.clone(), card.text_color(), 21.0);
+            for n in card.notes.iter().filter(|n| !n.is_empty()) {
+                line(b, n.clone(), TEXT, 16.0);
+            }
+            line(b, "Click to close.".into(), MUTED, 13.0);
+        });
+    });
+}
+
+fn card_fill(color: Color, strong: bool) -> Color {
+    if strong { color.with_alpha(0.20) } else { Color::srgba(0.0, 0.0, 0.0, 0.28) }
+}
 
 /// A box of the plan graph; its frame says how the thing stands.
 fn card_node(width: Val, color: Color, strong: bool) -> impl Bundle {
@@ -3870,19 +4003,19 @@ fn card_node(width: Val, color: Color, strong: bool) -> impl Bundle {
             ..default()
         },
         BorderColor::all(color),
-        BackgroundColor(if strong { color.with_alpha(0.20) } else { Color::srgba(0.0, 0.0, 0.0, 0.28) }),
+        BackgroundColor(card_fill(color, strong)),
     )
 }
 
 /// The small line on top of a box: what it is, how it stands.
-fn card_head(p: &mut ChildSpawnerCommands, tag: &str, state: &str, color: Color) {
+fn card_head(p: &mut ChildSpawnerCommands, tag: &str, state: &str, color: Color, font: f32) {
     if tag.is_empty() && state.is_empty() {
         return;
     }
     p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(6), ..default() }).with_children(|r| {
         for (text, color) in [(tag, MUTED), (state, color)] {
             if !text.is_empty() {
-                line(r, text.into(), color, 11.0);
+                line(r, text.into(), color, font);
             }
         }
     });
@@ -3909,13 +4042,8 @@ fn plan_chain(p: &mut ChildSpawnerCommands, data: &History, later: &[String]) {
                         p.spawn((Node { width: px(16), height: px(2), ..default() }, BackgroundColor(FAINT)));
                     }
                     let now = color == DOING;
-                    p.spawn(card_node(Val::Auto, color, now)).with_children(|b| {
-                        card_head(b, "", state, color);
-                        line(b, trim_line(text, 60), if color == FAINT { MUTED } else { TEXT }, 13.0);
-                        if let Some(progress) = data.now.progress.filter(|_| now) {
-                            line(b, progress_bar(progress), DOING, 11.0);
-                        }
-                    });
+                    let card = PlanCard { state: state.into(), color, strong: now, text: text.into(), ..default() };
+                    small_card(p, card, Val::Auto, 13.0, data.now.progress.filter(|_| now));
                 });
             }
         });
@@ -3924,7 +4052,7 @@ fn plan_chain(p: &mut ChildSpawnerCommands, data: &History, later: &[String]) {
 /// What the colours of the graph mean.
 fn plan_legend(p: &mut ChildSpawnerCommands) {
     p.spawn(Node { flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
-        line(r, "Each box waits for the ones joined to its right.".into(), MUTED, 12.0);
+        line(r, "Each box waits for the ones joined to its right. Click a box to read all of it.".into(), MUTED, 12.0);
         for (text, color) in [("doing it now", DOING), ("can be done", CAN_DO), ("waiting", WAITING), ("stuck", STUCK)] {
             r.spawn((
                 Node { width: px(12), height: px(12), margin: UiRect::left(px(10)), border_radius: BorderRadius::all(px(3)), ..default() },
@@ -4001,6 +4129,10 @@ fn plan_state(row: &crate::net::PlanRow) -> (&'static str, Color) {
 
 /// One box of the graph: what kind of thing, how it stands, whose it is; notes below.
 fn plan_card(p: &mut ChildSpawnerCommands, row: &crate::net::PlanRow, width: f32) {
+    small_card(p, row_card(row), vw(width), if row.depth == 0 { 14.0 } else { 13.0 }, None);
+}
+
+fn row_card(row: &crate::net::PlanRow) -> PlanCard {
     let tag = match row.kind.as_str() {
         "leg" => "Go there first",
         "step" => "Do first",
@@ -4012,17 +4144,15 @@ fn plan_card(p: &mut ChildSpawnerCommands, row: &crate::net::PlanRow, width: f32
         _ => "Goal",
     };
     let (state, color) = plan_state(row);
-    let text_color = if color == FAINT { MUTED } else { TEXT };
-    p.spawn(card_node(vw(width), color, row.state == "current")).with_children(|b| {
-        card_head(b, tag, state, color);
-        if !row.who.is_empty() {
-            line(b, row.who.clone(), TITLE, 12.0);
-        }
-        line(b, trim_line(&row.text, 120), text_color, if row.depth == 0 { 14.0 } else { 13.0 });
-        for n in &row.notes {
-            line(b, trim_line(n, 120), MUTED, 11.0);
-        }
-    });
+    PlanCard {
+        tag: tag.into(),
+        state: state.into(),
+        color,
+        strong: row.state == "current",
+        who: row.who.clone(),
+        text: row.text.clone(),
+        notes: row.notes.clone(),
+    }
 }
 
 /// To-do tab: shifts, work, promises and things to fetch on their list.

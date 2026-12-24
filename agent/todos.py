@@ -138,6 +138,10 @@ def own_key(goal: Dict[str, Any]) -> str:
     return f"own|{goal_key(goal)}|{goal.get('interact_action') or ''}".lower()
 
 
+WHY_CHARS = 600  # 为什么要办：存多长（界面上看全文）
+PROMPT_WHY = 200  # 进提示词时只带开头这么多
+
+
 def text(todo: Dict[str, Any]) -> str:
     if is_chore(todo):
         return str(todo.get("text") or todo.get("key"))
@@ -244,7 +248,7 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
     kind = _kind(world, what)
     if not kind or not known_kind(world, kind):
         return None  # 世界里没有这类东西：答应不了，也就不记
-    todo = {"type": "deliver", "for": for_whom, "kind": kind, "what": what, "why": str(why or "")[:200],
+    todo = {"type": "deliver", "for": for_whom, "kind": kind, "what": what, "why": str(why or "")[:WHY_CHARS],
             "since": float(now), "source": source, "had": _held(world, for_whom, kind)}
     if int(pay or 0) > 0:
         todo["pay"] = int(pay)
@@ -261,7 +265,7 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
     if offer is not None:  # 他在委托板上正好挂着这个：接下那张（酬劳照旧）
         offer.update({"what": what, "taken_t": float(now)})
         if why:
-            offer.setdefault("why", str(why)[:200])
+            offer.setdefault("why", str(why)[:WHY_CHARS])
         todo = offer
     items.append(todo)
     save(world, who, items)
@@ -379,7 +383,7 @@ def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: 
         return None
     goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions", "topic") if goal.get(k)}
     todo = {"type": "task", "for": for_whom, "goal": goal, "text": str(text_ or "").strip()[:80],
-            "why": str(why or "")[:200], "since": float(now), "source": source}
+            "why": str(why or "")[:WHY_CHARS], "since": float(now), "source": source}
     todo.update(extra or {})
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
@@ -398,7 +402,7 @@ def add_self_task(world: Any, who: str, goal: Dict[str, Any], *, now: float, why
     from decision_goals import phrase
 
     goal = {k: goal[k] for k in OWN_KEYS if goal.get(k)}
-    todo = {"type": "task", "for": "", "goal": goal, "text": phrase(goal)[:80], "why": str(why or "")[:200],
+    todo = {"type": "task", "for": "", "goal": goal, "text": phrase(goal)[:80], "why": str(why or "")[:WHY_CHARS],
             "since": float(now), "source": "bridge"}
     todo.update(extra or {})
     items = load(world, who)
@@ -435,7 +439,7 @@ def put_aside(world: Any, who: str, todo_key: str, *, now: float, why: str = "")
     if t is None:
         return None
     deps.without(t, deps.LEG, "bridge")
-    t["aside"] = {"t": float(now), "why": str(why or "")[:200]}
+    t["aside"] = {"t": float(now), "why": str(why or "")[:WHY_CHARS]}
     save(world, who, items)
     return t
 
@@ -1130,7 +1134,7 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
     items = load(world, who)
     shown = listed(items)
     owed = intents.helpers(world, who) if any(deps.clue(t) for t in shown) else []
-    aside = [f"{n}. {text(t)}" + (f" ({t['aside']['why']})" if t["aside"].get("why") else "")
+    aside = [f"{n}. {text(t)}" + (f" ({t['aside']['why'][:PROMPT_WHY]})" if t["aside"].get("why") else "")
              for n, t in enumerate(shown, 1) if t.get("aside")]
     for n, t in enumerate(shown, 1):
         if t.get("aside"):
@@ -1142,7 +1146,7 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
         elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
         elif is_own(t):
-            tail = " (your own idea" + (f": {t['why']}" if t.get("why") else "") + ")"
+            tail = " (your own idea" + (f": {t['why'][:PROMPT_WHY]}" if t.get("why") else "") + ")"
         elif due_at(t) is not None and not t.get("for"):
             tail = f" ({when_text(t, now)})"
         elif not t.get("for"):

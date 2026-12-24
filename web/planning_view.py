@@ -128,7 +128,7 @@ class _Tree:
 
         for r in t.get("blocked_by") or []:
             if r.get("kind") == deps.CLUE:
-                self.add(depth, "clue", intents.short(r), "stuck")
+                self.add(depth, "clue", intents.short(r, intents.MISSING_CHARS), "stuck")
                 if not deps.blocked(t):  # 在等约定的，下面会画那笔约定
                     for w in intents.waiting_on(self.world, who, intents._view(t)):
                         self.add(depth, "promise", f"{w['by']} promised to bring {w['kind']}" if w["by"]
