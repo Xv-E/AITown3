@@ -1,0 +1,8 @@
+{
+  "archetype": "pedestal",
+  "name": "Pedestal",
+  "item_kind": "pedestal",
+  "portable": false,
+  "value": 0,
+  "description": "A stone pedestal with a round bowl worn into its top."
+}

@@ -1,0 +1,8 @@
+{
+  "archetype": "star_lens",
+  "name": "Star lens",
+  "item_kind": "star_lens",
+  "portable": true,
+  "value": 6,
+  "description": "A thumb-sized lens, ground to a star."
+}

@@ -1,0 +1,12 @@
+{
+  "archetype": "lamp_bench",
+  "name": "Lamp bench",
+  "item_kind": "lamp_bench",
+  "portable": false,
+  "value": 0,
+  "description": "A bench with a vice and solder for mending lamps.",
+  "footprint": [
+    2,
+    1
+  ]
+}

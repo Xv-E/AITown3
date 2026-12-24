@@ -1,0 +1,8 @@
+{
+  "archetype": "notice",
+  "name": "Notice",
+  "item_kind": "notice",
+  "portable": false,
+  "value": 0,
+  "description": "A notice nailed up for anyone to read."
+}

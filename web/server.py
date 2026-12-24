@@ -784,7 +784,7 @@ async def api_execute(req: ExecuteActionRequest):
                 said = ([{"speaker": a, "text": msg}] if msg and not already else []) + lines_out
                 get_world_simulator().record_conversation(world, a, b, loc, said)
                 # 聊完 NPC 要想想要不要照你说的做（带上前面几句，知道在聊什么）
-                get_world_simulator().heard(b, a, list(req.history or [])[-4:] + said)
+                get_world_simulator().heard(b, a, list(req.history or [])[-4:] + said, str(dialogue.get("no_deal") or ""))
                 given = [g for g in dialogue.get("given") or [] if g.get("to") == a]
                 if given:
                     reason = f"{reason} ({b} gave you {', '.join(str(g.get('item')) for g in given)})"

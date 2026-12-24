@@ -1,0 +1,8 @@
+{
+  "archetype": "bone_key",
+  "name": "Bone key",
+  "item_kind": "bone_key",
+  "portable": true,
+  "value": 2,
+  "description": "A key carved from bone."
+}

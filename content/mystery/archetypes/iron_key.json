@@ -1,0 +1,8 @@
+{
+  "archetype": "iron_key",
+  "name": "Iron key",
+  "item_kind": "iron_key",
+  "portable": true,
+  "value": 2,
+  "description": "A heavy iron key."
+}

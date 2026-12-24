@@ -297,6 +297,17 @@ def gather_tool_kinds() -> set:
     }
 
 
+def craft_input_kinds() -> set:
+    """配方要用的材料种类：留着能做东西，不是随手送人的礼物。"""
+    from content import get_content
+
+    return {
+        str(k).lower()
+        for spec in get_content().actions.values() if (spec.get("rpg") or {}).get("system") == "craft"
+        for k in (spec.get("rpg") or {}).get("inputs") or []
+    }
+
+
 def gather_yield_kinds() -> set:
     """采集能产出的物品种类（water、berry……）。"""
     from content import apply_archetype, get_content

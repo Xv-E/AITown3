@@ -122,9 +122,20 @@ def _plan_collect_item(
     if held:
         return PlanResult(success=True, plan=[], engine="rule:collect", used_rule_based=True)
 
+    from knowledge import load_knowledge
+
+    # 点了名不等于知道在哪：她不知道的照实说不知道（真实位置、在谁手上都不透露），
+    # 以为在别处的也不走这条，后面按她以为的排
+    know = load_knowledge(world, character)
+    if not know.omniscient and item not in know.items:
+        return PlanResult(success=False, error=_as_far_as_known(f"you don't know where {item} is"),
+                          used_rule_based=True)
     ok, reason, item_loc = _item_pickability(world, item)
     if not ok or item_loc is None:
         return PlanResult(success=False, error=reason, used_rule_based=True)
+    if not know.omniscient and know.items[item][0] != item_loc:
+        return PlanResult(success=False, error=_as_far_as_known(f"{item} may not be where you think"),
+                          used_rule_based=True)
 
     cur = _get_person_location(world, character)
     plan: List[PlanStep] = []
@@ -593,6 +604,151 @@ def _locked_doors_known(world: "Neo4jWorld", character: str) -> List[str]:
     return [f"{r['d']} ({r['a']}–{r['b']})" if r.get("b") else str(r["d"]) for r in rows if r.get("d")]
 
 
+READ_HOPS = 3  # 这么近的没读过的东西先去读；再远的，等别的线索都试过了再说
+
+
+def _with_unread(world: "Neo4jWorld", character: str, gaps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """去一个地方卡住了：没读过的东西按远近插进线索里——手边的在前，远的在最后（先把附近没看过的地方看了）。"""
+    unread = _unread_gaps(world, character)
+    near = [{"kind": "unread", "what": n} for n, hops in unread if hops <= READ_HOPS]
+    far = [{"kind": "unread", "what": n} for n, hops in unread if hops > READ_HOPS]
+    gaps = [g for g in gaps if g.get("kind") != "unread"]
+    return near + gaps + far
+
+
+def _unread_gaps(world: "Neo4jWorld", character: str) -> List[Tuple[str, int]]:
+    """不知道要去的地方在哪：她知道的东西里，写着她还不知道的地方或事情的（信、地图）：[(哪样, 离她几步)]，近的在前。
+    只说有这么一样没读过，不说写了什么。这个世界没有 read 动作就不提。"""
+    try:
+        from content import get_content
+        from knowledge import facts_of, load_knowledge, news_for
+
+        if "read" not in get_content().actions:
+            return []
+        know = load_knowledge(world, character)
+        if know.omniscient:
+            return []
+        rows = world.run_query(
+            "MATCH (i:Item) WHERE i.teaches IS NOT NULL "
+            "OPTIONAL MATCH (h:Person)-[:HAS_ITEM]->(i) "
+            "WITH i, h WHERE i.name IN $known OR h.name = $me "
+            "OPTIONAL MATCH (i)-[:LOCATED_AT]->(l:Location) "
+            "RETURN i.name AS n, h.name AS holder, l.name AS at, properties(i) AS p ORDER BY n",
+            known=sorted(know.items), me=character) or []
+        facts = [f["name"] for f in facts_of(world, character)]
+        news = [(r, news_for(r["p"], None, places=know.places, facts=facts)) for r in rows
+                if r.get("holder") in (None, character)]
+        new = [r for r, n in news if n["places"] or n["facts"]]
+        far = _hops_from(world, _get_person_location(world, character) or "")
+        return sorted(((str(r["n"]), 0 if r.get("holder") else far.get(str(r.get("at")), FAR_AWAY)) for r in new),
+                      key=lambda x: (x[1], x[0]))[:UNREAD_LIMIT]
+    except Exception:  # noqa: BLE001
+        logger.debug("unread leads failed", exc_info=True)
+        return []
+
+
+FAR_AWAY = 99
+
+
+def _hops_from(world: "Neo4jWorld", here: str) -> Dict[str, int]:
+    """从 here 走到各处要几步（现在走得通的路）。"""
+    near: Dict[str, List[str]] = {}
+    for r in world.run_query("MATCH (a:Location)-[:ADJACENT_TO]->(b:Location) RETURN a.name AS a, b.name AS b") or []:
+        near.setdefault(str(r["a"]), []).append(str(r["b"]))
+    out, ring = {here: 0}, [here]
+    while ring:
+        ahead = []
+        for a in ring:
+            for b in near.get(a, []):
+                if b not in out:
+                    out[b] = out[a] + 1
+                    ahead.append(b)
+        ring = ahead
+    return out
+
+
+def _doors_in_the_way(world: "Neo4jWorld", character: str, place: str, believed: Any) -> List[Tuple[str, str, str]]:
+    """去 place 的路上，她知道锁着的门里先开哪扇：[(门, 她过去时的这边, 那边)]。开了这一扇就走得通的（没见过的门当它开着）；
+    一扇都不够（一路上锁着好几扇），就是所有门都开着时那条路上的，先碰到的在前。跟这趟路无关的锁门不算。"""
+    from knowledge import load_knowledge
+    from pddl import build_pathfinding_pddl
+    from solver import solve_pddl
+
+    try:
+        shut = sorted(d for d, locked in load_knowledge(world, character).doors.items() if locked)
+        rows = world.run_query(
+            "MATCH (d:Item)-[:LOCATED_AT]->(l:Location) WHERE d.name IN $n AND coalesce(d.connects_to, '') <> '' "
+            "RETURN d.name AS d, l.name AS a, d.connects_to AS b ORDER BY d", n=shut) or []
+        known = [(str(r["d"]), str(r["a"]), str(r["b"])) for r in rows if r.get("d")]
+        open_, closed = believed or (set(), set())
+
+        def path(opened: List[Tuple[str, str, str]]) -> Optional[List[PlanStep]]:
+            pairs = {p for _, a, b in opened for p in ((a, b), (b, a))}
+            res = solve_pddl(*build_pathfinding_pddl(world, character, place,
+                                                     doors=(set(open_) | pairs, set(closed) - pairs)), engines=["bfs"])
+            return list(res["plan"]) if res["success"] else None
+
+        def met(opened: List[Tuple[str, str, str]]) -> List[Tuple[str, str, str]]:
+            """开着这几扇时，路上先后穿过的那几扇，按她走的方向写。"""
+            pair = {p: d for d, a, b in opened for p in ((a, b), (b, a))}
+            steps = [(str(args[1]), str(args[2])) for _, args in path(opened) or []]
+            return [(pair[p], *p) for p in steps if p in pair]
+
+        enough = [x for d in known for x in met([d])]
+        return enough if enough or len(known) < 2 else met(known)
+    except Exception:  # noqa: BLE001
+        logger.debug("doors in the way failed", exc_info=True)
+        return []
+
+
+def _open_a_door(world: "Neo4jWorld", character: str, way: List[Tuple[str, str, str]]) -> Optional[PlanResult]:
+    """门后面的路她还不知道，整条排不出来：先去打开挡路的一扇、走过去，到了那边再接着规划。
+    几扇都开得了就挑步数少的；都开不了就是 None。"""
+    best: Optional[PlanResult] = None
+    for door, here, there in way[:DOORS_TRIED]:
+        got = _plan_to_open(world, character, door, here, there)
+        if got is not None and (best is None or len(got.plan) < len(best.plan)):
+            best = got
+    return best
+
+
+def _plan_to_open(world: "Neo4jWorld", character: str, door: str, here: str, there: str) -> Optional[PlanResult]:
+    """目标只写"这扇门开着、人在门前"：靠什么开（钥匙、别处的绞盘、摆上去的东西……）由规划器从她见过的东西里找，这里不管。"""
+    try:
+        got = _plan_compiled(world, character, [
+            {"op": "prop_eq", "entity": door, "label": "Item", "prop": "locked", "value": False},
+            {"op": "person_at", "person": character, "location": here}], {}, None)
+    except Exception:  # noqa: BLE001
+        logger.debug("open %s failed", door, exc_info=True)
+        return None
+    if not (got.success and got.plan):
+        return None
+    if got.engine.endswith(LOOK):
+        return got  # 只排到走到远处：照它走，到了再规划
+    got.plan = list(got.plan) + [(act("travel"), [character, here, there])]
+    got.engine = f"rule:open-door+{got.engine}{LOOK}"
+    return got
+
+
+def _way_leads(world: "Neo4jWorld", character: str, shut: List[str], gaps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """被 shut 挡住、不知道怎么打开：围着挡路的那样东西本身打听（她知道的事里跟它一起提到的人、地方和东西），
+    不假定它要钥匙，也不说缺的是什么。说得出缘由的在前；一条都没有就问问附近的熟人。换掉 gaps 里没头绪的 ask / explore。"""
+    try:
+        import leads
+        from combat import now as _now
+
+        found = [dict(g, topic=f"how to get past {door}") if g.get("kind") == "ask" else g
+                 for door in shut for g in leads.gaps(world, character, leads.subjects_of(world, character, door),
+                                                      now=_now(world))]
+    except Exception:  # noqa: BLE001
+        logger.debug("way leads failed", exc_info=True)
+        return gaps
+    found = [g for g in found if g.get("why")] or found
+    if not found:
+        return gaps
+    return [g for g in gaps if g.get("kind") not in ("ask", "explore")] + found
+
+
 def _plan_go_to_location(
     world: "Neo4jWorld",
     character: str,
@@ -634,7 +790,7 @@ def _plan_go_to_location(
         return PlanResult(success=True, plan=[], engine="rule:goto", used_rule_based=True)
     if target_loc and not sure and _never_heard_of(world, character, resolved):
         return PlanResult(success=False, error=f"You don't know where {resolved} is", used_rule_based=True,
-                          gaps=_node_leads(world, character, resolved))
+                          gaps=_with_unread(world, character, _node_leads(world, character, resolved)))
 
     # 门按她的信念：没见过的锁门当它开着（走到跟前才发现），看到锁着的就不走那儿（knowledge.door_pairs）
     try:
@@ -648,6 +804,7 @@ def _plan_go_to_location(
     if not result["success"]:
         # 光走走不到：可能隔着她知道锁着的门。交给编译规划（能先去拿钥匙、开门再过去），按她知道的
         there = [{"op": "person_at", "person": character, "location": resolved}]
+        way = _doors_in_the_way(world, character, resolved, doors)
         try:
             via = _plan_compiled(world, character, there, {}, None)
         except Exception as e:  # noqa: BLE001
@@ -656,6 +813,9 @@ def _plan_go_to_location(
         if via.success and via.plan:
             via.engine = f"rule:goto+{via.engine}"
             return via
+        first = _open_a_door(world, character, way)
+        if first is not None:
+            return first
         locked = _locked_doors_known(world, character)
         why = result.get("error", "Pathfinding failed")
         if locked:
@@ -664,7 +824,8 @@ def _plan_go_to_location(
             success=False,
             error=why,
             used_rule_based=True,
-            gaps=[{"kind": "locked", "what": d} for d in locked] + list(via.gaps or []),
+            gaps=[{"kind": "locked", "what": d} for d in locked]
+            + _with_unread(world, character, _way_leads(world, character, [d for d, _, _ in way], list(via.gaps or []))),
         )
     engine = "rule:explore" if explore else "rule:goto"
     return PlanResult(
@@ -738,9 +899,9 @@ def _maybe_append_give(
     except Exception:
         working_tools = set()
     try:
-        from rpg_content import gather_tool_kinds
+        from rpg_content import craft_input_kinds, gather_tool_kinds
 
-        tool_kinds = gather_tool_kinds()
+        tool_kinds = gather_tool_kinds() | craft_input_kinds()
     except Exception:
         tool_kinds = set()
     rows = world.run_query(
@@ -748,6 +909,7 @@ def _maybe_append_give(
         MATCH (:Person {name: $c})-[:HAS_ITEM]->(i:Item)
         RETURN i.name AS n, toLower(coalesce(i.item_kind, '')) AS kind,
                coalesce(i.damage, 0) AS damage, coalesce(i.armor, 0) AS armor,
+               i.teaches IS NOT NULL AS written,
                (coalesce(i.satiety, 0) > 0 OR coalesce(i.hydration, 0) > 0 OR coalesce(i.cure_power, 0) > 0
                 OR toLower(coalesce(i.item_kind, '')) IN ['food', 'meal', 'cooked', 'potion']) AS sustains
         """,
@@ -756,10 +918,11 @@ def _maybe_append_give(
     keep = {
         r["n"] for r in rows
         if r.get("kind") in tool_kinds or (r.get("damage") or 0) > 0 or (r.get("armor") or 0) > 0
-        or r.get("sustains") or r.get("kind") == "cash"
+        or r.get("sustains") or r.get("kind") == "cash" or r.get("written")
     }
     # 钱不当随手礼物（跑出来的毛病：聊完一句就把自己的一叠钞票送掉）；
     # 有用途的物品（干活的工具、武器、护甲）不当随手礼物——送掉了明天就没法干活；
+    # 写着东西的（信、地图）也不送：可能是给她的线索，还没读呢
     # 吃的、喝的、药也不送：她自己要靠它活（跑出来的毛病：每聊一次就把自己的水送掉一瓶）
     # 内容包规则也能说哪些还有用（keeps/2：种地的人留着种子……）
     try:
@@ -1158,6 +1321,31 @@ def _method_action(goal_data: Optional[Dict[str, Any]]) -> str:
 LOOK = ":look"  # 计划的 engine 以它结尾：只排到走到远处那个地方，到了看清楚再接着规划
 
 
+def _ready_to_hand(snap: Any, character: str, conditions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """要交给一个这会儿不知道在哪的人：先弄到自己手上，碰见了再交。手上已经有了、不是交东西的照旧。"""
+    import re
+
+    mine, away = [], False
+    for c in conditions or []:
+        to, item = str(c.get("person") or ""), str(c.get("item") or "")
+        if c.get("op") != "has_item" or to in ("", "@self", character) or to in snap.objects:
+            return conditions
+        if not re.fullmatch(r"kind:\w+", item):
+            return conditions
+        kind = item.split(":", 1)[1].lower()
+        need = max(1, int(c.get("count") or 1) - int(c.get("base") or 0))
+        mine.append(dict({k: v for k, v in c.items() if k != "base"}, person=character, count=need))
+        away = away or _count_held(snap, character, kind) < need
+    return mine if away else conditions
+
+
+def _count_held(snap: Any, who: str, kind: str) -> int:
+    from stacks import count_of
+
+    held = [(snap.objects.get(n) or ("", {}))[1] or {} for n, h in snap.holder.items() if h == who]
+    return sum(count_of(p) for p in held if kind in {str(p.get(k) or "").lower() for k in ("item_kind", "archetype")})
+
+
 def _plan_compiled_once(
     world: "Neo4jWorld",
     character: str,
@@ -1173,7 +1361,8 @@ def _plan_compiled_once(
     连不通就如实说缺什么；去读、去找、去问由她自己（决策的大模型）决定，规划器不替她选。"""
     from compiler import load_config, plan_compiled
     from content import get_content
-    from knowledge import filter_snapshot, load_knowledge, load_known_snapshot, news_for, rule_scope, unknown_actions
+    from knowledge import facts_of, filter_snapshot, load_knowledge, load_known_snapshot, news_for, rule_scope, \
+        unknown_actions
 
     import money
 
@@ -1189,6 +1378,7 @@ def _plan_compiled_once(
     # 按范围读（她知道的那些），不读整个世界：结果跟读整个再过滤一样（knowledge.load_known_snapshot）
     raw = load_known_snapshot(world, character, know)
     snap = filter_snapshot(money.with_cash_counts(raw), character, know)
+    conditions = _ready_to_hand(snap, character, conditions)
     # 问规则（能做哪几笔交易）也只看这个范围：范围外的人在她不知道的地方，在那里成交本来就排不进计划
     scope = None if know.omniscient else rule_scope(world, raw)
     props = (snap.objects.get(character) or ("", {}))[1]
@@ -1298,12 +1488,13 @@ def _plan_compiled_once(
                 gaps = []
         content = get_content()
         places = know.places if not know.omniscient else ()
+        facts = [f["name"] for f in facts_of(world, character)] if not know.omniscient else ()
 
         def _news(p: Dict[str, Any]) -> bool:
-            n = news_for(p, props, places=places, content=content)
-            return bool(n["actions"]) or (not know.omniscient and bool(n["places"]))
+            n = news_for(p, props, places=places, facts=facts, content=content)
+            return bool(n["actions"]) or (not know.omniscient and bool(n["places"] or n["facts"]))
 
-        # 没读过、读了能学到东西的：没学会的动作，或者她还不知道的地方（信、地图）
+        # 没读过、读了能学到东西的：没学会的动作，或者她还不知道的地方、事情（信、地图、告示）
         unread = [(n, p) for n, (label, p) in sorted(snap.objects.items()) if label == "Item" and _news(p)]
         if hidden or unread:
             # 不说缺的是哪条（那等于知道书里写了什么），只说哪些知道的东西里还有没学的。
@@ -1324,7 +1515,7 @@ def _plan_compiled_once(
             err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
         found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + found
         if not know.omniscient:
-            leads = _leads(world, character, conditions, overrides, snap, hidden=bool(hidden or gaps))
+            leads = _leads(world, character, conditions)
             if leads:
                 err = f"{'; '.join(_lead_text(g) for g in leads)}. {err}"
                 found += leads
@@ -1373,7 +1564,7 @@ def _cheaper_without(world, character: str, conditions: List[Dict[str, Any]],
     return result
 
 
-LEAD_HOPS = 12  # "照实情做得成"只看她附近这么多步以内（和她知道的地方）的真实情况，不读整个世界
+DOORS_TRIED = 3  # 挡路的锁门最多试几扇（每扇要规划一次）
 
 
 def _lead_text(gap: Dict[str, Any]) -> str:
@@ -1384,41 +1575,17 @@ def _lead_text(gap: Dict[str, Any]) -> str:
     return leads.lead_text(gap, "You")
 
 
-def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]],
-           overrides: Optional[Dict[str, Any]], snap: Any, *, hidden: bool) -> List[Dict[str, Any]]:
+def _leads(world: "Neo4jWorld", character: str, conditions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """按她知道的做不成时，还能说的线索（只描述，去不去找由她决定）：
-    - find：她会做了，照实情却做得成，差的是她没见过的东西：说是什么（种类），不说在哪；
-      还有没学会的做法时不说（那等于先知道了配方要什么）。
-    - ask / explore：跟要的东西有关的人和地方，最该先去的在前（leads.py）。"""
-    out: List[Dict[str, Any]] = []
-    if not hidden:
-        try:
-            from compiler import plan_compiled
-            from knowledge import area_places, load_area_snapshot
-
-            known = [n for n, (label, _) in snap.objects.items() if label == "Location"]
-            truth = load_area_snapshot(world, character, area_places(world, character, LEAD_HOPS, known))
-            res = plan_compiled(world, character, conditions, overrides=overrides, snapshot=truth)
-            kinds: List[str] = []
-            for _, args in (res.get("plan") or []) if res.get("success") else []:
-                for a in args:
-                    label, props = truth.objects.get(a) or ("", {})
-                    if label == "Item" and a not in snap.objects:
-                        k = str(props.get("archetype") or props.get("item_kind") or a).lower()
-                        if k not in kinds:
-                            kinds.append(k)
-            out += [{"kind": "find", "what": k} for k in kinds]
-        except Exception:  # noqa: BLE001
-            logger.debug("find leads failed", exc_info=True)
+    ask / explore：跟要的东西有关的人和地方，最该先去的在前（leads.py）。只凭她知道的，不照实情告诉她差的是什么。"""
     try:
         import leads
         from combat import now as _now
 
-        kinds = leads.sought(world, character, conditions) or [g["what"] for g in out]
-        out += leads.gaps(world, character, kinds, now=_now(world))
+        return leads.gaps(world, character, leads.sought(world, character, conditions), now=_now(world))
     except Exception:  # noqa: BLE001
         logger.debug("explore leads failed", exc_info=True)
-    return out
+        return []
 
 
 def _coin_weight(props: Dict[str, Any]) -> float:
@@ -1542,7 +1709,9 @@ def _plan_for_goal_impl(
         if not result.success:
             return result
         plan = _maybe_prepend_heal(world, character, list(result.plan))
-        if goal_term == "Gain information":
+        # 只有闲聊才顺手送点什么；专门去打听、有话要说的，和大模型定的（要送她自己会说），不替她送
+        if goal_term == "Gain information" and not (
+                goal_data.get("topic") or goal_data.get("about") or goal_data.get("source") == "llm"):
             plan = _maybe_append_give(world, character, target, plan)
         result.plan = plan
         return result

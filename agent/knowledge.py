@@ -25,6 +25,7 @@ planning.json 的 "knowledge": "belief"（默认）| "omniscient"；Person.knows
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -192,6 +193,16 @@ def news_for(item_props: Optional[Dict[str, Any]], person_props: Optional[Dict[s
     }
 
 
+def _is_mechanism(props: Dict[str, Any]) -> bool:
+    """自带动作的固定物（绞盘、拉杆、转盘……）：不是人人想得到那里会有的东西。"""
+    script = props.get("script")
+    try:
+        script = json.loads(script) if isinstance(script, str) else script
+    except ValueError:
+        return False
+    return bool(isinstance(script, dict) and script.get("actions"))
+
+
 def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
     """planner.compiler.Snapshot → 同上。"""
     if k.omniscient:
@@ -215,8 +226,9 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
         if snap.holder.get(name) == me:
             out.objects[name] = (label, props)
             out.holder[name] = me
-        elif props.get("portable") is False and snap.location.get(name) in places:
-            # 固定设施（树、岩壁、鱼塘、锻炉……）：知道这个地方就知道它在那儿，不用亲眼见过
+        elif props.get("portable") is False and snap.location.get(name) in places and (
+                name in k.items or not _is_mechanism(props)):
+            # 固定设施（树、岩壁、鱼塘、锻炉……）：知道这个地方就知道它在那儿，不用亲眼见过；机关要见过才知道
             out.objects[name] = (label, props)
             out.location[name] = snap.location[name]
         elif name in k.items:
@@ -743,6 +755,12 @@ def see_doors(world: Any, me: str, loc: str, *, t: float = 0.0) -> List[str]:
             me=me, rows=changed, t=float(t),
         )
     return notes
+
+
+def changed_door(world: Any, me: str, door: str, locked: bool) -> None:
+    """me 自己动手把 door 打开 / 锁上了，人未必在门边：她以为的也跟着变。原来不知道有这扇门的，还是不知道。"""
+    world.run_query("MATCH (:Person {name: $me})-[s:KNOWS]->(:Item {name: $d}) WHERE s.locked IS NOT NULL SET s.locked = $l",
+                    me=me, d=door, l=bool(locked))
 
 
 def door_pairs(world: Any, me: str, k: Optional[Knowledge] = None) -> Tuple[Set[Tuple[str, str]], Set[Tuple[str, str]]]:

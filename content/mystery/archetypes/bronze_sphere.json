@@ -1,0 +1,52 @@
+{
+  "archetype": "bronze_sphere",
+  "name": "Bronze sphere",
+  "item_kind": "bronze_sphere",
+  "portable": true,
+  "value": 5,
+  "description": "A bronze ball as big as two fists, far heavier than it looks.",
+  "effects_on": [
+    {
+      "target": "StonePedestal",
+      "consume": true,
+      "label": "Set it in the bowl",
+      "preconditions": [
+        {
+          "op": "prop_eq",
+          "entity": "ObservatoryDoor",
+          "label": "Item",
+          "prop": "locked",
+          "value": true
+        },
+        {
+          "op": "has_item",
+          "person": "@actor",
+          "item": "@tool"
+        },
+        {
+          "op": "person_at",
+          "person": "@actor",
+          "location": "@target_loc"
+        }
+      ],
+      "ops": [
+        {
+          "op": "set_prop",
+          "entity": "ObservatoryDoor",
+          "label": "Item",
+          "prop": "locked",
+          "value": false
+        },
+        {
+          "op": "link",
+          "a": "HillPath",
+          "a_label": "Location",
+          "b": "ObservatoryHall",
+          "b_label": "Location",
+          "rel": "ADJACENT_TO",
+          "bidirectional": true
+        }
+      ]
+    }
+  ]
+}

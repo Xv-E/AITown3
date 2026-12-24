@@ -789,7 +789,7 @@ def _anyone(world: Any, me: str, ring: List[str], subjects: List[str], since: fl
 
 def suggest(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0, limit: int = LIMIT) -> List[Dict[str, Any]]:
     """眼下最该去看的地方、最该去问的人（联系强弱算上路程），排好序。
-    不给：看过了的地方（那里的东西她已经知道、规划过了）、走不到的、找不着人的、刚问过的、还不认识的玩家。
+    不给：看过了的地方（那里的东西她已经知道、规划过了）、走不到的（只隔着锁着的门的除外）、找不着人的、刚问过的、还不认识的玩家。
     一条线索都没有（或者说不出要什么）才给没去看过的地方，近的在前；找的是具体一个节点时，附近的熟人也可以问问。
     路程：从她在的地方一圈圈往外走，找齐了、剩下的再近也比不过了就停，不走遍她知道的整张图。"""
     from inner_life import is_player_name, knows_player
@@ -833,6 +833,14 @@ def suggest(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0, limi
         fresh += [{"where": r["n"], "at": r["n"], "looked": False, "hops": d,
                    "score": round(UNKNOWN_PLACE / (1.0 + d / FAR_HOPS), 4)} for r in got if not r["looked"]]
         ring, before = [r["n"] for r in got], ring
+    # 有联系却走不到的地方，要是只隔着锁着的门：不丢掉，当它再远一步（去不了时，看的人会接着去打听那扇门）
+    shut = [p for p, xs in want.items() if any("where" in x for x in xs)]
+    if shut and not ring:
+        behind = {r["n"] for r in _rows(world, "MATCH (l:Location)-[:LOCKED_ADJACENT_TO]-() WHERE l.name IN $p "
+                                               "RETURN DISTINCT l.name AS n", p=shut)}
+        out += [dict(x, hops=d, score=round(x["score"] / (1.0 + d / FAR_HOPS), 4))
+                for p in sorted(behind) for x in want[p] if "where" in x]
+        out.sort(key=lambda x: (-x["score"], x["hops"], x.get("who") or x.get("where")))
     return (out or sorted(fresh, key=lambda x: -x["score"]))[:limit]
 
 
@@ -891,6 +899,51 @@ def lead_text(gap: Dict[str, Any], i: str = "I") -> str:
     return f"{i} haven't looked around {gap.get('what')} yet{because}"
 
 
+def goals(gaps_: Iterable[Dict[str, Any]], limit: int = 0) -> List[Dict[str, Any]]:
+    """缺口里现在就能试的几步，写成目标，先后不变。limit：去问、去看的最多几条（0 = 都要）。"""
+    out: List[Dict[str, Any]] = []
+    led = 0
+    for gap in gaps_:
+        if not gap.get("what"):
+            continue
+        if gap.get("kind") == "unread":
+            out.append({"goal": "Perform action", "target_entity": "read", "args": [str(gap["what"])],
+                        "reason": f"It might tell me how to get on: I haven't read {gap['what']} yet"})
+        if gap.get("kind") not in ("ask", "explore") or (limit and led >= limit):
+            continue
+        led += 1
+        if gap["kind"] == "ask":
+            out.append({"goal": "Gain information", "target_entity": str(gap["what"]),
+                        "topic": gap.get("topic") or topic(gap["about"]), "about": str(gap["about"]),
+                        "reason": lead_text(gap)})
+            continue
+        for place in str(gap["what"]).split(", "):  # 旧存档里几个地方写成一条
+            out.append({"goal": "Go to location", "target_entity": place,
+                        "reason": lead_text(dict(gap, what=place))
+                        + ("" if gap.get("look_for") else "; what I need might be there")})
+    return out
+
+
+def same_step(lead: Dict[str, Any], goal: Dict[str, Any]) -> bool:
+    """她选的 goal 就是 lead 这一步（话怎么说、为什么不算）。"""
+    return (lead["goal"] == goal.get("goal") and lead["target_entity"] == goal.get("target_entity")
+            and (not lead.get("args") or lead["args"] == [str(a) for a in goal.get("args") or []]))
+
+
+def choices(gaps_: Iterable[Dict[str, Any]]) -> str:
+    """决策提示词：卡住的事有哪几条路可试，照决策的写法写，走哪条（或者别的办法）由她自己定。"""
+    from decision_goals import phrase
+
+    out = []
+    for gap in gaps_:
+        for g in goals([gap]):
+            how = phrase({k: v for k, v in g.items() if k in ("goal", "target_entity", "args")})
+            if g.get("topic"):
+                how += f", topic \"{g['topic']}\""
+            out.append(how + (f" ({gap['why']})" if gap.get("why") else ""))
+    return "; ".join(dict.fromkeys(out))
+
+
 def topic_about(gaps_: Iterable[Dict[str, Any]], who: str, words: str) -> str:
     """她去找 who 说 words：是不是为了卡着的那件事去打听的。是就返回打听哪类东西。"""
     asks = [g for g in gaps_ if g.get("kind") == "ask" and g.get("about")]
@@ -907,16 +960,28 @@ def topic(kind: str) -> str:
 def _firsthand(world: Any, me: str, subject: str) -> List[Dict[str, Any]]:
     """问的就是这个节点，而她自己知道它在哪 / 在谁手上 / 怎么走。"""
     x = place_of(world, me, said(subject)) if is_node(subject) else None
-    if not x or not x["known"] or not (x["loc"] or x["holder"]):
-        return []
+    if not x or not x["known"] or not (x["loc"] or x["holder"]) or x["kind"] == "door":
+        return []  # 门在哪不用问：来问的是怎么过去
     out = {"kind": subject, "score": 1.0, "rel": "way" if x["label"] == "Location" else "holds" if x["holder"] else "seen"}
     return [dict(out, who=x["holder"]) if x["holder"] else dict(out, where=x["loc"])]
+
+
+def subjects_of(world: Any, me: str, name: str) -> List[str]:
+    """打听 name 这样东西时该翻哪几个对象：它自己，和 me 知道的事里跟它一起说到的几样东西。"""
+    out = [node(name)]
+    for r in _rows(world, "MATCH (:Person {name: $me})-[:KNOWS]->(f:Fact) WHERE $x IN f.mentions "
+                          "RETURN f.text AS text, f.kinds AS kinds, f.mentions AS m ORDER BY f.name",
+                   me=me, x=f"Item:{name}"):
+        out += _fact_kinds(r) + [node(str(m)[len("Item:"):]) for m in r["m"] if str(m).startswith("Item:")]
+    return list(dict.fromkeys(out))
 
 
 def answers(world: Any, me: str, kinds: Iterable[str], *, asker: str = "", limit: int = LIMIT) -> List[Dict[str, Any]]:
     """别人来问这个对象，她说得出的几条：自己就知道的在前，再是最有关的。"""
     kinds = [canon(k) for k in kinds if k]
     out = [x for k in kinds for x in _firsthand(world, me, k)]
+    kinds = list(dict.fromkeys(x for k in kinds for x in ([canon(s) for s in subjects_of(world, me, said(k))]
+                                                          if is_node(k) else [k])))
     have = {x.get("who") or x.get("where") for x in out}
     out += [x for x in links(world, me, kinds) if (x.get("who") or x.get("where")) not in have]
     return [x for x in out if x["score"] > 0 and x.get("who") != asker][:limit]
@@ -927,13 +992,21 @@ def tip_about(x: Dict[str, Any], subject: str) -> str:
     return subject if is_node(subject) or is_node(x.get("kind")) else str(x.get("kind") or subject)
 
 
-def answer_note(world: Any, me: str, asker: str, kind: str) -> str:
+def _last_seen(world: Any, me: str, who: Optional[str]) -> str:
+    """指给别人的那个人在哪：她说得出就说，不知道就写明不知道（不写，大模型会编一个地方，让人白跑）。"""
+    if not who or who == me:
+        return ""
+    at = whereabouts(world, me, who)[1]
+    return f"; you last saw them at {at}" if at else "; you don't know where they are now: say you don't"
+
+
+def answer_note(world: Any, me: str, asker: str, kind: str, about: str = "") -> str:
     """asker 是来打听 kind 的：她知道什么（给回话的提示词），和怎么把说出口的那条写进 JSON 的 "tips"。"""
-    known = [f"{x.get('who') or x.get('where')} ({why(x)}; about: {tip_about(x, kind)})"
-             for x in answers(world, me, [kind], asker=asker)]
+    known = [f"{x.get('who') or x.get('where')} ({why(x)}{_last_seen(world, me, x.get('who'))}; "
+             f"about: {tip_about(x, kind)})" for x in answers(world, me, [kind], asker=asker)]
     body = (f"What you know about it: {'; '.join(known)}." if known
             else "You don't know of any person or place that has to do with it: say so plainly.")
-    return (f"{asker} wants to know {topic(kind)}. {body} Never make up a person or a place. For each person or place "
+    return (f"{asker} wants to know {about or topic(kind)}. {body} Never make up a person or a place, or where someone is. For each person or place "
             f'you point them to, add {{"about": "<about>", "who": "<person>"}} or {{"about": "<about>", "where": "<place>"}} '
             f'to a "tips" list in the JSON (the exact names and "about" words above); no tips if you point them nowhere.')
 

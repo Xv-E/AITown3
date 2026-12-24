@@ -1,0 +1,1255 @@
+{
+  "id": "lab_star_room",
+  "packs": [
+    "base",
+    "rpg",
+    "mystery"
+  ],
+  "title": "NPC Lab: The Star Room",
+  "premise": "One goal, seven locked doors, thirty-eight places. Nora has a letter from her late aunt and wants to reach the StarRoom, at the far end of the map. No two open the same way: some take a key (found, bought or won), one a weight, one a winch on the other side of the hill, one a light she has to build. What is written in letters, notices and ledgers, and what people know, says how. A tunnel leads around the first gate for whoever wins the hermit's trust. Run scripts/star_room_lab.py.",
+  "locations": [
+    {
+      "name": "Quay",
+      "description": "The stone quay where the ferry puts in.",
+      "tags": "outdoor,hub",
+      "map": [
+        0,
+        3
+      ]
+    },
+    {
+      "name": "Market",
+      "description": "Stalls and barrels under patched awnings.",
+      "tags": "social,trade",
+      "map": [
+        1,
+        3
+      ]
+    },
+    {
+      "name": "Inn",
+      "description": "A low-beamed inn, warm and loud.",
+      "tags": "social,rest",
+      "map": [
+        1,
+        2
+      ],
+      "indoor": true,
+      "parent": "Market"
+    },
+    {
+      "name": "PostOffice",
+      "description": "Pigeonholes full of letters nobody has called for.",
+      "tags": "work",
+      "map": [
+        2,
+        2
+      ],
+      "indoor": true,
+      "parent": "Market"
+    },
+    {
+      "name": "Chapel",
+      "description": "A whitewashed sailors' chapel.",
+      "tags": "outdoor",
+      "map": [
+        0,
+        4
+      ]
+    },
+    {
+      "name": "Graveyard",
+      "description": "Leaning stones with a view of the sea.",
+      "tags": "outdoor",
+      "map": [
+        0,
+        5
+      ]
+    },
+    {
+      "name": "Lighthouse",
+      "description": "The foot of a lighthouse that has been dark for years.",
+      "tags": "outdoor",
+      "map": [
+        0,
+        2
+      ]
+    },
+    {
+      "name": "LampRoom",
+      "description": "The lamp room at the top, all glass and gull feathers.",
+      "tags": "outdoor",
+      "map": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "Lane",
+      "description": "A sunken lane out of town.",
+      "tags": "outdoor",
+      "map": [
+        2,
+        3
+      ]
+    },
+    {
+      "name": "Smithy",
+      "description": "A cold smithy with a bench for mending lamps.",
+      "tags": "work",
+      "map": [
+        2,
+        4
+      ]
+    },
+    {
+      "name": "Crossroads",
+      "description": "Four ways meet under a bent signpost.",
+      "tags": "outdoor,hub",
+      "map": [
+        3,
+        3
+      ]
+    },
+    {
+      "name": "Mill",
+      "description": "A water mill, its wheel still turning.",
+      "tags": "work",
+      "map": [
+        3,
+        2
+      ]
+    },
+    {
+      "name": "Orchard",
+      "description": "Apple trees gone wild.",
+      "tags": "outdoor",
+      "map": [
+        3,
+        1
+      ]
+    },
+    {
+      "name": "Farm",
+      "description": "A small farm with a muddy yard.",
+      "tags": "work",
+      "map": [
+        3,
+        4
+      ]
+    },
+    {
+      "name": "OldWell",
+      "description": "A dry well with a ladder down it.",
+      "tags": "outdoor",
+      "map": [
+        3,
+        5
+      ]
+    },
+    {
+      "name": "Bridge",
+      "description": "A humpbacked bridge over the mill stream.",
+      "tags": "outdoor",
+      "map": [
+        4,
+        3
+      ]
+    },
+    {
+      "name": "ForestEdge",
+      "description": "The last fields give way to trees.",
+      "tags": "outdoor",
+      "map": [
+        4,
+        4
+      ]
+    },
+    {
+      "name": "DeepWood",
+      "description": "Old trees and no path to speak of.",
+      "tags": "outdoor",
+      "map": [
+        4,
+        5
+      ]
+    },
+    {
+      "name": "HermitHut",
+      "description": "A hut of turf and driftwood.",
+      "tags": "home",
+      "map": [
+        5,
+        5
+      ]
+    },
+    {
+      "name": "Ruins",
+      "description": "Broken arches in the bracken.",
+      "tags": "outdoor",
+      "map": [
+        4,
+        6
+      ]
+    },
+    {
+      "name": "Cave",
+      "description": "A dripping cave behind the ruins.",
+      "tags": "outdoor",
+      "map": [
+        5,
+        6
+      ]
+    },
+    {
+      "name": "Tunnel",
+      "description": "A smugglers' tunnel, shored up with ship's timber.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        6
+      ]
+    },
+    {
+      "name": "GateRoad",
+      "description": "A gravel drive up to a tall iron gate.",
+      "tags": "outdoor",
+      "map": [
+        5,
+        3
+      ]
+    },
+    {
+      "name": "Courtyard",
+      "description": "The courtyard of the shut-up estate.",
+      "tags": "outdoor,hub",
+      "map": [
+        6,
+        3
+      ]
+    },
+    {
+      "name": "Garden",
+      "description": "A formal garden, half hedge and half weed.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        4
+      ]
+    },
+    {
+      "name": "Greenhouse",
+      "description": "Cracked glass and ferns as tall as a man.",
+      "tags": "outdoor",
+      "map": [
+        7,
+        4
+      ]
+    },
+    {
+      "name": "Crypt",
+      "description": "The family crypt below the garden.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        5
+      ]
+    },
+    {
+      "name": "Stables",
+      "description": "Empty stalls that still smell of horses.",
+      "tags": "outdoor",
+      "map": [
+        6,
+        2
+      ]
+    },
+    {
+      "name": "Kitchen",
+      "description": "The estate kitchen, copper pans gone green.",
+      "tags": "outdoor",
+      "map": [
+        7,
+        2
+      ]
+    },
+    {
+      "name": "Pantry",
+      "description": "Bare shelves and a mousetrap.",
+      "tags": "outdoor",
+      "map": [
+        7,
+        1
+      ]
+    },
+    {
+      "name": "Library",
+      "description": "Books to the ceiling, and a ladder on rails.",
+      "tags": "outdoor",
+      "map": [
+        7,
+        3
+      ]
+    },
+    {
+      "name": "Study",
+      "description": "The astronomer's study, papers everywhere.",
+      "tags": "outdoor",
+      "map": [
+        8,
+        3
+      ]
+    },
+    {
+      "name": "Terrace",
+      "description": "A windy terrace with a stone balustrade.",
+      "tags": "outdoor",
+      "map": [
+        8,
+        2
+      ]
+    },
+    {
+      "name": "HillPath",
+      "description": "Steps cut into the hill behind the house.",
+      "tags": "outdoor",
+      "map": [
+        9,
+        2
+      ]
+    },
+    {
+      "name": "ObservatoryHall",
+      "description": "The round hall of the observatory.",
+      "tags": "outdoor",
+      "map": [
+        9,
+        1
+      ]
+    },
+    {
+      "name": "Archive",
+      "description": "Shelves of star charts, rolled and labelled.",
+      "tags": "outdoor",
+      "map": [
+        8,
+        1
+      ]
+    },
+    {
+      "name": "Dome",
+      "description": "The great telescope under its dome.",
+      "tags": "outdoor",
+      "map": [
+        9,
+        0
+      ]
+    },
+    {
+      "name": "StarRoom",
+      "description": "A small room with the whole night sky painted on its walls.",
+      "tags": "goal",
+      "map": [
+        10,
+        0
+      ]
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Quay",
+      "b": "Market"
+    },
+    {
+      "a": "Market",
+      "b": "Inn"
+    },
+    {
+      "a": "Market",
+      "b": "PostOffice"
+    },
+    {
+      "a": "Market",
+      "b": "Lane"
+    },
+    {
+      "a": "Quay",
+      "b": "Chapel"
+    },
+    {
+      "a": "Chapel",
+      "b": "Graveyard"
+    },
+    {
+      "a": "Quay",
+      "b": "Lighthouse"
+    },
+    {
+      "a": "Lane",
+      "b": "Smithy"
+    },
+    {
+      "a": "Lane",
+      "b": "Crossroads"
+    },
+    {
+      "a": "Crossroads",
+      "b": "Mill"
+    },
+    {
+      "a": "Mill",
+      "b": "Orchard"
+    },
+    {
+      "a": "Crossroads",
+      "b": "Farm"
+    },
+    {
+      "a": "Farm",
+      "b": "OldWell"
+    },
+    {
+      "a": "Crossroads",
+      "b": "Bridge"
+    },
+    {
+      "a": "Farm",
+      "b": "ForestEdge"
+    },
+    {
+      "a": "Bridge",
+      "b": "ForestEdge"
+    },
+    {
+      "a": "ForestEdge",
+      "b": "DeepWood"
+    },
+    {
+      "a": "DeepWood",
+      "b": "HermitHut"
+    },
+    {
+      "a": "DeepWood",
+      "b": "Ruins"
+    },
+    {
+      "a": "Ruins",
+      "b": "Cave"
+    },
+    {
+      "a": "Bridge",
+      "b": "GateRoad"
+    },
+    {
+      "a": "Courtyard",
+      "b": "Garden"
+    },
+    {
+      "a": "Garden",
+      "b": "Greenhouse"
+    },
+    {
+      "a": "Garden",
+      "b": "Crypt"
+    },
+    {
+      "a": "Crypt",
+      "b": "Tunnel"
+    },
+    {
+      "a": "Courtyard",
+      "b": "Stables"
+    },
+    {
+      "a": "Stables",
+      "b": "Kitchen"
+    },
+    {
+      "a": "Kitchen",
+      "b": "Pantry"
+    },
+    {
+      "a": "Library",
+      "b": "Study"
+    },
+    {
+      "a": "Terrace",
+      "b": "HillPath"
+    },
+    {
+      "a": "ObservatoryHall",
+      "b": "Archive"
+    },
+    {
+      "a": "ObservatoryHall",
+      "b": "Dome"
+    },
+    {
+      "a": "Lighthouse",
+      "b": "LampRoom",
+      "locked": true
+    },
+    {
+      "a": "GateRoad",
+      "b": "Courtyard",
+      "locked": true,
+      "key": "IronKey"
+    },
+    {
+      "a": "Cave",
+      "b": "Tunnel",
+      "locked": true,
+      "key": "BoneKey"
+    },
+    {
+      "a": "Courtyard",
+      "b": "Library",
+      "locked": true,
+      "key": "BrassKey"
+    },
+    {
+      "a": "Study",
+      "b": "Terrace",
+      "locked": true,
+      "key": "SilverKey"
+    },
+    {
+      "a": "HillPath",
+      "b": "ObservatoryHall",
+      "locked": true
+    },
+    {
+      "a": "Dome",
+      "b": "StarRoom",
+      "locked": true
+    }
+  ],
+  "persons": [
+    {
+      "name": "Keeper",
+      "located_at": "Quay",
+      "role": "player",
+      "personality": "patient",
+      "background": "You run the lab.",
+      "mood": "calm",
+      "coins": 20
+    },
+    {
+      "name": "Nora",
+      "located_at": "Quay",
+      "personality": "stubborn, curious, reads everything twice",
+      "background": "Came over on the morning ferry with one unopened letter from her late aunt Vera, the astronomer. Has never been here before and knows nobody.",
+      "goal": "Reach the StarRoom and see what Aunt Vera left there",
+      "speech_style": "quick, asks direct questions",
+      "mood": "determined",
+      "coins": 20,
+      "desire": "To know why her aunt stopped writing",
+      "fear": "Getting there and finding an empty room",
+      "trust_toward_player": 3,
+      "props": {
+        "known_actions": []
+      }
+    },
+    {
+      "name": "Hanna",
+      "located_at": "Inn",
+      "personality": "warm, nosy, hears everything",
+      "background": "Keeps the inn. Knows the miller's habits and which letters lie uncollected at the post office.",
+      "goal": "Keep the inn warm and hear the news",
+      "speech_style": "chatty, wanders off the point",
+      "mood": "calm",
+      "coins": 25,
+      "knows": {
+        "places": [
+          "Mill",
+          "PostOffice",
+          "HermitHut"
+        ]
+      },
+      "props": {
+        "work": "innkeeper"
+      }
+    },
+    {
+      "name": "Milo",
+      "located_at": "Market",
+      "personality": "sly but fair, never gives anything away",
+      "background": "A pedlar. Bought a silver key in a job lot from the estate and has no idea what it opens; it is for sale like everything else.",
+      "goal": "Turn a profit before the ferry leaves",
+      "speech_style": "patter, prices in every sentence",
+      "mood": "calm",
+      "coins": 30,
+      "trader": true,
+      "sells": [
+        "silver_key"
+      ],
+      "props": {
+        "work": "pedlar"
+      }
+    },
+    {
+      "name": "Pell",
+      "located_at": "Chapel",
+      "personality": "solemn, kind to strangers",
+      "background": "The sexton. Buried the last lighthouse keeper and still tends the grave.",
+      "goal": "Keep the graves tidy",
+      "speech_style": "slow and old-fashioned",
+      "mood": "calm",
+      "knows": {
+        "places": [
+          "Graveyard",
+          "Lighthouse",
+          "LampRoom"
+        ]
+      },
+      "props": {
+        "work": "sexton"
+      }
+    },
+    {
+      "name": "Bram",
+      "located_at": "Farm",
+      "personality": "gruff, honest, tired",
+      "background": "Was the estate's smith until it shut; now farms. Watched the estate's things being sold off.",
+      "goal": "Get the yard work done",
+      "speech_style": "short, no small talk",
+      "mood": "calm",
+      "knows": {
+        "places": [
+          "Smithy",
+          "Market"
+        ]
+      },
+      "props": {
+        "work": "farmer"
+      }
+    },
+    {
+      "name": "Osric",
+      "located_at": "HermitHut",
+      "personality": "wary, softens to anyone who is honest",
+      "background": "A hermit who used to run goods through the tunnel. Wears the bone key round his neck. Lends it to someone who tells him truthfully why they need it.",
+      "goal": "Be left in peace",
+      "speech_style": "sparse, tests people with questions",
+      "mood": "calm",
+      "secret_policy": "guarded",
+      "knows": {
+        "places": [
+          "Cave",
+          "Tunnel",
+          "Crypt",
+          "Ruins"
+        ]
+      },
+      "props": {
+        "work": "hermit"
+      }
+    },
+    {
+      "name": "Tess",
+      "located_at": "Garden",
+      "personality": "dreamy, guilty about something",
+      "background": "The last gardener, still living on the grounds. Dropped the library's brass key down a well and never told anyone but the stable boy.",
+      "goal": "Keep the hedges from swallowing the garden",
+      "speech_style": "soft, trails off",
+      "mood": "calm",
+      "knows": {
+        "places": [
+          "OldWell",
+          "Greenhouse",
+          "Library"
+        ]
+      },
+      "props": {
+        "work": "gardener"
+      }
+    }
+  ],
+  "items": [
+    {
+      "name": "LampDoor",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Lighthouse",
+      "connects_to": "LampRoom",
+      "value": 0,
+      "description": "An iron shutter with no handle and no keyhole. A cable runs from it into the ground."
+    },
+    {
+      "name": "EstateGate",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "GateRoad",
+      "connects_to": "Courtyard",
+      "accepts_from": [
+        "IronKey"
+      ],
+      "value": 0,
+      "description": "A tall gate with an iron lock."
+    },
+    {
+      "name": "TunnelGrate",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Cave",
+      "connects_to": "Tunnel",
+      "accepts_from": [
+        "BoneKey"
+      ],
+      "value": 0,
+      "description": "A grate with an odd lock made for a bone key."
+    },
+    {
+      "name": "LibraryDoor",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Courtyard",
+      "connects_to": "Library",
+      "accepts_from": [
+        "BrassKey"
+      ],
+      "value": 0,
+      "description": "An oak door with a brass lock."
+    },
+    {
+      "name": "TerraceDoor",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Study",
+      "connects_to": "Terrace",
+      "accepts_from": [
+        "kind:silver_key"
+      ],
+      "value": 0,
+      "description": "A glazed door with a silver lock."
+    },
+    {
+      "name": "ObservatoryDoor",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "HillPath",
+      "connects_to": "ObservatoryHall",
+      "value": 0,
+      "description": "A round slab of a door with no lock at all, and a stone pedestal beside it."
+    },
+    {
+      "name": "StarDoor",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Dome",
+      "connects_to": "StarRoom",
+      "accepts_from": [
+        "kind:star_lantern"
+      ],
+      "value": 0,
+      "description": "A door without a keyhole: only a star-shaped glass, waiting for light."
+    },
+    {
+      "name": "IronKey",
+      "archetype": "iron_key",
+      "located_at": "Mill",
+      "effects_on": [
+        {
+          "target": "EstateGate",
+          "consume": false,
+          "label": "Unlock",
+          "preconditions": [
+            {
+              "op": "prop_eq",
+              "entity": "EstateGate",
+              "label": "Item",
+              "prop": "locked",
+              "value": true
+            },
+            {
+              "op": "has_item",
+              "person": "@actor",
+              "item": "@tool"
+            },
+            {
+              "op": "person_at",
+              "person": "@actor",
+              "location": "@target_loc"
+            }
+          ],
+          "ops": [
+            {
+              "op": "set_prop",
+              "entity": "EstateGate",
+              "label": "Item",
+              "prop": "locked",
+              "value": false
+            },
+            {
+              "op": "link",
+              "a": "GateRoad",
+              "a_label": "Location",
+              "b": "Courtyard",
+              "b_label": "Location",
+              "rel": "ADJACENT_TO",
+              "bidirectional": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BrassKey",
+      "archetype": "brass_key",
+      "located_at": "OldWell",
+      "effects_on": [
+        {
+          "target": "LibraryDoor",
+          "consume": false,
+          "label": "Unlock",
+          "preconditions": [
+            {
+              "op": "prop_eq",
+              "entity": "LibraryDoor",
+              "label": "Item",
+              "prop": "locked",
+              "value": true
+            },
+            {
+              "op": "has_item",
+              "person": "@actor",
+              "item": "@tool"
+            },
+            {
+              "op": "person_at",
+              "person": "@actor",
+              "location": "@target_loc"
+            }
+          ],
+          "ops": [
+            {
+              "op": "set_prop",
+              "entity": "LibraryDoor",
+              "label": "Item",
+              "prop": "locked",
+              "value": false
+            },
+            {
+              "op": "link",
+              "a": "Courtyard",
+              "a_label": "Location",
+              "b": "Library",
+              "b_label": "Location",
+              "rel": "ADJACENT_TO",
+              "bidirectional": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "SilverKey",
+      "archetype": "silver_key",
+      "held_by": "Milo"
+    },
+    {
+      "name": "BronzeSphere",
+      "archetype": "bronze_sphere",
+      "located_at": "Greenhouse"
+    },
+    {
+      "name": "StonePedestal",
+      "archetype": "pedestal",
+      "located_at": "HillPath",
+      "accepts_from": [
+        "kind:bronze_sphere"
+      ]
+    },
+    {
+      "name": "BoneKey",
+      "archetype": "bone_key",
+      "held_by": "Osric",
+      "effects_on": [
+        {
+          "target": "TunnelGrate",
+          "consume": false,
+          "label": "Unlock",
+          "preconditions": [
+            {
+              "op": "prop_eq",
+              "entity": "TunnelGrate",
+              "label": "Item",
+              "prop": "locked",
+              "value": true
+            },
+            {
+              "op": "has_item",
+              "person": "@actor",
+              "item": "@tool"
+            },
+            {
+              "op": "person_at",
+              "person": "@actor",
+              "location": "@target_loc"
+            }
+          ],
+          "ops": [
+            {
+              "op": "set_prop",
+              "entity": "TunnelGrate",
+              "label": "Item",
+              "prop": "locked",
+              "value": false
+            },
+            {
+              "op": "link",
+              "a": "Cave",
+              "a_label": "Location",
+              "b": "Tunnel",
+              "b_label": "Location",
+              "rel": "ADJACENT_TO",
+              "bidirectional": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "OldWinch",
+      "archetype": "winch",
+      "located_at": "Graveyard",
+      "script": {
+        "actions": [
+          {
+            "id": "turn",
+            "label": "Turn the winch",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "LampDoor",
+                "label": "Item",
+                "prop": "locked",
+                "value": true
+              }
+            ],
+            "effects": [
+              {
+                "op": "set_prop",
+                "entity": "LampDoor",
+                "label": "Item",
+                "prop": "locked",
+                "value": false
+              },
+              {
+                "op": "link",
+                "a": "Lighthouse",
+                "a_label": "Location",
+                "b": "LampRoom",
+                "b_label": "Location",
+                "rel": "ADJACENT_TO",
+                "bidirectional": true
+              }
+            ],
+            "narrative": "@actor leans on @target until the cable goes tight. Something heavy lifts, a long way off."
+          }
+        ]
+      }
+    },
+    {
+      "name": "StarLens",
+      "archetype": "star_lens",
+      "located_at": "LampRoom"
+    },
+    {
+      "name": "LanternFrame",
+      "archetype": "lantern_frame",
+      "located_at": "Smithy"
+    },
+    {
+      "name": "LampBench",
+      "archetype": "lamp_bench",
+      "located_at": "Smithy"
+    },
+    {
+      "name": "LastLetter",
+      "archetype": "letter",
+      "description": "A letter in your aunt's hand, the seal unbroken.",
+      "teaches": {
+        "places": [
+          "StarRoom"
+        ],
+        "facts": [
+          "WhatWaitsInTheStarRoom"
+        ]
+      },
+      "held_by": "Nora"
+    },
+    {
+      "name": "GateNotice",
+      "archetype": "notice",
+      "description": "A weathered notice by the estate gate.",
+      "teaches": {
+        "places": [
+          "Mill"
+        ],
+        "facts": [
+          "IronKeyAtTheMill"
+        ]
+      },
+      "located_at": "GateRoad"
+    },
+    {
+      "name": "StableNote",
+      "archetype": "letter",
+      "description": "A stable boy's note, pinned to a post.",
+      "teaches": {
+        "places": [
+          "OldWell"
+        ],
+        "facts": [
+          "BrassKeyDownTheWell"
+        ]
+      },
+      "located_at": "Stables"
+    },
+    {
+      "name": "EstateLedger",
+      "archetype": "journal",
+      "description": "The estate's accounts: what was sold, and to whom.",
+      "teaches": {
+        "places": [
+          "Market"
+        ],
+        "facts": [
+          "SilverKeySold"
+        ]
+      },
+      "located_at": "Library"
+    },
+    {
+      "name": "StargazersDiary",
+      "archetype": "journal",
+      "description": "The astronomer's diary.",
+      "teaches": {
+        "places": [
+          "Greenhouse"
+        ],
+        "facts": [
+          "SphereInTheGreenhouse"
+        ]
+      },
+      "located_at": "Study"
+    },
+    {
+      "name": "StarLanternDesign",
+      "archetype": "star_lantern_design",
+      "located_at": "Archive",
+      "teaches": {
+        "places": [
+          "LampRoom",
+          "Smithy"
+        ],
+        "facts": [
+          "LensInTheLampRoom",
+          "FramesAtTheSmithy"
+        ]
+      }
+    },
+    {
+      "name": "KeepersEpitaph",
+      "archetype": "notice",
+      "description": "A brass plate in memory of the last lighthouse keeper.",
+      "teaches": {
+        "places": [
+          "Graveyard"
+        ],
+        "facts": [
+          "WinchInTheGraveyard"
+        ]
+      },
+      "located_at": "Lighthouse"
+    },
+    {
+      "name": "SmugglersMap",
+      "archetype": "letter",
+      "description": "A map scratched on sailcloth.",
+      "teaches": {
+        "places": [
+          "Cave",
+          "Tunnel",
+          "Crypt"
+        ],
+        "facts": [
+          "TunnelUnderTheEstate"
+        ]
+      },
+      "located_at": "Ruins"
+    },
+    {
+      "name": "UncollectedLetter",
+      "archetype": "letter",
+      "description": "A letter addressed to a hermit, never called for.",
+      "teaches": {
+        "places": [
+          "HermitHut"
+        ],
+        "facts": [
+          "HermitHasTheBoneKey"
+        ]
+      },
+      "located_at": "PostOffice"
+    },
+    {
+      "name": "TelescopePlate",
+      "archetype": "notice",
+      "description": "A small engraved plate on the telescope's foot.",
+      "teaches": {
+        "places": [
+          "Archive"
+        ],
+        "facts": [
+          "DesignInTheArchive"
+        ]
+      },
+      "located_at": "Dome"
+    }
+  ],
+  "quests": [],
+  "facts": [
+    {
+      "name": "WhatWaitsInTheStarRoom",
+      "text": "Whatever Aunt Vera left for Nora is in the StarRoom, at the top of the observatory above the old estate.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "IronKeyAtTheMill",
+      "text": "The iron key to the EstateGate hangs on a hook at the Mill.",
+      "known_by": [
+        "Hanna"
+      ],
+      "tags": [
+        "iron_key"
+      ]
+    },
+    {
+      "name": "BrassKeyDownTheWell",
+      "text": "The brass key to the LibraryDoor was dropped down the OldWell.",
+      "known_by": [
+        "Tess"
+      ],
+      "tags": [
+        "brass_key"
+      ]
+    },
+    {
+      "name": "SilverKeySold",
+      "text": "The silver key to the TerraceDoor was sold to Milo, who trades in the Market.",
+      "known_by": [
+        "Bram"
+      ],
+      "tags": [
+        "silver_key"
+      ]
+    },
+    {
+      "name": "SphereInTheGreenhouse",
+      "text": "The ObservatoryDoor opens to a weight, not a key: the bronze sphere goes in the bowl of the StonePedestal. The sphere is among the ferns in the Greenhouse.",
+      "known_by": [],
+      "tags": [
+        "bronze_sphere"
+      ]
+    },
+    {
+      "name": "DesignInTheArchive",
+      "text": "The StarDoor opens to light, not a key: the light of a star lantern. The drawing of it is filed in the Archive.",
+      "known_by": [],
+      "tags": [
+        "star_lantern",
+        "star_lantern_design"
+      ]
+    },
+    {
+      "name": "LensInTheLampRoom",
+      "text": "Only the star lens makes a light the StarDoor answers to, and it is up in the LampRoom.",
+      "known_by": [
+        "Pell"
+      ],
+      "tags": [
+        "star_lens"
+      ]
+    },
+    {
+      "name": "FramesAtTheSmithy",
+      "text": "The star lantern for the StarDoor was to be put together at the Smithy: there are lantern frames and a lamp bench there.",
+      "known_by": [
+        "Bram"
+      ],
+      "tags": [
+        "lantern_frame",
+        "lamp_bench",
+        "star_lantern"
+      ]
+    },
+    {
+      "name": "WinchInTheGraveyard",
+      "text": "The LampDoor is lifted from far off: the OldWinch in the Graveyard hauls its cable.",
+      "known_by": [
+        "Pell"
+      ],
+      "tags": [
+        "winch"
+      ]
+    },
+    {
+      "name": "TunnelUnderTheEstate",
+      "text": "A tunnel runs from the Cave to the Crypt, right under the estate wall. The TunnelGrate takes a bone key.",
+      "known_by": [
+        "Osric"
+      ],
+      "tags": [
+        "bone_key"
+      ],
+      "secret_level": 1
+    },
+    {
+      "name": "HermitHasTheBoneKey",
+      "text": "Osric at the HermitHut carries the bone key to the TunnelGrate.",
+      "known_by": [
+        "Hanna"
+      ],
+      "tags": [
+        "bone_key"
+      ]
+    }
+  ],
+  "rumors": [
+    {
+      "name": "HauntedLighthouse",
+      "text": "They say the Lighthouse is haunted: the lamp lights itself on still nights.",
+      "believed_by": [
+        "Hanna"
+      ]
+    }
+  ],
+  "social": [
+    {
+      "a": "Hanna",
+      "rel": "FRIENDS_WITH",
+      "b": "Bram"
+    },
+    {
+      "a": "Tess",
+      "rel": "KNOWS",
+      "b": "Bram"
+    },
+    {
+      "a": "Pell",
+      "rel": "KNOWS",
+      "b": "Osric"
+    }
+  ],
+  "factions": []
+}

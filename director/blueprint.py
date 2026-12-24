@@ -72,7 +72,7 @@ def _num_pair(raw: Any, cast) -> Optional[List[Any]]:
 
 @dataclass
 class AdjacencySpec:
-    """地点邻接；locked=True 时需持钥匙 use_item 解锁后才可通行。"""
+    """地点邻接；locked=True 时要先打开才走得通：key 是开它的钥匙；空的 = 中间那扇锁着的门靠别的打开（机关……）。"""
 
     a: str
     b: str
@@ -82,7 +82,7 @@ class AdjacencySpec:
     def normalized(self) -> "AdjacencySpec":
         a_n, b_n = _clean_name(self.a), _clean_name(self.b)
         key_n = _clean_name(self.key) if self.key else ""
-        locked = bool(self.locked) and bool(key_n)
+        locked = bool(self.locked)
         if a_n > b_n:
             a_n, b_n = b_n, a_n
         return AdjacencySpec(a=a_n, b=b_n, locked=locked, key=key_n if locked else "")
@@ -906,6 +906,8 @@ class EventBlueprint:
                 )
             )
         item_names_set = {i.name for i in fixed_items}
+        shut = {frozenset((i.located_at or "", i.connects_to or "")) for i in fixed_items
+                if (i.item_kind or "").lower() == "door" and i.locked}
         adj_map: Dict[Tuple[str, str], AdjacencySpec] = {}
         for raw in self.adjacencies:
             edge = _as_adjacency(raw)
@@ -914,8 +916,9 @@ class EventBlueprint:
             edge = edge.normalized()
             if edge.a not in loc_names or edge.b not in loc_names or edge.a == edge.b:
                 continue
-            if edge.locked and edge.key and edge.key not in item_names_set:
-                # 钥匙不存在则当作普通邻接，避免卡死
+            if edge.locked and (edge.key not in item_names_set if edge.key
+                                else frozenset((edge.a, edge.b)) not in shut):
+                # 钥匙不存在、中间也没有锁着的门：当作普通邻接，避免卡死
                 edge = AdjacencySpec(a=edge.a, b=edge.b, locked=False, key="")
             pair = (edge.a, edge.b)
             prev = adj_map.get(pair)

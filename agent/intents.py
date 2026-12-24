@@ -460,6 +460,11 @@ def tail(world: Any, who: str, todo: Dict[str, Any], owed: Optional[List[Dict[st
     waits = waiting_on(world, who, it, owed)
     if waits:
         return out + f" — waiting: {waiting_text(waits)}"
+    import leads
+
+    ways = leads.choices(it["gaps"])
+    if ways:
+        out += f" — you could try, in any order you like or your own way: {ways}"
     want = wants(world, it)
     return out + (f" — someone could get you {', '.join(want)} (Get with method 'ask')" if want else "")
 

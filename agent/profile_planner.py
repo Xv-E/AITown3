@@ -75,6 +75,14 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
     return ordered
 
 
+def _known_only(world: "Neo4jWorld", character: str, items: List[str]) -> List[str]:
+    """这些东西里她知道在某个地方放着的：没见过、没听说过的不拿来当目标。"""
+    from knowledge import load_knowledge
+
+    k = load_knowledge(world, character)
+    return [i for i in items if k.omniscient or (k.items.get(i) or (None, None))[0]]
+
+
 def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool) -> Optional[Dict[str, Any]]:
     locations = world.list_entities("Location") or []
     rows = world.run_query(
@@ -124,7 +132,7 @@ def _pick_collect(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any
         RETURN i.name AS name ORDER BY name
         """
     )
-    pickable = [r["name"] for r in rows if r.get("name")]
+    pickable = _known_only(world, character, [r["name"] for r in rows if r.get("name")])
     if not pickable:
         return None
     return {
@@ -210,7 +218,7 @@ def _pick_unlock(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]
             """,
             k=key,
         )
-        if on_ground:
+        if on_ground and _known_only(world, character, [key]):
             return {
                 "goal": "Collect item",
                 "target_entity": key,

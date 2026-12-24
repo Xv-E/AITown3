@@ -1,0 +1,18 @@
+{
+  "id": "star_lantern",
+  "label": "Star lantern",
+  "inputs": [
+    {
+      "kind": "star_lens"
+    },
+    {
+      "kind": "lantern_frame"
+    }
+  ],
+  "station": "lamp_bench",
+  "output": {
+    "archetype": "star_lantern"
+  },
+  "duration": 2,
+  "description": "Set the star lens in a lantern frame."
+}

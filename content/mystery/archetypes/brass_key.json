@@ -1,0 +1,8 @@
+{
+  "archetype": "brass_key",
+  "name": "Brass key",
+  "item_kind": "brass_key",
+  "portable": true,
+  "value": 2,
+  "description": "A brass key, green with damp."
+}

@@ -1,0 +1,8 @@
+{
+  "archetype": "winch",
+  "name": "Winch",
+  "item_kind": "winch",
+  "portable": false,
+  "value": 0,
+  "description": "An iron winch, its cable running off underground."
+}

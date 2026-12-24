@@ -233,7 +233,7 @@ Last action result: {last_action_result or "None"}
 {self._format_decision_terms()}
 
 === Valid Entity Names (exact spelling required) ===
-{self._format_valid_entities()}{self._format_sources(agent.name)}
+{self._format_valid_entities(agent.name)}{self._format_sources(agent.name)}
 
 === Rules ===
 1. Return exactly ONE goal: the OUTCOME you want, not a step toward it. The planner works out
@@ -243,6 +243,8 @@ Last action result: {last_action_result or "None"}
    It may be far away or take many steps, and you needn't have what it takes yet: if you want bread and
    the flour is at the mill, choose "Get" kind:bread, not "Go" to the mill or "Get" the flour. You go one
    leg at a time and the outcome stays on Your To-Do List until it is done; a mere step is forgotten.
+   The exception is a to-do that can't go on yet: then what would get you unstuck IS the goal to choose now.
+   Pick the way that suits who you are, one it lists or one of your own; the to-do itself goes on by itself after.
 2. final_goal MUST be one of the goals above.
 3. target_entity MUST be an EXACT name from Valid Entity Names (kind:<kind> entries included), or null —
    except for "Do", where it is the action name and what it acts on goes in "args".
@@ -746,7 +748,7 @@ Last Action: {last_action_result or "None"}
 {self._format_goal_terms()}
 
 === Valid Entity Names (exact spelling required) ===
-{self._format_valid_entities()}
+{self._format_valid_entities(agent.name)}
 
 === Task ===
 Synthesize all the above factors to make a final decision. Consider:
@@ -1159,8 +1161,9 @@ Respond with a JSON object:
         except Exception:  # noqa: BLE001
             return ""
 
-    def _format_valid_entities(self) -> str:
-        """列出图中合法实体名，供 LLM 在 target_entity 中精确引用。"""
+    def _format_valid_entities(self, who: str = "") -> str:
+        """列出图中合法实体名，供 LLM 在 target_entity 中精确引用。
+        物品、门只列 who 知道的：没见过没听说过的写出来，等于告诉她世上有这么一样东西。"""
         if not self.world:
             return "No world data."
         try:
@@ -1192,6 +1195,15 @@ Respond with a JSON object:
                 use_on_targets = sorted(use_on_catalog().keys())
             except Exception:
                 use_on_targets = list(doors)
+            if who:
+                from knowledge import load_knowledge
+
+                know = load_knowledge(self.world, who)
+                if not know.omniscient:
+                    mine = set(know.items) | {r["n"] for r in self.world.run_query(
+                        "MATCH (:Person {name: $w})-[:HAS_ITEM]->(i:Item) RETURN i.name AS n", w=who) or []}
+                    pickable = [n for n in pickable if n in mine]
+                    use_on_targets = [n for n in use_on_targets if n in mine or n in persons]
             lines = []
             if locs:
                 lines.append(f"Locations (Go to location / Explore unknown location): {', '.join(locs)}")
@@ -1300,7 +1312,7 @@ Last Action: {last_action_result or "None"}
 {self._format_goal_terms()}
 
 === Valid Entity Names (exact spelling required) ===
-{self._format_valid_entities()}
+{self._format_valid_entities(agent.name)}
 
 === Task ===
 Generate {num_candidates} different candidate goals based on the above factors. Each candidate should:
