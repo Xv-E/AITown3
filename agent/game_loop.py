@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from action_timing import get_action_duration
 from agent_profile import AgentProfile
-from goal_feasibility import assess_goal, pick_best_feasible, sanitize_goal_target
+from goal_feasibility import assess_goal, goal_key, pick_best_feasible, sanitize_goal_target
 from goal_planner import plan_for_goal, wait_plan
 from registry import act
 
@@ -93,6 +93,11 @@ BRAINS = ("llm", "routine")
 REQUEST_AFTER = 2
 # 模拟秒：失败过的目标过这么久（一个游戏小时）再拿出来试
 RETRY_GOAL_AFTER = 12.5
+# 大模型连着几回选了同一件办不成的事、情况又一点没变：先替她放下，过 DEAD_END_REST（模拟秒，四个游戏小时）再让她试；
+# 隔了 DEAD_END_FORGET 才又失败一次的，重新数
+DEAD_END_LIMIT = 3
+DEAD_END_REST = 50.0
+DEAD_END_FORGET = 100.0
 STUCK_LIMIT = 3
 # 背景 NPC 临时用大模型想事情多久（模拟秒；两个游戏小时）
 ESCALATE_FOR = 25.0
@@ -207,6 +212,9 @@ class AgentState:
     made_deals: Dict[Tuple[str, str], str] = field(default_factory=dict)  # 计划里成交的：(对方, 目标) → 约定 id
     false_starts: int = 0  # 同一个目标连着几回一步都没走成就断了
     false_start_of: Any = None
+    # 大模型选了却办不成的事：{_dead_end_key: {"n" 几回, "t" 最近一回, "sit" 当时的情况}}（_dead_end）
+    dead_ends: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    left_alone: bool = False  # 这拍大模型选的是正放着的死路：不用，照没主意时那样随便找件事做
     waited_told: Dict[str, float] = field(default_factory=dict)  # 等了很久的约定 → 上次提醒她的时间
     asked_no: Dict[Tuple[str, str], str] = field(default_factory=dict)  # 计划里托人被拒了：(对方, 目标) → 他怎么说的
     # once 槽位已完成："<day>:<slot key>"
@@ -268,17 +276,7 @@ def _step_text(step: Any) -> str:
         return str(step)
 
 
-def _goal_key(goal_data: Optional[Dict[str, Any]]) -> str:
-    if not goal_data:
-        return ""
-    ia = (
-        goal_data.get("interact_action")
-        or (goal_data.get("metadata") or {}).get("interact_action")
-        or ""
-    )
-    args = ",".join(str(a) for a in goal_data.get("args") or [])
-    conds = json.dumps(goal_data["conditions"], sort_keys=True) if goal_data.get("conditions") else ""
-    return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}|{args}" + (f"|{conds}" if conds else "")
+_goal_key = goal_key
 
 
 def _todo_key_of(goal: Optional[Dict[str, Any]]) -> str:
@@ -815,6 +813,76 @@ class GameLoop:
             state.current_plan = None
             state.plan_index = 0
 
+    # ---------- 死路：选来选去都是同一件办不成的事 ----------
+
+    def _dead_end_key(self, state: AgentState, goal: Dict[str, Any]) -> str:
+        """同一件事的各种写法算一件：参数里的自己、眼下的地方、写重的不算，SilverKey 和 kind:silver_key 一样。"""
+        def plain(v: Any) -> str:
+            return "".join(ch for ch in str(v or "").lower().removeprefix("kind:") if ch.isalnum())
+
+        skip = {plain(state.agent.name), plain(getattr(state.agent, "location", "")), ""}
+        args = sorted({plain(a) for a in goal.get("args") or []} - skip)
+        return _goal_key(dict(goal, goal=goal.get("goal") or goal.get("final_goal"),
+                              target_entity=plain(goal.get("target_entity")), args=args))
+
+    def _situation(self, name: str) -> str:
+        """跟"再试一次有没有用"有关的情况：知道的地方和动作、手上的东西、读过什么。一点没变，再试也是白试。"""
+        import intents
+
+        # type(r) = 'READ'：还没人读过东西时库里没这种关系，直接写 [:READ] 会报警告
+        rows = self.world.run_query("MATCH (:Person {name: $n})-[r]->() WHERE type(r) = 'READ' RETURN count(r) AS c", n=name) or []
+        return f"{intents.sign(self.world, name, '')}/{(rows[0].get('c') or 0) if rows else 0}"
+
+    def _dead_end(self, state: AgentState, goal: Dict[str, Any], why: str) -> int:
+        """她选的事又没办成：记一回，返回情况没变时连着几回了。够 DEAD_END_LIMIT 回就先替她放下、告诉她另挑一件。"""
+        if self._is_player(state) or self._rule_based(state):
+            return 0
+        import intents
+        import todos
+        from triggers import Trigger
+
+        name, key = state.agent.name, self._dead_end_key(state, goal)
+        try:
+            sit = self._situation(name)
+            was = state.dead_ends.get(key) or {}
+            same = was.get("sit") == sit and self.sim_time - float(was.get("t") or 0) < DEAD_END_FORGET
+            n = int(was.get("n") or 0) + 1 if same else 1
+            state.dead_ends[key] = {"n": n, "t": self.sim_time, "sit": sit}
+            if n < DEAD_END_LIMIT:
+                return n
+            goal = dict(goal, goal=goal.get("goal") or goal.get("final_goal"))
+            what = _goal_text(goal)
+            todo_key = intents.find(self.world, name, goal)
+            mine = next((t for t in todos.load(self.world, name) if todos.key(t) == todo_key), None)
+            if mine is not None and todos.is_own(mine):  # 答应别人的不替她放下，只是先不接着试
+                todos.put_aside(self.world, name, todo_key, now=self.sim_time, why=f"tried {n} times: {why}")
+            self._log(state, "decision", f"Leaves it for now: {what}", reason=f"tried {n} times: {why}")
+            if self.trigger_driven:
+                self._push_triggers(state, [Trigger(
+                    "event", "dead_end",
+                    f"You have tried {n} times to do this and it keeps failing: {what} ({why}). "
+                    f"Trying again now won't help; you are leaving it for a few hours. Choose something else.",
+                    STUCK_TRIGGER_PRIORITY, self.sim_time)])
+            return n
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] dead end {name}: {e}")
+            return 0
+
+    def _resting(self, state: AgentState, goal: Dict[str, Any]) -> bool:
+        """这件事刚因为屡试不成放下，情况也没变：这拍不接（不再催她，免得又问又选）。"""
+        was = state.dead_ends.get(self._dead_end_key(state, goal)) or {}
+        if int(was.get("n") or 0) < DEAD_END_LIMIT or self.sim_time - float(was.get("t") or 0) >= DEAD_END_REST:
+            return False
+        try:
+            if was.get("sit") != self._situation(state.agent.name):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        state.left_alone = True
+        self._log(state, "decision", f"Not again yet: {_goal_text(goal)}", reason="it kept failing and nothing has changed")
+        return True
+
     def _ask_for_help(self, state: AgentState, cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """大模型选了 "Ask for help"（args=[那类东西]，target=人或不写）：托人给她弄来（intents.ask）。
         当面问：返回去找他聊的目标；挂委托板：当场挂上，返回 None。"""
@@ -896,7 +964,11 @@ class GameLoop:
             if term == todos.ASIDE_TODO:
                 self._set_aside_todo(state, c, shown)
                 continue
+            if self._resting(state, c):
+                continue
             if term == "Ask for help":
+                if self._dead_end(state, c, "you asked, and nothing came of it") >= DEAD_END_LIMIT:
+                    continue
                 asked = self._ask_for_help(state, c)  # 托人：去找他聊（候选），或挂上委托板（当场办完）
                 if asked is not None:
                     out.append(asked)
@@ -919,6 +991,8 @@ class GameLoop:
 
                     self._push_triggers(state, [Trigger("event", "todo_waits", f"{why}. What will you do meanwhile?",
                                                         STUCK_TRIGGER_PRIORITY, self.sim_time)])
+                continue
+            if self._resting(state, goal):
                 continue
             if todos.take_back(self.world, name, goal["todo_key"]):
                 self._log(state, "todo", f"Picked back up: {_goal_text(goal)}")
@@ -2496,8 +2570,9 @@ class GameLoop:
             state.plan_index = 0
             state.status = "idle"
             state.decision_cooldown_until = self.sim_time + self.decision_cooldown
-            state.tried_goal_keys.clear()
-            state.tried_goal_at.clear()
+            if last_actions != {"wait"}:  # 只是等了一会儿：什么都没变，刚失败过的照样先不选
+                state.tried_goal_keys.clear()
+                state.tried_goal_at.clear()
             state.replan_reason = None
             self._sync_quest_ui(state)
         elif self._not_there(state):
@@ -3989,6 +4064,7 @@ class GameLoop:
                 verbose=self.verbose,
             )
             llm_cands = [dict(c or {}, source=(c or {}).get("source") or "llm") for c in candidates or []]
+            state.left_alone = False
             llm_cands = self._todo_from_llm(state, llm_cands)
             # 替人办事只办他要过的东西：大模型点名的东西对方没要过，这拍不用，下次决策时告诉她为什么；
             # 没写对象的目标（"Use item" 没说用什么）同样退回
@@ -4011,7 +4087,7 @@ class GameLoop:
 
                 self._push_triggers(state, [Trigger("event", "not_asked", why_not, 0.6, self.sim_time)])
             llm_cands = kept_cands
-            turned_down = bool(candidates) and not llm_cands
+            turned_down = bool(candidates) and not llm_cands and not state.left_alone
             candidates = (
                 list(routine_cands)
                 + list(ephemeral_cands)
@@ -4037,6 +4113,7 @@ class GameLoop:
             state.tried_goal_at.pop(k, None)
         exclude = list(state.tried_goal_keys)
         llm_goal = None
+        llm_chose = False  # llm_goal 真是大模型这拍选的（不是待办、规则排出来的）
         if candidates:
             # 展示「非日程」的首个 LLM/规则候选，便于 UI 对比
             for c in candidates:
@@ -4061,6 +4138,7 @@ class GameLoop:
                     **({"conditions": list(c0["conditions"])} if c0.get("conditions") else {}),  # Achieve
                     "reason": c0.get("reason") or "",
                 }
+                llm_chose = c0.get("source") == "llm"
                 break
 
         picked = None
@@ -4229,8 +4307,15 @@ class GameLoop:
                 if lead is not None:
                     picked = self._bridge(state, llm_goal, lead)
                 else:
-                    stuck.append((llm_goal, parked))
-                    if getattr(parked, "newly_stuck", False):  # 只问一次，不每次都催
+                    tries = 0
+                    if llm_chose and parked is not None:
+                        tries = self._dead_end(state, llm_goal, str(getattr(parked, "reason", "") or "no plan"))
+                    if tries >= DEAD_END_LIMIT:
+                        just_told = True  # 放下了，也告诉她了：下次决策另挑一件
+                    else:
+                        stuck.append((llm_goal, parked))
+                    # 只问一次，不每次都催（选 "Do to-do" 会抹掉卡在哪，看着像刚卡住：按选了几回算）
+                    if tries < 2 and getattr(parked, "newly_stuck", False):
                         self._ask_stuck(state, llm_goal, parked)
                         just_told = not self._rule_based(state)
         # 答应了别人的事办不成：同样记成打算，决策提示词里写着卡在哪，下一步（读、找、问）由她自己定
@@ -4375,14 +4460,20 @@ class GameLoop:
         if self.verbose:
             print(f"[REPLAN] [{agent.name}] failure replan: {reason}")
 
-        # 1) 同目标再规划一次（一步都没走成就断了几回的，不再硬试）
-        state.false_starts = state.false_starts + 1 if state.false_start_of == key and not walked else int(not walked)
-        state.false_start_of = key
-        if state.last_goal and state.false_starts >= FALSE_STARTS:
+        def give_up() -> None:
+            """这个目标先不选了；大模型自己选的，还记一回死路。"""
             if key and key not in state.tried_goal_keys:
                 state.tried_goal_keys.append(key)
                 state.tried_goal_at[key] = self.sim_time
             self._end_bridge(state, done=False)
+            if (state.last_goal or {}).get("source") in ("llm", "intent"):
+                self._dead_end(state, state.last_goal, reason)
+
+        # 1) 同目标再规划一次（一步都没走成就断了几回的，不再硬试）
+        state.false_starts = state.false_starts + 1 if state.false_start_of == key and not walked else int(not walked)
+        state.false_start_of = key
+        if state.last_goal and state.false_starts >= FALSE_STARTS:
+            give_up()
         elif state.last_goal:
             retry = assess_goal(
                 self.world,
@@ -4403,10 +4494,7 @@ class GameLoop:
                 if self.verbose:
                     print(f"   same-goal replan succeeded: {len(state.current_plan)} steps")
                 return
-            if key and key not in state.tried_goal_keys:
-                state.tried_goal_keys.append(key)
-                state.tried_goal_at[key] = self.sim_time
-            self._end_bridge(state, done=False)
+            give_up()
 
         # 2) 换次优候选 / 重新决策
         state.decision_cooldown_until = 0.0  # 允许立即决策
