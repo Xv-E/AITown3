@@ -515,8 +515,16 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 地点、物品是信念，会过时，看一眼就更新；事实只会多。规则里用 `reads(rel('KNOWS', 'Fact'))` 只读指向 Fact 的那些。
 旧世界 / 旧存档里的 `KNOWS_PLACE`、`SAW`、`KNOWS_FACT`、`BELIEVES` 和 `:Rumor` 在读档、服务器启动时换成这套（`knowledge.migrate`）。
 
+- **要学的规则**（`agent/rules_known.py`）：什么开什么锁、哪个机关弄动什么，写在说明它的那件 `facts` 里：
+  `"rules": [{"op": "works_on", "tool": "kind:bronze_sphere", "target": "StonePedestal"}]` 或 `[{"op": "causes", "do": "OldWinch.turn"}]`。
+  只是指过去，效果仍以物品的 `effects_on` / `accepts_from` / `script.actions` 为准。知道这件事才会照着规划；不知道的只晓得门锁着、机关能动。
+  `"plain": true`：亲眼看过对象也就明白了（铜锁配铜钥匙）。亲手做成一次也算学会。没有哪件事说到的规则，谁都当常识。
+  载入世界时查每条规则真有、学得到、不是只能在它自己打开的门后面学到（`director/rule_sources.py`），有问题写进日志。
+- **目标要有根据**（`agent/claims.py`）：大模型做决定时把想要的结果写成条件（`when_done`），点了名却不存在的东西不接，
+  记进 `Person.doubts`，以后决策和对话的提示词里都标明"没有根据"。还没看过的地方照样可以去看一眼。
 - **开局**：知道起始地点及相邻地点，以及那里的东西。世界文件里可以按人物补充：
   `"knows": { "places": ["Market", "Farm"], "items": ["SecretKey"] }`，或者 `"knows": { "all": true }` 表示全知。
+  刚到这里的外来人写 `"knows": { "newcomer": true }`：只看得到脚下这一处，相邻的地方只知道有，不知道里面有什么、谁在那、门锁没锁。
 - **观察**：游戏循环每次扫描、每个动作完成后，都会看一眼当前地点。新看到的东西写成信念；
   以为在这里、其实已经不在的东西删掉。有变化时写一条 `observation` 记忆，LLM 回忆和对话时能检索到。
 - **过时**：信念可能是错的。比如东西被别人拿走了，到现场 `pick_up` 会失败，此时信念已被纠正，重新规划即可。

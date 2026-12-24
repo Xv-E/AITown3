@@ -120,6 +120,7 @@ class PromptBuilder:
             "",
             "=== Known Facts / Clues ===",
             self._get_known_facts_text(agent),
+            *self._get_doubts(agent),
             "",
             "=== Recent Memories ===",
             self._get_memories_text(agent, limit=memory_limit),
@@ -195,25 +196,19 @@ Respond with a JSON object:
         return prompt
 
     def _get_trade_text(self, agent: "AgentProfile") -> str:
-        """你有多少钱；谁在卖什么（可以用 Collect item 去买，规划器会走 buy）。"""
+        """你有多少钱；她知道谁在卖什么（可以用 Collect item 去买，规划器会走 buy）；自己哪样已经卖掉、没有了。"""
         if self.world is None:
             return ""
         try:
             import money
-            from sales import ON_SALE_CYPHER
+            import sales
 
             me = self.world.run_query(
                 "MATCH (p:Person {name: $n}) RETURN coalesce(p.trader, false) AS t", n=agent.name,
             ) or []
             cash = money.have(self.world, agent.name)
-            shops = self.world.run_query(
-                f"""
-                MATCH (t:Person)-[:HAS_ITEM]->(i:Item)
-                WHERE coalesce(t.trader, false) AND {ON_SALE_CYPHER} AND t.name <> $n
-                RETURN t.name AS trader, collect(i.name + ' (' + toString(coalesce(i.price, i.value, 0)) + ' cash)') AS goods
-                """,
-                n=agent.name,
-            ) or []
+            shops = sales.known_goods(self.world, agent.name)
+            sold = sales.sold_for_good(self.world, agent.name)
         except Exception:
             return ""
         if not me:
@@ -221,6 +216,9 @@ Respond with a JSON object:
         lines = [f"You have {money.text(cash)}."]
         if me[0].get("t"):
             lines.append("You are a trader: people buy your goods and sell you theirs for half their worth.")
+        for s in sold:
+            to = f" to {s['to']}" if s.get("to") else ""
+            lines.append(f"You already sold your {s['kind']}{to}: you have none left and can't get another to sell.")
         shops = [s for s in shops if s.get("trader") and s.get("goods")]
         for shop in shops:
             lines.append(f"{shop['trader']} sells: {', '.join(shop['goods'][:8])}")
@@ -603,6 +601,15 @@ Respond with a JSON object:
             out.append(f"(and {rest} more you know that don't seem to bear on this)")
         return "\n".join(out)
 
+    def _get_doubts(self, agent: "AgentProfile") -> List[str]:
+        try:
+            import claims
+
+            line = claims.doubts_line(self.world, agent.name)
+        except Exception:
+            return []
+        return [f"- {line}"] if line else []
+
     def _recall_query(self, agent: "AgentProfile") -> str:
         """眼下在想的事：目标、上一级目标、卡住的打算、触发原因、刚听到的话。"""
         bits = [getattr(agent, k, "") or "" for k in ("goal", "parent_goal", "_trigger_context", "_recent_talk")]
@@ -747,7 +754,8 @@ Respond with a JSON object:
 
         if not lines:
             return "No memories yet."
-        return "Recent memories (each starts with the day and time it happened):\n" + "\n".join(lines[: max(limit, 16)])
+        return ("Recent memories (each starts with the day and time it happened; what someone said is what they said, "
+                "not proof that it is so):\n") + "\n".join(lines[: max(limit, 16)])
 
     def _get_available_entities_text(self) -> str:
         try:

@@ -362,7 +362,8 @@ def build_from_blueprint(
 
     for fact in bp.facts:
         add_fact(world, fact.name, fact.text, secret_level=fact.secret_level,
-                 faction=getattr(fact, "faction", None), known_by=fact.known_by, tags=fact.tags)
+                 faction=getattr(fact, "faction", None), known_by=fact.known_by, tags=fact.tags,
+                 rules=fact.rules)
     for rumor in bp.rumors:
         add_fact(world, rumor.name, rumor.text, rumor=True, about=rumor.about, known_by=rumor.believed_by,
                  tags=rumor.tags)

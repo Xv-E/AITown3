@@ -328,6 +328,8 @@ def ensure_cast_quality(
                 secret_level=f.secret_level,
                 known_by=known or ([player] if player else []),
                 faction=f.faction,
+                tags=f.tags,
+                rules=f.rules,
             )
         )
     cleaned_rumors = []

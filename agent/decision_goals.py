@@ -33,7 +33,7 @@ ACHIEVE = "Achieve"  # 规划器的条件目标（几件东西）：不让大模
 # 决策 JSON 里除了 final_goal / target_entity / args / method 之外，这几个目标会用到的字段
 EXTRA_FIELDS = ("for", "count", "on", "from", "topic")
 # 换成老写法后多出来的字段：要原样带进 goal_data
-CARRIED = ("conditions", "near", "topic", "tool_hint", "item_kind", "decision", "ask_from")
+CARRIED = ("conditions", "near", "topic", "tool_hint", "item_kind", "decision", "ask_from", "when_done")
 
 
 @dataclass(frozen=True)
