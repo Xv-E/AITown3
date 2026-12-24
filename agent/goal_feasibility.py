@@ -243,6 +243,25 @@ def sanitize_goal_target(
     return None, f"Unknown entity: {t}"
 
 
+def _already_done(world: "Neo4jWorld", item: str, action: str) -> bool:
+    """机关的这个动作已经做过、现在做不了了：它要改的那样已经是改完的样子（绞盘转过了，闸门已经开着）。"""
+    from graph_ops import get_property
+    from item_scripts import load_item_script
+
+    spec = next((a for a in load_item_script(world, item).get("actions") or []
+                 if isinstance(a, dict) and a.get("id") == action), {})
+    after = {(e.get("entity"), e.get("prop")): (e.get("label") or "Item", e.get("value"))
+             for e in spec.get("effects") or [] if e.get("op") == "set_prop"}
+    for need in spec.get("requires") or []:
+        label, value = after.get((need.get("entity"), need.get("prop")), ("", None))
+        entity = str(need.get("entity") or "")
+        if need.get("op") != "prop_eq" or not label or entity.startswith("@") or need.get("value") == value:
+            continue
+        if get_property(world, entity, label, need["prop"]) == value:
+            return True
+    return False
+
+
 def is_goal_satisfied(
     world: "Neo4jWorld",
     character: str,
@@ -288,7 +307,7 @@ def is_goal_satisfied(
         # 具体临时 action（chop / turn_…）是一次性候选，不当作「谜题已解」
         opt = (interact_action or "").strip()
         if opt and opt not in ("auto", "_", "-"):
-            return False
+            return _already_done(world, target_entity, opt)
         try:
             from item_interact import interaction_success
 

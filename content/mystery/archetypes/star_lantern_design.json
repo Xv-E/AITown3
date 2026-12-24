@@ -1,0 +1,13 @@
+{
+  "archetype": "star_lantern_design",
+  "name": "Star lantern design",
+  "item_kind": "book",
+  "portable": true,
+  "value": 3,
+  "description": "A drawing of a lantern with a star for a window, and how to make one.",
+  "teaches": {
+    "actions": [
+      "craft_star_lantern"
+    ]
+  }
+}

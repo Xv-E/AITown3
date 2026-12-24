@@ -883,6 +883,14 @@ def _sync_map(world, applied: List[Dict[str, Any]], ctx: Dict[str, str]) -> None
             (linked if op == "link" else unlinked).append(pair)
         elif op == "set_prop" and op_spec.get("prop") == "locked":
             doors_changed = True
+            if ctx.get("actor"):  # 门在别处（转绞盘、扳机关）也一样：自己弄开 / 锁上的，自己知道
+                try:
+                    from knowledge import changed_door
+
+                    changed_door(world, str(ctx["actor"]), str(resolve_token(op_spec["entity"], ctx)),
+                                 bool(resolve_token(op_spec.get("value"), ctx)))
+                except Exception:  # noqa: BLE001
+                    logger.warning("door belief after ops failed", exc_info=True)
     if not (new_places or linked or unlinked or doors_changed):
         return
     try:

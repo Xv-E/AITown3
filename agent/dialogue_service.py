@@ -271,7 +271,8 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
 PROMISE_NOTE = (
     'If you agree to get or make something for them, put what it is in "promise", the thing\'s own name per thing '
     '(e.g. "bowl of stew", or "beans, water" for two things); otherwise leave it "". '
-    "Only promise what you mean to deliver yourself. "
+    "Only promise what you mean to deliver yourself and can: you have it, can make it from what you have or they give you, "
+    "or know where to get it. What you hand over to them is gone: don't promise something else that needs it. "
     'If they are buying it from you (an order, a purchase), put what they pay you in "price" '
     '(a whole number: the real price you know, e.g. 1 for a bowl that costs one note); 0 if it is free. '
     "They pay you right away when they order, then you get it and hand it over; "
@@ -1562,9 +1563,9 @@ Profile: {agent_b.personality}; {agent_b.background}; mood={agent_b.mood}; style
 {situation or '(nothing pressing)'}
 If they offer help or ask what you need, answer concretely from your situation: what you need, where it can be
 found or how it is made, and what you'll give for it. Don't make up needs you don't have.
-If they ask for something you don't have, you can still take it on: you'll work out how yourself (make it,
-fetch it, find out how, ask around). Not knowing exactly how yet is no reason to refuse; say no only if you
-don't want to or it plainly can't be done. If you will do it, say so and set "promise" (a thing to hand over) or "will_do" (anything else). Don't make it their job
+If they ask for something you don't have, you can still take it on when you know a way (make it, fetch it, buy it).
+If you know no way, don't agree to it: say plainly what you're missing, and point them to who or where might help if you know.
+Saying you'll keep an eye out is fine, but it is not a promise. If you will do it, say so and set "promise" (a thing to hand over) or "will_do" (anything else). Don't make it their job
 to get it, and don't claim to know how if you don't.
 {heart}Knowledge (do not invent beyond this):
 {clue}
@@ -1631,6 +1632,7 @@ def _llm_dialogue(
     history: Optional[List[Dict[str, str]]] = None,
     loop=None,
     tool_actions: bool = True,
+    retry_note: str = "",
 ) -> Optional[Dict[str, Any]]:
     import time as _time
 
@@ -1698,6 +1700,7 @@ def _llm_dialogue(
         mem_hints=mem_hints,
         limits_block=limits_block,
         limits=limits,
+        retry_note=retry_note,
         history=history,
         speaker_is_player=_is_player_name(world, speaker_a),
         situation=situation_brief(world, speaker_b, msg) + earlier_block(speaker_b, speaker_a, world) + _asked_about(world, speaker_a, speaker_b),
@@ -2166,6 +2169,28 @@ def generate_talk_dialogue(
         loop=loop,
         tool_actions=tool_actions,
     )
+    cant = _cant_keep(world, result, speaker_a, speaker_b)
+    if cant:  # 答应了自己做不到的：告诉她缺什么，重说一遍（已经递出去的东西照旧算数）
+        again = _llm_dialogue(
+            world,
+            speaker_a,
+            speaker_b,
+            location,
+            memory=memory,
+            player_message=msg,
+            knowledge=knowledge,
+            history=history,
+            loop=loop,
+            tool_actions=False,
+            retry_note=f"IMPORTANT: You were about to agree to something you can't do: {'; '.join(cant)}. "
+                       "Answer again without agreeing to that: say plainly what is missing"
+                       + (f". You already {_handed_text(result)}" if result.get("given") else "") + ".",
+        )
+        if again is not None:
+            for k in ("done", "given", "tool_calls", "tool_mode", "aside", "tool_trace_id"):
+                if result.get(k):
+                    again[k] = result[k]
+            result = again
     if result is None:
         result = _llm_unavailable_result(
             speaker_a,
@@ -2219,7 +2244,8 @@ def _asked_about(world, asker: str, other: str) -> str:
         about = asking.topic_of(world, asker) or {}
         if about.get("to") != other or not about.get("about"):
             return ""
-        return "\n" + leads.answer_note(world, other, asker, str(about["about"]))
+        return "\n" + leads.answer_note(world, other, asker, str(about["about"]),
+                                         str(about.get("topic") or ""))
     except Exception:  # noqa: BLE001
         return ""
 
@@ -2400,6 +2426,33 @@ def _handed_item(world, dialogue: Dict[str, Any], to: str, kind: str) -> str:
     return ""
 
 
+def _handed_text(dialogue: Dict[str, Any]) -> str:
+    return ", ".join(f"handed {g.get('item')} to {g.get('to')}" for g in dialogue.get("given") or [])
+
+
+def _mark_handed(world, dialogue: Dict[str, Any], terms: List[Dict[str, Any]], speaker_a: str, speaker_b: str) -> None:
+    """这句话里已经递过去的那几样：记成办完了。"""
+    for t in terms:
+        if t["kind"] == "give" and t["by"] == speaker_b:
+            item = _handed_item(world, dialogue, speaker_a, t["what"])
+            if item:
+                t.update(state="done", given=item)
+
+
+def _cant_keep(world, dialogue: Optional[Dict[str, Any]], speaker_a: str, speaker_b: str) -> List[str]:
+    """回话那方自己填的答应里，她做不到的（ability.cannot）：为什么做不到。"""
+    if world is None or not dialogue or not (dialogue.get("promise") or dialogue.get("will_do")):
+        return []
+    import ability
+
+    try:
+        terms = reply_terms(world, dialogue, speaker_a, speaker_b)
+        _mark_handed(world, dialogue, terms, speaker_a, speaker_b)
+    except Exception:  # noqa: BLE001
+        return []
+    return list(ability.cannot(world, (speaker_a, speaker_b), terms, skip=(speaker_a,)).values())
+
+
 def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str,
                terms: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """把一笔约定的条款记下来（deals.make）：玩家答应去做的事不记（没人替他过待办，了结不了）；
@@ -2408,13 +2461,19 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
     from combat import now
 
     terms = [t for t in terms if not (t["kind"] == "do" and _is_player_name(world, t["by"]))]
-    for t in terms:
-        if t["kind"] == "give" and t["by"] == speaker_b:
-            item = _handed_item(world, dialogue, speaker_a, t["what"])
-            if item:
-                t.update(state="done", given=item)
+    _mark_handed(world, dialogue, terms, speaker_a, speaker_b)
     if not any(t["kind"] != "pay" for t in terms):
         return None
+    import ability
+
+    # 做不到的不立约：只是一方白答应的，去掉那几条；有来有往的，少一条就不是原来那笔了，整笔不成
+    cant = ability.cannot(world, (speaker_a, speaker_b), terms,
+                          skip=[p for p in (speaker_a, speaker_b) if _is_player_name(world, p)])
+    if cant:
+        _tell_no_deal(memory, dialogue, speaker_a, speaker_b, location, "; ".join(cant.values()))
+        terms = [t for n, t in enumerate(terms) if n not in cant] if len({t["by"] for t in terms}) == 1 else []
+        if not terms:
+            return None
     one_sided = all(t["by"] == speaker_b and t["kind"] in ("give", "do") for t in terms)
     try:
         deal, note = deals.make(world, (speaker_a, speaker_b), terms, now=now(world), location=location,
@@ -2448,6 +2507,16 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
             memory.add(speaker_b, mine_line, type="promise", location=location, actor=speaker_a)
             memory.add(speaker_a, their_line, type="promise", location=location, actor=speaker_b)
     return deal
+
+
+def _tell_no_deal(memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str, why: str) -> None:
+    """嘴上说了、其实做不到：两边都知道这事没谈成（灰字、记忆、聊完想的时候也带上），谁都不会干等。"""
+    dialogue["aside"] = "; ".join(x for x in (str(dialogue.get("aside") or "").strip(), f"No deal: {why}") if x)
+    dialogue["no_deal"] = "; ".join(x for x in (dialogue.get("no_deal"), why) if x)
+    if memory is not None:
+        for me, other in ((speaker_a, speaker_b), (speaker_b, speaker_a)):
+            memory.add(me, f"Nothing came of what {other} and I talked about at {location}: {why}.",
+                       type="fact", location=location, actor=other)
 
 
 def _same_deed(x: Dict[str, Any], y: Dict[str, Any]) -> bool:

@@ -1,0 +1,8 @@
+{
+  "archetype": "letter",
+  "name": "Letter",
+  "item_kind": "letter",
+  "portable": true,
+  "value": 1,
+  "description": "A folded letter."
+}

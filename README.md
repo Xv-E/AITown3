@@ -115,6 +115,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 | `diner` | The Copper Pot — a small diner town (owner Marta, her regulars and passers-by); the default world |
 | `lab_survival` | A tiny survival test map (one NPC, a tap and a chest) |
 | `lab_commissions` | One person for every kind of commission: buy, sell, a posted request, a favour asked in a talk |
+| `lab_star_room` | A big puzzle map: 38 places, 7 locked doors, clues in letters and in people's heads (see below) |
 | `lab_journey` | Long-term goals: Ada wants a fish, the rod and the pier are further off than one plan reaches (see below) |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
@@ -130,6 +131,54 @@ python scripts/goal_lab.py              # all six scenes, no LLM: trip, interrup
 python scripts/goal_lab.py free --llm   # nothing arranged: the LLM decides (uses your configured LLM)
 .\scripts\play.ps1 -Lab                 # the same world in the game client, port 8766, saves in saves/lab
 ```
+
+### Star Room lab: letters, mechanisms and people who know
+
+`worlds/lab_star_room.json`: 38 places, 7 locked doors, one goal. Nora starts on the quay with an unopened letter and
+wants to reach the StarRoom at the far end. She knows nothing about the way.
+
+```
+ LampRoom                Orchard                          Pantry   Archive--ObsHall--Dome==StarRoom
+    #winch                  |                                |                 #weight    light
+ Lighthouse  Inn  Post    Mill(iron)            Stables--Kitchen   Terrace--HillPath
+    |          \  |         |                      |               #silver
+  Quay-------Market--Lane--Crossroads--Bridge--GateRoad==Courtyard==Library--Study
+    |       (silver) |       |            |        iron    |     brass
+  Chapel          Smithy    Farm------ForestEdge         Garden--Greenhouse(sphere)
+    |                        |            |                |
+ Graveyard(winch)     OldWell(brass)   DeepWood--HermitHut Crypt
+                                          |      (bone)    |
+                                        Ruins--Cave======Tunnel        == or # : shut, with what opens it
+                                                    bone               (x)    : where that is
+```
+
+| Door | What opens it | Where the clue is |
+|------|---------------|-------------------|
+| EstateGate | an iron key, on a hook at the Mill | the notice by the gate; Hanna at the inn |
+| TunnelGrate (a way around the gate) | a bone key Osric wears | the letter at the post office; Hanna. He has to be talked round, so the LLM or the player |
+| LibraryDoor | a brass key, down the OldWell | Tess in the garden; the note in the stables |
+| TerraceDoor | a silver key Milo sells | the ledger in the library; Bram |
+| ObservatoryDoor | a weight: the bronze sphere from the Greenhouse, set on the pedestal beside it | the diary in the study |
+| LampDoor | a winch in the Graveyard, on the other side of the harbour | the plate on the lighthouse; Pell |
+| StarDoor | light: a star lantern she builds at the Smithy, with the lens from the LampRoom | the plate in the Dome, then the drawing in the Archive |
+
+```
+python scripts/star_room_lab.py                  # the whole way, no LLM (some minutes)
+python scripts/star_room_lab.py --from terrace   # one door: gate library terrace observatory star tunnel
+python scripts/star_room_lab.py --llm            # the LLM decides (uses your configured LLM)
+.\scripts\play.ps1 -StarRoomLab                  # the same world in the game client, port 8766
+```
+
+To run several at once, give each its own database: set `NEO4J_LAB_DATABASE` to `aitownlab1`, `aitownlab2`...
+
+Letters are items with `teaches` (`places`, `facts`, `actions`); the `mystery` pack adds the `read` action. How she gets
+on when stuck: with an LLM, the to-do says which ways she could try (read this, ask them, go there, from what she has
+seen and heard) and she picks one, or something of her own; the wish waits and goes on after it. Only if she picks the
+same stuck wish again does the code take a step for her. Without an LLM the order is fixed: first what she hasn't read
+nearby, then who or where goes with the thing in her way; what she hasn't read far away comes last. Nothing assumes a door needs a key, and nothing tells her what
+is missing: the planner only looks for "this door is open" among the things she knows. A mechanism (a fixture with its
+own `script.actions`) counts as known once she has seen it. Behind a shut door she knows nothing, so she plans as far
+as opening it and looks again. A locked adjacency needs no `key` when a locked door item stands in it.
 
 ### Commission lab: buy, sell and run errands
 

@@ -130,7 +130,7 @@ def test_a_single_decision_comes_back_in_the_planners_words(monkeypatch):
     d = msd.MultiStepDecider.__new__(msd.MultiStepDecider)
     d.world, d.llm, d.prompt_builder = World(), object(), NS(build_situation_block=lambda a: "", memory=None)
     monkeypatch.setattr(d, "_decide_with_tools", lambda agent, prompt: None)
-    monkeypatch.setattr(d, "_format_valid_entities", lambda: "")
+    monkeypatch.setattr(d, "_format_valid_entities", lambda who="": "")
     monkeypatch.setattr(d, "_format_decision_terms", lambda: "")
     seen = {}
 

@@ -592,7 +592,7 @@ def test_reply_is_one_line_even_if_the_model_gives_two(world, monkeypatch):
                             {"speaker": NPC, "text": "Fish balls are gone."}]
     assert "1-1 NPC lines" in seen[0] and "don't reuse the wording" in seen[0]
     # 要的东西手上没有但会做：说怎么弄，愿意就答应（promise），别推给对方
-    assert "Not knowing exactly how yet is no reason to refuse" in seen[0]
+    assert "you can still take it on when you know a way" in seen[0] and "If you know no way, don't agree" in seen[0]
 
 
 def test_empty_memory_search_does_not_read_as_not_knowing(world):
@@ -656,7 +656,7 @@ def test_decision_consults_memory_and_history(world, monkeypatch):
 
     decider = MultiStepDecider(world, llm=True, memory=None)
     monkeypatch.setattr(decider.prompt_builder, "build_situation_block", lambda a: "")
-    monkeypatch.setattr(decider, "_format_valid_entities", lambda: PLAYER)
+    monkeypatch.setattr(decider, "_format_valid_entities", lambda who="": PLAYER)
     monkeypatch.setattr(decider, "_invoke_llm_synthesis_json",
                         lambda *a, **k: pytest.fail("tool answer should be used"))
     out = decider._decide_single_shot(Agent())
@@ -694,7 +694,7 @@ def test_decision_falls_back_when_tool_answer_unusable(world, monkeypatch):
 
     decider = MultiStepDecider(world, llm=True, memory=None)
     monkeypatch.setattr(decider.prompt_builder, "build_situation_block", lambda a: "")
-    monkeypatch.setattr(decider, "_format_valid_entities", lambda: "")
+    monkeypatch.setattr(decider, "_format_valid_entities", lambda who="": "")
     monkeypatch.setattr(decider, "_invoke_llm_synthesis_json",
                         lambda *a, **k: {"final_goal": term, "target_entity": None, "reasoning": "old path"})
     out = decider._decide_single_shot(Agent())

@@ -66,7 +66,7 @@ def test_every_table_is_valid_and_holes_line_up():
 
 
 def test_world_tables_name_every_person_and_place():
-    for world in ("diner", "lab_survival", "lab_commissions"):
+    for world in ("diner", "lab_survival", "lab_commissions", "lab_star_room"):
         game_lang.set_world(world)
         names = game_lang.glossary("zh")
         data = json.loads((ROOT / "worlds" / f"{world}.json").read_text(encoding="utf-8"))

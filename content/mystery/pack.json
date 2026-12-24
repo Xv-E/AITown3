@@ -1,0 +1,8 @@
+{
+  "name": "mystery",
+  "description": "Things to find out: letters and books that teach what is written in them, and ways shut by locks, winches, weights and light.",
+  "requires": [
+    "base",
+    "rpg"
+  ]
+}

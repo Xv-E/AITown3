@@ -22,7 +22,9 @@ import os
 import sys
 from typing import Any, Callable, Dict, List
 
-LAB_DB = "aitownlab"
+LAB_DB = os.environ.get("NEO4J_LAB_DATABASE", "aitownlab")  # 同时跑几个时各用一个库：aitownlab1、aitownlab2…
+if not LAB_DB.startswith("aitownlab"):
+    raise SystemExit(f"NEO4J_LAB_DATABASE must start with aitownlab, not {LAB_DB}")
 os.environ["NEO4J_DATABASE"] = LAB_DB  # 在任何模块连 Neo4j 之前：npc_lab 会清库，不能是游戏用的
 os.environ.pop("MEMORY_NEO4J_DATABASE", None)
 
@@ -68,10 +70,16 @@ class Lab:
 
             profile_planner.profile_aware_pick_goal = lambda w, agent: {
                 "goal": "Go to location", "target_entity": agent.location, "reason": "nothing to do"}
-        self.world, self.shown, self.list = world, 0, None
+        self.world, self.shown, self.list = world, None, None  # shown：打印到哪一条（日志只留最近的，不能记下标）
         self.loop = GameLoop(world, verbose=False, plan_workers=1)
         self.loop.force_mock = not llm
         self.loop.add_agent(AgentProfile.from_world(world, WHO), force_mock=not llm)
+        if llm:  # 别人按规则过日子（不花大模型的钱）：不然他们答应了的事没有人去办
+            # 玩家的角色没人在玩：撤下场，不然大模型会替他编话
+            world.run_query("MATCH (p:Person {is_player: true}) WHERE p.name <> $me DETACH DELETE p", me=WHO)
+            world.run_query("MATCH (p:Person) WHERE p.name <> $me SET p.brain = 'routine'", me=WHO)
+            for r in world.run_query("MATCH (p:Person) WHERE p.name <> $me RETURN p.name AS n ORDER BY n", me=WHO):
+                self.loop.add_agent(AgentProfile.from_world(world, r["n"]))
         self.state = self.loop.get_agent_state(WHO)
 
     # ---------- 安排 ----------
@@ -110,10 +118,14 @@ class Lab:
         import todos
 
         hist = self.state.history
-        for e in hist[self.shown:]:
+        # 同一件事连着记会合成新的一条（game_loop._log）：找不到上次那条时，按时间接着打印，不从头再来
+        since = (self.shown or {}).get("t", -1.0)
+        new = next((i + 1 for i in range(len(hist) - 1, -1, -1) if hist[i] is self.shown),
+                   next((i for i, e in enumerate(hist) if e.get("t", 0.0) > since), len(hist)))
+        for e in hist[new:]:
             if e.get("kind") != "start":  # 每一步只留做完的那行
                 npc_lab.show_entry(e, [], None)
-        self.shown = len(hist)
+        self.shown = hist[-1] if hist else None
         now = todos.lines(self.world, WHO)
         if now != self.list:
             self.list = now

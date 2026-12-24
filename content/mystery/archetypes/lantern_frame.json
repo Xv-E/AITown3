@@ -1,0 +1,8 @@
+{
+  "archetype": "lantern_frame",
+  "name": "Lantern frame",
+  "item_kind": "lantern_frame",
+  "portable": true,
+  "value": 3,
+  "description": "A lantern without its glass."
+}

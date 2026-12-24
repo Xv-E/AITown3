@@ -191,7 +191,7 @@ def build_from_blueprint(
 
     for edge in bp.adjacencies:
         a, b = edge.a, edge.b
-        if edge.locked and edge.key:
+        if edge.locked:
             world.link_entities(
                 a, "Location", b, "Location", "LOCKED_ADJACENT_TO", key=edge.key
             )

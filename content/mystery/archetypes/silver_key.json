@@ -1,0 +1,52 @@
+{
+  "archetype": "silver_key",
+  "name": "Silver key",
+  "item_kind": "silver_key",
+  "portable": true,
+  "value": 12,
+  "description": "A small silver key.",
+  "effects_on": [
+    {
+      "target": "TerraceDoor",
+      "consume": false,
+      "label": "Unlock",
+      "preconditions": [
+        {
+          "op": "prop_eq",
+          "entity": "TerraceDoor",
+          "label": "Item",
+          "prop": "locked",
+          "value": true
+        },
+        {
+          "op": "has_item",
+          "person": "@actor",
+          "item": "@tool"
+        },
+        {
+          "op": "person_at",
+          "person": "@actor",
+          "location": "@target_loc"
+        }
+      ],
+      "ops": [
+        {
+          "op": "set_prop",
+          "entity": "TerraceDoor",
+          "label": "Item",
+          "prop": "locked",
+          "value": false
+        },
+        {
+          "op": "link",
+          "a": "Study",
+          "a_label": "Location",
+          "b": "Terrace",
+          "b_label": "Location",
+          "rel": "ADJACENT_TO",
+          "bidirectional": true
+        }
+      ]
+    }
+  ]
+}
