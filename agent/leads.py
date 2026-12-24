@@ -890,8 +890,12 @@ def gaps(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0) -> List
 
 
 def lead_text(gap: Dict[str, Any], i: str = "I") -> str:
-    """ask / explore 这两种缺口说成一句话。i："I" 或 "You"。"""
+    """ask / explore / helper 这几种缺口说成一句话。i："I" 或 "You"。"""
     because = f" ({gap['why']})" if gap.get("why") else ""
+    if gap.get("kind") == "helper":
+        import asking
+
+        return f"{gap.get('what')}{because} could help with {asking.subject(gap['cond'])}"
     if gap.get("kind") == "ask":
         return f"{gap.get('what')}{because} may know about {said(gap.get('about'))}"
     if gap.get("look_for"):
@@ -900,8 +904,12 @@ def lead_text(gap: Dict[str, Any], i: str = "I") -> str:
 
 
 def goals(gaps_: Iterable[Dict[str, Any]], limit: int = 0) -> List[Dict[str, Any]]:
-    """缺口里现在就能试的几步，写成目标，先后不变。limit：去问、去看的最多几条（0 = 都要）。"""
-    out: List[Dict[str, Any]] = []
+    """缺口里现在就能试的几步，写成目标，先后不变。limit：去问、去看的最多几条（0 = 都要）。
+    知道谁能办到（helper）就先去托他，为同一件事去打听的那几条不用了。"""
+    import asking
+
+    gaps_ = open_ways(gaps_)
+    out: List[Dict[str, Any]] = [asking.step(g) for g in gaps_ if g.get("kind") == "helper"]
     led = 0
     for gap in gaps_:
         if not gap.get("what"):
@@ -924,8 +932,28 @@ def goals(gaps_: Iterable[Dict[str, Any]], limit: int = 0) -> List[Dict[str, Any
     return out
 
 
+def open_ways(gaps_: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """缺口里还该列出来的：缺的那条已经知道谁能办到，就不再为它去问别人。"""
+    gaps_ = list(gaps_)
+    sure = [c for g in gaps_ if g.get("kind") == "helper" for chain in g.get("for") or [] for c in chain]
+    if not sure:
+        return gaps_
+    return [g for g in gaps_ if g.get("kind") != "ask"
+            or not all(any(c in sure for c in chain) for chain in g.get("for") or [])]
+
+
 def same_step(lead: Dict[str, Any], goal: Dict[str, Any]) -> bool:
-    """她选的 goal 就是 lead 这一步（话怎么说、为什么不算）。"""
+    """她选的 goal 就是 lead 这一步（话怎么说、为什么不算）。去托人的：直接去找他说这件事也算。"""
+    if lead.get("ask_from"):
+        import asking
+        import refer
+
+        if goal.get("goal") == "Achieve":
+            return goal.get("ask_from") == lead["ask_from"] and goal.get("conditions") == lead["conditions"]
+        said_, cond = refer.plain(goal.get("topic")), lead["conditions"][0]
+        what = str(cond.get("entity") or "") if cond.get("op") != "has_item" else asking.subject(cond)
+        return (goal.get("goal") == "Gain information" and goal.get("target_entity") == lead["ask_from"]
+                and bool(refer.plain(what)) and refer.plain(what) in said_)
     return (lead["goal"] == goal.get("goal") and lead["target_entity"] == goal.get("target_entity")
             and (not lead.get("args") or lead["args"] == [str(a) for a in goal.get("args") or []]))
 
@@ -934,9 +962,17 @@ def choices(gaps_: Iterable[Dict[str, Any]]) -> str:
     """决策提示词：卡住的事有哪几条路可试，照决策的写法写，走哪条（或者别的办法）由她自己定。"""
     from decision_goals import phrase
 
+    import asking
+
     out = []
-    for gap in gaps_:
+    for gap in open_ways(gaps_):
         for g in goals([gap]):
+            if g.get("ask_from"):
+                what = asking.subject(g["conditions"][0])
+                how = (f"Get {what} with method 'ask' from {g['ask_from']}" if g["conditions"][0].get("op") == "has_item"
+                       else f"Talk {g['ask_from']}, topic \"ask for help: {what}\"")
+                out.append(how + (f" ({gap['why']})" if gap.get("why") else ""))
+                continue
             how = phrase({k: v for k, v in g.items() if k in ("goal", "target_entity", "args")})
             if g.get("topic"):
                 how += f", topic \"{g['topic']}\""

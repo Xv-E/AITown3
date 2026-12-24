@@ -1172,7 +1172,8 @@ class GameLoop:
             state.replan_reason = state.plan_error = "Nobody to ask"
             state.status = "failed"
             return None
-        asking.set_topic(self.world, name, other, f"get me {kind or 'something'}", now=self.sim_time,
+        words = f"get me {kind or 'something'}" if asking.is_thing(goal_json) else f"help with {kind}"
+        asking.set_topic(self.world, name, other, words, now=self.sim_time,
                          ask=goal_json, kind=kind)
         state.current_plan[state.plan_index] = (act("converse"), [name, other, here])
         return self._start_next_step(state, instant=instant)
@@ -1207,15 +1208,22 @@ class GameLoop:
                 self._log(state, "decision", f"Didn't get to talk with {other} about: {got['topic']}")
             return
         kind = got["kind"] or "it"
-        deal_id = asking.deal_from_talk(self.world, name, other, got["kind"], since=float(about.get("since") or 0))
+        deal_id = asking.deal_from_talk(self.world, name, other, got["kind"], since=float(about.get("since") or 0),
+                                        goal=got["ask"])
         if deal_id:
             state.made_deals[(other, got["ask"])] = deal_id
             self._log(state, "todo", f"{other} agreed to get you {kind}")
             self._link_deal(state, deal_id)
             return
-        import stacks
+        import contract_types
+        import purpose
 
-        if got["kind"] and stacks.held_any(self.world, name, got["kind"]) > 0:
+        asked = contract_types.parse_goal(got["ask"])
+        if asking.lent(self.world, name, asked):  # 肯借：照"去跟主人拿"重新排
+            state.asked_no[(other, got["ask"])] = f"{other} lets you use {kind}: get it from them"
+            self._log(state, "todo", f"{other} agreed to let you use {kind}")
+            return
+        if asked and all(purpose.believes(self.world, name, c) for c in asked):
             nxt = (state.current_plan or [])[state.plan_index:state.plan_index + 1]
             if nxt and nxt[0][0] == "await_deal" and list(nxt[0][1])[1:3] == [other, got["ask"]]:
                 state.current_plan.pop(state.plan_index)  # 当场就给了：不用等
@@ -1691,7 +1699,7 @@ class GameLoop:
 
         def attempt(goals: List[Dict[str, Any]], deeper: bool) -> Any:
             for goal in goals:
-                key = (goal["goal"], goal["target_entity"], str(goal.get("args")))
+                key = (goal["goal"], goal["target_entity"] or goal.get("ask_from"), str(goal.get("args")))
                 if key in seen:
                     continue
                 seen.append(key)
@@ -1711,7 +1719,10 @@ class GameLoop:
                     return found
             return None
 
-        return attempt(leads.goals(getattr(parked, "gaps", None) or [], LEADS_TRIED), True)
+        gaps = getattr(parked, "gaps", None) or []
+        if self._rule_based(state):  # 没有大模型就没有人能答应：不去托，照旧打听
+            gaps = [g for g in gaps if g.get("kind") != "helper"]
+        return attempt(leads.goals(gaps, LEADS_TRIED), True)
 
     def _picked_lead(self, state: AgentState, picked: Any) -> Any:
         """大模型这拍选的，正好是清单上哪件卡住的事列出来的一条路：挂到那件下面，办完了接着做那件。"""
@@ -1727,6 +1738,13 @@ class GameLoop:
                     continue
                 for goal in leads.goals(it["gaps"]):
                     if leads.same_step(goal, picked.goal_data):
+                        if goal.get("ask_from"):  # 去托人：按托人那样走，答应了才会等他
+                            from goal_feasibility import assess_goal
+
+                            res = assess_goal(self.world, state.agent.name, goal, engines=self.plan_engines)
+                            if not (res.ok and res.plan):
+                                continue
+                            picked = res
                         if goal.get("about"):  # 去打听的：问的是什么跟着线索走，话怎么说由她
                             picked.goal_data = dict(goal, **{k: v for k, v in picked.goal_data.items() if v})
                         return self._bridge(state, it["goal_data"], picked)
@@ -4260,7 +4278,7 @@ class GameLoop:
                     "goal": c0.get("goal"),
                     "target_entity": c0.get("target_entity"),
                     "interact_action": c0.get("interact_action"),
-                    **{k: c0[k] for k in ("todo_key", "method", "at_location") if c0.get(k)},
+                    **{k: c0[k] for k in ("todo_key", "method", "at_location", "ask_from") if c0.get(k)},
                     **({"args": list(c0["args"])} if c0.get("args") else {}),
                     **({"conditions": list(c0["conditions"])} if c0.get("conditions") else {}),  # Achieve
                     "reason": c0.get("reason") or "",

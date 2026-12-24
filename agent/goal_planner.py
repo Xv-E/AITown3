@@ -131,6 +131,8 @@ def _plan_collect_item(
         return PlanResult(success=False, error=_as_far_as_known(f"you don't know where {item} is"),
                           used_rule_based=True)
     ok, reason, item_loc = _item_pickability(world, item)
+    if not know.omniscient and " is held by " in reason and not reason.endswith(f" {know.items[item][1]}"):
+        reason = _as_far_as_known(f"{item} may not be where you think")  # 在谁手上她没看见：不说
     if not ok or item_loc is None:
         return PlanResult(success=False, error=reason, used_rule_based=True)
     if not know.omniscient and know.items[item][0] != item_loc:
@@ -750,6 +752,21 @@ def _to_get(clues: List[Dict[str, Any]], needs: List[List[Dict[str, Any]]]) -> L
 
 def _unlocked(door: str) -> Dict[str, Any]:
     return {"op": "prop_eq", "entity": door, "label": "Item", "prop": "locked", "value": False}
+
+
+def _who_can(world: "Neo4jWorld", snap: Any, character: str, conditions: List[Dict[str, Any]],
+             lacks: List[Dict[str, Any]], goal_data: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """缺的前提（说不出更细的就是目标本身）她知道谁能办到：去托他（asking.who_can）。已经是在托人的不再另指一个。"""
+    if (goal_data or {}).get("method"):
+        return []
+    try:
+        import asking
+
+        return asking.who_can(world, character, snap, [g["needs"] for g in lacks] or [[c] for c in conditions],
+                              now=_sim_now(world))
+    except Exception:  # noqa: BLE001
+        logger.debug("who can help failed", exc_info=True)
+        return []
 
 
 CLUES = ("ask", "explore", "unread")  # 不是缺的东西，是可以去试试的
@@ -1610,7 +1627,11 @@ def _plan_compiled_once(
         lacks = _lacks(snap, character, conditions, overrides)
         if lacks:
             err = f"What it takes: {'; '.join(g['what'] for g in lacks)}. {err}"
-        found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + lacks + _to_get(found, [g["needs"] for g in lacks])
+        able = _who_can(world, snap, character, conditions, lacks, goal_data)
+        if able:
+            err = f"{'; '.join(_lead_text(g) for g in able)}. {err}"
+        found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + lacks + able \
+            + _to_get(found, [g["needs"] for g in lacks])
         if not know.omniscient:
             leads = _to_get(_leads(world, character, conditions), [g["needs"] for g in lacks])
             if leads:
@@ -1841,6 +1862,11 @@ def _plan_for_goal_impl(
         conditions = goal_data.get("conditions") or []
         if not conditions:
             return PlanResult(success=False, error="Achieve requires conditions")
+        if goal_data.get("ask_from"):
+            import asking
+
+            if asking.lent(world, character, conditions):  # 托的人答应借她了：去拿，不用再托一遍
+                goal_data = {k: v for k, v in goal_data.items() if k not in ("method", "ask_from")}
         return _finalize(_plan_compiled(world, character, list(conditions), buf, goal_data))
 
     if goal_term in ("Collect item", "Accumulate items") and target and str(target).startswith("kind:"):

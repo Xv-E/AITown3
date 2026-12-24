@@ -51,7 +51,8 @@ GOAL = "Fulfil request"
 DO_TODO = "Do to-do"
 DROP_TODO = "Drop to-do"
 ASIDE_TODO = "Set aside to-do"
-OWN_KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions", "topic", "about")
+OWN_KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions", "topic", "about",
+            "ask_from")
 MAX_WISHES = 5  # 自己的念头同时惦记几件；再多就提醒她放下一件，到两倍了替她放下最久的（只是放下，不会丢）
 SHOW_ASIDE = 5  # 先放下的列几件
 # 物品是不是这类：item_kind 或 archetype（同 job_board.IS_KIND）

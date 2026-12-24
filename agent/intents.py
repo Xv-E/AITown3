@@ -366,7 +366,7 @@ def gap_text(gap: Dict[str, Any]) -> str:
         return f"I don't know where to find {gap.get('what')}"
     if kind == "need":
         return f"it takes {gap.get('what')}"
-    if kind in ("explore", "ask"):
+    if kind in ("explore", "ask", "helper"):
         import leads
 
         return leads.lead_text(gap)

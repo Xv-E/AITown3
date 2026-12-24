@@ -179,6 +179,9 @@ def to_internal(data: Dict[str, Any], *, world: Any = None, me: str = "") -> Dic
                     cond["count"] = _count(data.get("count"))
                 return set_goal(ACHIEVE, None, conditions=[cond], method="ask_help" if who else "post_request",
                                 ask_from=who)
+            if thing and who:  # 点了名的那件，当面托他
+                return set_goal(ACHIEVE, None, conditions=[{"op": "has_item", "person": "@self", "item": thing}],
+                                method="ask_help", ask_from=who)
             return set_goal("Ask for help", who, args=[thing] if thing else [])
         if method == "order":
             return set_goal("Order", None, args=[thing] if thing else [])
@@ -235,6 +238,10 @@ def phrase(goal: Dict[str, Any]) -> str:
         return f"Get {', '.join(args)} for {target}" if args else f"Get what {target} asked for"
     if term == "Ask for help":
         return f"Get {', '.join(args)} by asking {target or 'on the job board'}"
+    if term == ACHIEVE and goal.get("ask_from") and goal.get("conditions"):
+        import asking
+
+        return f"ask {goal['ask_from']} for help with {asking.subject(goal['conditions'][0])}"
     if term == "Interact with" and goal.get("interact_action"):
         return f"Do {goal['interact_action']} {target}"
     out = said_as(term) + (f" {target}" if target else "")

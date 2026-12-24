@@ -2242,6 +2242,8 @@ def _asked_about(world, asker: str, other: str) -> str:
         import leads
 
         about = asking.topic_of(world, asker) or {}
+        if about.get("to") == other and about.get("ask"):
+            return "\n" + asking.asked_note(world, other, asker, about)
         if about.get("to") != other or not about.get("about"):
             return ""
         return "\n" + leads.answer_note(world, other, asker, str(about["about"]),

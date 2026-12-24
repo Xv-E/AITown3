@@ -61,7 +61,7 @@ def reached(world: Any, who: str, goal: Dict[str, Any], before: Optional[List[in
 
 # ---------- 为了哪件事 ----------
 
-def _changes(world: Any, who: str, goal: Dict[str, Any]) -> List[Dict[str, Any]]:
+def changes(world: Any, who: str, goal: Dict[str, Any]) -> List[Dict[str, Any]]:
     """办成这个目标，能让哪些条件成立：要的东西到手、它用得上的地方、机关会改的状态、人到了那里。"""
     import todos
     import refer
@@ -94,7 +94,7 @@ def _changes(world: Any, who: str, goal: Dict[str, Any]) -> List[Dict[str, Any]]
     return out
 
 
-def _brings(world: Any, change: Dict[str, Any], cond: Dict[str, Any]) -> bool:
+def brings(world: Any, change: Dict[str, Any], cond: Dict[str, Any]) -> bool:
     """change 成了，cond 就成立（或者更近一步）。"""
     import refer
     from compiler import _eval_static
@@ -147,17 +147,17 @@ def aim_of(world: Any, who: str, goal: Dict[str, Any], items: List[Dict[str, Any
     if not stuck:
         return None
     try:
-        changes = _changes(world, who, goal)
-        own = [c for c in changes if c.get("op") in ("has_item", "person_at")] + [
+        would = changes(world, who, goal)
+        own = [c for c in would if c.get("op") in ("has_item", "person_at")] + [
             _mine(who, c) for c in goal.get("conditions") or []]
         for t, gaps in stuck:
             chains: List[List[Dict[str, Any]]] = []
             for chain in (lack(who, g) for g in gaps):
-                at = next((i for i, c in enumerate(chain) if any(_brings(world, x, c) for x in changes)), None)
+                at = next((i for i, c in enumerate(chain) if any(brings(world, x, c) for x in would)), None)
                 if at is None or any(believes(world, who, c) for c in chain[at:]):
                     continue
                 # 目标本身就是这一条：成没成由目标自己看（reached），这里只记它上面的
-                rest = [c for c in chain[at:] if not any(_brings(world, x, c) for x in own)]
+                rest = [c for c in chain[at:] if not any(brings(world, x, c) for x in own)]
                 if rest not in chains:
                     chains.append(rest)
             if chains:
