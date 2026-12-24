@@ -2570,6 +2570,11 @@ class GameLoop:
             if action_name in ("noop",):
                 return True, "ok"
             return False, f"Unknown action: {action_name}"
+        from stealth import blocked
+
+        why = blocked(self.world, agent.name, None, [args])
+        if why:
+            return False, why
         kwargs = {p.name: v for p, v in zip(action.parameters, args)}
         return action.check(self.world, **kwargs)
 
@@ -3618,6 +3623,30 @@ class GameLoop:
             dossier.flush(self.world, name, by)
         except Exception:  # noqa: BLE001
             pass
+
+    def lose_sight(self, name: str) -> List[str]:
+        """name 刚隐身（stealth.py）：NPC 手上跟他有关的事当场放下，不再等他、不再想他。返回放下了事的人。"""
+        from stealth import about
+
+        out = []
+        for state in self.agents:
+            if state.agent.name == name or self._is_player(state):
+                continue
+            state.pending_triggers = [
+                t for t in state.pending_triggers if name not in (t.data or {}).values() and name not in t.text]
+            if state.engaged_by == name:
+                self.release(state.agent.name, name)
+            plan = [args for _, args in (state.current_plan or [])[state.plan_index:]]
+            doing = [state.pending_action.args] if state.pending_action is not None else []
+            if not about([name], state.last_goal if plan or doing else None, plan + doing):
+                continue
+            self._cancel_pending(state, apply=False)
+            state.current_plan, state.plan_index, state.last_goal = None, 0, None
+            state.waiting_for = None
+            state.status = "idle"
+            self._log(state, "event", f"Lost sight of {name}", reason="nowhere to be seen")
+            out.append(state.agent.name)
+        return out
 
     def _name_is_player(self, name: str) -> bool:
         try:

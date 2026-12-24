@@ -46,7 +46,8 @@ recent(T) :- now(Now), const(combat_memory, M), Now - T =< M.
 
 hostility(A, B, Why) :- once(hostile(A, B, Why)).
 
-hostile(A, B, Why) :- A \== B, alive(A), alive(B), reason(A, B, Why).
+% 隐身的人（调试开关，agent/stealth.py）谁也看不见：没人跟他敌对
+hostile(A, B, Why) :- A \== B, alive(A), alive(B), \+ prop(B, invisible, true), reason(A, B, Why).
 
 reason(A, B, attacked_me(T)) :- prop(A, attacked_by, B), prop(A, attacked_at, T), recent(T).
 reason(A, B, fighting(T))    :- prop(A, fighting, B), prop(A, fighting_at, T), recent(T).

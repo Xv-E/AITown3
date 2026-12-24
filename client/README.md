@@ -32,6 +32,8 @@ the game-side loop can still be developed.
 
 - `WASD` / arrow keys: walk anywhere in the world (fixtures block the way).
 - `E` / click: interact with whoever or whatever is next to you.
+- Middle-mouse drag, or `Shift` + `WASD` / arrows: look around (the player stays put). `Home`, `Esc`, the
+  **Back to me** button or walking brings the camera back.
 - `M`: world map; pick a region and press `Enter` to walk there (any move key stops).
 - `I`: bag. `H`: an NPC's history. `P`: start/stop NPCs (`Shift+P`: LLM).
 - `T`: skip an hour (`Shift+T`: six). `R`: force a state refresh. `~`: debug.
@@ -41,7 +43,11 @@ you are to everyone who has dealt with you, in their words: "an old friend", "a 
 owes money", with the dossier summary and the key events; `GET /api/relations`) and
 Save. Quests, Build and Factions have no button. **Settings** holds the game language. Everything for looking under the hood sits in the
 **Debug** menu one level down: NPC minds (People), run / pause the NPCs, +1 hour, switch world,
-the debug overlay and refresh. In People, the **Plan** tab shows the plan in hand, every goal with
+become invisible (NPCs don't see you, come to you or fight you, and talking to them gets no answer; you are drawn
+see-through; `POST /api/player/invisible`, `agent/stealth.py`), the debug overlay and refresh. People has a strip of
+cards on the left, one click to switch person; its **Follow** button turns you invisible and puts the camera on that
+person (click another card or person to switch, Esc / right-click / walking to stop; the people around them are
+simulated too, however far from you: `POST /api/player/watch`, `agent/lod.py`). In People, the **Plan** tab shows the plan in hand, every goal with
 what it waits on as a graph, left to right (a place to go first, a missing clue, a deal and each side's part,
 followed into other people's lists; `web/planning_view.py`), and how they last decided. The keyboard shortcuts above still work.
 
@@ -101,4 +107,5 @@ To check the look without sitting at the screen, `AITOWN_SCREENSHOT=out.png` sav
 screenshots (`out_0.png`…) a few seconds after start and quits; `AITOWN_SCREENSHOT_WALK=s`
 holds those move keys first so people are caught walking; `AITOWN_SCREENSHOT_CURSOR=x,y`
 pretends the mouse is at that window position (to catch the hover panel). `AITOWN_SCREENSHOT_PANEL=Marta/agenda`
-opens the People panel on that person and page.
+opens the People panel on that person and page, `AITOWN_SCREENSHOT_FOLLOW=Marta` puts the camera on them,
+`AITOWN_SCREENSHOT_MAP=1` opens the world map and `AITOWN_SCREENSHOT_ZOOM=1.4` sets the zoom.

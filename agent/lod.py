@@ -2,7 +2,7 @@
 
 玩家所在的地方往外 ACTIVE_HOPS 步以内（沿地点的真实连通，锁着的门也算）的人照常模拟；更远的人这一拍完全跳过——
 不同步、不预读、不决策、不饿。对他们来说时间停住了：玩家走近时从停下的地方接着过，不补算。
-回血、地盘、市场这些全局规则照旧。
+回血、地盘、市场这些全局规则照旧。镜头跟着别人时（watch），那个人附近也算。
 
 AITOWN3_ACTIVE_HOPS：几步以内算附近（默认 6）；写 off / all / 0 以下关掉（所有人都模拟）。
 没有玩家的世界（测试、纯 NPC 模拟）所有人都模拟。
@@ -14,6 +14,13 @@ import os
 from typing import Any, Optional, Set
 
 DEFAULT_HOPS = 6
+_watched = ""  # 调试时镜头跟着的人（web/server.py /api/player/watch）：他附近也照常模拟
+
+
+def watch(name: str) -> None:
+    """镜头跟着 name（"" = 回到玩家身上）。"""
+    global _watched
+    _watched = str(name or "").strip()
 
 
 def active_hops() -> Optional[int]:
@@ -40,7 +47,7 @@ def active_people(world: Any) -> Optional[Set[str]]:
     if not players:
         return None
     places: Set[str] = set()
-    for p in players:
+    for p in players + ([_watched] if _watched else []):
         places |= area_places(world, p, hops, locked=True)  # 隔着锁着的门也算附近
     rows = world.run_query(
         """

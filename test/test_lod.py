@@ -29,6 +29,20 @@ def test_only_people_near_the_player_are_simulated(neo4j_world, monkeypatch):
     assert active_people(neo4j_world) is None
 
 
+def test_people_around_the_watched_one_are_simulated_too(neo4j_world):
+    from lod import active_people, watch
+
+    _road(neo4j_world)
+    try:
+        watch("Far")  # 调试时镜头跟着 Far
+        assert active_people(neo4j_world) == {"Player", "Near", "Far"}
+        watch("Nobody")  # 不在了的人：不影响别人
+        assert active_people(neo4j_world) == {"Player", "Near"}
+    finally:
+        watch("")
+    assert active_people(neo4j_world) == {"Player", "Near"}
+
+
 def test_no_player_means_everyone(neo4j_world):
     from lod import active_people
 

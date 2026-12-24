@@ -37,6 +37,7 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
                coalesce(p.disease, '') AS disease,
                coalesce(p.disease_severity, 0) AS severity,
                p.max_hp AS max_hp,
+               coalesce(p.invisible, false) AS invisible,
                coalesce(p.state, '') AS state
         """,
         name=name,
@@ -69,6 +70,7 @@ def _person_state(world, name: str) -> Optional[Dict[str, Any]]:
         "coins": int(float(r.get("coins") or 0)),
         "trader": bool(r.get("trader")),
         "state": r.get("state") or "",
+        "invisible": bool(r.get("invisible")),  # 调试：NPC 看不见他（agent/stealth.py）
         "survival": _survival_of(world, r),
     }
 

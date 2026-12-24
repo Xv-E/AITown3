@@ -233,7 +233,7 @@ def _pick_combat(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]
     rows = world.run_query(
         """
         MATCH (p:Person {name: $n})-[:LOCATED_AT]->(l:Location)<-[:LOCATED_AT]-(e:Person)
-        WHERE e.name <> $n AND coalesce(e.hp, 0) > 0
+        WHERE e.name <> $n AND coalesce(e.hp, 0) > 0 AND coalesce(e.invisible, false) = false
         RETURN e.name AS name, coalesce(e.power_level, 0) AS pl
         ORDER BY pl
         LIMIT 1

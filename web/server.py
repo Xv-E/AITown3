@@ -701,9 +701,46 @@ def api_actions():
     return {"actions": out}
 
 
+class WatchRequest(BaseModel):
+    name: str = ""
+
+
+@app.post("/api/player/watch")
+def player_watch(req: WatchRequest):
+    """调试：镜头跟着这个人（"" = 回到主角）。离主角再远，他附近也照常模拟（agent/lod.py）。"""
+    from lod import watch
+
+    watch(req.name)
+    return {"ok": True, "name": req.name}
+
+
+class InvisibleRequest(BaseModel):
+    on: bool
+
+
+@app.post("/api/player/invisible")
+def player_invisible(req: InvisibleRequest):
+    """调试开关：主角隐身，NPC 当他不存在（agent/stealth.py）。"""
+    from stealth import set_invisible
+
+    world = get_world()
+    name = _player_name(world)
+    with _tick_lock:  # 别在一拍中间换
+        set_invisible(world, name, req.on)
+        loop = get_world_simulator()._game_loop  # noqa: SLF001
+        if req.on and loop is not None:
+            loop.lose_sight(name)
+    return {"ok": True, "name": name, "invisible": req.on,
+            "message": "You are invisible: NPCs ignore you." if req.on else "NPCs can see you again."}
+
+
 @app.post("/api/player/chat_start")
 def player_chat_start(req: ChatEndRequest):
     """玩家打开了（或还开着）和 NPC 的对话框：NPC 站着等，世界停表（客户端开着框时隔一会儿再报一次）。"""
+    from stealth import hidden
+
+    if req.player in hidden(get_world()):
+        return {"ok": False}
     get_world_simulator().chat(req.npc, req.player)
     return {"ok": True}
 
@@ -740,6 +777,14 @@ async def api_execute(req: ExecuteActionRequest):
     try:
         world = get_world()
         capability = get_content().capability_of(req.action)
+        if capability == "converse":
+            from stealth import hidden
+
+            who = list(kwargs.values())[:2]
+            if who and who[0] in hidden(world):
+                return {"success": False, "message": f"You are invisible: {who[-1]} doesn't notice you.",
+                        "action": req.action, "params": kwargs, "reading": None, "dialogue": None,
+                        "interaction": None, "faction_changes": []}
         ok, reason = reg.execute(world, req.action, **kwargs)
         dialogue = None
         if ok:

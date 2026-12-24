@@ -299,7 +299,9 @@ Respond with a JSON object:
             import dossier
 
             player = self._player_name(agent)
-            if not player:
+            from stealth import hidden
+
+            if not player or player in hidden(self.world):
                 return ""
             text = dossier.describe(self.world, agent.name, player)
         except Exception:
@@ -403,7 +405,7 @@ Respond with a JSON object:
             people = self.world.run_query(
                 """
                 MATCH (p:Person)-[:LOCATED_AT]->(l:Location {name: $loc})
-                WHERE p.name <> $me
+                WHERE p.name <> $me AND coalesce(p.invisible, false) = false
                 RETURN p.name AS n,
                        coalesce(p.hp, 0) AS hp,
                        coalesce(p.mood, '') AS mood,

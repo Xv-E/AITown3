@@ -23,6 +23,15 @@ pub struct WorldMapState {
     key: Option<(u64, String)>,
 }
 
+/// How far the camera is zoomed: the overlay hangs on the camera, so it is drawn this much
+/// larger to keep its size on the screen, and cursor offsets are divided by it.
+pub fn zoom(camera: &Projection) -> f32 {
+    match camera {
+        Projection::Orthographic(ortho) => ortho.scale,
+        _ => 1.0,
+    }
+}
+
 /// World cell → overlay position (relative to the camera, which the overlay follows).
 struct MapFrame {
     scale: f32,
@@ -155,7 +164,7 @@ pub fn render_world_map(
     ui: Res<UiState>,
     mut state: ResMut<WorldMapState>,
     existing: Query<Entity, With<WorldMapEntity>>,
-    camera: Query<Entity, With<Camera2d>>,
+    camera: Query<(Entity, &Projection), With<Camera2d>>,
     ground: Res<RegionImages>,
     structures: Res<StructureImage>,
 ) {
@@ -167,14 +176,18 @@ pub fn render_world_map(
     for entity in &existing {
         commands.entity(entity).despawn();
     }
-    let (Some(view), Ok(camera)) = (ui.world_map.as_ref(), camera.single()) else {
+    let (Some(view), Ok((camera, projection))) = (ui.world_map.as_ref(), camera.single()) else {
         return;
     };
+    let size = zoom(projection);
     let frame = MapFrame::of(&world);
     let here = world.current_location.name.as_str();
 
-    // Children of the camera, so the overlay stays on screen wherever the player is.
-    commands.entity(camera).with_children(|parent| {
+    // A child of the camera, so the overlay stays on screen wherever the player is.
+    let root = commands
+        .spawn((Transform::from_scale(Vec3::new(size, size, 1.0)), Visibility::default(), WorldMapEntity, ChildOf(camera)))
+        .id();
+    commands.entity(root).with_children(|parent| {
         parent.spawn((
             Sprite {
                 color: Color::srgba(0.24, 0.17, 0.14, 0.97),
@@ -182,7 +195,6 @@ pub fn render_world_map(
                 ..default()
             },
             Transform::from_xyz(0.0, 0.0, MAP_Z),
-            WorldMapEntity,
         ));
         label(parent, Vec2::new(0.0, 300.0), "WORLD MAP    click a region to walk there   right-click to close", 18.0);
         for region in &world.world.regions {
@@ -205,7 +217,6 @@ pub fn render_world_map(
                     ..default()
                 },
                 Transform::from_xyz(center.x, center.y, MAP_Z + 1.0),
-                WorldMapEntity,
             ));
         }
         if let Some(image) = structures.get() {
@@ -218,7 +229,6 @@ pub fn render_world_map(
                     ..default()
                 },
                 Transform::from_xyz(center.x, center.y, MAP_Z + 1.5),
-                WorldMapEntity,
             ));
         }
         // 地盘图例：哪种颜色是哪个势力
@@ -243,7 +253,6 @@ pub fn render_world_map(
                         ..default()
                     },
                     Transform::from_xyz(x, 262.0, MAP_Z + 2.0),
-                    WorldMapEntity,
                 ));
                 let width = holder.chars().count() as f32 * 7.5;
                 label(parent, Vec2::new(x + 12.0 + width / 2.0, 262.0), holder, 13.0);
@@ -271,7 +280,6 @@ pub fn render_world_map(
                     ..default()
                 },
                 Transform::from_xyz(pos.x, pos.y, MAP_Z + 2.0),
-                WorldMapEntity,
             ));
             label(parent, pos + Vec2::new(0.0, -10.0), &person.name, 10.0);
         }
@@ -301,7 +309,6 @@ fn label(parent: &mut ChildSpawnerCommands, pos: Vec2, text: &str, size: f32) {
         },
         TextColor(Color::srgb(0.92, 0.95, 0.92)),
         Transform::from_xyz(pos.x, pos.y, MAP_Z + 3.0),
-        WorldMapEntity,
     ));
 }
 
@@ -309,9 +316,9 @@ pub fn draw_world_map_gizmos(
     mut gizmos: Gizmos,
     world: Res<WorldSnapshot>,
     ui: Res<UiState>,
-    camera: Query<&Transform, With<Camera2d>>,
+    camera: Query<(&Transform, &Projection), With<Camera2d>>,
 ) {
-    let (Some(view), Ok(camera)) = (ui.world_map.as_ref(), camera.single()) else {
+    let (Some(view), Ok((camera, projection))) = (ui.world_map.as_ref(), camera.single()) else {
         return;
     };
     let frame = MapFrame::of(&world);
@@ -322,7 +329,7 @@ pub fn draw_world_map_gizmos(
         let (center, size) = frame.region_rect(region);
         let half = size * 0.5;
         let corners = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0), Vec2::new(-1.0, -1.0)]
-            .map(|c| offset + crate::iso::from_screen(center + c * half));
+            .map(|c| offset + crate::iso::from_screen((center + c * half) * zoom(projection)));
         gizmos.linestrip_2d(corners, Color::srgb(0.98, 0.80, 0.30));
     }
 }

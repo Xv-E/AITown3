@@ -244,7 +244,7 @@ def _player_near(world, name: str) -> Optional[str]:
     rows = world.run_query(
         """
         MATCH (n:Person {name: $n})-[:LOCATED_AT]->(l:Location)<-[:LOCATED_AT]-(p:Person)
-        WHERE coalesce(p.is_player, false) OR p.role = 'player'
+        WHERE (coalesce(p.is_player, false) OR p.role = 'player') AND coalesce(p.invisible, false) = false
         RETURN p.name AS player, n.x AS nx, n.y AS ny, p.x AS px, p.y AS py LIMIT 1
         """,
         n=name,

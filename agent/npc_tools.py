@@ -526,7 +526,7 @@ class NpcToolbox:
             self.world,
             """
             MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $l})
-            WHERE p.name <> $me AND coalesce(p.dead, false) = false
+            WHERE p.name <> $me AND coalesce(p.dead, false) = false AND coalesce(p.invisible, false) = false
             RETURN p.name AS name, coalesce(p.role, '') AS role, coalesce(p.doing, '') AS doing,
                    coalesce(p.is_player, false) AS is_player
             """,
@@ -681,7 +681,8 @@ class NpcToolbox:
     def _where_person(self, thing: str, here: str, omniscient: bool) -> str:
         rows = _rows(
             self.world,
-            "MATCH (p:Person) WHERE toLower(p.name) = $t OPTIONAL MATCH (p)-[:LOCATED_AT]->(l:Location) "
+            "MATCH (p:Person) WHERE toLower(p.name) = $t "
+            "OPTIONAL MATCH (p)-[:LOCATED_AT]->(l:Location) WHERE coalesce(p.invisible, false) = false "
             "RETURN p.name AS n, l.name AS l LIMIT 1",
             t=thing.strip().lower(),
         )

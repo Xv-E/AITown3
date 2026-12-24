@@ -171,7 +171,8 @@ def _build(world, me: str, other: str, location: str, text: str) -> Subgraph:
     people = [p for p in (me, other) if p]
     if location:
         people += [r["n"] for r in _rows(
-            world, "MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc}) RETURN p.name AS n LIMIT $lim",
+            world, "MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc}) WHERE coalesce(p.invisible, false) = false "
+                   "RETURN p.name AS n LIMIT $lim",
             loc=location, lim=lim,
         ) if r.get("n")]
     sg.names |= {norm(p) for p in people}

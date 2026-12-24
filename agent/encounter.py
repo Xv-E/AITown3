@@ -59,7 +59,7 @@ def here(world: Any, me: str, loc: Optional[str]) -> Tuple[Dict[str, Tuple[str, 
         RETURN i.name AS item, toLower(coalesce(i.item_kind, '')) AS kind,
                toLower(coalesce(i.archetype, '')) AS arch, null AS person
         UNION ALL
-        MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc})
+        MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc}) WHERE coalesce(p.invisible, false) = false
         RETURN null AS item, null AS kind, null AS arch, p.name AS person
         """,
         loc=loc,

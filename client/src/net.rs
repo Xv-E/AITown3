@@ -176,6 +176,17 @@ impl NetBridge {
         self.send(NetRequestKind::SetBrain { name: name.to_string(), brain: brain.to_string() });
     }
 
+    /// Debug: NPCs act as if the player weren't there.
+    pub fn set_invisible(&self, on: bool) {
+        self.send(NetRequestKind::SetInvisible { on });
+    }
+
+    /// Debug: the camera is on this person ("" = back on the player); the server keeps the
+    /// people around them going.
+    pub fn watch(&self, name: &str) {
+        self.send(NetRequestKind::Watch { name: name.to_string() });
+    }
+
     pub fn fetch_requests(&self) {
         self.send(NetRequestKind::FetchRequests);
     }
@@ -350,6 +361,12 @@ enum NetRequestKind {
         name: String,
         brain: String,
     },
+    SetInvisible {
+        on: bool,
+    },
+    Watch {
+        name: String,
+    },
     SaveGame {
         slot: String,
     },
@@ -486,6 +503,16 @@ fn handle_request(request: NetRequest) -> NetResponse {
             )
             .map(|v| v.get("message").and_then(Value::as_str).unwrap_or("Changed.").to_string()),
         ),
+        NetRequestKind::SetInvisible { on } => NetResponse::Saved(
+            http_json(server, "POST", "/api/player/invisible", Some(json!({ "on": on }).to_string()))
+                .map(|v| v.get("message").and_then(Value::as_str).unwrap_or("Changed.").to_string()),
+        ),
+        NetRequestKind::Watch { name } => {
+            match http_json(server, "POST", "/api/player/watch", Some(json!({ "name": name }).to_string())) {
+                Ok(_) => NetResponse::Done,
+                Err(err) => NetResponse::Saved(Err(err)),
+            }
+        }
         NetRequestKind::FetchRequests => NetResponse::Requests(
             http_json(server, "GET", "/api/requests", None).and_then(|v| {
                 serde_json::from_value::<Vec<RequestView>>(v.get("requests").cloned().unwrap_or(Value::Array(Vec::new())))
@@ -1448,6 +1475,9 @@ pub struct Actor {
     pub held_items: Vec<String>,
     #[serde(default, deserialize_with = "lenient_i32")]
     pub coins: i32,
+    /// Debug: NPCs don't see this person (the player, from the Debug menu).
+    #[serde(default)]
+    pub invisible: bool,
     /// Buys and sells things (Trade in their menu).
     #[serde(default)]
     pub trader: bool,
