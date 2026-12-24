@@ -2924,6 +2924,7 @@ pub fn update_history_panel(
     mut commands: Commands,
     mut ui: ResMut<UiState>,
     world: Res<WorldSnapshot>,
+    icons: Res<IconAtlas>,
     mut panel: Query<(Entity, &mut Visibility), With<HistoryPanel>>,
     plan_frame: Query<&ComputedNode, With<PlanFrame>>,
     plan_content: Query<&ComputedNode, With<PlanContent>>,
@@ -2942,7 +2943,7 @@ pub fn update_history_panel(
     };
     set_visible(&mut vis, true);
     if view.page != NpcPage::History {
-        if view.page == NpcPage::Plan {
+        if matches!(view.page, NpcPage::Plan | NpcPage::Profile) {
             // Stop with the end in view (sizes are 0 until a fresh page has been laid out).
             if let (Ok(frame), Ok(content)) = (plan_frame.single(), plan_content.single()) {
                 if content.size.y > 0.0 {
@@ -2974,7 +2975,7 @@ pub fn update_history_panel(
             title_row(p);
             npc_header(p, &view.name, view.page);
             match view.page {
-                NpcPage::Profile => profile_page(p, view, body.as_ref()),
+                NpcPage::Profile => profile_page(p, view, body.as_ref(), &icons),
                 NpcPage::Plan => plan_page(p, view),
                 NpcPage::Schedule => schedule_page(p, view),
                 NpcPage::Todo => todo_page(p, view),
@@ -3465,7 +3466,7 @@ fn mind_signature(view: &HistoryView) -> String {
             .iter()
             .map(|f| f.value.clone())
             .chain(d.profile.status.clone())
-            .chain([d.profile.brain.clone()])
+            .chain([d.profile.brain.clone(), format!("{:?}{:?}", d.profile.held, d.profile.owned)])
             .collect();
         let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}", s.hours, s.what, s.now)).collect();
         let a = &d.agenda;
@@ -3691,12 +3692,41 @@ fn body_section(p: &mut ChildSpawnerCommands, a: &crate::net::Actor) {
     }
 }
 
-fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&crate::net::Actor>) {
+/// What they carry / what is theirs: a name, how many, and whose or where it is.
+fn belongings_column(p: &mut ChildSpawnerCommands, title: &str, things: &[crate::net::BelongingView], icons: &IconAtlas) {
+    p.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: px(0), ..default() }).with_children(|p| {
+        section(p, title);
+        if things.is_empty() {
+            line(p, "  (nothing)".into(), MUTED, 14.0);
+        }
+        for t in things {
+            // Separate texts, so that each is translated on its own.
+            p.spawn(Node { flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::left(px(8)), ..default() })
+                .with_children(|r| {
+                    let icon = icons.item(crate::icons::icon_for_text(&t.looks));
+                    r.spawn((ImageNode::new(icon), Node { width: px(26), height: px(26), ..default() }));
+                    line(r, t.name.clone(), TEXT, 14.0);
+                    if t.count > 1 {
+                        line(r, format!("x{}", t.count), TITLE, 14.0);
+                    }
+                    if !t.note.is_empty() {
+                        line(r, t.note.clone(), MUTED, 12.0);
+                    }
+                });
+        }
+    });
+}
+
+fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&crate::net::Actor>, icons: &IconAtlas) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
         line(p, text, MUTED, 15.0);
         return;
     };
+    scrolled(p, view, |p| profile_body(p, data, body, icons));
+}
+
+fn profile_body(p: &mut ChildSpawnerCommands, data: &crate::net::MindData, body: Option<&crate::net::Actor>, icons: &IconAtlas) {
     let mut now = data.profile.status.join("  ·  ");
     if !data.routine.state.is_empty() {
         now = format!("{}  ·  {now}", data.routine.state);
@@ -3719,6 +3749,10 @@ fn profile_page(p: &mut ChildSpawnerCommands, view: &HistoryView, body: Option<&
     if let Some(a) = body {
         body_section(p, a);
     }
+    p.spawn(Node { width: percent(100), column_gap: px(24), ..default() }).with_children(|p| {
+        belongings_column(p, "Carrying", &data.profile.held, icons);
+        belongings_column(p, "Owns", &data.profile.owned, icons);
+    });
     section(p, "Character");
     if data.profile.fields.is_empty() {
         line(p, "  (nothing written about them)".into(), MUTED, 14.0);
@@ -3781,6 +3815,14 @@ fn plan_columns(rows: &[crate::net::PlanRow]) -> usize {
 /// is joined to what it waits for, followed into other people's lists), and how they last decided.
 fn plan_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
     let Some(data) = mind_or_wait(p, view) else { return };
+    scrolled(p, view, |p| plan_body(p, view, &data.planning));
+    if let Some(card) = &view.zoom {
+        zoomed_card(p, card);
+    }
+}
+
+/// The rest of the panel, moved up by the mouse wheel.
+fn scrolled(p: &mut ChildSpawnerCommands, view: &HistoryView, body: impl FnOnce(&mut ChildSpawnerCommands)) {
     p.spawn((
         Node { width: percent(100), flex_grow: 1.0, flex_basis: px(0), min_height: px(0), overflow: Overflow::clip(), ..default() },
         PlanFrame,
@@ -3799,11 +3841,8 @@ fn plan_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
                     },
                     PlanContent,
                 ))
-                .with_children(|p| plan_body(p, view, &data.planning));
+                .with_children(body);
         });
-    if let Some(card) = &view.zoom {
-        zoomed_card(p, card);
-    }
 }
 
 fn plan_body(p: &mut ChildSpawnerCommands, view: &HistoryView, planning: &crate::net::PlanningView) {
