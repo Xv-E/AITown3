@@ -1008,7 +1008,7 @@ def get_play_state(world) -> Dict[str, Any]:
         qrows = world.run_query(
             """
             MATCH (q:Quest)
-            WHERE coalesce(q.state, '') <> 'dormant'
+            WHERE NOT coalesce(q.state, '') IN ['dormant', 'closed']
               AND (NOT coalesce(q.kind, '') IN ['favor', 'trial'] OR coalesce(q.helper, '') = $me)
             RETURN q.name AS name,
                    coalesce(q.description, '') AS description,

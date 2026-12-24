@@ -177,8 +177,10 @@ def on_give(world, giver: str, receiver: str, item: str, *, at: float = 0.0) -> 
     """有人把东西交给 receiver：是 receiver 要的那类（giver 答应他的，或委托板上还没人接的），就算送到了
     （todos.on_give）。了结（付酬劳、后果）：giver 是由游戏循环管的 NPC，下次过待办时了结（会记进他的记忆）；
     玩家没有待办清单，当场了结。返回一句话（没对上就是 ""）。"""
+    import inner_life
     import todos
 
+    inner_life.favor_given(world, giver, receiver, item)  # 对话里求过他的：记下是谁送来的
     got = todos.on_give(world, giver, receiver, item)
     if not got:
         return ""

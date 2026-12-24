@@ -304,8 +304,23 @@ def favors_text(world, person: str) -> str:
     return "\n".join(lines)
 
 
+def favor_given(world, by: str, to: str, item: str) -> None:
+    """by 把 item 交到了 to 手上：to 正求着这样东西的，记下是谁送来的（了结时按它算功劳）。"""
+    if world is None or not by or not to or by == to:
+        return
+    try:
+        for f in _all_open_favors(world):
+            if f.get("giver") == to and f.get("item") and world.run_query(
+                    f"MATCH (i:Item {{name: $n}}) WHERE {_matches_item_sql()} RETURN i.name AS n LIMIT 1",
+                    n=item, item=f["item"]):
+                world.run_query("MATCH (q:Quest {name: $n}) SET q.brought_by = $b", n=f["name"], b=by)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def sync_favor_quests(world) -> List[Dict[str, Any]]:
-    """求助者手里已有所求之物 → 任务完成。返回刚完成的任务。"""
+    """求助者手里已有所求之物 → 这件人情了结：求的那个人送来的算完成（completed），
+    自己弄到的、别人给的只是不用办了（closed）。返回刚了结的任务。"""
     done: List[Dict[str, Any]] = []
     for f in _all_open_favors(world):
         giver, item = f.get("giver") or "", f.get("item") or ""
@@ -313,8 +328,8 @@ def sync_favor_quests(world) -> List[Dict[str, Any]]:
             continue
         try:
             world.run_query(
-                "MATCH (q:Quest {name: $n}) SET q.state = 'completed', q.stage = 'done'",
-                n=f["name"],
+                "MATCH (q:Quest {name: $n}) SET q.state = $s, q.stage = 'done'",
+                n=f["name"], s="completed" if f.get("helper") and f.get("brought_by") == f["helper"] else "closed",
             )
         except Exception:
             continue
@@ -331,7 +346,7 @@ def _all_open_favors(world) -> List[Dict[str, Any]]:
             MATCH (g:Person)-[:GIVES_QUEST]->(q:Quest {kind: 'favor'})
             WHERE toLower(coalesce(q.state, 'active')) = 'active'
             RETURN q.name AS name, g.name AS giver, q.helper AS helper, q.item AS item,
-                   coalesce(q.reward, '') AS reward
+                   coalesce(q.reward, '') AS reward, coalesce(q.brought_by, '') AS brought_by
             """
         ) or []
     except Exception:
@@ -363,8 +378,27 @@ def cash_offered(reward: Any) -> int:
     return int(m.group(1)) if m else 0
 
 
+def _got_it_otherwise(world, memory, giver: str, helper: str, item: str, by: str) -> None:
+    """求来的东西不是求的那个人送的。helper 在场才知道不用去弄了。"""
+    if memory is None:
+        return
+    how = f"{by} gave it to you" if by else "you got it yourself"
+    try:
+        memory.add(giver, f"You have the {item} now: {how}."
+                   + (f" {helper} doesn't need to get it for you any more." if helper else ""),
+                   type="favor", actor=by, target=giver)
+        here = helper and world.run_query("MATCH (:Person {name: $a})-[:LOCATED_AT]->(l)<-[:LOCATED_AT]-(:Person {name: $b}) "
+                                          "RETURN 1 AS ok LIMIT 1", a=giver, b=helper)
+        if here:
+            memory.add(helper, f"{giver} has the {item} they asked you for now; you don't need to get it.",
+                       type="favor", actor=by or giver, target=giver)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def settle_favors(world, memory=None, *, brought_by: str = "") -> List[str]:
-    """完成已兑现的人情：记入双方记忆，求助者的关系档案里记一笔「答应的事办成了」。
+    """了结已兑现的人情。求的那个人真送来了：记入双方记忆，求助者的关系档案里记一笔「答应的事办成了」。
+    别人给的、自己弄到的：只记东西是怎么来的，不算他的功劳（谁送来的见 favor_given）。
     brought_by：刚把东西交到他手上的人；就是他求的那个人，许过的钱当场付（他手上有多少付多少）。"""
     notes: List[str] = []
     for f in sync_favor_quests(world):
@@ -377,6 +411,10 @@ def settle_favors(world, memory=None, *, brought_by: str = "") -> List[str]:
             paid = money.pay(world, giver, helper, owed)
             if paid:
                 notes[-1] += f"; {giver} pays {helper} {paid} cash"
+        by = f.get("brought_by") or ""
+        if not helper or by != helper:
+            _got_it_otherwise(world, memory, giver, helper or "", str(item).replace("_", " "), by)
+            continue
         if helper:
             try:
                 import dossier
