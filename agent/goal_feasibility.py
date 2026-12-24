@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
@@ -515,6 +516,16 @@ def _candidate_score(cand: Dict[str, Any]) -> float:
     )
 
 
+def goal_key(goal_data: Optional[Dict[str, Any]]) -> str:
+    """一个目标的键：同一件事（动作、对象、参数、条件都一样）键就一样。记失败、排除失败过的都用它。"""
+    if not goal_data:
+        return ""
+    ia = goal_data.get("interact_action") or (goal_data.get("metadata") or {}).get("interact_action") or ""
+    args = ",".join(str(a) for a in goal_data.get("args") or [])
+    conds = json.dumps(goal_data["conditions"], sort_keys=True) if goal_data.get("conditions") else ""
+    return f"{goal_data.get('goal')}|{goal_data.get('target_entity')}|{ia}|{args}" + (f"|{conds}" if conds else "")
+
+
 def filter_feasible_candidates(
     world: "Neo4jWorld",
     character: str,
@@ -534,15 +545,8 @@ def filter_feasible_candidates(
         c = dict(cand or {})
         if not c.get("goal") and c.get("final_goal"):
             c["goal"] = c.get("final_goal")
-        ia = (
-            c.get("interact_action")
-            or (c.get("metadata") or {}).get("interact_action")
-            or ""
-        )
-        key = f"{c.get('goal')}|{c.get('target_entity')}|{ia}"
-        # 兼容旧 exclude 键（无 interact_action 后缀）
-        legacy = f"{c.get('goal')}|{c.get('target_entity')}"
-        if key in exclude or legacy in exclude:
+        # 只写了 "目标|对象" 的 exclude 键：不管参数，都排除
+        if goal_key(c) in exclude or f"{c.get('goal')}|{c.get('target_entity')}" in exclude:
             continue
         normalized.append(c)
     normalized.sort(key=_candidate_score, reverse=True)
@@ -550,6 +554,8 @@ def filter_feasible_candidates(
     out: List[FeasibilityResult] = []
     for c in normalized:
         result = assess_goal(world, character, c, engines=engines)
+        if goal_key(result.goal_data) in exclude:
+            continue  # 对象换成真名以后，正是刚失败过的那件
         if result.ok and not result.already_satisfied:
             out.append(result)
             if stop_after_first:

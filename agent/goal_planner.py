@@ -962,19 +962,87 @@ def _plan_perform_action(
         return PlanResult(success=False, error=f"Unknown action: {name}")
     args = [str(a) for a in (goal_data.get("args") or [])]
     where = str(goal_data.get("at_location") or "").strip()
+    args = _spare_args(character, name, args)
     if len(action.parameters) != 1 + len(args):
         filled = _fill_auto_args(world, character, name, args, where)
         if filled is None:
-            return PlanResult(success=False, error=f"{name} takes {len(action.parameters) - 1} argument(s) besides the actor, got {len(args)}")
+            return PlanResult(success=False, error=_wrong_args(name, args))
         args, where = filled
+    args = _real_names(world, character, action, args)
     plan: List[PlanStep] = []
     if where and _get_person_location(world, character) != where:
         route = _plan_go_to_location(world, character, where, explore=False)
         if not route.success:
             return route
         plan.extend(route.plan)
+    why_not = _cannot_perform(world, character, action, args, on_the_spot=not plan)
+    if why_not:
+        return PlanResult(success=False, error=why_not, used_rule_based=True)
     plan.append((name, [character] + args))
     return PlanResult(success=True, plan=plan, engine="rule:perform", used_rule_based=True)
+
+
+def _named_params(name: str) -> List[Dict[str, Any]]:
+    """一个内容动作里要点名的参数（做的人自己、自动补的除外）。"""
+    from content import get_content
+    from goal_terms import auto_param
+
+    return [p for p in ((get_content().actions.get(name) or {}).get("params") or [])[1:] if not auto_param(p)]
+
+
+def _spare_args(character: str, name: str, args: List[str]) -> List[str]:
+    """写多了的参数：同一样东西写了两遍、把自己也写进去了（sell [SilverKey, Hanna, Milo]），去掉。没写多就不动。"""
+    if len(args) <= len(_named_params(name)):
+        return args
+    out: List[str] = []
+    for a in args:
+        if a != character and a.lower() not in (x.lower() for x in out):
+            out.append(a)
+    return out
+
+
+def _wrong_args(name: str, args: List[str]) -> str:
+    """参数对不上时的说法：要点名哪几样、她给了什么（只说个数，大模型看不出缺的是哪样）。"""
+    need = " ".join(f"<{p['name']}: {str(p.get('type') or 'thing').lower()}>" for p in _named_params(name))
+    return f"{name} needs args [{need}], got [{', '.join(args)}]"
+
+
+def _real_names(world: "Neo4jWorld", character: str, action: Any, args: List[str]) -> List[str]:
+    """Item 参数写的是种类（silver_key、kind:silver_key）而手上正好有一件：换成那件的名字。"""
+    if not any(p.type == "Item" for p in action.parameters[1:]):
+        return args
+    out = list(args)
+    for i, (p, a) in enumerate(zip(action.parameters[1:], args)):
+        if p.type != "Item":
+            continue
+        kind = a.lower().removeprefix("kind:")
+        rows = world.run_query(
+            "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) WHERE toLower(coalesce(i.item_kind, '')) = $k "
+            "AND NOT EXISTS { (:Item {name: $said}) } RETURN i.name AS held ORDER BY held LIMIT 1",
+            n=character, k=kind, said=a) or []
+        if rows and rows[0].get("held"):
+            out[i] = str(rows[0]["held"])
+    return out
+
+
+def _cannot_perform(world: "Neo4jWorld", character: str, action: Any, args: List[str], *, on_the_spot: bool) -> str:
+    """这个动作现在做不成的缘由（内容里的 requires），做得成就是 ""。
+    人已经在那里：全部核对。还要走过去的：只看自己知道的（东西在不在自己手上、对象是不是自己），
+    那边的情况到了才知道。"""
+    from graph_ops import check_all
+
+    requires = getattr(action, "requires", None)
+    if not requires:
+        return ""
+    names = [p.name for p in action.parameters]
+    kwargs = dict(zip(names, [character] + args))
+    if on_the_spot:
+        ok, why = action.check(world, **kwargs)
+        return "" if ok else why
+    me = ("@actor", f"@{names[0]}")
+    mine = [c for c in requires if c.get("op") == "neq" or (c.get("op") == "has_item" and c.get("person") in me)]
+    ok, why = check_all(world, mine, dict(kwargs, actor=character))
+    return "" if ok else why
 
 
 def asked_kind(goal_data: Dict[str, Any], world: Optional["Neo4jWorld"] = None) -> str:

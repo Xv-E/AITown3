@@ -92,10 +92,15 @@ def test_perform_walks_to_the_thing_first(diner, monkeypatch):
     assert res.plan == [("move", ["Ada", "Yard", "Diner"]), ("ring_bell", ["Ada", "Counter1", "Diner"])]
 
 
-def test_perform_with_nowhere_to_walk_does_it_on_the_spot(diner):
+def test_perform_with_nowhere_to_walk_does_it_on_the_spot(diner, monkeypatch):
     import goal_planner
 
     act = "ring_bell"
+    # 前提不成立（这个假世界里核对不出她在哪）：说得出缘由，不排一份注定失败的计划
+    gone = goal_planner._plan_perform_action(Lab(counter_at=None), "Ada", {"target_entity": act, "args": ["Counter1"]})
+    assert not gone.success and gone.error
+    # 下面只看参数怎么补
+    monkeypatch.setattr(goal_planner, "_cannot_perform", lambda *a, **k: "")
     res = goal_planner._plan_perform_action(Lab(counter_at=None), "Ada", {"target_entity": act, "args": ["Counter1"]})
     assert res.plan == [(act, ["Ada", "Counter1", "Yard"])]
     # 全给了照旧

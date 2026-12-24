@@ -267,5 +267,7 @@ def normalize_goal(goal: str, target: Optional[str], args: Optional[List[Any]] =
         if name in names:
             t = str(target or "").strip()
             lead = [t] if t and t.lower() not in ("null", "none", name) else []
+            if lead and t.lower() in (a.strip().lower() for a in rest):
+                lead = []  # sell + silver_key + args [silver_key, Keeper]：同一样东西写了两遍，只算一次
             return GoalTerm.PERFORM_ACTION.value, name, lead + rest
     return goal, target, rest
