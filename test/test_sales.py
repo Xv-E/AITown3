@@ -204,3 +204,41 @@ def test_no_contract_type_pays_nobody():
     import money
 
     assert not hasattr(money, "spend")
+
+
+# ---------------------------------------------------------------------
+# 商人的货：能再弄到的才补；孤品卖掉就不再卖这个
+# ---------------------------------------------------------------------
+
+def _pedlar(*kinds):
+    return node("Location", "Market") + person("Milo", trader=True, sells=list(kinds)) + rel("LOCATED_AT", "Milo", "Market")
+
+
+def _wants(facts):
+    return answers(facts, "T", "( want('Milo', W), get_dict(source, W, shop), get_dict(target, W, T) )")
+
+
+def _new_sells(facts):
+    return [e["value"] for e in answers(facts, "E", "after(rest('Milo'), E)") if e.get("prop") == "sells"]
+
+
+def test_a_one_off_is_not_restocked_and_he_stops_selling_it():
+    """跑出来的：Milo 把唯一的银钥匙卖给了 Nora，就一直悬赏把它买回来，全镇都在找。"""
+    import content
+
+    content.use_packs(["rpg", "mystery"])
+    facts = _pedlar("silver_key", "fish") + selling("Milo", "silver_key")
+    held = node("Item", "SilverKey", item_kind="silver_key", archetype="silver_key", value=12)
+    assert _wants(facts) == ["kind:fish"], "fish can be caught again; there is only one key"
+    assert _new_sells(facts + held + rel("HAS_ITEM", "Nora", "SilverKey")) == [["fish"]]
+    assert _new_sells(facts + held + rel("HAS_ITEM", "Milo", "SilverKey")) == [], "still has it"
+    assert _new_sells(_pedlar("silver_key")) == [], "never had one to sell yet"
+
+
+def test_something_in_the_world_that_gives_it_makes_it_restockable():
+    import content
+
+    content.use_packs(["rpg", "mystery"])
+    facts = _pedlar("moon_dust")
+    assert _wants(facts) == []
+    assert _wants(facts + node("Item", "Quarry", item_kind="quarry", gives=["moon_dust"])) == ["kind:moon_dust"]

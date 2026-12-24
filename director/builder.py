@@ -246,6 +246,8 @@ def build_from_blueprint(
             world.link_entities(person.name, "Person", person.works_at, "Location", "WORKS_AT")
 
     # Items
+    from rulebook import spawned_kinds
+
     for item in bp.items:
         props: Dict[str, Any] = {
             "value": item.value,
@@ -257,6 +259,9 @@ def build_from_blueprint(
             props["description"] = item.description
         if item.item_kind:
             props["item_kind"] = item.item_kind
+        gives = spawned_kinds([item.effects_on, getattr(item, "script", None)])
+        if gives:
+            props["gives"] = gives  # 用它能变出哪几类东西：商店补货的规则要知道还弄不弄得到（market.pl）
         if item.locked:
             props["locked"] = True
         elif item.item_kind == "door":

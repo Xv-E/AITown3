@@ -43,6 +43,9 @@ def contract_query(world: Any, q: str, k: Dict[str, Any]) -> Optional[List[Dict[
         return [{"d": c["data"]} for c in rows if c["kind"] == k["k"] and c["status"] == "open"]
     if "{to: $w, key: $k}" in q:  # deps._status：最近那一份怎么了结的
         return [{"s": c["status"]} for c in reversed(rows) if c["to"] == k["w"] and c["key"] == k["k"]][:1]
+    if "{kind: 'task', status: 'open'}) WHERE c.from = c.to" in q:  # todos.call_off
+        return [{"to": c["to"], "d": c["data"]} for c in rows
+                if c["kind"] == "task" and c["status"] == "open" and c["from"] == c["to"]]
     if "c.key IN $keys" in q:
         return [{"k": c["key"]} for c in rows if c["to"] == k["to"] and c["key"] in k["keys"]]
     if "{from: $frm}" in q:

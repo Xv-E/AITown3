@@ -162,3 +162,22 @@ def test_waiting_does_not_wipe_what_just_failed(town, mind):
         if state.current_plan is None:
             break
     assert state.tried_goal_keys == ["x"]
+
+
+def test_once_the_only_key_is_sold_milo_is_done_with_it(town):
+    """真的库里走一遍：Milo 卖掉唯一的银钥匙，不再列在他卖的东西里，也不想着补货。"""
+    import rulebook
+
+    def shop():
+        return [w for w in rulebook.want(town, "Milo") if w.get("source") == "shop"]
+
+    def sells():
+        return town.run_query("MATCH (p:Person {name: 'Milo'}) RETURN p.sells AS s")[0]["s"]
+
+    rulebook.after(town, "rest", {"c": "Milo"}, at=1.0)
+    assert sells() == ["silver_key"] and not shop()
+    town.run_query("MATCH (:Person)-[h:HAS_ITEM|OWNS]->(i:Item {name: 'SilverKey'}) DELETE h")
+    town.run_query("MATCH (p:Person {name: 'Nora'}), (i:Item {name: 'SilverKey'}) MERGE (p)-[:HAS_ITEM]->(i) MERGE (p)-[:OWNS]->(i)")
+    assert not shop()
+    rulebook.after(town, "rest", {"c": "Nora"}, at=2.0)  # 谁做完一件事都会过一遍
+    assert sells() == [] and not shop()
