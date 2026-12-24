@@ -261,6 +261,11 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     tips = tips_list(data.get("tips"))
     if tips:
         extras["tips"] = tips
+    import saying
+
+    says = saying.parse(data.get("says"))
+    if says:
+        extras["says"] = says
     price = promise_price(data.get("price"))
     if price and (things or deeds):  # 跑腿也有价钱（以前只有答应给东西时才留着，付钱跑腿的价钱丢了）
         extras["price"] = price
@@ -666,7 +671,9 @@ def _build_speaker_utterance_prompt(
     goal = (getattr(agent_a, "goal", "") or "").strip() or "(none set)"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
-    fmt = '{"text":"...","mood":"one word"' + (',"favor":{...}' if favor_block else "") + "}"
+    from saying import NOTE as says_note
+
+    fmt = '{"text":"...","mood":"one word","says":[]' + (',"favor":{...}' if favor_block else "") + "}"
     return f"""{retry}You are {speaker_a} at {location}. You will speak ONE line to {speaker_b}.
 {face_to_face(speaker_b)}
 Profile: {agent_a.personality}; {agent_a.background}; mood={agent_a.mood}
@@ -678,6 +685,7 @@ What you know (do not invent beyond this):
 Memory hints: {hints}
 {DIALOGUE_CRAFT}
 Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in {_speech_language()} only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
+{says_note}
 {favor}Return ONLY JSON: {fmt}
 JSON:"""
 
@@ -799,7 +807,8 @@ def _llm_speaker_utterance(
             said_before = [str(t) for t in EARLIER_LINES(speaker_a, speaker_b)]
     except Exception:  # noqa: BLE001
         said_before = []
-    false_claims = _line_problems(world, speaker_a, speaker_b, [text], said=said_before, knowledge=knowledge_a) if text else []
+    false_claims = _line_problems(world, speaker_a, speaker_b, [text], said=said_before, knowledge=knowledge_a,
+                                  says=_parse_utterance_extras(raw).get("says")) if text else []
     if false_claims:
         text = None
 
@@ -843,6 +852,7 @@ def _llm_speaker_utterance(
     if text:
         text = with_tic(clip_line(text, NPC_LINE_MAX), knowledge_a.verbal_tic)
         extras = _parse_utterance_extras(raw)
+        extras.pop("says", None)  # 只用来核对
         if not favor_block:
             extras.pop("favor", None)
         else:
@@ -1004,12 +1014,16 @@ def claimed_but_not_held(world, speaker: str, text: str) -> List[str]:
 
 
 def _line_problems(
-    world, speaker: str, listener: str, texts: List[str], *, said: List[str], knowledge=None, strict: bool = True
+    world, speaker: str, listener: str, texts: List[str], *, said: List[str], knowledge=None, strict: bool = True,
+    says: Optional[List[Dict[str, Any]]] = None,
 ) -> List[str]:
     """生成的台词哪里不对（空 = 可以用）。健康造谣永远不行；泄密 / 复读 / 说有其实没有 / 当面说"他"
-    只在第一次时退回重写。"""
+    / 问的、说的跟她知道的对不上（says，saying.py）只在第一次时退回重写。"""
     problems = [f"wrong about people's health: {c}" for c in _health_claims(world, " ".join(texts))]
     if strict:
+        import saying
+
+        problems += saying.problems(world, speaker, listener, says or [])
         fake = [w for t in texts for w in claimed_but_not_held(world, speaker, t)]
         if fake:
             problems.append(
@@ -1555,6 +1569,8 @@ def _build_dialogue_prompt(
     favor = f"{favor_block}\n" if favor_block else ""
     # 格式里也得有 favor：只在上面说一句，模型照着格式填就把它漏了，求助落不成任务
     favor_field = ',"favor":null' if favor_block else ""
+    from saying import NOTE as says_note
+
     return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in ({_speech_language()} if unsure).
 {so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
 {face_to_face(speaker_a)}
@@ -1574,7 +1590,8 @@ Memory hints: {hints}
 {limits_block}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","promise":"","price":0,"will_do":[]{favor_field}}}
+{says_note}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","says":[],"promise":"","price":0,"will_do":[]{favor_field}}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
@@ -1871,7 +1888,7 @@ def _llm_dialogue(
 
         claims = _line_problems(
             world, speaker_b, speaker_a, [ln.get("text", "") for ln in npc_lines],
-            said=said_before, knowledge=knowledge, strict=attempt == 1,
+            said=said_before, knowledge=knowledge, strict=attempt == 1, says=parsed.pop("says", None),
         )
         if claims:
             false_claims[:] = claims
