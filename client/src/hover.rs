@@ -112,7 +112,6 @@ pub fn hover_tile(
         || ui.menu.is_some()
         || ui.dialogue.is_some()
         || ui.container.is_some()
-        || ui.history.is_some()
         || ui.world_map.is_some()
         || ui.build.is_some();
     let window = windows.single().ok();

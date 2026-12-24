@@ -14,6 +14,7 @@ use crate::ui::{button, line, npc_names, ButtonColors, UiAction, UiButton, UiSta
 /// Screen space the strip takes, so the People panel can sit beside it.
 pub const LIST_LEFT: f32 = 16.0;
 pub const LIST_WIDTH: f32 = 216.0;
+pub const LIST_RIGHT: f32 = LIST_LEFT + LIST_WIDTH;
 /// Under the clock in the corner.
 pub const LIST_TOP: f32 = 92.0;
 const CARD_HEIGHT: f32 = 54.0;
@@ -77,7 +78,7 @@ fn picked(ui: &UiState) -> Option<&str> {
 pub fn pointer_on_list(windows: &Query<&Window>, ui: &UiState) -> bool {
     let shown = ui.world_map.is_none() && picked(ui).is_some();
     let Some(at) = windows.single().ok().and_then(crate::ui::screen_cursor) else { return false };
-    shown && (LIST_LEFT..LIST_LEFT + LIST_WIDTH).contains(&at.x) && at.y > LIST_TOP
+    shown && (LIST_LEFT..LIST_RIGHT).contains(&at.x) && at.y > LIST_TOP
 }
 
 /// Where to scroll so card `index` is in view.
@@ -189,10 +190,10 @@ pub fn update_people_list(
         shown.foot = foot_key;
         commands.entity(foot).despawn_related::<Children>();
         commands.entity(foot).with_children(|p| {
-            if ui.follow.is_none() || ui.history.is_some() {
+            if ui.follow.is_none() {
                 let label = if world.player.invisible { "Follow with the camera" } else { "Go invisible and follow" };
                 button(p, label, UiAction::Follow(name.to_string()), 14.0, false, true);
-            } else {
+            } else if ui.history.is_none() {
                 button(p, "Details", UiAction::FollowDetails, 14.0, false, true);
             }
             if ui.follow.is_some() {
