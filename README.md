@@ -7,7 +7,7 @@ A small open-world play sandbox: locations, people, and items live in **Neo4j**;
 - **Playable web UI** — map, people/things at a location, actions, simulation, character dossiers
 - **Template worlds** — JSON scenarios under `worlds/`
 - **Director** — sketch an event; AI places people, items, quests and factions on a hand-configured map
-- **Living factions** — families, gangs and guilds hold territory, feud, split and rise on their own
+- **Living factions** — families, gangs and guilds hold territory, feud and rise on their own (stopped by default: `AITOWN3_FACTIONS=1`)
 - **NPC loop** — goals → PDDL/rule plans → timed actions; dialogue + long-term memory (`:Memory` nodes in Neo4j)
 - **LLM inspect** — `/inspect` shows Qwen / local GBNF / PDDL traces
 
@@ -290,6 +290,8 @@ Worlds may declare factions of any size — a family, a gang, a guild, the town 
 
 #### Factions evolve on their own
 
+**Stopped by default**: factions in the world stay exactly as they are (members, ground, stances), no new ones appear and there is no faction news. Set `AITOWN3_FACTIONS=1` to run the rounds below.
+
 Every `group_tick_hours` (default 6) game hours, the content rules in `content/base/rules/group_life.pl` run a round. After skipping time the engine catches up period by period (at most 8).
 
 1. **Territory**: members standing in a place raise their faction's hold (each member counts 1). Unwatched ground loses 0.3 per round. Rival or hostile factions in the same place wear each other down.
@@ -444,6 +446,7 @@ Only `spatial`/`graph_ops`/`compiler` are reused; the engine sees questlines onl
 | `AITOWN3_UP_TIMEOUT` | `20` | Seconds before a unified-planning solve falls back |
 | `AITOWN3_CHAT_PAUSE_SECONDS` | `60` | While an NPC is talking with the player the world clock stops; it starts again when the chat is closed or the player has said nothing for this many real seconds (`0` = never stop) |
 | `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for new events, questlines and object-action generation |
+| `AITOWN3_FACTIONS` | `0` | `1` lets factions evolve on their own (new ones, territory, tension, recruiting) — see *Factions evolve on their own* |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
 | `AITOWN3_NPC_TOOLS` | `on` | `off` / `talk` / `decide`: LLM NPCs call tools (look things up, hand items over) — see *NPC tool calls* |
 | `AITOWN3_NPC_TOOL_CALLS` | `4` | Max tool calls per decision / reply |

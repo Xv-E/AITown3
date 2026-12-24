@@ -599,9 +599,12 @@ def api_faction_tick(ticks: int = 1):
             _sys.path.insert(0, agent_path)
         from group_views import chronicle
         from llm_service import get_web_memory
-        from rulebook import ask, tick, use_memory
+        from rulebook import ask, factions_evolve, tick, use_memory
 
         world = get_world()
+        if not factions_evolve():
+            return {"ok": False, "message": "Factions are stopped (AITOWN3_FACTIONS=1 lets them evolve).",
+                    "events": [], "chronicle": chronicle(world, 12)}
         use_memory(get_web_memory())
         period = float((ask(world, "P", "group_period(P)") or [75.0])[0])
         now = float(get_world_simulator().sim_time)

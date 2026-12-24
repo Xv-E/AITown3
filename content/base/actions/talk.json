@@ -2,7 +2,7 @@
   "name": "talk",
   "capability": "converse",
   "description": "Talk with someone at the same location (both get to know each other)",
-  "duration": 4.0,
+  "duration": 0.3,
   "params": [
     { "name": "a", "type": "Person", "source": "self" },
     { "name": "b", "type": "Person", "source": "people_here" },

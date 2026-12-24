@@ -149,6 +149,27 @@ def test_a_controlling_group_recruits_the_drifting_and_grows():
     assert any(e.get("value") == "medium" for e in phase(three, "rise"))
 
 
+def test_factions_only_evolve_when_switched_on(monkeypatch):
+    import rulebook
+
+    asked = []
+    monkeypatch.setattr(rulebook, "ask", lambda world, var, goal, **kw: asked.append(goal) or [])
+    monkeypatch.setattr(rulebook, "apply_effects", lambda world, effects: {})
+    everything = set(rulebook._phases(rulebook.rule_files()))
+    assert rulebook.FACTION_PHASES <= everything, "a renamed phase would slip past the switch"
+
+    def phases():
+        asked.clear()
+        rulebook._tick_once(None, 0.0, 500.0)
+        return {p for p in everything if f"tick({rulebook.atom(p)}, E)" in asked}
+
+    monkeypatch.delenv("AITOWN3_FACTIONS", raising=False)
+    assert phases() == everything - rulebook.FACTION_PHASES
+    assert "tick(E)" in asked, "healing and the rest still happen"
+    monkeypatch.setenv("AITOWN3_FACTIONS", "1")
+    assert phases() == everything
+
+
 # ---------------------------------------------------------------------
 # 真实世界
 # ---------------------------------------------------------------------

@@ -469,10 +469,22 @@ def tick(world, prev: float, now: float) -> Dict[str, Any]:
     return out
 
 
+# 群体自己演化的那几步（content/base/rules/group_life.pl）：默认停着，AITOWN3_FACTIONS=1 才走
+FACTION_PHASES = frozenset({"dissolve", "territory", "control", "tension", "emerge", "recruit", "rise"})
+
+
+def factions_evolve() -> bool:
+    import os
+
+    return os.getenv("AITOWN3_FACTIONS", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _tick_once(world, prev: float, now: float) -> Dict[str, Any]:
     window = [fact("g_tick", float(prev), float(now))]
     out = apply_effects(world, ask(world, "E", "tick(E)", at=now, extra=window))
     for phase in _phases(rule_files()):  # 每一步之前重读世界：后一步看得到前一步的结果
+        if phase in FACTION_PHASES and not factions_evolve():
+            continue
         _merge(out, apply_effects(world, ask(world, "E", f"tick({atom(phase)}, E)", at=now, extra=window)))
     return out
 
