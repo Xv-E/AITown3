@@ -33,13 +33,13 @@ the game-side loop can still be developed.
 - `WASD` / arrow keys: walk anywhere in the world (fixtures block the way).
 - `E` / click: interact with whoever or whatever is next to you.
 - `M`: world map; pick a region and press `Enter` to walk there (any move key stops).
-- `I`: bag. `B`: build. `H`: an NPC's history. `P`: start/stop NPCs (`Shift+P`: LLM).
+- `I`: bag. `H`: an NPC's history. `P`: start/stop NPCs (`Shift+P`: LLM).
 - `T`: skip an hour (`Shift+T`: six). `R`: force a state refresh. `~`: debug.
 
-The toolbar keeps what a player uses: Bag, Craft, Requests, Build, Map, **Relations** (who
+The toolbar keeps what a player uses: Bag, Craft, Requests, Map, **Relations** (who
 you are to everyone who has dealt with you, in their words: "an old friend", "a stranger who
-owes money", with the dossier summary and the key events; `GET /api/relations`), Factions and
-Save. **Settings** holds the game language. Everything for looking under the hood sits in the
+owes money", with the dossier summary and the key events; `GET /api/relations`) and
+Save. Quests, Build and Factions have no button. **Settings** holds the game language. Everything for looking under the hood sits in the
 **Debug** menu one level down: NPC minds (People), run / pause the NPCs, +1 hour, switch world,
 the debug overlay and refresh. In People, the **Plan** tab shows the plan in hand, every goal with
 what it waits on as a graph, left to right (a place to go first, a missing clue, a deal and each side's part,

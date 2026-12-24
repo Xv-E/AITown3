@@ -193,7 +193,7 @@ fn auto_screenshot(
     if std::env::var("AITOWN_SCREENSHOT_BAG").is_ok() && !world.online && t > 5.0 {
         container::screenshot_bag(&mut world, &mut ui, &mut items, t > 5.5);
     }
-    // AITOWN_SCREENSHOT_MENU=relations | requests | debug | settings | factions, "/1" opens its first entry too.
+    // AITOWN_SCREENSHOT_MENU=relations | requests | debug | settings | factions | quests | build, "/1" opens its first entry too.
     if let Ok(which) = std::env::var("AITOWN_SCREENSHOT_MENU") {
         let (name, pick) = which.split_once('/').unwrap_or((which.as_str(), ""));
         if t > 5.0 && !*menu_opened {
@@ -203,7 +203,10 @@ fn auto_screenshot(
                 "requests" => Some(ui::UiAction::Requests),
                 "debug" => Some(ui::UiAction::DebugMenu),
                 "settings" => Some(ui::UiAction::SettingsMenu),
+                // No toolbar button for these three: only opened from here.
                 "factions" => Some(ui::UiAction::Factions),
+                "quests" => Some(ui::UiAction::Quests),
+                "build" => Some(ui::UiAction::Build),
                 _ => None,
             };
         }
