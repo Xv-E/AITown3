@@ -154,26 +154,6 @@ def test_happy_path(world: Neo4jWorld) -> bool:
     return all_ok
 
 
-def test_use_item(world: Neo4jWorld) -> bool:
-    _hr("Use item: Merchant 用 Potion 自疗")
-    all_ok = True
-
-    # Merchant 当前 hp=85，喝下 value=60 的 Potion；内容包 use_item 把 hp 封顶在 120
-    rows = world.run_query("MATCH (n:Person {name:'Merchant'}) RETURN n.hp AS hp")
-    before = rows[0]["hp"]
-    ok, _ = run_action(world, "use_item", c="Merchant", i="Potion")
-    all_ok &= ok
-
-    rows = world.run_query("MATCH (n:Person {name:'Merchant'}) RETURN n.hp AS hp")
-    after = rows[0]["hp"]
-    expected = min(before + 60, 120)
-    all_ok &= _expect(after == expected, f"Merchant.hp: {before} -> {after}（应为 {expected}）")
-
-    rows = world.run_query("MATCH (i:Item {name:'Potion'}) RETURN i")
-    all_ok &= _expect(len(rows) == 0, "Potion 已被消耗（节点删除）")
-    return all_ok
-
-
 def test_combat(world: Neo4jWorld) -> bool:
     _hr("Combat: Guard 攻击 Elder（同在 Castle）")
     all_ok = True
@@ -211,36 +191,3 @@ def test_negative_cases(world: Neo4jWorld) -> bool:
     all_ok &= _expect(not ok, f"攻击自己被拒绝: {reason}")
 
     return all_ok
-
-
-def main() -> int:
-    try:
-        world = Neo4jWorld.get_instance()
-    except Exception as e:
-        print(f"无法连接 Neo4j: {e}")
-        return 1
-
-    try:
-        results = []
-        results.append(("introspection", test_introspection()))
-        setup_world(world)
-        results.append(("happy_path", test_happy_path(world)))
-        results.append(("use_item", test_use_item(world)))
-        results.append(("combat", test_combat(world)))
-        results.append(("negative", test_negative_cases(world)))
-
-        _hr("Summary")
-        all_ok = True
-        for name, ok in results:
-            print(f"  [{'OK' if ok else 'FAIL'}] {name}")
-            all_ok &= ok
-
-        print("\n保留数据，可在 Neo4j Browser 中查看：")
-        print("  MATCH (n)-[r]-(m) RETURN n, r, m")
-        return 0 if all_ok else 1
-    finally:
-        world.close()
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -55,6 +55,10 @@ pub struct UiState {
     pub dialogue: Option<DialogueView>,
     pub menu: Option<Menu>,
     pub history: Option<HistoryView>,
+    /// Debug: the camera is on this person instead of the player.
+    pub follow: Option<String>,
+    /// Looking around: the camera is on this spot (world position) until it is sent home.
+    pub look: Option<Vec2>,
     /// The Relations cards (crate::relation_cards), while open.
     pub relations: Option<RelationsView>,
     pub sim_running: bool,
@@ -100,6 +104,8 @@ impl Default for UiState {
             dialogue: None,
             menu: None,
             history: None,
+            follow: None,
+            look: None,
             relations: None,
             sim_running: false,
             build: None,
@@ -251,6 +257,30 @@ impl UiState {
             || self.dialogue.is_some()
             || self.history.is_some()
             || self.world_map.is_some()
+    }
+
+    /// A people card was clicked: the People panel turns to them (same page), and so does the
+    /// camera if it is on someone.
+    pub fn pick_person(&mut self, name: String) {
+        if let Some(view) = self.history.as_mut().filter(|v| v.name != name) {
+            let page = view.page;
+            *view = HistoryView::new(name.clone());
+            view.page = page;
+        }
+        if self.follow.is_some() {
+            self.follow = Some(name);
+        }
+    }
+
+    /// The camera shows something other than the player.
+    pub fn camera_away(&self) -> bool {
+        self.follow.is_some() || self.look.is_some()
+    }
+
+    /// The camera goes back to the player.
+    pub fn camera_home(&mut self) {
+        self.follow = None;
+        self.look = None;
     }
 
     pub fn travelling(&self) -> bool {
@@ -502,7 +532,7 @@ impl UiState {
     }
 
     /// Tools for looking under the hood: NPC minds, the clock, other worlds.
-    pub fn open_debug_menu(&mut self) {
+    pub fn open_debug_menu(&mut self, invisible: bool) {
         let mut menu = Menu::new("Debug", "Inspect and drive the simulation");
         menu.add("People (NPC minds)", Command::Ui(UiAction::History));
         if self.sim_running {
@@ -514,6 +544,10 @@ impl UiState {
         menu.add("+1 hour  [T]", Command::Ui(UiAction::AdvanceTime));
         menu.add("Switch world", Command::Ui(UiAction::Worlds));
         menu.add(
+            if invisible { "Stop being invisible" } else { "Become invisible (NPCs ignore you)" },
+            Command::Ui(UiAction::Invisible(!invisible)),
+        );
+        menu.add(
             if self.debug_visible { "Hide debug overlay  [~]" } else { "Show debug overlay  [~]" },
             Command::Ui(UiAction::DebugOverlay),
         );
@@ -522,14 +556,15 @@ impl UiState {
         self.open_menu(menu, None);
     }
 
-    /// Settings: the game language, the one in use marked.
+    /// System: save / load, and the game language with the one in use marked.
     pub fn open_settings_menu(&mut self) {
-        let mut menu = Menu::new("Settings", "Language");
+        let mut menu = Menu::new("System", "Save, load and language");
+        menu.add("Save / load", Command::Ui(UiAction::SaveMenu));
         let now = crate::i18n::language();
         for (i, (code, name)) in crate::i18n::LANGUAGES.iter().enumerate() {
             let label = if *code == now { format!("{name}  (in use)") } else { name.to_string() };
             if *code == now {
-                menu.selected = i;
+                menu.selected = i + 1; // after Save / load
             }
             menu.add(label, Command::Ui(UiAction::SetLanguage(code)));
         }
@@ -1094,7 +1129,7 @@ pub fn interaction_input(
     nearby: Res<NearbyInteract>,
     windows: Query<&Window>,
     camera: Query<(&Camera, &GlobalTransform)>,
-    camera_at: Query<&Transform, With<Camera2d>>,
+    camera_at: Query<(&Transform, &Projection), With<Camera2d>>,
     player: Query<&Transform, With<PlayerAvatar>>,
     targets: Query<(&Transform, &Interactive), Without<PlayerAvatar>>,
     hovered: Query<&Interaction>,
@@ -1177,7 +1212,10 @@ pub fn interaction_input(
     if ui.world_map.is_some() {
         let here = player_pos.map(cell_at);
         let hovered_region = match (ui.cursor_world, camera_at.single()) {
-            (Some(cursor), Ok(cam)) => crate::world_map::region_at(&world, crate::iso::to_screen(cursor - cam.translation.truncate())),
+            (Some(cursor), Ok((cam, projection))) => {
+                let offset = crate::iso::to_screen(cursor - cam.translation.truncate());
+                crate::world_map::region_at(&world, offset / crate::world_map::zoom(projection))
+            }
             _ => None,
         };
         if let (Some(name), Some(view)) = (hovered_region.as_ref(), ui.world_map.as_mut()) {
@@ -1236,6 +1274,23 @@ pub fn interaction_input(
     }
     if keys.just_pressed(KeyCode::Escape) && ui.bag_open {
         ui.bag_open = false;
+        return;
+    }
+
+    if keys.just_pressed(KeyCode::Home) || (ui.look.is_some() && keys.just_pressed(KeyCode::Escape)) {
+        ui.camera_home();
+        return;
+    }
+    // The camera is on someone else: the mouse picks whom to follow, nobody walks anywhere.
+    if ui.follow.is_some() {
+        if right || keys.just_pressed(KeyCode::Escape) {
+            ui.follow = None;
+        } else if let (true, Some(cursor)) = (left, ui.cursor_world) {
+            let here = crate::hover::under_cursor(cursor, targets.iter().map(|(t, i)| (t.translation.truncate(), i)));
+            if let Some((_, i)) = here.iter().find(|(_, i)| matches!(i.kind, TargetKind::Person { .. })) {
+                ui.follow = Some(i.name.clone());
+            }
+        }
         return;
     }
 
@@ -1369,7 +1424,7 @@ fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridg
     }
 }
 
-fn npc_names(world: &WorldSnapshot) -> Vec<String> {
+pub(crate) fn npc_names(world: &WorldSnapshot) -> Vec<String> {
     let mut names: Vec<String> = world
         .characters
         .iter()
@@ -1427,8 +1482,13 @@ fn history_input(keys: &ButtonInput<KeyCode>, world: &WorldSnapshot, ui: &mut Ui
 
 /// Mouse wheel scrolls the history panel (one entry per notch; wheel up = newer),
 /// or the open chat (wheel up = back to earlier lines).
-pub fn history_wheel(scroll: Res<AccumulatedMouseScroll>, keys: Res<ButtonInput<KeyCode>>, mut ui: ResMut<UiState>) {
-    if scroll.delta.y == 0.0 {
+pub fn history_wheel(
+    scroll: Res<AccumulatedMouseScroll>,
+    keys: Res<ButtonInput<KeyCode>>,
+    windows: Query<&Window>,
+    mut ui: ResMut<UiState>,
+) {
+    if scroll.delta.y == 0.0 || (ui.history.is_some() && crate::people_list::pointer_on_list(&windows, &ui)) {
         return;
     }
     let notches = match scroll.unit {
@@ -1919,9 +1979,9 @@ pub fn setup_ui(mut commands: Commands, skin: Res<crate::skin::UiSkin>) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: px(70),
-            left: percent(5),
-            width: percent(70),
+            top: px(crate::people_list::LIST_TOP),
+            left: px(crate::people_list::LIST_LEFT + crate::people_list::LIST_WIDTH + 8.0),
+            right: percent(4),
             bottom: px(64),
             flex_direction: FlexDirection::Column,
             row_gap: px(2),
@@ -2017,14 +2077,7 @@ pub fn update_status(
     } else if !world.online {
         trim_line(&net.last_message, 140)
     } else {
-        format!(
-            "{}  ·  {}  ·  HP {}  ·  {} coins   ·   NPCs {}",
-            world.player.name,
-            world.current_location.name,
-            world.player.hp,
-            world.player.coins,
-            if ui.sim_running { "running" } else { "paused" },
-        )
+        String::new() // online: the player card (crate::player_card) is there instead
     };
     set_text(&mut text, value);
 }
@@ -2076,6 +2129,11 @@ pub fn update_prompt(
         return;
     };
     let value = match (&ui.build, &nearby.target) {
+        _ if ui.follow.is_some() && ui.history.is_none() => format!(
+            "Following {}   (click someone to switch, Esc to stop)",
+            ui.follow.clone().unwrap_or_default()
+        ),
+        _ if ui.look.is_some() && !ui.blocks_movement() => "Looking around   (Home to go back to yourself)".to_string(),
         (Some(build), _) => format!("Placing {}   click to build   right-click to cancel", build.label),
         _ if ui.approach.is_some() => format!("Walking to {}...", ui.approach.clone().unwrap_or_default()),
         // Things say what they are when the mouse points at them (see hover.rs), not when walked up to.
@@ -2224,6 +2282,8 @@ pub enum UiAction {
     Relations,
     /// The Debug menu (NPC minds, clock, worlds).
     DebugMenu,
+    /// Debug: NPCs act as if the player weren't there (or notice them again).
+    Invisible(bool),
     DebugOverlay,
     Build,
     Map,
@@ -2236,6 +2296,15 @@ pub enum UiAction {
     /// Show a card of the Plan tab large, with all of its text; None closes it.
     ZoomCard(Option<PlanCard>),
     HistoryStep(isize),
+    /// A card in the people list: show them in the People panel, or move the camera to them.
+    PickPerson(String),
+    /// Debug: the camera follows this person (the player turns invisible first).
+    Follow(String),
+    /// The People panel on whoever the camera follows.
+    FollowDetails,
+    StopFollowing,
+    /// Stop looking around / following: the camera back on the player.
+    CameraHome,
     CloseHistory,
     /// NPC tab pages and the memory filter / search box.
     NpcPage(NpcPage),
@@ -2260,8 +2329,8 @@ pub struct UiButton(pub UiAction);
 
 #[derive(Component)]
 pub struct ButtonColors {
-    base: Color,
-    hover: Color,
+    pub base: Color,
+    pub hover: Color,
 }
 
 #[derive(Component)]
@@ -2401,7 +2470,16 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
             if ui.menu.as_ref().is_some_and(|m| m.title == "Debug") {
                 ui.menu = None;
             } else {
-                ui.open_debug_menu();
+                ui.open_debug_menu(world.player.invisible);
+            }
+        }
+        UiAction::Invisible(on) => {
+            if ensure_online(world, ui) {
+                if !on {
+                    ui.follow = None;
+                }
+                net.set_invisible(on);
+                net.refresh_now();
             }
         }
         UiAction::DebugOverlay => ui.debug_visible = !ui.debug_visible,
@@ -2416,7 +2494,7 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
             }
         }
         UiAction::SettingsMenu => {
-            if ui.menu.as_ref().is_some_and(|m| m.title == "Settings") {
+            if ui.menu.as_ref().is_some_and(|m| m.title == "System") {
                 ui.menu = None;
             } else {
                 ui.open_settings_menu();
@@ -2448,7 +2526,7 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 Some(TargetKind::Person { name }) => Some(name.clone()),
                 _ => None,
             };
-            match near_person.or_else(|| npc_names(world).into_iter().next()) {
+            match ui.follow.clone().or(near_person).or_else(|| npc_names(world).into_iter().next()) {
                 Some(name) => ui.history = Some(HistoryView::new(name)),
                 None => ui.toast("No NPCs to inspect."),
             }
@@ -2486,6 +2564,21 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 view.page = page;
             }
         }
+        UiAction::PickPerson(name) => ui.pick_person(name),
+        UiAction::Follow(name) => {
+            if ensure_online(world, ui) {
+                if !world.player.invisible {
+                    net.set_invisible(true);
+                    net.refresh_now();
+                }
+                ui.cancel_travel();
+                ui.history = None;
+                ui.look = None;
+                ui.follow = Some(name);
+            }
+        }
+        UiAction::FollowDetails => ui.history = ui.follow.clone().map(HistoryView::new),
+        UiAction::StopFollowing | UiAction::CameraHome => ui.camera_home(),
         UiAction::CloseHistory => {
             ui.history = None;
         }
@@ -2542,12 +2635,13 @@ pub fn update_toolbar(
     mut commands: Commands,
     world: Res<WorldSnapshot>,
     icons: Res<IconAtlas>,
+    ui: Res<UiState>,
     bar: Query<Entity, With<Toolbar>>,
     mut shown: Local<String>,
 ) {
     let Ok(bar) = bar.single() else { return };
-    let bag = world.held_items().len();
-    let signature = format!("{}|{bag}", world.online);
+    let away = ui.camera_away();
+    let signature = format!("{}|{away}", world.online);
     if *shown == signature {
         return;
     }
@@ -2559,15 +2653,17 @@ pub fn update_toolbar(
             return;
         }
         let i = |icon: Icon| icons.get(icon);
-        icon_button(p, i(Icon::Bag), format!("Bag {bag}"), UiAction::Bag, false);
+        icon_button(p, i(Icon::Bag), "Bag", UiAction::Bag, false);
         icon_button(p, i(Icon::Tool), "Craft", UiAction::Craft, false);
         icon_button(p, i(Icon::Scroll), "Requests", UiAction::Requests, false);
         icon_button(p, i(Icon::Map), "Map", UiAction::Map, false);
         icon_button(p, i(Icon::Heart), "Relations", UiAction::Relations, false);
-        icon_button(p, i(Icon::Disk), "Save", UiAction::SaveMenu, false);
         // NPC minds, run / pause, +1h, worlds: one level down
         icon_button(p, i(Icon::Dial), "Debug", UiAction::DebugMenu, false);
-        icon_button(p, i(Icon::Gear), "Settings", UiAction::SettingsMenu, false);
+        icon_button(p, i(Icon::Gear), "System", UiAction::SettingsMenu, false);
+        if away {
+            icon_button(p, i(Icon::House), "Back to me", UiAction::CameraHome, true);
+        }
     });
 }
 

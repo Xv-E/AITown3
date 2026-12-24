@@ -383,7 +383,7 @@ def _read_range(world: Any, me: str, places: Set[str], believed: Any, *, every_i
         MATCH (p:Person) WHERE p.name = $me
         RETURN p.name AS name, properties(p) AS props
         UNION
-        MATCH (l:Location)<-[:LOCATED_AT]-(p:Person) WHERE l.name IN $places
+        MATCH (l:Location)<-[:LOCATED_AT]-(p:Person) WHERE l.name IN $places AND coalesce(p.invisible, false) = false
         RETURN p.name AS name, properties(p) AS props
         """, me=me, places=sorted(places)) or []
     for r in people:
@@ -733,11 +733,11 @@ def observe(world: Any, me: str, loc: Optional[str], *, t: float = 0.0, places: 
         MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: $loc})
         RETURN i.name AS item, null AS holder, i.item_kind AS kind
         UNION ALL
-        MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc})
+        MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc}) WHERE p.name = $me OR coalesce(p.invisible, false) = false
         OPTIONAL MATCH (p)-[:HAS_ITEM]->(i:Item)
         RETURN i.name AS item, p.name AS holder, i.item_kind AS kind
         """,
-        loc=loc,
+        loc=loc, me=me,
     ) or []
     seen: Dict[str, Optional[str]] = {}
     present: Set[str] = set()

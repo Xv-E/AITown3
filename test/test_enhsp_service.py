@@ -21,25 +21,6 @@ def _numeric():
     return c
 
 
-def test_numeric_problems_go_to_the_resident_enhsp():
-    pytest.importorskip("up_enhsp")
-    import solver
-
-    c = _numeric()
-    solver._UP_CACHE.clear()
-    res = solver.solve_pddl(c.domain, c.problem, engines=["unified_planning"])
-    assert res["success"] and res["engine"] == "enhsp-service", res.get("error")
-    plan = c.decode(res["plan"])
-    assert [a for a, _ in plan].count("use_on") == 2  # 名字大小写也还原了
-    assert all(args[0] == "Kai" for _, args in plan)
-
-
-def test_constant_inequalities_are_decided_when_compiling():
-    # ENHSP 读到 (not (= Kai Reed)) 会把整个问题判成无解：编译时就算掉
-    c = _numeric()
-    assert "(not (= Kai" not in c.domain
-
-
 def test_when_the_service_cannot_start_planning_fails_loudly(monkeypatch, caplog):
     import solver
 

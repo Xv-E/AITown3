@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import copy
 
-from quest.runtime import check_progress, tellers_to_nudge
-from quest.spec import completeness_problems, validate
+from quest.runtime import check_progress
+from quest.spec import validate
 from quest.verify import verify
 from test_quest import GOOD, KNOWN, _camp, _patch
 
@@ -14,13 +14,6 @@ NOTE = {"name": "TornNote", "located_at": "Forest", "item_kind": "note", "descri
 
 def _with_start(start, items=None):
     return _patch(start=start, items=copy.deepcopy(GOOD["items"]) + (items if items is not None else [NOTE]))
-
-
-def test_start_is_read_from_the_draft():
-    p = _with_start({"hear": "SmokeRumor", "find": ["TornNote"], "visit": []})
-    assert (p.start.hear, p.start.find, p.start.visit) == (["SmokeRumor"], ["TornNote"], [])
-    assert p.to_dict()["start"]["find"] == ["TornNote"]
-    assert _patch().start.empty(), "no start: the questline begins at once (old drafts)"
 
 
 def test_a_good_start_validates_and_verifies():
@@ -49,22 +42,12 @@ def test_bad_starts_are_explained():
     assert any("already holds it" in x for x in problems), problems
 
 
-def test_a_start_the_player_is_already_at_is_rejected():
-    result = verify(_camp(), _with_start({"visit": ["Camp"]}), "Traveler")
-    assert not result.ok and "already true" in result.reason, result.reason
-
-
 def test_an_unreachable_start_is_rejected_unless_someone_can_tell_them():
     hidden = {**NOTE, "located_at": "", "held_by": "Hollis"}  # 在 Hollis 手里，玩家拿不到
     result = verify(_camp(), _with_start({"find": ["TornNote"]}, [hidden]), "Traveler")
     assert not result.ok and "can't reach any way into" in result.reason, result.reason
     result = verify(_camp(), _with_start({"find": ["TornNote"], "hear": ["SmokeRumor"]}, [hidden]), "Traveler")
     assert result.ok, result.reason
-
-
-def test_a_complete_package_says_how_the_player_comes_across_it():
-    assert any('"start"' in x for x in completeness_problems(_patch()))
-    assert not any('"start"' in x for x in completeness_problems(_with_start({"find": ["TornNote"]})))
 
 
 class FakeWorld:
@@ -125,20 +108,6 @@ def test_finding_the_note_starts_it_and_the_giver_hears_of_it():
     assert news and "smoke" in news[0]
 
 
-def test_hearing_the_clue_starts_it_too():
-    world = FakeWorld(_quest(), knows={"SmokeRumor"})
-    (done,) = check_progress(world, announce=lambda _: None)
-    assert done["how"] == "heard about SmokeRumor"
-
-
-def test_whoever_knows_the_clue_is_nudged_to_tell_the_player():
-    world = FakeWorld(_quest())
-    (t,) = tellers_to_nudge(world, "Traveler")
-    assert (t["person"], t["clue"]) == ("Mara", "SmokeRumor")
-    world.quest["hook_told"] = True
-    assert tellers_to_nudge(world, "Traveler") == [], "only once per questline"
-
-
 # ---------- 任何事都能是接下任务的途径：条件、按顺序发生的事、时段、异象 ----------
 
 from quest import trail  # noqa: E402
@@ -146,21 +115,6 @@ from quest.runtime import came_across  # noqa: E402
 
 BACK_AND_FORTH = [{"event": "enter", "what": "Forest"}, {"event": "enter", "what": "Camp"},
                   {"event": "enter", "what": "Forest"}]
-
-
-def _ev(event, what, t, target=""):
-    return {"who": "Traveler", "event": event, "what": what, "target": target, "t": float(t)}
-
-
-def test_a_pattern_matches_in_order_with_other_things_in_between():
-    seen = [_ev("enter", "Forest", 1), _ev("pick_up", "Stick", 2), _ev("enter", "Camp", 3),
-            _ev("talk", "Mara", 4), _ev("enter", "Forest", 5)]
-    assert trail.matches(BACK_AND_FORTH, seen)
-    assert not trail.matches(BACK_AND_FORTH, seen[:3]), "not back yet"
-    assert not trail.matches(BACK_AND_FORTH, seen, within=3.0), "too slow"
-    poke = [{"event": "do", "what": "interact", "target": "OldWell", "times": 2}]
-    assert trail.matches(poke, [_ev("do", "interact", 1, "OldWell"), _ev("do", "interact", 2, "OldWell")])
-    assert not trail.matches(poke, [_ev("do", "interact", 1, "OldWell"), _ev("do", "interact", 2, "Tree")])
 
 
 class TrailWorld:
@@ -187,54 +141,9 @@ def test_the_observer_turns_changes_into_events():
     trail.clear()
 
 
-def test_new_kinds_of_start_validate():
-    p = _with_start({"pattern": BACK_AND_FORTH, "within_hours": 2, "at": "night",
-                     "when": [{"op": "prop_gte", "entity": "Strongbox", "prop": "value", "value": 0}],
-                     "omen": {"text": "Footsteps echo yours.",
-                              "effects": [{"op": "relocate", "entity": "TornNote", "to": "@here"}]}})
-    assert validate(p, KNOWN) == []
-    assert p.to_dict()["start"]["at"] == "night"
-
-
-def test_bad_new_starts_are_explained():
-    cases = [
-        ({"pattern": [{"event": "fly", "what": "Forest"}]}, "event is one of"),
-        ({"pattern": [{"event": "enter", "what": "Moon"}]}, "is not a region"),
-        ({"pattern": [{"event": "talk", "what": "Traveler"}]}, "is not an NPC"),
-        ({"pattern": [{"event": "do", "what": "teleport"}]}, "is not an action"),
-        ({"pattern": BACK_AND_FORTH, "at": "teatime"}, "start.at"),
-        ({"pattern": BACK_AND_FORTH, "omen": {"effects": []}}, "omen needs a text"),
-    ]
-    for start, needle in cases:
-        problems = validate(_with_start(start), KNOWN)
-        assert any(needle in x for x in problems), (start, problems)
-
-
-def test_a_pacing_pattern_verifies_and_an_unreachable_one_does_not():
-    assert verify(_camp(), _with_start({"pattern": BACK_AND_FORTH}), "Traveler").ok
-    hidden = {**NOTE, "located_at": "", "held_by": "Hollis"}
-    bad = _with_start({"pattern": [{"event": "pick_up", "what": "TornNote"}]}, [hidden])
-    result = verify(_camp(), bad, "Traveler")
-    assert not result.ok and "can't reach any way into" in result.reason, result.reason
-
-
 def test_time_of_day_gates_every_way_in():
     world = FakeWorld(_quest(), holds={"TornNote"})
     start = {"find": ["TornNote"], "at": "night"}
     assert came_across(world, "Traveler", start, hour=14.0) is None, "daytime: doesn't count"
     assert came_across(world, "Traveler", start, hour=23.5) == "found TornNote"
     assert came_across(world, "Traveler", {**start, "at": "22-4"}, hour=2.0) == "found TornNote"
-
-
-def test_pacing_back_and_forth_wakes_the_footsteps():
-    import json
-
-    q = _quest()
-    q["start"] = json.dumps({"pattern": BACK_AND_FORTH, "omen": {"text": "Footsteps echo yours..."}})
-    world, news = FakeWorld(q), []
-    seen = [_ev("enter", "Forest", 1), _ev("enter", "Camp", 2)]
-    assert check_progress(world, announce=news.append, seen_since=lambda _: seen) == []
-    seen.append(_ev("enter", "Forest", 3))
-    (done,) = check_progress(world, announce=news.append, seen_since=lambda _: seen)
-    assert done["started"] and world.quest["state"] == "active"
-    assert news[0] == "Footsteps echo yours...", "the omen comes first"

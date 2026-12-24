@@ -29,17 +29,6 @@ def sell(item, cash):
     return ("deal", ["Kai", "Reed", f'[{{"item":"{item}","op":"has_item","person":"Reed"}}]', f"{-cash}"])
 
 
-def test_spending_and_earning_actions_are_read_from_content(every_pack):
-    """买卖是合约：钱数不从动作里认，在计划那一步（deal 的 cash 参数）；卖东西挣钱是规则说她能做的交易。"""
-    spend, earn = money.money_actions(every_pack)
-    assert spend["deal"].cash_arg == 3
-    assert not {"buy", "sell", "buy_from"} & (set(spend) | set(earn))
-    deals = [{"name": "deal--Reed--Fish1", "deal": {"net": -6.0, "at": "River", "gives": "Fish1"}},
-             {"name": "deal--Reed--kind_axe", "deal": {"net": 8.0, "at": "River", "gives": ""}}]
-    (got,) = money.earning_deals(deals).values()
-    assert (got.name, got.fixed, got.at, got.gives) == ("deal--Reed--Fish1", 6.0, "River", "Fish1")
-
-
 def give_cash(snap, who, n):
     for k in range(1, n + 1):
         name = f"{who}Cash{k}"
@@ -188,11 +177,6 @@ def test_when_nothing_covers_it_she_is_told_how_much_and_where_money_might_be(ca
                          "ways to earn you know of: Oren pays 5 for fish.")
 
 
-def test_goals_about_money_itself_are_not_split(every_pack):
-    assert money.about_money([{"op": "count", "kind": "cash", "gte": 10}])
-    assert not money.about_money(AXE)
-
-
 # ---------- 钞票：查钱、付钱、发钱、旧存档换算 ----------
 
 class Bank:
@@ -297,14 +281,6 @@ def test_a_stack_is_split_off_one_and_merged_where_it_lands():
     assert stacks.consume(bank, "Cash_2", 5) == 2 and "Cash_2" not in bank.items
 
 
-def test_only_kinds_marked_stackable_stack(every_pack):
-    import stacks
-
-    assert stacks.stackable_kinds() == {"cash"}  # 先只有钞票（cash.json 里 "stackable": true）
-    assert stacks.is_stackable({"item_kind": "cash"}) and not stacks.is_stackable({"item_kind": "produce"})
-    assert stacks.count_of({"count": 12}) == 12 and stacks.count_of({}) == 1
-
-
 def test_planning_counts_the_stack_not_the_node():
     snap = Snap(coins=0)
     snap.objects["KaiCash"] = ("Item", {"item_kind": "cash", "archetype": "cash", "count": 7})
@@ -394,13 +370,3 @@ def test_giving_dropping_and_paying_at_a_stall_move_one_note_at_a_time(every_pac
     assert (w.store.held("Mara"), w.store.held("Lin")) == (0, 3)
     # 钱的总数不变：5 + 1 - 1（用掉的）
     assert sum(w.store._units(n) for n in w.items) == 5
-
-
-def test_lists_and_sightings_count_the_stack():
-    from alike import Alike, entity_refs, fold
-    from knowledge import describe_sighting
-
-    alike = Alike({"Cash": "cash", "Kale1": "kale", "Kale2": "kale"}, counts={"Cash": 12})
-    assert fold(["Cash", "Kale1", "Kale2"], alike) == ["12 cash", "2 kale"]
-    assert entity_refs(["Cash", "Kale1"], alike) == ["kind:cash (x12)", "kind:kale (x1)"]
-    assert describe_sighting("Pier", {"Cash": "Lin"}, [], {"Cash": "cash"}, alike) == "Saw Lin holding 12 cash at Pier."

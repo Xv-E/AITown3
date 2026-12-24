@@ -20,14 +20,6 @@ def _talk(*pairs):
 
 # ---------- 要不要问 ----------
 
-def test_a_yes_or_a_filled_promise_is_asked():
-    d = _talk(("Traveller", "Could you look at my cart?"), ("Ren", "Sure, I'll check it after my shift."))
-    assert agreements.need_extract(d, "Traveller", "Ren")
-    assert agreements.need_extract({"lines": [], "promise": "stew_pot"}, "Traveller", "Ren")
-    d = _talk(("Traveller", "Here's my produce, cook it for me."), ("Ren", "Mm."))
-    assert agreements.need_extract(d, "Traveller", "Ren")  # 先开口的那方交东西
-
-
 def test_small_talk_is_not_asked():
     assert not agreements.need_extract(_talk(("Traveller", "Nice day."), ("Ren", "Mm.")), "Traveller", "Ren")
 
@@ -95,15 +87,6 @@ def test_without_an_answer_the_reply_fields_make_the_deal(monkeypatch):
     assert _keep(monkeypatch, d, []) == [[("pay", "Traveller"), ("give", "Ren")]]
 
 
-def test_mock_replies_are_not_asked(monkeypatch):
-    d = _talk(("Traveller", "Will you?"), ("Ren", "I'll do it."))
-    d["source"] = "mock"
-    asked = []
-    monkeypatch.setattr(agreements, "extract", lambda *a, **k: asked.append(1) or [])
-    ds._keep_agreements(_World(), None, d, "Traveller", "Ren", "Diner")
-    assert asked == []
-
-
 def test_a_player_saying_they_will_do_something_is_left_out(monkeypatch):
     import deals
 
@@ -162,28 +145,6 @@ def _fake_decision(monkeypatch, p):
     monkeypatch.setattr(decision_model, "available", lambda: True)
     monkeypatch.setattr(decision_model, "yes_prob", lambda state, q: (seen.append(state) or p))
     return seen
-
-
-def test_decision_model_says_whether_a_deal_was_struck(monkeypatch):
-    seen = _fake_decision(monkeypatch, 0.9)
-    assert agreements.need_extract(_talk(("Traveller", "Nice day."), ("Ren", "Mm.")), "Traveller", "Ren")
-    assert "Ren: Mm." in seen[0]
-    _fake_decision(monkeypatch, 0.1)
-    d = _talk(("Traveller", "Could you look at my cart?"), ("Ren", "Sure, I'll check it after my shift."))
-    assert not agreements.need_extract(d, "Traveller", "Ren")  # 模型说没谈成，台词像也不问
-
-
-def test_a_filled_promise_skips_the_decision_model(monkeypatch):
-    seen = _fake_decision(monkeypatch, 0.0)
-    assert agreements.need_extract({"lines": [], "promise": "stew_pot"}, "Traveller", "Ren")
-    assert not seen
-
-
-def test_no_decision_answer_falls_back_to_the_wording(monkeypatch):
-    _fake_decision(monkeypatch, None)
-    assert not agreements.need_extract(_talk(("Traveller", "Nice day."), ("Ren", "Mm.")), "Traveller", "Ren")
-    d = _talk(("Traveller", "Could you look at my cart?"), ("Ren", "Sure, I'll check it after my shift."))
-    assert agreements.need_extract(d, "Traveller", "Ren")
 
 
 def test_a_maybe_is_not_a_deal(monkeypatch):

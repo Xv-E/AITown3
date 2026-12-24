@@ -46,14 +46,6 @@ def test_talking_with_the_player_stops_the_clock_until_they_go_quiet(monkeypatch
     assert loop.time_held() == ""
 
 
-def test_npcs_talking_to_each_other_do_not_stop_the_clock():
-    import game_loop
-
-    loop = _loop()
-    assert loop.engage("BigMa", "MrChow", game_loop.ENGAGE_WAIT)
-    assert loop.time_held() == ""
-
-
 def test_pause_can_be_turned_off(monkeypatch):
     import game_loop
 

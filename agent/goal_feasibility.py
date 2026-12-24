@@ -410,7 +410,25 @@ def assess_goal(
     engines: Optional[List[str]] = None,
     skip_plan: bool = False,
 ) -> FeasibilityResult:
-    """校验目标并可选预规划。"""
+    """校验目标并可选预规划。目标或排出来的计划要用到隐身的人（stealth.py）：做不成。"""
+    from stealth import blocked
+
+    why = blocked(world, character, goal_data)
+    if why:
+        return FeasibilityResult(ok=False, goal_data=dict(goal_data or {}), reason=why)
+    res = _assess_goal(world, character, goal_data, engines=engines, skip_plan=skip_plan)
+    why = blocked(world, character, res.goal_data, res.plan) if res.ok else ""
+    return FeasibilityResult(ok=False, goal_data=res.goal_data, reason=why) if why else res
+
+
+def _assess_goal(
+    world: "Neo4jWorld",
+    character: str,
+    goal_data: Dict[str, Any],
+    *,
+    engines: Optional[List[str]] = None,
+    skip_plan: bool = False,
+) -> FeasibilityResult:
     cleaned = dict(goal_data or {})
     if not cleaned.get("goal") and cleaned.get("final_goal"):
         cleaned["goal"] = cleaned.get("final_goal")

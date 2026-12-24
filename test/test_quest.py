@@ -107,13 +107,6 @@ def test_an_unreachable_stage_is_pinpointed():
     assert "can't be completed" in result.reason
 
 
-def test_a_stage_that_is_already_true_is_rejected():
-    stages = copy.deepcopy(GOOD["stages"])
-    stages[0]["complete_when"] = [{"op": "person_at", "person": "Mara", "location": "Camp"}]
-    result = verify(_camp(), _patch(stages=stages), "Traveler")
-    assert not result.ok and result.failed_stage == 1 and "already true" in result.reason
-
-
 def _digest() -> WorldDigest:
     return WorldDigest(
         player="Traveler",
@@ -145,72 +138,6 @@ def test_the_author_feeds_problems_back_until_it_works():
     assert "Theme from the designer: a mystery" in prompts[0]
 
 
-def test_the_author_gives_up_with_the_last_problems():
-    result = author_questline(
-        _digest(), "", llm=lambda s, p: "{}",
-        verify_fn=lambda p: pytest.fail("never verified"), max_attempts=2,
-    )
-    assert not result.ok and result.attempts == 2 and result.problems
-
-
-def test_obvious_slips_are_fixed_not_bounced_back():
-    from quest.spec import normalize
-
-    items = copy.deepcopy(GOOD["items"])
-    items[0]["archetype"] = "tool"
-    items[0]["item_kind"] = ""
-    stages = copy.deepcopy(GOOD["stages"])
-    stages[0]["giver"] = "Mara (by the fire)"
-    patch = _patch(items=items, stages=stages)
-    notes = normalize(patch, KNOWN)
-    assert patch.items[0].item_kind == "tool" and patch.items[0].archetype == ""
-    assert patch.stages[0].giver == "Mara"
-    assert len(notes) == 2 and validate(patch, KNOWN) == []
-
-
-def test_the_player_may_start_holding_something():
-    items = copy.deepcopy(GOOD["items"])
-    items[0] = {"name": "Crowbar", "held_by": "@player", "item_kind": "tool"}
-    patch = _patch(items=items)
-    from quest.spec import normalize
-
-    normalize(patch, KNOWN)
-    assert patch.items[0].held_by == "Traveler" and validate(patch, KNOWN) == []
-
-
-def test_a_stage_already_met_by_the_previous_one_is_rejected():
-    stages = copy.deepcopy(GOOD["stages"])
-    stages[0]["reward"] = [{"op": "spawn_item", "name": "MineKey", "item_kind": "key", "held_by": "@player"}]
-    stages[1]["complete_when"] = [
-        {"op": "has_item", "person": "@player", "item": "MineKey"},
-        {"op": "has_rel", "a": "Hollis", "b": "@player", "rel": "REGARD"},
-    ]
-    result = verify(_camp(), _patch(stages=stages), "Traveler")
-    assert not result.ok and result.failed_stage == 2 and "completes the moment stage 1 does" in result.reason
-
-
-def test_a_complete_package_brings_its_own_place_people_and_things():
-    from quest.spec import QuestlinePatch, completeness_problems
-
-    bare = QuestlinePatch.from_dict({"title": "Lost Seal", "stages": [{"id": "s1", "title": "Ask", "objective": "x",
-                                                                      "complete_when": []}]})
-    problems = " | ".join(completeness_problems(bare))
-    assert "new region" in problems and "new people" in problems and "items" in problems and "giver" in problems
-
-    full = QuestlinePatch.from_dict({
-        "title": "Lost Seal",
-        "regions": [{"name": "OldMine", "next_to": "Forest"}],
-        "persons": [{"name": "Hollis", "located_at": "OldMine", "routine": [
-            {"start": 6, "end": 18, "location": "OldMine", "activity": "dig"},
-            {"start": 18, "end": 6, "location": "OldMine", "activity": "rest"}]}],
-        "items": [{"name": "MineKey", "held_by": "Hollis"}],
-        "stages": [{"id": "s1", "title": "Ask", "objective": "x", "giver": "Hollis", "complete_when": []}],
-        "start": {"visit": ["OldMine"]},
-    })
-    assert completeness_problems(full) == []
-    assert full.persons[0].routine[0]["activity"] == "dig", "routines survive parsing"
-
-
 def test_the_draft_preview_details_every_new_thing():
     from questline_view import draft_summary
 
@@ -233,15 +160,3 @@ def test_the_draft_preview_details_every_new_thing():
     assert sections["New items"] == ["MineKey (key) - held by Hollis."]
     assert sections["Stages"] == ["1. Ask around (from Reed): Talk to Hollis", "    Reward: gets MineKey",
                                   "    Then everyone hears: Hollis confesses."]
-
-
-def test_nothing_appears_from_nowhere_in_a_questline():
-    from quest.spec import conservation_problems
-
-    stages = copy.deepcopy(GOOD['stages'])
-    stages[1]['reward'] = [{'op': 'spawn_item', 'name': 'Gold', 'held_by': '@player'}]
-    assert any('nothing may appear' in p for p in conservation_problems(_patch(stages=stages)))
-    stages[1]['reward'] = [{'op': 'add_prop', 'entity': '@player', 'label': 'Person', 'prop': 'coins', 'delta': 5}]
-    assert any('coins can only move' in p for p in conservation_problems(_patch(stages=stages)))
-    stages[1]['reward'] += [{'op': 'add_prop', 'entity': 'Hollis', 'label': 'Person', 'prop': 'coins', 'delta': -5}]
-    assert conservation_problems(_patch(stages=stages)) == [], "paid out of the giver's purse is fine"

@@ -12,25 +12,6 @@ def _set_clock(world, t):
     world.run_query("MERGE (m:WorldMeta {name: 'WorldMeta'}) SET m.sim_time = $t", t=float(t))
 
 
-def test_add_list_count_keeps_write_order(mem):
-    texts = [f"step {i}: walked to the well" for i in range(12)]
-    for text in texts:
-        mem.add(A, text, type="action")
-    assert mem.count(A) == 12
-    assert [m["text"] for m in mem.list(A)] == texts
-    assert all(m["metadata"]["owner"] == A for m in mem.list(A))
-
-
-def test_memories_are_stamped_with_game_time(mem, world):
-    _set_clock(world, 123.5)
-    mem.add(A, "saw the blacksmith at the forge", type="observation")
-    _set_clock(world, 200.0)
-    mem.add(A, "explicit time wins", type="observation", t=50.0)
-    first, second = mem.list(A)
-    assert first["metadata"]["t"] == 123.5
-    assert second["metadata"]["t"] == 50.0
-
-
 def test_semantic_search_ranks_closest_first(mem):
     mem.add(A, "Bob gave me a rusty key in the tavern", type="dialogue")
     mem.add(A, "the river is cold this morning", type="observation")

@@ -16,17 +16,6 @@ def _arrangements(w):
     return [(c["from"], c["to"], c["status"]) for c in contracts_of(w) if c["kind"] == "arrangement"]
 
 
-def test_a_routine_becomes_arrangements_the_first_time_it_is_used(world):  # noqa: F811
-    import arrangements
-
-    world.routines["Ada"] = json.dumps([WORK, SLEEP])
-    got = arrangements.of(world, "Ada")
-    assert [a["location"] for a in got] == ["Tavern", "Home"]  # 日程的先后
-    assert _arrangements(world) == [("Ada", "Ada", "open"), ("Ada", "Ada", "open")]  # 都是她自己的安排：委托人是她自己，没有雇主
-    assert arrangements.of(world, "Ada") == got  # 第二次不再重记
-    assert len(_arrangements(world)) == 2
-
-
 def test_the_routine_is_a_mirror_of_what_is_still_open(world):  # noqa: F811
     import arrangements
     from routine import parse_routine

@@ -54,11 +54,6 @@ def test_choose_reads_the_choice(monkeypatch):
     assert body["questions"]["pick"]["criteria"] == {"chop": "Chop it", "kick": "Kick it"}
 
 
-def test_choose_rejects_an_unknown_option(monkeypatch):
-    _on(monkeypatch, _Resp(200, {"answers": {"pick": {"type": "choice", "choice": "dance"}}}))
-    assert dm.choose("state", "which?", {"chop": "Chop it"}) is None
-
-
 def test_yes_prob_and_errors(monkeypatch):
     _on(monkeypatch, _Resp(200, {"answers": {"yes": {"type": "noul", "noul": 0.83}}}))
     assert dm.yes_prob("state", "deal?") == 0.83

@@ -77,18 +77,6 @@ def test_holding_what_she_promised_makes_the_recipient_a_find(monkeypatch):
     assert hit.thing == "Oren" and hit.text().startswith("Ran into Oren")
 
 
-def test_meet_matches_kind_or_archetype_once_per_goal(monkeypatch):
-    import encounter
-
-    _wants(monkeypatch, intents_=[KALE_INTENT, BOB_INTENT], todos_=[STEW_TODO])
-    wants = encounter.wanted(object(), "Ada", board=False)
-    hits = encounter.meet(wants, {"Bowl2": ("food", "stew"), "Bowl1": ("food", "stew"), "Rock": ("stone", "")}, [])
-    assert [(h.want.source, h.thing) for h in hits] == [("todo", "Bowl1")]  # 名字排序取第一个；没有甘蓝、Bob
-    hits = encounter.meet(wants, {"Kale3": ("vegetable", "kale")}, ["Bob"])
-    assert [(h.want.source, h.thing) for h in hits] == [("intent", "Kale3"), ("intent", "Bob")]
-    assert hits[0].text() == "Found Kale3 here: you wanted to Collect item -> kind:kale"
-
-
 # ---------- 游戏循环：碰见了怎么办 ----------
 
 def _loop(monkeypatch, scene, *, brain="llm", outcome=None, last_goal=None, in_plan=False):

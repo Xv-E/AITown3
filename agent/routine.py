@@ -278,7 +278,7 @@ def people_at_location(
         """
         MATCH (p:Person)-[:LOCATED_AT]->(l:Location {name: $loc})
         WHERE coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0
-          AND NOT coalesce(p.state, '') IN $hidden
+          AND NOT coalesce(p.state, '') IN $hidden AND coalesce(p.invisible, false) = false
         RETURN p.name AS name
         """,
         loc=location,

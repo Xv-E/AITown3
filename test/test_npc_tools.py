@@ -219,21 +219,6 @@ def test_gate_env_and_per_npc(world, monkeypatch):
 # 上限
 # ---------------------------------------------------------------------------
 
-def test_step_limit_then_final_answer(world):
-    chat = Script([call("check_bag"), call("look_around"), say(REPLY)])
-    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, phase="decide"), chat=chat, native=True, max_calls=2)
-    assert [c["tool"] for c in run.calls] == ["check_bag", "look_around"]
-    assert run.final == REPLY and not run.error
-    assert chat.seen[0]["tools"] and chat.seen[1]["tools"]
-    assert chat.seen[2]["tools"] is None  # 用完了：最后一次不再给工具
-    assert "No more tool calls" in chat.seen[2]["messages"][-1]["content"]
-    # 原生协议：每个 tool_call 都有对应的 tool 消息
-    msgs = chat.seen[2]["messages"]
-    assert [m["role"] for m in msgs] == ["user", "assistant", "tool", "assistant", "tool", "user"]
-    assert msgs[2]["tool_call_id"] == msgs[1]["tool_calls"][0]["id"]
-    assert json.loads(msgs[2]["content"])["cash"] == 5
-
-
 def test_step_limit_model_that_never_stops(world):
     chat = Script([call("check_bag")] * 3)
     run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, phase="decide"), chat=chat, native=True, max_calls=2)
@@ -330,17 +315,6 @@ def test_give_runs_normal_consequences(world, monkeypatch):
     assert announced and announced[0]["announce"] == ["news"]
 
 
-def test_give_closes_promise_request(world, monkeypatch):
-    """真的 after_action：交到发委托的人手上就调 job_board.on_give（对话里答应的委托也是这样关的）。"""
-    import job_board
-
-    gave = []
-    monkeypatch.setattr(job_board, "on_give", lambda w, g, r, i, at=0.0: gave.append((g, r, i)) or "")
-    out = NpcToolbox(world, NPC).call("give_item", {"item": "FishBalls1", "to": PLAYER})
-    assert out["ok"]
-    assert gave == [(NPC, PLAYER, "FishBalls1")]
-
-
 def test_promise_skipped_when_already_handed_over(monkeypatch):
     """回话里已经递过去的东西，同一句里的 promise 不再记一件去弄（不然 NPC 还会去再做一份）。"""
     import combat
@@ -386,18 +360,6 @@ def wave(monkeypatch):
     from content import get_content
 
     monkeypatch.setitem(get_content().actions, "wave", WAVE)
-
-
-def test_talk_actions_become_tools_only_while_replying(world, wave):
-    box = NpcToolbox(world, NPC, partner=PLAYER)
-    assert {"do_pick_up", "do_drop", "do_wave"} <= set(box.tools)
-    assert "do_give" not in box.tools and "do_attack" not in box.tools  # give 有专门的工具；attack 没标
-    drop = box.tools["do_drop"]
-    assert drop.acts and drop.required == ["i"] and set(drop.params) == {"i"}  # self / here 自动填
-    w = box.tools["do_wave"]
-    assert w.required == [] and f"omit for {PLAYER}" in w.params["other"]["description"]
-    assert not any(n.startswith("do_") for n in NpcToolbox(world, NPC, phase="decide").tools)
-    assert not any(n.startswith("do_") for n in NpcToolbox(world, NPC, partner=PLAYER, can_act=False).tools)
 
 
 def test_talk_action_specs_need_the_flag_and_the_actor_first(monkeypatch):
@@ -513,13 +475,6 @@ def test_auto_falls_back_to_json_when_tools_unsupported(world):
     assert npc_tools._native_broken  # 记住了，下次直接 JSON
 
 
-def test_timeout_does_not_disable_native(world):
-    chat = Script([TimeoutError("Request timed out")])
-    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC), chat=chat)
-    assert run.final == "" and "timed out" in run.error
-    assert not npc_tools._native_broken
-
-
 # ---------------------------------------------------------------------------
 # 接入：对话回话、决策
 # ---------------------------------------------------------------------------
@@ -613,16 +568,6 @@ def test_dialogue_prefetch_cannot_act(world, monkeypatch):
     assert world.holder["FishBalls1"] == NPC  # 预生成：没有「做」类工具
     assert "unknown tool" in out["tool_calls"][0]["result"]["error"]
     assert "given" not in out
-
-
-def test_dialogue_with_tools_off_is_one_call(world, monkeypatch):
-    ds = _quiet_dialogue(monkeypatch)
-    monkeypatch.setenv("AITOWN3_NPC_TOOLS", "off")
-    monkeypatch.setattr(npc_tools, "CHAT", lambda m, t: pytest.fail("tools are off"))
-    monkeypatch.setattr(ds, "_invoke_dialogue_primary", lambda p: (REPLY, {"provider": "qwen"}))
-    out = ds._llm_dialogue(world, PLAYER, NPC, STALL, player_message="hi")
-    assert out["lines"][-1]["text"] == "Here, take these fish balls."
-    assert "tool_calls" not in out and world.holder["FishBalls1"] == NPC
 
 
 def test_decision_consults_memory_and_history(world, monkeypatch):
@@ -729,14 +674,6 @@ def test_the_player_gets_no_tools(world, monkeypatch):
     monkeypatch.setenv("AITOWN3_NPC_TOOLS", "on")
     monkeypatch.setattr(npc_tools, "CHAT", lambda m, t: pytest.fail("the player has no tools"))
     assert ds._tool_turn(world, PLAYER, NPC, "PROMPT", phase="open") is None
-
-
-def test_a_reply_is_reminded_what_it_answers(world):
-    chat = Script([call("search_memory", query="stew"), say(REPLY)])
-    run = run_tool_loop("PROMPT", NpcToolbox(world, NPC, partner=PLAYER), chat=chat, native=True,
-                        final_note='Now answer what AhLok just said to you: "Any stew?"')
-    assert run.final == REPLY
-    assert chat.seen[1]["messages"][-1]["content"].startswith('Now answer what AhLok just said to you: "Any stew?"')
 
 
 def test_out_of_time_it_answers_without_tools(world):

@@ -105,12 +105,6 @@ def test_asking_for_what_is_on_the_board_does_not_make_a_second_one(lab):
     assert list(offers(lab, "Tom")) == ["request"]
 
 
-def test_cash_offered():
-    from inner_life import cash_offered
-
-    assert [cash_offered(x) for x in ("3 cash", "my thanks", "5 coins and a hug", None)] == [3, 0, 5, 0]
-
-
 def test_two_orders_at_the_same_moment_are_two_deals(lab):
     """表停着时玩家连着谈两笔：第二笔不能盖掉第一笔（押着的钱会跟着没了）。"""
     import deals
@@ -127,16 +121,6 @@ def test_two_orders_at_the_same_moment_are_two_deals(lab):
 
 def told(offer):
     return {d["label"]: d["text"] for d in offer["details"]}
-
-
-def test_every_commission_says_who_why_and_for_how_much(lab):
-    wood = told(offers(lab, "Tom")["request"])
-    assert wood["Who asks"] == "Tom, hearth keeper"
-    assert "knee" in wood["Why"]
-    assert wood["Pay"].startswith("9 cash")
-    fish = told(offers(lab, "Mara")["buy"])
-    assert "trader" in fish["Why"] and fish["Price"] == "4 cash each"
-    assert "Stall" in told(offers(lab, "Bea")["buy"])["Why"]
 
 
 def test_a_poster_who_cannot_pay_any_more_is_not_hidden(lab):

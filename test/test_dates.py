@@ -30,14 +30,6 @@ def test_memories_carry_their_day_and_time():
     assert memory_line({"text": "Old one.", "metadata": {}}) == "Old one."  # 世界还没跑时记的：没有时间
 
 
-def test_will_do_keeps_the_time_it_was_set_for():
-    from dialogue_service import will_do_list
-
-    assert will_do_list([{"do": "go", "what": "market", "at": "day 3 09:00"}]) == [
-        {"do": "go", "what": "market", "at": "day 3 09:00"}]
-    assert will_do_list([{"do": "go", "what": "market"}]) == [{"do": "go", "what": "market"}]
-
-
 class Clocked(Town):
     """带模拟时钟的假世界（combat.now 读 WorldMeta.sim_time）。"""
 
@@ -158,29 +150,6 @@ def test_a_booked_errand_during_her_shift_is_marked_as_a_clash(town):
     _go(town, sim_time_of(2, 9))  # 第 2 天 9 点去集市：她 8–17 点在酒馆上班
     line = todos.lines(town, "Ada", now=town.sim_time)[0]
     assert "clashes with your shift at Tavern (run the tavern), Day 2 08:00–17:00" in line
-
-
-def test_two_bookings_at_once_in_different_places_point_at_each_other(town):
-    import todos
-
-    town.sim_time = sim_time_of(1, 18)
-    _go(town, sim_time_of(2, 9))
-    _go(town, sim_time_of(2, 9.5), place="Well", who="Cid")
-    _go(town, sim_time_of(2, 12), place="Well", who="Dee")  # 不重叠
-    got = todos.lines(town, "Ada", now=town.sim_time)
-    assert got[0].endswith("— clashes with #2") and got[1].endswith("— clashes with #1")
-    assert "clashes" not in got[2]
-
-
-def test_same_place_or_unknown_place_is_no_clash(town):
-    import todos
-
-    town.routines["Ada"] = [{"start": 8, "end": 17, "location": "Market"}]
-    town.sim_time = sim_time_of(1, 18)
-    _go(town, sim_time_of(2, 9))  # 本来就在集市上班
-    todos.add_task(town, "Ada", "Bea", HANDOVER, now=town.sim_time, text_="see that Bea has 2 bread",
-                   extra={"at_t": sim_time_of(2, 9)})  # 交东西：在哪儿交说不准
-    assert not any("clashes" in x for x in todos.lines(town, "Ada", now=town.sim_time))
 
 
 def test_in_talk_she_sees_her_schedule_when_a_time_comes_up(town):

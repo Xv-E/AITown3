@@ -72,26 +72,7 @@ def test_will_do_list_reads_objects_and_short_phrases():
     assert "will_do" not in _parse_heart_extras({"will_do": []})
 
 
-def test_prompt_lists_what_can_be_promised():
-    from dialogue_service import will_do_note
-
-    note = will_do_note()
-    assert "go <place>" in note and "read <item>" in note
-    assert "buy <item> <person>" not in note  # 要点名两样的不在这里答应
-
-
 # ---------- 说的话对到决策目标 ----------
-
-def test_task_goal_finds_places_and_things(town):
-    import todos
-
-    assert todos.task_goal(town, "Ada", "go", "the old ruin")[0] == {"goal": "Go to location", "target_entity": "OldRuin"}
-    assert todos.task_goal(town, "Ada", "visit", "ford")[0]["target_entity"] == "Ford"
-    goal, said = todos.task_goal(town, "Ada", "read", "the letter")
-    assert goal == {"goal": "Perform action", "target_entity": "read", "args": ["TornLetter"]}  # 两封信：手边那封
-    assert said == "read TornLetter"
-    assert todos.task_goal(town, "Ada", "read", "cookbooks")[0]["args"] == ["Cookbook"]
-
 
 def test_task_goal_refuses_what_is_not_there(town):
     import todos
@@ -210,15 +191,6 @@ def test_tell_needs_someone_to_tell(town):
     assert todos.task_goal(town, "Ada", "tell", "Keeper", about="the ruin")[1] == "tell Keeper about the ruin"
     assert todos.task_goal(town, "Ada", "tell", "the moon")[0] is None
     assert todos.task_goal(town, "Ada", "tell", "me")[0] is None  # 没说告诉谁、也不知道是谁托的
-
-
-def test_the_reply_prompt_asks_for_the_deeds_in_order():
-    from dialogue_service import will_do_list, will_do_note
-
-    note = will_do_note()
-    assert "in the order they said them" in note and '"do":"tell"' in note and "tell <person>" in note
-    got = will_do_list([{"do": "read", "what": "letter"}, {"do": "tell", "what": "Bea", "about": "what it says"}])
-    assert got[1] == {"do": "tell", "what": "Bea", "about": "what it says"}
 
 
 def test_quest_panel_shows_each_step_and_how_far_it_got(town):

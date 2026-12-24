@@ -12,6 +12,8 @@ mod mutter;
 mod net;
 mod hover;
 mod occlude;
+mod people_list;
+mod player_card;
 mod props;
 mod relation_cards;
 mod scene;
@@ -67,7 +69,7 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
-        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, chat_window::setup_chat_window, relation_cards::setup_relations_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, people_list::setup_people_list, player_card::setup_player_card, chat_window::setup_chat_window, relation_cards::setup_relations_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
         .add_systems(
             Update,
             (
@@ -87,7 +89,7 @@ fn main() {
                 adapter::run_npc_behaviour,
                 scene::player_input,
                 scene::report_player_position,
-                scene::camera_follow,
+                (scene::camera_pan, scene::camera_follow).chain(),
                 ui::detect_nearby,
                 ui::interaction_input,
                 container::item_windows_input,
@@ -137,6 +139,9 @@ fn main() {
                 container::update_item_windows,
                 container::update_slot_menu,
                 container::update_info_card,
+                player_card::update_player_card,
+                people_list::sync_follow,
+                people_list::update_people_list,
                 hud::update_vitals,
                 hud::update_status_effects,
                 hud::update_danger_overlay,
@@ -185,6 +190,7 @@ fn auto_screenshot(
     mut ui: ResMut<UiState>,
     mut world: ResMut<net::WorldSnapshot>,
     mut items: ResMut<container::ItemWindows>,
+    mut camera: Query<&mut Projection, With<Camera2d>>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let Ok(path) = std::env::var("AITOWN_SCREENSHOT") else { return };
@@ -250,6 +256,37 @@ fn auto_screenshot(
             if t > 7.0 && t < 8.0 {
                 ui.zoom_plan_card(n);
             }
+        }
+    }
+    // AITOWN_SCREENSHOT_ZOOM=0.4..1.4: how far the camera is zoomed (smaller is closer).
+    if let Some(zoom) = std::env::var("AITOWN_SCREENSHOT_ZOOM").ok().and_then(|z| z.parse().ok()) {
+        if let Ok(Projection::Orthographic(ortho)) = camera.single_mut().map(|p| p.into_inner()) {
+            ortho.scale = zoom;
+        }
+    }
+    // AITOWN_SCREENSHOT_PAN=wasd: those keys held with Shift, so the camera has looked away.
+    if let (true, Ok(pan)) = (t > 5.5 && t < 6.5, std::env::var("AITOWN_SCREENSHOT_PAN")) {
+        keys.press(KeyCode::ShiftLeft);
+        for (c, key) in [('w', KeyCode::KeyW), ('a', KeyCode::KeyA), ('s', KeyCode::KeyS), ('d', KeyCode::KeyD)] {
+            if pan.contains(c) {
+                keys.press(key);
+            }
+        }
+    } else if t >= 6.5 && t < 6.7 && std::env::var("AITOWN_SCREENSHOT_PAN").is_ok() {
+        keys.release_all();
+    }
+    // AITOWN_SCREENSHOT_HOME=1: then Home, back to the player.
+    if t > 7.7 && t < 7.8 && std::env::var("AITOWN_SCREENSHOT_HOME").is_ok() {
+        keys.press(KeyCode::Home);
+    }
+    // AITOWN_SCREENSHOT_FOLLOW=Name: the camera on that person; AITOWN_SCREENSHOT_MAP=1: the world map.
+    if t > 5.0 && !*menu_opened {
+        if let Ok(name) = std::env::var("AITOWN_SCREENSHOT_FOLLOW") {
+            *menu_opened = true;
+            ui.queued_action = Some(ui::UiAction::Follow(name));
+        } else if std::env::var("AITOWN_SCREENSHOT_MAP").is_ok() {
+            *menu_opened = true;
+            ui.queued_action = Some(ui::UiAction::Map);
         }
     }
     let walk = std::env::var("AITOWN_SCREENSHOT_WALK").unwrap_or_default();

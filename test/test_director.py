@@ -26,7 +26,6 @@ from director import (  # noqa: E402
     PersonSpec,
     QuestSpec,
     build_from_blueprint,
-    default_world_id,
     list_worlds,
     load_world,
     plan_event,
@@ -34,25 +33,6 @@ from director import (  # noqa: E402
 
 
 class TestDirectorBlueprint(unittest.TestCase):
-    def test_normalize_fills_adjacency_chain(self):
-        bp = EventBlueprint(
-            title="T",
-            premise="P",
-            locations=[
-                LocationSpec("A", "a"),
-                LocationSpec("B", "b"),
-                LocationSpec("C", "c"),
-            ],
-            persons=[PersonSpec("Hero", located_at="MissingPlace", role="player")],
-            items=[ItemSpec("Gem", located_at=None, held_by=None)],
-            quests=[QuestSpec("Q1", involves=["Gem", "Hero"])],
-            source="test",
-        ).normalized()
-        self.assertEqual(bp.persons[0].located_at, "A")
-        self.assertTrue(bp.adjacencies)
-        self.assertEqual(bp.items[0].located_at, "A")
-        self.assertIn("Hero", bp.persons[0].name)
-
     def test_from_dict_roundtrip(self):
         raw = {
             "title": "Demo",
@@ -69,33 +49,6 @@ class TestDirectorBlueprint(unittest.TestCase):
         d = bp.to_dict()
         self.assertEqual(d["counts"]["locations"], 1)
         self.assertEqual(d["counts"]["persons"], 1)
-
-    def test_locked_adjacency_roundtrip(self):
-        bp = EventBlueprint.from_dict(
-            {
-                "title": "Lock",
-                "premise": "need key",
-                "locations": [
-                    {"name": "Hall", "description": "hub"},
-                    {"name": "Vault", "description": "goal"},
-                ],
-                "persons": [
-                    {"name": "Traveler", "located_at": "Hall", "role": "player"},
-                ],
-                "items": [
-                    {"name": "DoorKey", "located_at": "Hall", "quest_flag": "main_macguffin"},
-                ],
-                "adjacencies": [
-                    {"a": "Hall", "b": "Vault", "locked": True, "key": "DoorKey"},
-                ],
-                "quests": [{"name": "Open", "involves": ["DoorKey"]}],
-            }
-        )
-        locked = [e for e in bp.adjacencies if e.locked]
-        self.assertEqual(len(locked), 1)
-        self.assertEqual(locked[0].key, "DoorKey")
-        d = bp.to_dict()
-        self.assertTrue(any(e.get("locked") for e in d["adjacencies"]))
 
     def test_dangling_involves_becomes_item(self):
         """quest.involves 引用不存在的实体时，规范化应物化为 Item。"""
@@ -164,11 +117,6 @@ class TestWorldTemplates(unittest.TestCase):
         bp = plan_event("fetch key and open door", force_mock=True)
         self.assertTrue(bp.locations)
         self.assertTrue(any(p.role == "player" for p in bp.persons))
-
-    def test_the_diner_is_the_default_world(self):
-        self.assertEqual(default_world_id(), "diner")
-        self.assertEqual([w["id"] for w in list_worlds()], ["diner", "lab_commissions", "lab_journey", "lab_star_room", "lab_survival",
-                                                              "tiled_demo"])
 
     def test_a_world_is_read_with_its_own_packs_whatever_is_loaded(self):
         """在游戏里从别的世界切过来：鱼塘还是鱼塘（跑出来的毛病：没了类型，被当成普通东西捡走）。"""

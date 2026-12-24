@@ -33,7 +33,11 @@ def release_all(world, person: str) -> None:
 
 
 def witnesses(world, actor: str) -> List[str]:
-    """看得见 actor 的人（不算他自己）。"""
+    """看得见 actor 的人（不算他自己）。actor 隐身（stealth.py）：谁也看不见。"""
+    from stealth import hidden
+
+    if actor in hidden(world):
+        return []
     try:
         from spatial import people_near
 
@@ -42,7 +46,7 @@ def witnesses(world, actor: str) -> List[str]:
         rows = world.run_query(
             """
             MATCH (:Person {name: $a})-[:LOCATED_AT]->(l:Location)<-[:LOCATED_AT]-(p:Person)
-            WHERE p.name <> $a AND coalesce(p.dead, false) = false
+            WHERE p.name <> $a AND coalesce(p.dead, false) = false AND coalesce(p.invisible, false) = false
             RETURN p.name AS n
             """,
             a=actor,

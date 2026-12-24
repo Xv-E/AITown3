@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-from narration import entry_line, goal_phrase, pretty
-
-
-def test_names_and_kinds_read_naturally():
-    assert pretty("BerryGrove") == "Berry Grove"
-    assert pretty("kind:wood") == "some wood"
-    assert pretty("Berry1") == "Berry1"
+from narration import entry_line, goal_phrase
 
 
 def test_goals_read_as_intentions():

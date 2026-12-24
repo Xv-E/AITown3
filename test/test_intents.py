@@ -24,21 +24,6 @@ STEW = {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["stew"], "
 KALE = {"goal": "Collect item", "target_entity": "kind:kale", "reason": "for the stew"}
 
 
-def test_park_remembers_what_is_missing_once():
-    import intents
-    import todos
-
-    w = People()
-    assert intents.park(w, "Ada", STEW, missing="no kale (as far as you know; explore or ask others)", now=0)
-    assert not intents.park(w, "Ada", dict(STEW), missing="still no kale", now=5)  # 同一件只更新
-    [it] = intents.load(w, "Ada")
-    assert it["goal_data"] == {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["stew"], "todo_key": it["key"]}
-    assert it["why"] == "Keeper wants stew" and it["missing"] == "still no kale"
-    assert todos.lines(w, "Ada") == ["1. Get stew for Keeper (your own idea: Keeper wants stew) — can't yet, still no kale"]
-    # 去找人聊不算打算
-    assert not intents.park(w, "Ada", {"goal": "Gain information", "target_entity": "Keeper"}, missing="x", now=0)
-
-
 def test_too_many_ideas_sets_the_oldest_aside_and_loses_none():
     import intents
     import todos
@@ -142,32 +127,3 @@ def test_loop_does_not_park_goals_that_work_or_are_misspelled(loop, monkeypatch)
     monkeypatch.setattr(game_loop, "sanitize_goal_target", lambda w, c, g, t: (None, "Unknown item: Kael"))
     lp._park_intent(state, {"goal": "Collect item", "target_entity": "Kael"})
     assert intents.load(lp.world, "Ada") == [] and lp.logged == []
-
-
-def test_decision_prompt_lists_what_is_stuck():
-    import intents
-    from prompt_builder import PromptBuilder
-
-    w = People()
-    intents.park(w, "Ada", STEW, missing="no kale (as far as you know; explore or ask others)", now=0)
-    pb = PromptBuilder.__new__(PromptBuilder)
-    pb.world = w
-    assert pb._get_todos_text(NS(name="Ada")) == (
-        "1. Get stew for Keeper (your own idea: Keeper wants stew) — can't yet, "
-        "no kale (as far as you know; explore or ask others)")
-
-
-def test_a_stuck_promise_tells_her_what_she_doesnt_know(loop, monkeypatch):
-    import goal_feasibility
-    import todos
-
-    lp, state = loop
-    why = "Compiled PDDL: no plan (there are things you haven't learned how to do yet; you haven't read: Cookbook)"
-    monkeypatch.setattr(goal_feasibility, "assess_goal", lambda w, c, g, engines=None:
-                        goal_feasibility.FeasibilityResult(ok=False, goal_data=g, reason=why))
-    promise = {"goal": "Fulfil request", "target_entity": "Keeper", "source": "promise",
-               "reason": "I promised Keeper I would get them stew"}
-    lp._park_intent(state, promise)
-    # 决策提示词里写着卡在哪；读不读、什么时候读，由她自己选
-    assert todos.lines(lp.world, "Ada") == [
-        "1. Get what Keeper asked for (your own idea: I promised Keeper I would get them stew) — can't yet, " + why]

@@ -1205,6 +1205,7 @@ def people_near(
         MATCH (p:Person)-[:LOCATED_AT]->(l:Location)
         WHERE (l.name IN $places OR l.area_x IS NULL OR l.area_y IS NULL)
           AND p.name <> $n AND coalesce(p.dead, false) = false AND coalesce(p.hp, 0) > 0
+          AND coalesce(p.invisible, false) = false
           AND NOT coalesce(p.state, '') IN $hidden
         RETURN DISTINCT p.name AS name ORDER BY name
         """,

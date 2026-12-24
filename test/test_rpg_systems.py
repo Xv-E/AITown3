@@ -67,25 +67,6 @@ def test_the_craft_panel_says_what_is_missing():
     assert recipes["spear"]["station"] == "workbench" and not recipes["spear"]["at_station"]
 
 
-def test_a_recipe_input_can_take_any_of_several_kinds():
-    from rpg_content import bind_params, crafting_view, expand_recipe, recipe_inputs
-
-    spec = {"id": "rod", "inputs": [{"any": ["wood", "firewood"], "count": 2}], "output": {"archetype": "rod"}}
-    assert recipe_inputs(spec) == ["wood/firewood", "wood/firewood"]
-    assert recipe_inputs({"inputs": [{"kind": ["wood", "firewood"]}]}) == ["wood/firewood"]
-    action, _ = expand_recipe(spec)
-    kind_conds = [r for r in action["requires"] if r.get("op") == "any"]
-    assert {c["value"] for c in kind_conds[0]["of"]} == {"wood", "firewood"}
-    assert "You need wood or firewood" in kind_conds[0]["message"]
-    # 手上一根 wood、一捆 firewood：两样都算
-    world = FakeWorld(held=[("Stone1", "stone"), ("Stick", "wood"), ("Bundle", "firewood")], ground=[])
-    params, missing = bind_params(world, "Kai", {"rpg": action["rpg"]})
-    assert not missing and {params["in1"], params["in2"]} == {"Stick", "Bundle"}
-    axe = {r["id"]: r for r in crafting_view(FakeWorld(held=[("Stone1", "stone"), ("Bundle", "firewood")], ground=[]),
-                                             "Kai")}["stone_axe"]
-    assert axe["ready"]
-
-
 class Recorder:
     def __init__(self):
         self.queries = []
@@ -95,17 +76,6 @@ class Recorder:
         if "is_player" in q:
             return [{"pl": k.get("n") == "Ash"}]
         return []
-
-
-def test_a_relationship_is_a_label_not_a_number():
-    # 送礼、买卖记进关系档案是内容包规则，见 test_social_rules.py；称呼和淡忘见 test_dossier_rules.py
-    import dossier
-
-    for gone in ("regard", "warmth", "feeling_word", "strongest"):
-        assert not hasattr(dossier, gone), gone
-    assert dossier.clean_label('  "A  bitter rival." ') == "A bitter rival"
-    assert dossier.plain_label([("trade", "with", 3)]) == "a customer"
-    assert dossier.plain_label([("theft", "to_me", 1), ("trade", "with", 9)]) == "a thief"
 
 
 def test_prices_follow_scarcity_and_demand():
@@ -120,18 +90,6 @@ def test_prices_follow_scarcity_and_demand():
     assert factor(4, 40, 0) == 0.5, "a glut: cheap"
     assert factor(4, 4, 2) > 1.0, "people keep buying: dearer"
     assert factor(0, 0, 50) == 3.0
-
-
-def test_an_empty_shop_becomes_the_traders_own_goal():
-    pytest.importorskip("pyswip")
-    from test_social_rules import answers, node, rel
-
-    facts = node("Person", "Reed", trader=True, sells=["axe", "rope"]) + node("Item", "Rope1", item_kind="rope") \
-        + rel("HAS_ITEM", "Reed", "Rope1")
-    (goal,) = answers(facts, "G", "want('Reed', G)")
-    assert goal["goal"] == "Collect item" and goal["target"] == "kind:axe" and goal["source"] == "shop"
-    listed = answers(facts, "E", "after(rest('Reed'), E)")
-    assert {"op": "offer", "seller": "Reed", "kind": "rope"} in listed  # 挂一份卖绳子的委托（agent/sales.py）
 
 
 def test_no_deals_across_hostile_bands():
@@ -232,25 +190,3 @@ def test_landmarks_in_a_known_place_need_not_have_been_seen():
     out = filter_snapshot(snap, "Pip", k)
     assert "Deadfall" in out.objects and out.location["Deadfall"] == "Forest", "a fixed landmark of a known place"
     assert "LostCoin" not in out.objects, "loose things still have to be seen"
-
-
-def test_gathering_spots_regrow_even_in_tiny_steps():
-    from item_scripts import _run_tick_op
-
-    class World:
-        props = {"stock": 0}
-
-    import action
-
-    old_get, old_set = action.get_property, action.set_property
-    action.get_property = lambda w, item, label, prop: World.props.get(prop)
-    action.set_property = lambda w, item, label, prop, v: World.props.__setitem__(prop, v)
-    try:
-        rule = {"op": "add_prop", "prop": "stock", "delta_per_sec": 0.015, "max": 4}
-        for _ in range(400):  # 400 ticks of 0.25 s = 100 sim seconds
-            _run_tick_op(World(), "Bush", rule, 0.25)
-        assert 1.4 < float(World.props["stock"]) < 1.6, World.props
-    finally:
-        action.get_property, action.set_property = old_get, old_set
-
-

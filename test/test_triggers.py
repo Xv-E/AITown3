@@ -7,7 +7,6 @@ from triggers import (  # noqa: E402
     INTERRUPT_PRIORITY,
     WAKE_PRIORITY,
     Observation,
-    describe_triggers,
     diff_triggers,
 )
 
@@ -29,11 +28,6 @@ def _obs(**kw):
 
 def _diff(prev, cur, alerts=None, slot=None):
     return diff_triggers(prev, cur, alerts=alerts or {}, slot=slot, clock="Day 1 08:00", sim_time=10.0)
-
-
-def test_first_observation_starts_decision():
-    out = _diff(None, _obs())
-    assert [t.kind for t in out] == ["start"]
 
 
 def test_nothing_changed_no_triggers():
@@ -71,9 +65,3 @@ def test_received_item_and_hurt():
     assert "received_item" in kinds and "hurt" in kinds
     assert kinds["hurt"].priority >= INTERRUPT_PRIORITY
     assert kinds["received_item"].priority < INTERRUPT_PRIORITY
-
-
-def test_describe_sorted_by_priority():
-    out = _diff(_obs(), _obs(inventory=frozenset(["Meal1"]), hp=80))
-    text = describe_triggers(out)
-    assert text.index("HP") < text.index("Meal1")

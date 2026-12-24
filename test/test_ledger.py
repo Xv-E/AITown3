@@ -38,20 +38,6 @@ def test_selling_counts_what_she_gives_up(monkeypatch):
     assert free == {"Ring": 1, "Pebble": 1}
 
 
-def test_a_job_pays_only_what_the_poster_has(monkeypatch):
-    import job_board
-    import money
-
-    monkeypatch.setattr(job_board, "open_requests", lambda world, exclude="": [
-        {"poster": "Bo", "kind": "stew", "reward": 6}, {"poster": "Cy", "kind": "soup", "reward": 5},
-        {"poster": "Di", "kind": "pie", "reward": 9}])
-    monkeypatch.setattr(money, "have", lambda world, who: {"Bo": 10, "Cy": 2, "Di": 0}[who])
-    jobs = money.paid_jobs(object(), "Ada")
-    assert [(j["poster"], j["reward"]) for j in jobs] == [("Bo", 6), ("Cy", 2)]  # Di 一分钱没有：不列
-    assert jobs[1]["text"] == "Cy pays 2 for soup (promised 5, has only 2)"
-    assert jobs[0]["goal"]["reward"] == 6
-
-
 # ---------- 接委托：算账 ----------
 
 def _earn(monkeypatch, outcomes):

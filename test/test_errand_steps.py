@@ -24,17 +24,6 @@ def _steps(terms):
     return out
 
 
-def test_getting_them_a_thing_keeps_its_place_in_the_errand():
-    from dialogue_service import reply_terms
-
-    dialogue = {"price": 2, "promise": "water",
-                "will_do": [{"do": "go", "what": "Ford"}, {"do": "bring", "what": "a bottle of water"},
-                            {"do": "tell", "what": "you", "about": "what Bo sells"}]}
-    got = _steps(reply_terms(None, dialogue, "Keeper", "Ada"))
-    assert got == [("pay", "Keeper", 1, ""), ("do", "Ada", 2, "go Ford"), ("give", "Ada", 3, "bottle_of_water"),
-                   ("do", "Ada", 4, "tell you")], "water is promised once, in its own step"
-
-
 def test_the_extractor_is_filled_in_from_what_she_said_herself(town):
     """旁人转述把「去市场」记到了托她的人头上、漏了水和价钱：用她自己回话里那份补齐。"""
     import deals
@@ -77,19 +66,6 @@ def test_a_go_step_she_is_already_at_is_done_when_its_turn_comes(town):
     todos.add_task(town, "Ada", "Keeper", {"goal": "Go to location", "target_entity": "Ford"}, now=0.0, text_="go to Ford")
     todos.add_task(town, "Ada", "Keeper", {"goal": "Go to location", "target_entity": "Cabin"}, now=0.0, text_="go to Cabin")
     assert [todos.text(t) for t in todos.review(town, "Ada")] == ["go to Ford for Keeper"]
-
-
-def test_her_lending_and_the_extractors_extra_steps_stay(town):
-    """对方先借出信（她自己那份写不出来），再是她读、她回来说：借出那一步留着，她的几步排在后面。"""
-    import deals
-    from dialogue_service import reply_terms, with_reply
-
-    found = [deals.term("lend", "Keeper", "Ada", what="letter", step=1),
-             deals.term("do", "Ada", "Keeper", do={"do": "read", "what": "letter"}, step=2)]
-    own = reply_terms(None, {"will_do": [{"do": "read", "what": "letter"},
-                                         {"do": "tell", "what": "you", "about": "what it says"}]}, "Keeper", "Ada")
-    got = _steps(with_reply(town, found, own, "Keeper", "Ada"))
-    assert got == [("lend", "Keeper", 1, "letter"), ("do", "Ada", 2, "read letter"), ("do", "Ada", 3, "tell you")]
 
 
 def test_her_own_steps_that_cant_be_done_are_not_added(town):

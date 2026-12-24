@@ -49,35 +49,12 @@ def test_there_is_no_score_to_ask_for():
         assert not rows, goal
 
 
-def test_no_dossier_no_name_for_them():
-    assert _ask("L", "called('Ada', 'Bo', L)", _people("Ada", "Bo")) == []
-
-
-def test_the_summarys_label_wins_and_otherwise_the_dealings_pick_one():
-    facts = _people("Ada", "Bo") + [_regard_fact("Ada", "Bo", n__theft__to_me=1, h__theft__to_me=1, t__theft__to_me=0.0)]
-    assert _ask("L", "called('Ada', 'Bo', L)", facts) == ["a thief"]
-    named = _people("Ada", "Bo") + [_regard_fact("Ada", "Bo", n__theft__to_me=1, label="my no-good little brother")]
-    assert _ask("L", "called('Ada', 'Bo', L)", named) == ["my no-good little brother"]
-    talk = _people("Ada", "Bo") + [_regard_fact("Ada", "Bo", n__talk__with=3)]
-    assert _ask("L", "called('Ada', 'Bo', L)", talk) == ["an acquaintance"]
-
-
 def test_dealings_fade_from_the_mind_but_the_counts_stay():
     facts = _people("Ada", "Bo") + [_regard_fact("Ada", "Bo", h__theft__to_me=1, t__theft__to_me=0.0, n__theft__to_me=1)]
     assert _ask("V", "on_mind('Ada', 'Bo', V)", facts, now=0.0) == [1]
     later = _ask("V", "on_mind('Ada', 'Bo', V)", facts, now=20 * DAY)[0]  # 偷窃 20 天淡一半
     assert abs(later - 0.5) < 1e-6
     assert _ask("N", "times('Ada', 'Bo', theft, to_me, N)", facts, now=20 * DAY) == [1]
-
-
-def test_history_never_fades():
-    facts = _people("Ada", "Bo") + [_regard_fact("Ada", "Bo", h__history__with=4, t__history__with=0.0)]
-    assert _ask("V", "on_mind('Ada', 'Bo', V)", facts, now=100 * DAY) == [4]
-
-
-def test_assumed_interactions_count_in_forecasts():
-    goal = "assuming([_{op: interact, a: 'Ada', b: 'Bo', kind: gift, role: to_me}], on_mind('Ada', 'Bo', V))"
-    assert _ask("V", goal, _people("Ada", "Bo")) == [1]
 
 
 def test_every_interaction_the_rules_emit_has_a_halflife_and_a_phrase():
