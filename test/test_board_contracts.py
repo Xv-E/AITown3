@@ -160,3 +160,105 @@ def test_old_request_nodes_become_contracts(board):
     got = sorted((c["from"], c["to"], c["status"], json.loads(c["data"]).get("pay")) for c in contracts_of(board))
     # r3 是对话里答应的：她身上本来就记着一条，不重复
     assert got == [("Oren", "", "open", 4), ("Pip", "Ada", "done", 2)]
+
+
+def test_when_a_request_comes_down_those_still_looking_stop_too(board):
+    """跑出来的：Milo 的悬赏撤了，Pell 和 Osric 还在替他找。没接下那张、只是记在心里的，也一起作废。"""
+    import intents
+    import job_board
+    import todos
+
+    job_board.post(board, "Oren", "water", at=0)
+    want = {"goal": "Fulfil request", "target_entity": "Oren"}
+    intents.park(board, "Ada", dict(want, args=["Water"]), missing="no water", now=1)
+    intents.park(board, "Lin", dict(want, args=["canned"]), missing="no cans", now=1)
+    intents.park(board, "Pip", {"goal": "Collect item", "target_entity": "kind:water"}, missing="no water", now=1)
+    job_board.tidy(board, now=2)
+    assert len(todos.load(board, "Ada")) == 1, "still up: she keeps looking"
+    job_board.tidy(board, now=job_board.EXPIRE_AFTER + 1)
+    assert todos.load(board, "Ada") == []
+    assert ("Ada", "Ada", "cancelled") in _status(board)
+    assert len(todos.load(board, "Lin")) == 1, "something else for him"
+    assert len(todos.load(board, "Pip")) == 1, "for himself"
+
+
+# ---------- 一张只能一个人接 ----------
+
+WANT = {"goal": "Fulfil request", "target_entity": "Oren"}
+
+
+def test_only_one_can_take_a_request(board):
+    """A 接下了，B 接不了，也不会变成一条没有酬劳的承诺；A 放回去了 B 才能接。"""
+    import job_board
+    import money
+    import todos
+
+    job_board.post(board, "Oren", "water", at=0)
+    assert job_board.taken_from(board, "Bo", "Oren", "water") == ""
+    mine = todos.add_goal(board, "Ada", WANT, now=1)
+    assert mine["pay"] == 4 and job_board.taken_from(board, "Ada", "Oren", "water") == ""
+    for goal in (WANT, dict(WANT, args=["kind:water"])):
+        assert todos.add_goal(board, "Bo", goal, now=2) is None
+    assert todos.load(board, "Bo") == [] and _status(board) == [("Oren", "Ada", "open")]
+    assert job_board.taken_from(board, "Bo", "Oren", "water") == job_board.taken_from(board, "Bo", "Oren") == "Ada"
+    assert money.paid_jobs(board, "Bo") == [], "no way to earn either"
+    job_board.put_back(board, "Ada", mine["cid"])
+    assert todos.add_goal(board, "Bo", WANT, now=3)["pay"] == 4
+
+
+def test_the_other_request_of_the_same_person_can_still_be_taken(board):
+    import job_board
+    import todos
+
+    job_board.post(board, "Oren", "water", at=0)
+    job_board.post(board, "Oren", "canned", at=0)
+    todos.add(board, "Ada", "Oren", "water", now=1)
+    assert todos.add_goal(board, "Bo", WANT, now=2)["kind"] == "canned"
+
+
+def test_those_still_thinking_about_it_stop_once_it_is_taken(board):
+    import intents
+    import job_board
+    import todos
+
+    job_board.post(board, "Oren", "water", at=0)
+    for who in ("Ada", "Bo"):
+        intents.park(board, who, dict(WANT, args=["Water"]), missing="no water", now=1)
+    todos.add_goal(board, "Ada", WANT, now=2)
+    assert todos.load(board, "Bo") == [] and len(todos.load(board, "Ada")) == 2
+
+
+def test_what_was_promised_face_to_face_stays_but_only_who_brought_it_did_it(board):
+    """Bo 当面答应过 Oren，Ada 接了委托先送到：Ada 办成、拿钱；Bo 那条不用办了，不算他办成，也没有酬劳。"""
+    import job_board
+    import todos
+
+    job_board.post(board, "Oren", "water", at=0)
+    todos.add(board, "Ada", "Oren", "water", now=1)
+    assert todos.add(board, "Bo", "Oren", "water", now=2, source="promise")
+    assert job_board.taken_from(board, "Bo", "Oren", "water") == "", "he gave his word: he may go on with it"
+    job_board.on_give(board, "Ada", "Oren", "Water")
+    board.give("Oren", "Water")
+    assert todos.review(board, "Bo") == [] and todos.not_needed(board, "Ada") == []
+    [t] = todos.not_needed(board, "Bo")
+    assert t["note"] == "got it another way" and todos.load(board, "Bo") == []
+    [done] = todos.review(board, "Ada")
+    todos.settle(board, "Ada", done, "kept")
+    assert board.paid == [("Oren", "Ada", 4)]
+    assert ("Oren", "Bo", "withdrawn") in _status(board)
+
+
+def test_she_is_told_who_took_it(board):
+    from types import SimpleNamespace as NS
+
+    import job_board
+    import todos
+    from game_loop import GameLoop
+
+    lp = GameLoop.__new__(GameLoop)
+    lp.world, lp.verbose = board, False
+    job_board.post(board, "Oren", "water", at=0)
+    state = NS(agent=NS(name="Bo"))
+    assert lp._already_taken(state, WANT) == ""
+    todos.add(board, "Ada", "Oren", "water", now=1)
+    assert lp._unasked(state, WANT).startswith("Ada has already taken on Oren's request")

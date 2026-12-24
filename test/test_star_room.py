@@ -315,6 +315,19 @@ def test_a_winch_already_turned_is_done_not_stuck(nora):
     assert done()
 
 
+def test_a_turned_winch_is_done_however_the_wish_was_worded(nora):
+    """跑出来的：清单上写的是 "turn the winch"，机关的动作叫 turn，对不上，转完了还一直想再转。"""
+    import intents
+    from goal_feasibility import assess_goal
+
+    wish = {"goal": "Interact with", "target_entity": "OldWinch", "interact_action": "turn the winch"}
+    assert intents.park(nora, "Nora", wish, missing="?", now=1)
+    assert not assess_goal(nora, "Nora", wish, skip_plan=True).already_satisfied
+    nora.run_query("MATCH (d:Item {name: 'LampDoor'}) SET d.locked = false")
+    _, _, said = intents.resume(nora, "Nora", lambda g: assess_goal(nora, "Nora", g), now=2)
+    assert [s["outcome"] for s in said] == ["done"] and not intents.load(nora, "Nora")
+
+
 def test_who_points_to_someone_says_so_when_they_dont_know_where_they_are(nora):
     import leads
 

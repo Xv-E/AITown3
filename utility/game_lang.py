@@ -100,6 +100,12 @@ def glossary(lang: str | None = None) -> Dict[str, str]:
     return {k: v for k, v in table.items() if "{}" not in k and len(k) <= 24 and _ID_RE.match(k) and k[0].isupper()}
 
 
+def display_names(*ids: str) -> set[str]:
+    """What people call these things in the language being played (empty in English)."""
+    table = tables()
+    return {table[i] for i in ids if table.get(i)}
+
+
 def prompt_rule(lang: str | None = None) -> str:
     """The note every model call gets when the game is not in English ('' in English)."""
     lang = lang or current()

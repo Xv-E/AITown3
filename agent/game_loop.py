@@ -188,6 +188,7 @@ class AgentState:
     plan_engine: str = ""
     plan_outline: List[str] = field(default_factory=list)  # 计划只排到走到远处时：到了以后大致做什么
     plan_error: Optional[str] = None
+    plan_from: Any = None  # (这份计划, 刚开始时目标成了没有, 各有几件)：半路上成了就不接着做；不存档
     # 持续时钟字段
     sim_busy_until: float = 0.0
     pending_action: Optional[PendingAction] = None
@@ -728,6 +729,17 @@ class GameLoop:
             self._log(state, "todo", f"Done: {todos.text(t)}")
             self._remember_todo(name, t, todos.memory_note(t, done=True))
             self._settle(state, t, "kept")
+        try:
+            gone = todos.not_needed(self.world, name)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] todos {name}: {e}")
+            return
+        for t in gone:
+            self._log(state, "todo", f"No longer needed: {todos.text(t)} ({t['for']} got it another way)")
+            if self.memory is not None:
+                self._remember_todo(name, t, f"{t['for']} got the {t.get('what') or t.get('kind')} another way, "
+                                             "so I didn't need to bring it.")
 
     def _sync_shifts(self, state: AgentState) -> Dict[str, List[Dict[str, Any]]]:
         """日程上的班进清单（用大模型的人）：快开工记上，到岗记几点到的，收工时没去的记一笔（日志 + 记忆）。
@@ -1040,10 +1052,30 @@ class GameLoop:
             out.append(said.split(": ", 1)[1] if ": " in said else said)  # "Keeper said to you at Yard: ..."
         return out
 
+    def _already_taken(self, state: AgentState, goal: Dict[str, Any]) -> str:
+        """这张委托别人已经接了（一张只能一个人接）：返回告诉她的话，还能接就是 ""。"""
+        import job_board
+
+        poster, args = str(goal.get("target_entity") or ""), goal.get("args") or []
+        if not poster:
+            return ""
+        what = str(args[0]) if args else ""
+        try:
+            taker = job_board.taken_from(self.world, state.agent.name, poster, what)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] taken {state.agent.name}: {e}")
+            return ""
+        thing = f" for {what.removeprefix('kind:')}" if what else ""
+        return f"{taker} has already taken on {poster}'s request{thing}; only one person can take a request on." if taker else ""
+
     def _unasked(self, state: AgentState, goal: Dict[str, Any]) -> str:
-        """大模型选了 Fulfil request、点名要送的东西对方没要过：返回告诉她的话（没问题就是 ""）。"""
+        """大模型选了 Fulfil request，可那张委托别人已经接了，或者点名要送的东西对方没要过：返回告诉她的话（没问题就是 ""）。"""
         if str(goal.get("goal") or goal.get("final_goal") or "") != "Fulfil request":
             return ""
+        taken = self._already_taken(state, goal)
+        if taken:
+            return taken
         args = goal.get("args") or []
         target = str(goal.get("target_entity") or "")
         if not args or not target:
@@ -1140,7 +1172,8 @@ class GameLoop:
             state.replan_reason = state.plan_error = "Nobody to ask"
             state.status = "failed"
             return None
-        asking.set_topic(self.world, name, other, f"get me {kind or 'something'}", now=self.sim_time,
+        words = f"get me {kind or 'something'}" if asking.is_thing(goal_json) else f"help with {kind}"
+        asking.set_topic(self.world, name, other, words, now=self.sim_time,
                          ask=goal_json, kind=kind)
         state.current_plan[state.plan_index] = (act("converse"), [name, other, here])
         return self._start_next_step(state, instant=instant)
@@ -1175,15 +1208,22 @@ class GameLoop:
                 self._log(state, "decision", f"Didn't get to talk with {other} about: {got['topic']}")
             return
         kind = got["kind"] or "it"
-        deal_id = asking.deal_from_talk(self.world, name, other, got["kind"], since=float(about.get("since") or 0))
+        deal_id = asking.deal_from_talk(self.world, name, other, got["kind"], since=float(about.get("since") or 0),
+                                        goal=got["ask"])
         if deal_id:
             state.made_deals[(other, got["ask"])] = deal_id
             self._log(state, "todo", f"{other} agreed to get you {kind}")
             self._link_deal(state, deal_id)
             return
-        import stacks
+        import contract_types
+        import purpose
 
-        if got["kind"] and stacks.held_any(self.world, name, got["kind"]) > 0:
+        asked = contract_types.parse_goal(got["ask"])
+        if asking.lent(self.world, name, asked):  # 肯借：照"去跟主人拿"重新排
+            state.asked_no[(other, got["ask"])] = f"{other} lets you use {kind}: get it from them"
+            self._log(state, "todo", f"{other} agreed to let you use {kind}")
+            return
+        if asked and all(purpose.believes(self.world, name, c) for c in asked):
             nxt = (state.current_plan or [])[state.plan_index:state.plan_index + 1]
             if nxt and nxt[0][0] == "await_deal" and list(nxt[0][1])[1:3] == [other, got["ask"]]:
                 state.current_plan.pop(state.plan_index)  # 当场就给了：不用等
@@ -1319,6 +1359,54 @@ class GameLoop:
         state.decision_cooldown_until = self.sim_time + self.decision_cooldown
         state.replan_reason = None
         self._sync_quest_ui(state)
+
+    def _goal_came_through(self, state: AgentState) -> bool:
+        """这份计划要的结果，半路上已经有了（东西有人送来了）：剩下的步骤白做。
+        从计划开始时算起：那时候就成立的不算。清单上的按清单上现在写的目标看（约定里要几件会变）。"""
+        import purpose
+        import todos
+
+        plan, goal = state.current_plan, dict(state.last_goal or {})
+        if not plan or goal.get("goal") not in purpose.RESULTS + purpose.STEPS:
+            return False
+        name = state.agent.name
+        try:
+            if goal["goal"] in purpose.STEPS:  # 跟着线索去问、去看：想弄成的事已经成了，就不用去了
+                if state.plan_from is None or state.plan_from[0] is not plan:
+                    state.plan_from = (plan, purpose.clue_for(self.world, name, goal))
+                    return False
+                return bool(state.plan_from[1]) and not self._is_player(state) \
+                    and purpose.settled(self.world, name, state.plan_from[1])
+            if self._is_player(state):
+                return False
+            key = str(goal.get("todo_key") or "")
+            mine = next((t for t in todos.load(self.world, name) if todos.key(t) == key), None) if key else None
+            if mine is not None and mine.get("goal") and not goal.get("prep"):  # 先备好的那步：目标是到自己手上
+                goal = dict(mine["goal"])
+            if state.plan_from is None or state.plan_from[0] is not plan:
+                before = purpose.had(self.world, name, goal)
+                state.plan_from = (plan, purpose.reached(self.world, name, goal, before), before)
+                return False
+            _, already, before = state.plan_from
+            return not already and purpose.reached(self.world, name, goal, before)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] came through {name}: {e}")
+            return False
+
+    def _stop_no_need(self, state: AgentState) -> None:
+        """要的已经有了：剩下的步骤不做，去托人的话也不用说了；照办成了收尾。"""
+        import asking
+
+        name = state.agent.name
+        self._log(state, "todo", f"No need to go on: {_goal_text(state.last_goal)} (it has already come through)")
+        if (asking.topic_of(self.world, name) or {}).get("ask"):
+            asking.clear_topic(self.world, name)
+        state.waiting_for = None
+        self._drop_done_intent(state)
+        self._end_bridge(state, done=True)
+        self._settle_done_todos(state)
+        self._plan_finished(state, f"No need any more: what you wanted from it has already come about ({_goal_text(state.last_goal)}).")
 
     def _todo_withdrawn(self, state: AgentState) -> bool:
         """她正替清单上的一条办着，那条却被撤了（约定作废、托她的人不要了）：计划停下，不接着做（别白交东西）。"""
@@ -1611,7 +1699,7 @@ class GameLoop:
 
         def attempt(goals: List[Dict[str, Any]], deeper: bool) -> Any:
             for goal in goals:
-                key = (goal["goal"], goal["target_entity"], str(goal.get("args")))
+                key = (goal["goal"], goal["target_entity"] or goal.get("ask_from"), str(goal.get("args")))
                 if key in seen:
                     continue
                 seen.append(key)
@@ -1631,7 +1719,10 @@ class GameLoop:
                     return found
             return None
 
-        return attempt(leads.goals(getattr(parked, "gaps", None) or [], LEADS_TRIED), True)
+        gaps = getattr(parked, "gaps", None) or []
+        if self._rule_based(state):  # 没有大模型就没有人能答应：不去托，照旧打听
+            gaps = [g for g in gaps if g.get("kind") != "helper"]
+        return attempt(leads.goals(gaps, LEADS_TRIED), True)
 
     def _picked_lead(self, state: AgentState, picked: Any) -> Any:
         """大模型这拍选的，正好是清单上哪件卡住的事列出来的一条路：挂到那件下面，办完了接着做那件。"""
@@ -1647,6 +1738,13 @@ class GameLoop:
                     continue
                 for goal in leads.goals(it["gaps"]):
                     if leads.same_step(goal, picked.goal_data):
+                        if goal.get("ask_from"):  # 去托人：按托人那样走，答应了才会等他
+                            from goal_feasibility import assess_goal
+
+                            res = assess_goal(self.world, state.agent.name, goal, engines=self.plan_engines)
+                            if not (res.ok and res.plan):
+                                continue
+                            picked = res
                         if goal.get("about"):  # 去打听的：问的是什么跟着线索走，话怎么说由她
                             picked.goal_data = dict(goal, **{k: v for k, v in picked.goal_data.items() if v})
                         return self._bridge(state, it["goal_data"], picked)
@@ -2308,6 +2406,9 @@ class GameLoop:
         if state.plan_index > 0 and self._todo_withdrawn(state):
             return None
         action_name, args = state.current_plan[state.plan_index]
+        if action_name != "await_deal" and self._goal_came_through(state):
+            self._stop_no_need(state)
+            return None
         if action_name == "await_deal":
             return self._await_step(state, list(args), instant=instant)
         import asking
@@ -2412,6 +2513,21 @@ class GameLoop:
             return None
         agent = state.agent
         action_name, args = pending.name, pending.args
+        if not pending.travel and self._goal_came_through(state):  # 正要做的时候，要的已经有了
+            state.pending_action = None
+            state.sim_busy_until = 0.0
+            if pending.path:
+                from spatial import end_walk, set_person_cell
+
+                set_person_cell(self.world, agent.name, tuple(pending.path[-1]))
+                end_walk(self.world, agent.name)
+            if action_name == act("converse"):
+                for name in args[:2]:
+                    talker = self.get_agent_state(name)
+                    if talker is not None and talker.engaged_by in args[:2]:
+                        talker.engaged_by, talker.engaged_until = None, 0.0
+            self._stop_no_need(state)
+            return None
         if self.verbose:
             print(
                 f"[EXEC] [{agent.name}] completed {state.plan_index + 1}/"
@@ -4162,7 +4278,7 @@ class GameLoop:
                     "goal": c0.get("goal"),
                     "target_entity": c0.get("target_entity"),
                     "interact_action": c0.get("interact_action"),
-                    **{k: c0[k] for k in ("todo_key", "method", "at_location") if c0.get(k)},
+                    **{k: c0[k] for k in ("todo_key", "method", "at_location", "ask_from") if c0.get(k)},
                     **({"args": list(c0["args"])} if c0.get("args") else {}),
                     **({"conditions": list(c0["conditions"])} if c0.get("conditions") else {}),  # Achieve
                     "reason": c0.get("reason") or "",
@@ -4369,6 +4485,15 @@ class GameLoop:
             picked = by_profile()
         if not self._rule_based(state) and not self._is_player(state):
             picked = self._picked_lead(state, picked)
+
+        if picked is not None and picked.goal_data.get("goal") == "Fulfil request":
+            taken = self._already_taken(state, picked.goal_data)
+            if taken:  # 想的这会儿工夫，别人先接下了
+                from triggers import Trigger
+
+                self._log(state, "todo", taken)
+                self._push_triggers(state, [Trigger("event", "request_taken", taken, STUCK_TRIGGER_PRIORITY, self.sim_time)])
+                picked = None
 
         if picked is None:
             # wait + backoff

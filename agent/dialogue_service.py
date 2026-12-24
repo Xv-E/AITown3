@@ -261,6 +261,11 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     tips = tips_list(data.get("tips"))
     if tips:
         extras["tips"] = tips
+    import saying
+
+    says = saying.parse(data.get("says"))
+    if says:
+        extras["says"] = says
     price = promise_price(data.get("price"))
     if price and (things or deeds):  # 跑腿也有价钱（以前只有答应给东西时才留着，付钱跑腿的价钱丢了）
         extras["price"] = price
@@ -666,7 +671,9 @@ def _build_speaker_utterance_prompt(
     goal = (getattr(agent_a, "goal", "") or "").strip() or "(none set)"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
-    fmt = '{"text":"...","mood":"one word"' + (',"favor":{...}' if favor_block else "") + "}"
+    from saying import NOTE as says_note
+
+    fmt = '{"text":"...","mood":"one word","says":[]' + (',"favor":{...}' if favor_block else "") + "}"
     return f"""{retry}You are {speaker_a} at {location}. You will speak ONE line to {speaker_b}.
 {face_to_face(speaker_b)}
 Profile: {agent_a.personality}; {agent_a.background}; mood={agent_a.mood}
@@ -678,6 +685,7 @@ What you know (do not invent beyond this):
 Memory hints: {hints}
 {DIALOGUE_CRAFT}
 Write one in-character line: greet, confide, tease, apologise, share news, or ask for help. If your goal needs something, say what it means to you, not just what is missing. Speak in {_speech_language()} only. Keep it to one or two short sentences, under {max_chars} characters, and finish the sentence.
+{says_note}
 {favor}Return ONLY JSON: {fmt}
 JSON:"""
 
@@ -799,7 +807,8 @@ def _llm_speaker_utterance(
             said_before = [str(t) for t in EARLIER_LINES(speaker_a, speaker_b)]
     except Exception:  # noqa: BLE001
         said_before = []
-    false_claims = _line_problems(world, speaker_a, speaker_b, [text], said=said_before, knowledge=knowledge_a) if text else []
+    false_claims = _line_problems(world, speaker_a, speaker_b, [text], said=said_before, knowledge=knowledge_a,
+                                  says=_parse_utterance_extras(raw).get("says")) if text else []
     if false_claims:
         text = None
 
@@ -843,6 +852,7 @@ def _llm_speaker_utterance(
     if text:
         text = with_tic(clip_line(text, NPC_LINE_MAX), knowledge_a.verbal_tic)
         extras = _parse_utterance_extras(raw)
+        extras.pop("says", None)  # 只用来核对
         if not favor_block:
             extras.pop("favor", None)
         else:
@@ -1004,12 +1014,16 @@ def claimed_but_not_held(world, speaker: str, text: str) -> List[str]:
 
 
 def _line_problems(
-    world, speaker: str, listener: str, texts: List[str], *, said: List[str], knowledge=None, strict: bool = True
+    world, speaker: str, listener: str, texts: List[str], *, said: List[str], knowledge=None, strict: bool = True,
+    says: Optional[List[Dict[str, Any]]] = None,
 ) -> List[str]:
     """生成的台词哪里不对（空 = 可以用）。健康造谣永远不行；泄密 / 复读 / 说有其实没有 / 当面说"他"
-    只在第一次时退回重写。"""
+    / 问的、说的跟她知道的对不上（says，saying.py）只在第一次时退回重写。"""
     problems = [f"wrong about people's health: {c}" for c in _health_claims(world, " ".join(texts))]
     if strict:
+        import saying
+
+        problems += saying.problems(world, speaker, listener, says or [])
         fake = [w for t in texts for w in claimed_but_not_held(world, speaker, t)]
         if fake:
             problems.append(
@@ -1555,6 +1569,8 @@ def _build_dialogue_prompt(
     favor = f"{favor_block}\n" if favor_block else ""
     # 格式里也得有 favor：只在上面说一句，模型照着格式填就把它漏了，求助落不成任务
     favor_field = ',"favor":null' if favor_block else ""
+    from saying import NOTE as says_note
+
     return f"""{retry}You are {speaker_b} at {location}. Stay in character. Reply in the language the player writes in ({_speech_language()} if unsure).
 {so_far}{'Player (' + speaker_a + ')' if speaker_is_player else speaker_a}: "{safe_msg or '(greets you)'}"
 {face_to_face(speaker_a)}
@@ -1574,7 +1590,8 @@ Memory hints: {hints}
 {limits_block}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","promise":"","price":0,"will_do":[]{favor_field}}}
+{says_note}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","says":[],"promise":"","price":0,"will_do":[]{favor_field}}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
@@ -1871,7 +1888,7 @@ def _llm_dialogue(
 
         claims = _line_problems(
             world, speaker_b, speaker_a, [ln.get("text", "") for ln in npc_lines],
-            said=said_before, knowledge=knowledge, strict=attempt == 1,
+            said=said_before, knowledge=knowledge, strict=attempt == 1, says=parsed.pop("says", None),
         )
         if claims:
             false_claims[:] = claims
@@ -2242,6 +2259,8 @@ def _asked_about(world, asker: str, other: str) -> str:
         import leads
 
         about = asking.topic_of(world, asker) or {}
+        if about.get("to") == other and about.get("ask"):
+            return "\n" + asking.asked_note(world, other, asker, about)
         if about.get("to") != other or not about.get("about"):
             return ""
         return "\n" + leads.answer_note(world, other, asker, str(about["about"]),
@@ -2373,12 +2392,12 @@ def reply_terms(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str,
     # will_do 里点到的东西（{"do":"give"}）按它在差事里的位置办；promise 里另外的才排在最前
     in_seq = [_thing_key(d["what"]) for d in seq if d["do"] in GIVE_VERBS]
     for what in promised_things(dialogue.get("promise")) if things else []:
-        if not any(_same_thing(what, x) for x in in_seq):
+        if not any(_same_thing(what, x, world) for x in in_seq):
             terms.append(deals.term("give", speaker_b, speaker_a, what=what, step=step))
     # 答应做的几件按说的先后一件接一件（第 2 件等第 1 件办成才进待办）
     for i, deed in enumerate(seq):
         terms.append(deed_term(speaker_b, speaker_a, deed, step=step + i, things=things))
-    terms = [t for t in terms if t]
+    terms = merge_terms(world, [t for t in terms if t])
     return terms if len(terms) > (1 if price else 0) else []
 
 
@@ -2387,10 +2406,41 @@ def _thing_key(what: Any) -> str:
     return got[0] if got else ""
 
 
-def _same_thing(a: Any, b: Any) -> bool:
-    """同一样东西的两种说法："water" / "bottle_of_water"（一个是另一个的末尾那个词）。"""
+def _same_thing(a: Any, b: Any, world: Any = None) -> bool:
+    """同一样东西的两种说法："water" / "bottle_of_water"（一个是另一个的末尾那个词）；
+    给了 world 就看它们在世界里是不是同一样（refer.py）。"""
+    import refer
+
     a, b = _thing_key(a), _thing_key(b)
-    return bool(a and b) and (a == b or a.endswith("_" + b) or b.endswith("_" + a))
+    return bool(a and b) and (a == b or a.endswith("_" + b) or b.endswith("_" + a) or refer.same(world, a, b))
+
+
+def merge_terms(world: Any, terms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """一次谈话里，同一个人答应给同一个人的同一样东西只算一条（真要几件的写在 count 里），留先说的那一步。
+    约了不同时候的是两回。做的事只有挨着说了两遍才算重复：去一处、再回到那一处是两步。"""
+    out: List[Dict[str, Any]] = []
+    for t in terms:
+        near = next((x for x in reversed(out) if x["by"] == t["by"] and x["kind"] in ("give", "do")), None)
+        hit = None
+        for x in out:
+            if t["kind"] not in ("give", "do") or any(x.get(k) != t.get(k) for k in ("kind", "by", "for")):
+                continue
+            if t["kind"] == "do":
+                if x is near and x.get("do") == t.get("do"):
+                    hit = x
+            elif not (x.get("at") and t.get("at") and x["at"] != t["at"]) and _same_thing(
+                    x.get("item") or x.get("what"), t.get("item") or t.get("what"), world):
+                hit = x
+        if hit is None:
+            out.append(t)
+            continue
+        hit["step"] = min(int(hit.get("step") or 1), int(t.get("step") or 1))
+        if t["kind"] == "give":
+            hit["count"] = max(int(hit.get("count") or 1), int(t.get("count") or 1))
+        for k, v in t.items():
+            if v and not hit.get(k):
+                hit[k] = v
+    return out
 
 
 def deed_term(by: str, for_whom: str, deed: Dict[str, str], *, step: int, things: bool = True) -> Optional[Dict[str, Any]]:
@@ -2414,12 +2464,13 @@ def _handed_item(world, dialogue: Dict[str, Any], to: str, kind: str) -> str:
     items = [i for i in items if i and not i.startswith("$")]
     if not items:
         return ""
+    from goal_planner import resolve_item_kind
     from job_board import IS_KIND
 
     for item in items:
         rows = world.run_query(
             f"MATCH (i:Item) WHERE i.name IN $names AND {IS_KIND} RETURN count(i) AS n",
-            names=[item], k=kind.strip().lower(),
+            names=[item], k=resolve_item_kind(world, kind),
         ) or []
         if rows and int(rows[0].get("n") or 0) > 0:
             return item
@@ -2460,7 +2511,7 @@ def _make_deal(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_
     import deals
     from combat import now
 
-    terms = [t for t in terms if not (t["kind"] == "do" and _is_player_name(world, t["by"]))]
+    terms = merge_terms(world, [t for t in terms if not (t["kind"] == "do" and _is_player_name(world, t["by"]))])
     _mark_handed(world, dialogue, terms, speaker_a, speaker_b)
     if not any(t["kind"] != "pay" for t in terms):
         return None
@@ -2527,12 +2578,12 @@ def _same_deed(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
     return do == "tell" or _same_thing(dx.get("what"), dy.get("what"))  # 回去说：一笔里只有一回
 
 
-def _same_term(x: Dict[str, Any], y: Dict[str, Any]) -> bool:
+def _same_term(x: Dict[str, Any], y: Dict[str, Any], world: Any = None) -> bool:
     if x["kind"] != y["kind"]:
         return False
     if x["kind"] == "do":
         return _same_deed(x, y)
-    return _same_thing(x.get("what"), y.get("what"))
+    return _same_thing(x.get("what"), y.get("what"), world)
 
 
 def _fetches(t: Dict[str, Any], what: Any) -> bool:
@@ -2574,10 +2625,10 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
 
     anchor = None  # 她回话里前一件在合起来那份里的步数
     for m in mine:
-        hit = next((t for t in hers() if _same_term(t, m)), None)
+        hit = next((t for t in hers() if _same_term(t, m, world)), None)
         if hit is None and m["kind"] == "give":
             stand_in = next((t for t in hers() if _fetches(t, m.get("what")) and not any(
-                _same_term(t, x) for x in mine)), None)
+                _same_term(t, x, world) for x in mine)), None)
             if stand_in is not None:
                 step = int(stand_in.get("step") or 1)
                 stand_in.clear()
@@ -2605,6 +2656,17 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
     return sorted(out, key=lambda t: int(t.get("step") or 1))
 
 
+def _asked_thing(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str) -> str:
+    """speaker_a 这次来跟 speaker_b 要的那样东西：专门来托他弄的（asking.py 的话题），或者开口时求的；没有是 ""。"""
+    import asking
+
+    about = asking.topic_of(world, speaker_a) if world is not None else None
+    if about and about.get("to") == speaker_b and about.get("ask") and asking.is_thing(about["ask"]):
+        return asking.thing_of(about["ask"])
+    favor = dialogue.get("speaker_favor")
+    return str(favor.get("item") or "") if isinstance(favor, dict) else ""
+
+
 def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
     """这次对话里谈成的约定，一律记成约定（deals.py）：谁答应谁、给东西还是做事、借出 / 准拿、要不要钱、
     谁先谁后都写在条款里。像是谈成了什么（或回话填了 promise / will_do），再问一次大模型把整笔条款列出来
@@ -2615,7 +2677,8 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     talk = {**dialogue, "_history": history or []}
     found: List[List[Dict[str, Any]]] = []
     if (dialogue.get("source") == "llm" and os.getenv("AGREEMENT_EXTRACT", "1").strip().lower() not in ("0", "false", "no")
-            and agreements.need_extract(talk, speaker_a, speaker_b)):
+            and agreements.need_extract(talk, speaker_a, speaker_b,
+                                        asked=_asked_thing(world, dialogue, speaker_a, speaker_b))):
         found = agreements.extract(talk, speaker_a, speaker_b, location)
     own = reply_terms(world, dialogue, speaker_a, speaker_b)
     if not found:

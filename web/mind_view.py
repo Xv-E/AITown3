@@ -143,16 +143,68 @@ PROFILE_FIELDS = (
 )
 
 
+def _grouped(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """同一种、同样说明的并成一行（Berry1、Berry2 → Berry ×2）；叠在一起的（钱）按 count 算。
+    looks：客户端照着挑图标的几个词（跟背包里用的一样）。"""
+    from narration import pretty
+
+    out: Dict[tuple, Dict[str, Any]] = {}
+    for r in rows:
+        name = str(r["name"])
+        label = pretty(name.rstrip("0123456789").rstrip("_ -#") or name)
+        row = out.setdefault((label, r["note"]), {
+            "name": label, "count": 0, "note": r["note"],
+            "looks": " ".join(str(x) for x in (name, r.get("kind"), r.get("archetype")) if x)})
+        row["count"] += max(1, int(r.get("count") or 1))
+    return list(out.values())
+
+
+def belongings(world, name: str) -> Dict[str, List[Dict[str, Any]]]:
+    """held：带在身上的（包里的也算），别人的注明是谁的；owned：归他所有的（OWNS），注明现在在哪。
+    两份会重叠：自己的东西带在身上，两边都有。"""
+    from narration import pretty
+
+    held = world.run_query(
+        """
+        MATCH (:Person {name: $n})-[:HAS_ITEM]->(top:Item)
+        MATCH path = (top)-[:CONTAINS*0..3]->(i:Item)
+        RETURN DISTINCT i.name AS name, i.item_kind AS kind, i.archetype AS archetype, i.count AS count, [(o:Person)-[:OWNS]->(i) | o.name][0] AS owner,
+               CASE WHEN length(path) = 0 THEN null ELSE nodes(path)[-2].name END AS box
+        ORDER BY name
+        """, n=name) or []
+    owned = world.run_query(
+        """
+        MATCH (:Person {name: $n})-[:OWNS]->(i:Item)
+        RETURN DISTINCT i.name AS name, i.item_kind AS kind, i.archetype AS archetype, i.count AS count, [(p:Person)-[:HAS_ITEM]->(i) | p.name][0] AS holder,
+               [(b:Item)-[:CONTAINS]->(i) | b.name][0] AS box, [(i)-[:LOCATED_AT]->(l:Location) | l.name][0] AS loc
+        ORDER BY name
+        """, n=name) or []
+
+    def held_note(r: Dict[str, Any]) -> str:
+        if r.get("owner") and r["owner"] != name:
+            return f"belongs to {pretty(r['owner'])}"
+        return f"kept in {pretty(r['box'])}" if r.get("box") else ""
+
+    def owned_note(r: Dict[str, Any]) -> str:
+        if r.get("holder"):
+            return "on them" if r["holder"] == name else f"carried by {pretty(r['holder'])}"
+        if r.get("box"):
+            return f"kept in {pretty(r['box'])}"
+        return f"lying at {pretty(r['loc'])}" if r.get("loc") else ""
+
+    return {"held": _grouped([dict(r, note=held_note(r)) for r in held]),
+            "owned": _grouped([dict(r, note=owned_note(r)) for r in owned])}
+
+
 def profile_view(world, name: str) -> Dict[str, Any]:
-    """作者 / 导演给这个人写的设定，加上此刻的状态（在哪、血量、拿着什么）。"""
+    """作者 / 导演给这个人写的设定，加上此刻的状态（在哪、血量）、持有和拥有的东西。"""
     from narration import pretty
 
     rows = world.run_query(
         """
         MATCH (p:Person {name: $n})
         OPTIONAL MATCH (p)-[:LOCATED_AT]->(l:Location)
-        OPTIONAL MATCH (p)-[:HAS_ITEM]->(i:Item)
-        RETURN properties(p) AS props, l.name AS loc, collect(i.name) AS held
+        RETURN properties(p) AS props, l.name AS loc
         """,
         n=name,
     ) or []
@@ -180,13 +232,11 @@ def profile_view(world, name: str) -> Dict[str, Any]:
         status.append(f"HP {props.get('hp')}")
     if props.get("alive") is False:
         status.append("down")
-    held = [pretty(h) for h in rows[0].get("held") or [] if h]
-    status.append("Carrying " + ", ".join(held) if held else "Carrying nothing")
     from game_loop import normalize_brain
 
     player = bool(props.get("is_player")) or props.get("role") == "player"
     brain = "" if player else normalize_brain(props.get("brain"))
-    return {"fields": fields, "status": status, "brain": brain}
+    return {"fields": fields, "status": status, "brain": brain, **belongings(world, name)}
 
 
 def _hours(h: float) -> str:

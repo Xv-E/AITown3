@@ -51,7 +51,8 @@ GOAL = "Fulfil request"
 DO_TODO = "Do to-do"
 DROP_TODO = "Drop to-do"
 ASIDE_TODO = "Set aside to-do"
-OWN_KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions", "topic", "about")
+OWN_KEYS = ("goal", "target_entity", "args", "interact_action", "at_location", "method", "conditions", "topic", "about",
+            "ask_from")
 MAX_WISHES = 5  # 自己的念头同时惦记几件；再多就提醒她放下一件，到两倍了替她放下最久的（只是放下，不会丢）
 SHOW_ASIDE = 5  # 先放下的列几件
 # 物品是不是这类：item_kind 或 archetype（同 job_board.IS_KIND）
@@ -110,12 +111,31 @@ def listed(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         (t for t in shown if t.get("aside")), key=lambda t: -float(t["aside"].get("t") or 0))
 
 
+def _plain(word: Any) -> str:
+    """一样东西的各种写法认作一个：SilverKey、silver_key、kind:silver_key。"""
+    return "".join(ch for ch in str(word or "").lower().removeprefix("kind:") if ch.isalnum())
+
+
 def goal_key(goal: Dict[str, Any]) -> str:
-    """一个目标认作同一件事的写法：目标 | 对象 | 参数（不分大小写）。"""
-    args = ",".join(str(a) for a in goal.get("args") or [])
+    """一个目标认作同一件事的写法：目标 | 对象 | 参数（不分大小写；替人弄的东西怎么写都算一样）。"""
+    same = _plain if goal.get("goal") == GOAL else str
+    args = ",".join(same(a) for a in goal.get("args") or [])
     if goal.get("conditions"):  # Achieve：几条条件就是这件事
         args = json.dumps(goal["conditions"], sort_keys=True, ensure_ascii=False)
     return f"{goal.get('goal')}|{goal.get('target_entity') or ''}|{args}".lower()
+
+
+def wanted_thing(goal: Dict[str, Any]) -> str:
+    """这个目标就是自己要一样东西（Get X，或者 Achieve "我有一件 X"）：那样东西的说法；不是就是 ""。"""
+    if goal.get("goal") in ("Collect item", "Accumulate items"):
+        return str(goal.get("target_entity") or "")
+    conds = goal.get("conditions") or []
+    if goal.get("goal") != "Achieve" or len(conds) != 1:
+        return ""
+    c = conds[0]
+    if c.get("op") != "has_item" or c.get("person") != "@self" or int(c.get("count") or 1) > 1:
+        return ""
+    return str(c.get("item") or "")
 
 
 def key(todo: Dict[str, Any]) -> str:
@@ -136,6 +156,10 @@ def key(todo: Dict[str, Any]) -> str:
 def own_key(goal: Dict[str, Any]) -> str:
     """自己的念头认作同一件的写法（比 goal_key 多一个 interact_action）。"""
     return f"own|{goal_key(goal)}|{goal.get('interact_action') or ''}".lower()
+
+
+WHY_CHARS = 600  # 为什么要办：存多长（界面上看全文）
+PROMPT_WHY = 200  # 进提示词时只带开头这么多
 
 
 def text(todo: Dict[str, Any]) -> str:
@@ -244,7 +268,7 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
     kind = _kind(world, what)
     if not kind or not known_kind(world, kind):
         return None  # 世界里没有这类东西：答应不了，也就不记
-    todo = {"type": "deliver", "for": for_whom, "kind": kind, "what": what, "why": str(why or "")[:200],
+    todo = {"type": "deliver", "for": for_whom, "kind": kind, "what": what, "why": str(why or "")[:WHY_CHARS],
             "since": float(now), "source": source, "had": _held(world, for_whom, kind)}
     if int(pay or 0) > 0:
         todo["pay"] = int(pay)
@@ -255,16 +279,20 @@ def add(world: Any, who: str, for_whom: str, what: str, *, now: float, why: str 
     if not todo.get("deal") and any(is_deliver(t) and t.get("for") == for_whom and t.get("kind") == kind
                                     and not t.get("given") for t in items):
         return None  # 已经欠着他这类东西（比如约定里的那条）：这是在办那一条，不是再答应一份
-    from job_board import offer_for
+    from job_board import offer_for, taken_from
 
+    if not todo.get("deal") and source != "promise" and taken_from(world, who, for_whom, kind):
+        return None  # 他挂的那张已经有人接了：一张只能一个人接
     offer = None if todo.get("deal") else offer_for(world, for_whom, kind)
     if offer is not None:  # 他在委托板上正好挂着这个：接下那张（酬劳照旧）
         offer.update({"what": what, "taken_t": float(now)})
         if why:
-            offer.setdefault("why", str(why)[:200])
+            offer.setdefault("why", str(why)[:WHY_CHARS])
         todo = offer
     items.append(todo)
     save(world, who, items)
+    if offer is not None:
+        call_off(world, for_whom, kind, besides=who)  # 还惦记着替他弄、没接下的：不用找了
     return todo
 
 
@@ -285,6 +313,7 @@ def add_goal(world: Any, who: str, goal_data: Dict[str, Any], *, now: float, why
         from job_board import open_requests
 
         reqs = [r for r in open_requests(world, exclude=who) if r.get("poster") == target]
+        reqs = [r for r in reqs if r.get("taker") in ("", None, who)]  # 别人接了的接不了
         reqs.sort(key=lambda r: r.get("taker") != who)
         what = str(reqs[0]["kind"]) if reqs else ""
     return add(world, who, target, what, now=now, why=why, source=source)
@@ -347,6 +376,28 @@ def close(world: Any, who: str, todo_key: str, *, status: str = "cancelled") -> 
     return hit
 
 
+def call_off(world: Any, poster: str, kind: str, *, besides: str = "") -> List[str]:
+    """poster 不求 kind 了（委托撤下，或者被 besides 接走了）：别的谁还惦记着替他弄（自己的念头，没接下那张）就一起作废。返回这些人。"""
+    import contracts
+
+    rows = world.run_query("MATCH (c:Contract {kind: 'task', status: 'open'}) WHERE c.from = c.to "
+                           "RETURN c.to AS to, c.data AS d") or []
+    out = []
+    for r in rows:
+        t = json.loads(r["d"])
+        goal = t.get("goal") or {}
+        if besides and r["to"] == besides:
+            continue
+        if not is_own(t) or goal.get("goal") != GOAL or goal.get("target_entity") != poster:
+            continue
+        what = next((str(a) for a in goal.get("args") or []), "")
+        if what and _plain(what) != _plain(kind) and _kind(world, what) != kind:
+            continue
+        contracts.put(world, r["to"], t, key=key(t), status="cancelled")
+        out.append(r["to"])
+    return out
+
+
 def mark_done(world: Any, who: str, todo_key: str) -> bool:
     """记成办成了（下次 review 拿掉、了结）。"""
     items = load(world, who)
@@ -379,7 +430,7 @@ def add_task(world: Any, who: str, for_whom: str, goal: Dict[str, Any], *, now: 
         return None
     goal = {k: goal[k] for k in ("goal", "target_entity", "args", "conditions", "topic") if goal.get(k)}
     todo = {"type": "task", "for": for_whom, "goal": goal, "text": str(text_ or "").strip()[:80],
-            "why": str(why or "")[:200], "since": float(now), "source": source}
+            "why": str(why or "")[:WHY_CHARS], "since": float(now), "source": source}
     todo.update(extra or {})
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
@@ -398,12 +449,16 @@ def add_self_task(world: Any, who: str, goal: Dict[str, Any], *, now: float, why
     from decision_goals import phrase
 
     goal = {k: goal[k] for k in OWN_KEYS if goal.get(k)}
-    todo = {"type": "task", "for": "", "goal": goal, "text": phrase(goal)[:80], "why": str(why or "")[:200],
+    todo = {"type": "task", "for": "", "goal": goal, "text": phrase(goal)[:80], "why": str(why or "")[:WHY_CHARS],
             "since": float(now), "source": "bridge"}
     todo.update(extra or {})
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
         return None
+    if goal.get("conditions"):
+        import purpose
+
+        todo["had"] = purpose.had(world, who, goal)  # 「再多几件」从这时候手上有的算起
     items.append(todo)
     save(world, who, items)
     return todo
@@ -435,7 +490,7 @@ def put_aside(world: Any, who: str, todo_key: str, *, now: float, why: str = "")
     if t is None:
         return None
     deps.without(t, deps.LEG, "bridge")
-    t["aside"] = {"t": float(now), "why": str(why or "")[:200]}
+    t["aside"] = {"t": float(now), "why": str(why or "")[:WHY_CHARS]}
     save(world, who, items)
     return t
 
@@ -637,7 +692,7 @@ def on_talked(world: Any, who: str, other: str) -> List[Dict[str, Any]]:
 
 def review(world: Any, who: str) -> List[Dict[str, Any]]:
     """过一遍：返回办成的，从待办里拿掉。办成由代码判定：
-    task 做成了那个动作（on_action 记的）；弄东西的交过去了（on_give 记的），或者对方手上那类东西比记下时多了。
+    task 做成了那个动作（on_action 记的）；弄东西的交过去了（on_give 记的）。对方从别处得了的不算她办成，见 not_needed。
     没办成的一直留着，放不放弃由大模型决定（drop）。"""
     items = load(world, who)
     if not items:
@@ -651,12 +706,14 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
             keep.append(t)  # 杂务由 sync_chores 管
         elif is_task(t):
             if not t.get("done") and not t.get("deal") and (t.get("goal") or {}).get("conditions"):
-                t["done"] = _conditions_hold(world, t["goal"]["conditions"])  # 还东西这类：条件成立就办成了
+                t["done"] = _came_true(world, who, t)  # 还东西这类：条件成立就办成了
+            if not t.get("done") and is_own(t) and wanted_thing(t["goal"]) and not t["goal"].get("conditions"):
+                t["done"] = _came_true(world, who, t)  # 要的东西到手了（不管是怎么来的）
             if not t.get("done") and not t.get("waiting") and not too_early(t, now) \
                     and _already_there(world, who, t.get("goal") or {}):
                 t["done"] = True  # 轮到「去某处」时人已经在那儿：不用走，算办成（不然没有走路这一步，永远核销不了）
             (done if t.get("done") else keep).append(t)
-        elif t.get("given") or _held(world, t["for"], t["kind"]) > int(t.get("had") or 0):
+        elif t.get("given") or (t.get("deal") and _held(world, t["for"], t["kind"]) > int(t.get("had") or 0)):
             t["done"] = True
             done.append(t)
         else:
@@ -664,6 +721,31 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     if done:
         save(world, who, keep)
     return done
+
+
+def not_needed(world: Any, who: str) -> List[Dict[str, Any]]:
+    """答应给人弄的东西，那人已经从别处得了（别人先送到了、他自己弄到了）：不用办了，从清单上拿掉，返回这几条。
+    不是她办成的：没有酬劳，也不算她守了信或失信。约定里的由约定自己看（deals.check）。"""
+    items = load(world, who)
+    gone = [t for t in items if is_deliver(t) and not t.get("given") and not t.get("done") and not t.get("deal")
+            and _held(world, t["for"], t["kind"]) > int(t.get("had") or 0)]
+    if gone:
+        for t in gone:
+            t["withdrawn"], t["note"] = True, "got it another way"
+            import contracts
+
+            contracts.put(world, who, t, key=key(t), status="withdrawn")
+        save(world, who, [t for t in items if t not in gone])
+    return gone
+
+
+def _came_true(world: Any, who: str, todo: Dict[str, Any]) -> bool:
+    """这一条的目标已经成了。她自己的从记下时手上有的算起（had）；旧存档没记的，写着 @self 的不在这里认。"""
+    import purpose
+
+    if "had" in todo or not todo["goal"].get("conditions"):
+        return purpose.reached(world, who, todo["goal"], todo.get("had"))
+    return _conditions_hold(world, todo["goal"]["conditions"])
 
 
 def _already_there(world: Any, who: str, goal: Dict[str, Any]) -> bool:
@@ -1130,7 +1212,7 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
     items = load(world, who)
     shown = listed(items)
     owed = intents.helpers(world, who) if any(deps.clue(t) for t in shown) else []
-    aside = [f"{n}. {text(t)}" + (f" ({t['aside']['why']})" if t["aside"].get("why") else "")
+    aside = [f"{n}. {text(t)}" + (f" ({t['aside']['why'][:PROMPT_WHY]})" if t["aside"].get("why") else "")
              for n, t in enumerate(shown, 1) if t.get("aside")]
     for n, t in enumerate(shown, 1):
         if t.get("aside"):
@@ -1142,7 +1224,7 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
         elif is_chore(t):
             tail = " (your work)" + ("" if doable_now(t) else " — not now: outside your working hours")
         elif is_own(t):
-            tail = " (your own idea" + (f": {t['why']}" if t.get("why") else "") + ")"
+            tail = " (your own idea" + (f": {t['why'][:PROMPT_WHY]}" if t.get("why") else "") + ")"
         elif due_at(t) is not None and not t.get("for"):
             tail = f" ({when_text(t, now)})"
         elif not t.get("for"):
@@ -1216,6 +1298,18 @@ def _words(text_: str) -> set:
     return {w for w in re.split(r"[^a-z]+", str(text_ or "").lower()) if len(w) > 1}
 
 
+def _said_by_name(world: Any, word: str, kind: str, heard: Iterable[str]) -> bool:
+    """不用英文玩时，台词里说的是译名（银钥匙）：这类东西的叫法有没有哪个出现在话里。"""
+    import game_lang
+
+    if game_lang.current() == "en":
+        return False
+    rows = world.run_query(f"MATCH (i:Item) WHERE {IS_KIND} RETURN DISTINCT i.name AS n, i.archetype AS a", k=kind) or []
+    ids = {word, kind} | {str(r[k]) for r in rows for k in ("n", "a") if r.get(k)}
+    names = game_lang.display_names(*ids)
+    return any(n in str(line) for line in heard for n in names)
+
+
 def asked_for(world: Any, me: str, target: str, what: str, heard: Iterable[str]) -> bool:
     """me 要替 target 弄 what：target 挂着这类东西的委托，或者 target 自己说过要它（heard 是他说的原话）。
     只认对方嘴里出现过的东西（单复数都算，也认对到同一个种类上的说法）；自己顺口提的不算。"""
@@ -1230,6 +1324,9 @@ def asked_for(world: Any, me: str, target: str, what: str, heard: Iterable[str])
     if any(r.get("poster") == target and (str(r.get("kind") or "").lower() in (kind, word)
                                           or (kind and _kind(world, str(r.get("kind") or "")) == kind))
            for r in open_requests(world, exclude=me)):
+        return True
+    heard = list(heard)
+    if _said_by_name(world, word, kind, heard):
         return True
     said = set()
     for line in heard:

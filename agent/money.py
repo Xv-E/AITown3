@@ -306,7 +306,7 @@ def paid_jobs(world: Any, who: str) -> List[Dict[str, Any]]:
     try:
         from job_board import open_requests
 
-        reqs = open_requests(world, exclude=who)
+        reqs = [r for r in open_requests(world, exclude=who) if r.get("taker") in ("", None, who)]
     except Exception:  # noqa: BLE001
         return []
     out = []

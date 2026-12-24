@@ -15,6 +15,9 @@
 执行：ask_help 换成一次真的 talk（话题就是托他办这件事）；聊完对方答应了（对话里成了一笔约定）就接着等，
 没答应就记下"他不肯"（ASK_AGAIN_AFTER 之内不再规划去托他）并重新规划。post_request 当场挂上，计划到此为止，
 等人送来（记成在等的打算，东西到手再接着做）。
+托的不限于"一类东西"：点了名的一件（那把钥匙）、让什么变成什么样（门开着）都行，写成内容里的条件。
+办不到时先看谁能办到（who_can）：缺的那条前提，她知道谁拿着、谁会、是谁的，就写成一条 "helper" 缺口，直接去托他；
+不知道有谁，才去打听（leads.py）。
 谁能托：她认识的人（玩家要已经认识），活着、不是自己、最近没拒绝过这件事的，最多 MAX_ASKABLE 个。
 """
 
@@ -92,9 +95,26 @@ def topic_line(world: Any, who: str, listener: str) -> str:
     if not about or about.get("to") != listener:
         return ""
     if about.get("ask"):
+        if not is_thing(about["ask"]):
+            return (f"You came to {listener} to ask them for help with this: {about.get('kind')}. "
+                    "Ask them now, plainly; they may say yes or no.")
         return (f"You came to {listener} to ask them to get you {about.get('kind') or 'something'} "
                 f"({about['topic']}). Ask them now, plainly; they may say yes or no.")
     return f"You came to talk to {listener} about this: {about['topic']}. Bring it up now."
+
+
+def asked_note(world: Any, me: str, asker: str, about: Dict[str, Any]) -> str:
+    """asker 是来托 me 办事的：给回话的人的说明——要的东西就在他手上的，写明，免得装作不知道。"""
+    from contract_types import parse_goal
+    import refer
+
+    conds = parse_goal(about.get("ask"))
+    rows = world.run_query("MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item) RETURN i.name AS n", n=me) or []
+    have = [r["n"] for r in rows if any(c.get("op") == "has_item" and refer.same(world, c.get("item"), r["n"]) for c in conds)]
+    note = f"{asker} came to ask you for help with this: {about.get('kind')}."
+    if have:
+        note += f" You have {', '.join(have[:3])} on you right now; don't act as if you didn't."
+    return note + " Say plainly whether you will (hand it over, lend it, promise it) or won't."
 
 
 def raised(lines: List[Dict[str, Any]], speaker: str, listener: str, topic: str) -> bool:
@@ -147,6 +167,10 @@ def note_refused(world: Any, who: str, person: str, kind: str, *, now: float) ->
     _set_prop(world, who, "asked_no", seen)
 
 
+def refused_lately(world: Any, who: str, person: str, kind: str, *, now: Optional[float]) -> bool:
+    return now is not None and _refused(world, who).get(f"{person}|{kind}", 0.0) > now
+
+
 def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, only: str = "") -> List[Tuple[str, str]]:
     """能托的人和她以为他在哪：[(人, 地点)]，跟这类东西最有关的在前（leads.py）。only：只看这一个人。
     去那里找过、不在的不算；没留意过在哪的（旧存档）按实际的地方。"""
@@ -169,13 +193,12 @@ def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, onl
     real = {r.get("p"): r.get("l") for r in others}
     from inner_life import is_player_name, knows_player
 
-    no = _refused(world, who)
     out = []
     for r in rows:
         p = str(r.get("p") or "")
         if not p or (only and p != only):
             continue
-        if now is not None and no.get(f"{p}|{kind}", 0.0) > now:
+        if refused_lately(world, who, p, kind, now=now):
             continue
         try:
             if is_player_name(world, p) and not knows_player(world, who, p):
@@ -194,6 +217,98 @@ def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, onl
     return out
 
 
+# ---------- 谁能办到 ----------
+
+CAN = ("has", "skill", "does", "owns")  # 这几种联系说明他弄得到这类东西（卖的由规划器去买；只是懂的算打听）
+MAX_HELPERS = 2
+
+
+def subject(cond: Dict[str, Any]) -> str:
+    """托人办的这条条件说的是什么：一类东西的种类、点了名的那件；要什么变成什么样的，说成短语（"LibraryDoor not locked"）。"""
+    if cond.get("op") == "has_item":
+        item = str(cond.get("item") or "")
+        return item[5:].strip().lower() if item.lower().startswith("kind:") else item
+    import missing
+
+    return missing.text(cond)
+
+
+def is_thing(goal_json: str) -> bool:
+    from contract_types import parse_goal
+
+    return any(c.get("op") == "has_item" for c in parse_goal(goal_json))
+
+
+def _tools_for(world: Any, snap: Any, cond: Dict[str, Any]) -> List[str]:
+    """拿着就能让这条条件成立的东西，她知道的那几件。"""
+    import purpose
+    from world_interactions import list_interactions
+
+    out = []
+    for inter in list_interactions():
+        ops = [dict(o, entity=inter.target) if o.get("entity") == "@target" else o
+               for o in inter.planned_ops if isinstance(o, dict)]
+        if any(purpose.brings(world, o, cond) for o in ops) and inter.tool in snap.objects:
+            out.append(inter.tool)
+    return out
+
+
+def who_can(world: Any, who: str, snap: Any, chains: List[List[Dict[str, Any]]], *,
+            now: Optional[float] = None) -> List[Dict[str, Any]]:
+    """缺的这几条前提（chains：[缺的, 它是为了让哪条成立, ……]），按她知道的（snap）谁能办到，写成缺口：
+    {kind: "helper", what: 谁, why, cond: 托他办的那条, for: [这一串]}。先看缺的那条，没人能办再看上面的。
+    刚拒绝过的、不认识的玩家不算。"""
+    import leads
+
+    def able(cond: Dict[str, Any]) -> List[Tuple[str, str]]:
+        if cond.get("op") != "has_item":
+            ent = str(cond.get("entity") or "")
+            if not ent:
+                return []
+            got = [(snap.holder[t], f"has {t}") for t in _tools_for(world, snap, cond) if t in snap.holder]
+            return got + [(x["who"], f"owns {ent}") for x in leads.links(world, who, [leads.node(ent)])
+                          if "who" in x and x["rel"] == "owns"]
+        if cond.get("person") not in (who, "@self"):
+            return []
+        item = str(cond.get("item") or "")
+        if not item.lower().startswith("kind:"):
+            return [(snap.holder[item], f"has {item}")] if item in snap.holder else []
+        return [(x["who"], leads.why(x)) for x in leads.links(world, who, [item[5:]])
+                if "who" in x and x["rel"] in CAN and x["score"] >= leads.WEAK]
+
+    out: List[Dict[str, Any]] = []
+    for chain in chains:
+        for i, cond in enumerate(chain):
+            cond = dict(cond, person="@self") if cond.get("person") == who else cond
+            seen: List[Dict[str, Any]] = []
+            for person, why in able(cond):
+                if person == who or any(g["what"] == person for g in seen) or \
+                        not askable(world, who, subject(cond), now=now, only=person):
+                    continue
+                seen.append({"kind": "helper", "what": person, "why": why, "cond": cond, "for": [list(chain[i:])]})
+            out += [g for g in seen[:MAX_HELPERS] if not any(
+                g["what"] == x["what"] and g["cond"] == x["cond"] for x in out)]
+            if seen:
+                break
+    return out
+
+
+def step(gap: Dict[str, Any]) -> Dict[str, Any]:
+    """helper 缺口 → 去托他的目标。"""
+    return {"goal": "Achieve", "target_entity": None, "conditions": [dict(gap["cond"])], "method": ASK,
+            "ask_from": str(gap["what"]), "reason": f"{gap['what']} {gap.get('why') or 'can help'}: ask for {subject(gap['cond'])}"}
+
+
+def lent(world: Any, who: str, conditions: List[Dict[str, Any]]) -> bool:
+    """要的那件已经有人答应借她用了：去找主人拿就行（ask_for），不用再托。"""
+    import deals
+    import refer
+
+    named = [str(c["item"]) for c in conditions or [] if c.get("op") == "has_item" and c.get("item")]
+    mine = deals.rights_of(world, who) if named else []
+    return bool(named) and all(any(refer.same(world, n, r) for r in mine) for n in named)
+
+
 # ---------- 规划动作 ----------
 
 def _wanted_kinds(who: str, conditions: List[Dict[str, Any]]) -> List[Tuple[str, int]]:
@@ -203,6 +318,18 @@ def _wanted_kinds(who: str, conditions: List[Dict[str, Any]]) -> List[Tuple[str,
         item = str(c.get("item") or "")
         if c.get("op") == "has_item" and c.get("person") in (who, "@self") and item.lower().startswith("kind:"):
             out.append((item[5:].strip().lower(), max(1, int(c.get("count") or 1))))
+    return out
+
+
+def _wanted_else(who: str, conditions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """目标里别的能托人的条件：她要点了名的那件，或者要什么变成什么样。"""
+    out = []
+    for c in conditions or []:
+        if c.get("op") == "has_item":
+            if c.get("person") in (who, "@self") and c.get("item") and not str(c["item"]).lower().startswith("kind:"):
+                out.append(dict(c, person=who))
+        elif str(c.get("op")) in ("prop_eq", "prop_neq", "prop_gte", "prop_lte") and c.get("entity"):
+            out.append(dict(c))
     return out
 
 
@@ -243,23 +370,40 @@ def planning_specs(world: Any, who: str, conditions: List[Dict[str, Any]], *, no
                     [{"op": "person_at", "person": "@c", "location": where}], goal, person, ASK_COST)
         if POST in actions and not ask_from:
             add(f"{POST}--{_ident(kind)}", {"action": POST, "args": ["@c"]}, [], goal, "", POST_COST)
+    for cond in _wanted_else(who, conditions) if ASK in actions and ask_from else ():  # 这些要点名托谁
+        what = subject(cond)
+        for person, where in askable(world, who, what, now=now, only=ask_from):
+            if not deps.would_refuse(world, who, todo_key, person, [cond]):
+                add(f"{ASK}--{_ident(person)}--{_ident(what)}", {"action": ASK, "args": ["@c", person]},
+                    [{"op": "person_at", "person": "@c", "location": where}], [cond], person, ASK_COST)
     return specs, costs
 
 
 def thing_of(goal_json: str) -> str:
-    """托人办的目标（goal_text）里要的那类东西。"""
+    """托人办的目标（goal_text）里要的是什么（subject）。"""
     from contract_types import parse_goal
 
-    for c in parse_goal(goal_json):
-        item = str(c.get("item") or "")
-        if c.get("op") == "has_item" and item.lower().startswith("kind:"):
-            return item[5:].strip().lower()
-    return ""
+    return next((subject(c) for c in parse_goal(goal_json)), "")
 
 
-def deal_from_talk(world: Any, who: str, other: str, kind: str, *, since: float) -> str:
-    """这次聊天里 other 答应替她弄 kind 的那笔约定（开着的、聊天开始以后成交的）：id；没有就是 ""。"""
+def _covers(world: Any, term: Dict[str, Any], by: str, asked: List[Dict[str, Any]], kind: str) -> bool:
+    """约定里的这一条办成了，托的那件事（asked）就成了。"""
+    import purpose
+
+    if kind in json.dumps(term.get("conditions") or []).lower() or kind in str(term.get("what") or "").lower():
+        return True
+    if not asked:
+        return False
+    task = term.get("task") or {"goal": "Achieve", "conditions": term.get("conditions") or []}
+    return any(purpose.brings(world, x, c) for x in purpose.changes(world, by, task) for c in asked)
+
+
+def deal_from_talk(world: Any, who: str, other: str, kind: str, *, since: float, goal: str = "") -> str:
+    """这次聊天里 other 答应替她弄 kind（goal：托的那件事）的那笔约定（开着的、聊天开始以后成交的）：id；没有就是 ""。"""
     import deals
+    from contract_types import parse_goal
+
+    asked, kind = parse_goal(goal), kind.lower()
 
     best, at = "", -1.0
     for deal in deals.open_deals(world):
@@ -267,7 +411,7 @@ def deal_from_talk(world: Any, who: str, other: str, kind: str, *, since: float)
             continue
         for t in deal.get("terms") or []:
             if t.get("kind") == "goal" and t.get("by") == other and t.get("for") == who \
-                    and (kind in json.dumps(t.get("conditions") or []).lower() or kind in str(t.get("what") or "").lower()):
+                    and _covers(world, t, other, asked, kind):
                 if float(deal.get("since") or 0) > at:
                     best, at = str(deal["id"]), float(deal.get("since") or 0)
     return best

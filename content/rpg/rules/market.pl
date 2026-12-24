@@ -5,6 +5,7 @@
 % 每个游戏小时（tick 阶段 market）：
 %   商店缺货      商人（Person.trader）的 sells 列出卖哪几类、每类备几件（shop_stock，默认 1）；
 %                 缺的记成需求，也成了他自己想做的事（want：Collect item kind:<类别>，规划器去采集、制造或收购）
+%   孤品          做不出、采不到的（一把旧钥匙）：卖掉就没有下一件，不算缺货，也不再列在 sells 里
 %   上架          商人手上有他卖的那一类、又没挂着：挂一份卖货委托（agent/sales.py；做完任何事之后也马上挂）。
 %                 卖光了由 base/rules/trade.pl 撤下
 %   价格          price = value × 稀缺 × 需求，夹在 0.5–3 倍之间，至少 1
@@ -17,7 +18,7 @@
 :- discontiguous after/2, context/2, context/3, panel/3, want/2.
 
 reads(label('MarketGood')).
-reads(label('Item', [value, item_kind, price])).
+reads(label('Item', [value, item_kind, price, gives])).
 reads(rel('HAS_ITEM')).
 
 const(min_factor, 0.5).
@@ -46,7 +47,14 @@ kind_list(_, []).
 shop_stock(P, N) :- ( prop(P, shop_stock, N0), number(N0) -> N = N0 ; N = 1 ).
 
 held(P, K, N) :- aggregate_all(count, (rel('HAS_ITEM', P, I), kind_of(I, K)), N).
-shortage(P, K) :- sells(P, Ks), shop_stock(P, S), member(K, Ks), held(P, K, N), N < S.
+% 还弄得到新的：内容里有办法做出来（made/1，见 agent/rulebook.py），或者这个世界里有东西变得出它（Item.gives）
+renewable(K) :- made(K), !.
+renewable(K) :- prop(_, gives, Raw), kind_list(Raw, Ks), memberchk(K, Ks), !.
+shortage(P, K) :- sells(P, Ks), shop_stock(P, S), member(K, Ks), held(P, K, N), N < S, renewable(K).
+% 卖掉了的孤品：挂过卖货委托，如今一件都没了
+sold_for_good(P, K) :-
+    sells(P, Ks), member(K, Ks), \+ renewable(K), \+ has_goods(P, K),
+    once(( node('Contract', R), prop(R, kind, sale), prop(R, to, P), prop(R, item, K) )).
 unlisted(P, K) :- sells(P, Ks), member(K, Ks), \+ offering(P, K), once(( rel('HAS_ITEM', P, I), kind_of(I, K) )).
 
 good(K, Key, V) :- node('MarketGood', K), prop(K, Key, V).
@@ -100,6 +108,9 @@ after(Event, E) :-
     (   listed(Who, K, E)
     ;   format(atom(T), "Put ~w up for sale", [K]), E = _{op: note, text: T}
     ).
+% 孤品卖掉了：他不再是卖这个的（不补货，别人也不会再为它来找他）
+after(_, _{op: set_prop, entity: P, label: 'Person', prop: sells, value: Rest}) :-
+    trader(P), once(sold_for_good(P, _)), sells(P, Ks), findall(K, ( member(K, Ks), \+ sold_for_good(P, K) ), Rest).
 % 世界刚建好（director/builder.py）：手上有货的商人一开门就在卖，不用等到第一个整点（没开模拟时永远等不到）
 after(open_shops, E) :- unlisted(P, K), listed(P, K, E).
 

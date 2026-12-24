@@ -127,3 +127,16 @@ def test_loop_does_not_park_goals_that_work_or_are_misspelled(loop, monkeypatch)
     monkeypatch.setattr(game_loop, "sanitize_goal_target", lambda w, c, g, t: (None, "Unknown item: Kael"))
     lp._park_intent(state, {"goal": "Collect item", "target_entity": "Kael"})
     assert intents.load(lp.world, "Ada") == [] and lp.logged == []
+
+
+def test_one_thing_for_someone_is_one_todo_however_it_is_written():
+    import intents
+    import todos
+
+    w = People()
+    for i, name in enumerate(("SilverKey", "silver_key", "kind:silver_key")):
+        intents.park(w, "Pell", {"goal": "Fulfil request", "target_entity": "Milo", "args": [name]}, missing="?", now=i)
+    assert len(todos.load(w, "Pell")) == 1
+    intents.park(w, "Pell", {"goal": "Fulfil request", "target_entity": "Nora", "args": ["SilverKey"]}, missing="?", now=9)
+    intents.park(w, "Pell", {"goal": "Fulfil request", "target_entity": "Milo", "args": ["IronKey"]}, missing="?", now=9)
+    assert len(todos.load(w, "Pell")) == 3

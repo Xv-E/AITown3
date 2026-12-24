@@ -128,3 +128,28 @@ def test_agenda_errors_do_not_break_the_page(monkeypatch):
     monkeypatch.setattr(todos, "load", boom)
     view = agenda_view(MagicMock(), "Ren", None)
     assert view["todos"] == [] and "db down" in view["error"]
+
+
+def test_profile_lists_what_they_carry_and_what_is_theirs(neo4j_world):
+    from mind_view import profile_view
+
+    neo4j_world.clear_all()
+    neo4j_world.run_query("""
+        CREATE (f:Location {name: 'Farm'}), (a:Person {name: 'Ada', hp: 100}), (b:Person {name: 'Bo', hp: 100}),
+               (a)-[:LOCATED_AT]->(f), (b)-[:LOCATED_AT]->(f),
+               (b1:Item {name: 'Berry1'}), (b2:Item {name: 'Berry2'}), (cash:Item {name: 'Cash', count: 20}),
+               (bag:Item {name: 'Bag'}), (key:Item {name: 'IronKey'}), (cart:Item {name: 'Cart'}), (rod:Item {name: 'Rod', item_kind: 'tool', archetype: 'fishing_rod'}),
+               (a)-[:HAS_ITEM]->(b1), (a)-[:HAS_ITEM]->(b2), (a)-[:HAS_ITEM]->(cash), (a)-[:HAS_ITEM]->(bag),
+               (bag)-[:CONTAINS]->(key), (cart)-[:LOCATED_AT]->(f), (b)-[:HAS_ITEM]->(rod),
+               (a)-[:OWNS]->(b1), (a)-[:OWNS]->(b2), (a)-[:OWNS]->(cart), (a)-[:OWNS]->(rod), (b)-[:OWNS]->(bag)
+        """)
+
+    def said(rows):
+        return {(r["name"], r["count"], r["note"]) for r in rows}
+
+    view = profile_view(neo4j_world, "Ada")
+    assert said(view["held"]) == {("Berry", 2, ""), ("Cash", 20, ""), ("Bag", 1, "belongs to Bo"),
+                                  ("Iron Key", 1, "kept in Bag")}
+    assert said(view["owned"]) == {("Berry", 2, "on them"), ("Cart", 1, "lying at Farm"), ("Rod", 1, "carried by Bo")}
+    assert profile_view(neo4j_world, "Bo")["held"] == [
+        {"name": "Rod", "count": 1, "note": "belongs to Ada", "looks": "Rod tool fishing_rod"}]

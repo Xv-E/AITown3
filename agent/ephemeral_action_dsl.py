@@ -301,14 +301,10 @@ def load_actions_from_item(world: "Neo4jWorld", item: str) -> List[EphemeralActi
 
 
 def find_action(actions: List[EphemeralAction], action_id: str) -> Optional[EphemeralAction]:
-    aid = (action_id or "").strip()
-    for a in actions:
-        if a.id == aid:
-            return a
-    for a in actions:
-        if aid and (aid in a.id or a.id in aid):
-            return a
-    return None
+    from item_scripts import match_action
+
+    aid = match_action([(a.id, a.label) for a in actions], action_id)
+    return next((a for a in actions if aid and a.id == aid), None)
 
 
 # ----- 声明式：校验 / 执行 -----

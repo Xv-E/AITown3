@@ -5,6 +5,12 @@ from __future__ import annotations
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _default_hops(monkeypatch):
+    """用默认步数测，不受玩家自己 .env 里的设置影响。"""
+    monkeypatch.setenv("AITOWN3_ACTIVE_HOPS", "6")
+
+
 def _road(world):
     """一条路 L0—L1—…—L12：玩家在 L0，Near 在 L2，Far 在 L10；都会饿。"""
     world.clear_all()
