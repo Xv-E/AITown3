@@ -153,3 +153,61 @@ def test_handed_over_on_the_spot_there_is_nothing_to_wait_for(town):
     state.plan_index = 1
     lp._after_talk(state, "Tess", [])
     assert logged[-1] == "Tess gave you BrassKey" and len(state.current_plan) == 1 and not state.asked_no
+
+
+@pytest.mark.parametrize("opening", ["topic", "favor"])
+def test_i_ll_give_it_to_you_becomes_a_promise_he_can_keep(town, monkeypatch, opening):
+    """跑出来的：「银钥匙在这儿，我给你」被当成了不肯。现在记成约定，他的清单上就有这件事，排得出交给她的一步。"""
+    import agreements
+    import asking
+    import contract_types
+    import decision_model
+    import dialogue_service as ds
+    import goal_planner
+    import todos
+
+    _hand(town, "SilverKey", "Hanna")
+    town.run_query("MATCH (p:Person)-[r:LOCATED_AT]->() WHERE p.name IN ['Nora', 'Hanna'] DELETE r "
+                   "WITH DISTINCT p MATCH (l:Location {name: 'Market'}) MERGE (p)-[:LOCATED_AT]->(l)")
+    ask = contract_types.goal_text([{"op": "has_item", "person": "Nora", "item": "kind:silver_key"}])
+    talk = {"source": "llm", "lines": [{"speaker": "Nora", "text": "把银钥匙给我好吗？"},
+                                       {"speaker": "Hanna", "text": "银钥匙在这儿，我给你。不过星室门在哪？"}]}
+    if opening == "topic":
+        asking.set_topic(town, "Nora", "Hanna", "get me silver_key", now=1, ask=ask, kind="silver_key")
+    else:
+        talk["speaker_favor"] = {"item": "silver_key", "why": "I need it", "reward": ""}
+    monkeypatch.setattr(decision_model, "available", lambda: True)
+    monkeypatch.setattr(decision_model, "yes_prob", lambda t, q: 0.99 if "for this: silver key" in q else 0.4)
+    monkeypatch.setattr(agreements, "_invoke", lambda prompt: '{"deals": [{"terms": '
+                        '[{"step": 1, "by": "Hanna", "gives": "silver key", "count": 1}]}]}')
+    ds._keep_agreements(town, None, talk, "Nora", "Hanna", "Market")
+    assert asking.deal_from_talk(town, "Nora", "Hanna", "silver_key", since=-1, goal=ask)
+    [todo] = [t for t in todos.load(town, "Hanna") if t.get("for") == "Nora"]
+    got = goal_planner.plan_for_goal(town, "Hanna", todos.goal_of(todo))
+    assert got.success and any("Nora" in args for _, args in got.plan), got.error
+
+
+def test_right_after_a_no_she_is_told_that_not_that_it_cant_be_done(town):
+    import asking
+
+    _hand(town, "BrassKey", "Tess")
+    _knows(town, "Nora", "BrassKey", "Tess")
+    step = asking.step({"what": "Tess", "why": "", "cond": {"op": "has_item", "person": "@self", "item": "BrassKey"}})
+    asking.note_refused(town, "Nora", "Tess", "BrassKey", now=1e9)
+    err = str(_fail(town, "Nora", step).error)
+    assert "Tess didn't agree to help with BrassKey" in err and "can't be done here" not in err
+
+
+def test_asking_in_chinese_counts_as_asking(town, monkeypatch):
+    """跑出来的：诺拉说的是「银钥匙」，汉娜要给她送 silver_key，被当成了没人要过。"""
+    import game_lang
+    import todos
+
+    monkeypatch.setattr(game_lang, "_current", "zh")
+    monkeypatch.setattr(game_lang, "_world_id", "lab_star_room")
+    heard = ["现在需要你帮我把银钥匙拿来。"]
+    for word in ("kind:silver_key", "silver_key", "SilverKey"):
+        assert todos.asked_for(town, "Hanna", "Nora", word, heard), word
+    assert not todos.asked_for(town, "Hanna", "Nora", "kind:star_lens", heard)
+    monkeypatch.setattr(game_lang, "_current", "en")
+    assert not todos.asked_for(town, "Hanna", "Nora", "kind:silver_key", heard)

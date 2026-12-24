@@ -152,3 +152,29 @@ def test_a_maybe_is_not_a_deal(monkeypatch):
     assert not agreements.need_extract(_talk(("Lin", "Morning!"), ("Bo", "I'm paying 4 cash for produce.")), "Lin", "Bo")
     monkeypatch.setenv("AGREEMENT_DECIDE_MIN", "0.5")
     assert agreements.need_extract(_talk(("Lin", "Morning!"), ("Bo", "I'm paying 4 cash for produce.")), "Lin", "Bo")
+
+
+# ---------- 专门来要一样东西的 ----------
+
+HANDED = _talk(("Nora", "现在需要你帮我把银钥匙拿来。"), ("Hanna", "银钥匙在这儿，我给你。不过星室门在哪？你真知道怎么去吗？"))
+
+
+def test_a_yes_to_what_she_came_for_counts_even_without_a_bargain(monkeypatch):
+    """跑出来的：他说「我给你」又反问了一句，不像谈成了一笔交易（0.43），就被记成了不肯。"""
+    import decision_model
+
+    asked = []
+    monkeypatch.setattr(decision_model, "available", lambda: True)
+    monkeypatch.setattr(decision_model, "yes_prob",
+                        lambda talk, q: asked.append(q) or (0.99 if "silver key" in q else 0.43))
+    assert agreements.need_extract(HANDED, "Nora", "Hanna", asked="kind:silver_key")
+    assert len(asked) == 1 and "Nora asked Hanna for this: silver key" in asked[0]
+    assert not agreements.need_extract(HANDED, "Nora", "Hanna")
+
+
+def test_dodging_the_question_is_still_not_a_yes(monkeypatch):
+    import decision_model
+
+    monkeypatch.setattr(decision_model, "available", lambda: True)
+    monkeypatch.setattr(decision_model, "yes_prob", lambda talk, q: 0.01)
+    assert not agreements.need_extract(HANDED, "Nora", "Hanna", asked="silver_key")

@@ -247,10 +247,11 @@ def sanitize_goal_target(
 def _already_done(world: "Neo4jWorld", item: str, action: str) -> bool:
     """机关的这个动作已经做过、现在做不了了：它要改的那样已经是改完的样子（绞盘转过了，闸门已经开着）。"""
     from graph_ops import get_property
-    from item_scripts import load_item_script
+    from item_scripts import load_item_script, match_action
 
-    spec = next((a for a in load_item_script(world, item).get("actions") or []
-                 if isinstance(a, dict) and a.get("id") == action), {})
+    specs = [a for a in load_item_script(world, item).get("actions") or [] if isinstance(a, dict)]
+    action = match_action([(a.get("id"), a.get("label")) for a in specs], action)
+    spec = next((a for a in specs if action and a.get("id") == action), {})
     after = {(e.get("entity"), e.get("prop")): (e.get("label") or "Item", e.get("value"))
              for e in spec.get("effects") or [] if e.get("op") == "set_prop"}
     for need in spec.get("requires") or []:

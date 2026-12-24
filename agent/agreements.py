@@ -39,29 +39,48 @@ def looks_agreed(lines: List[Dict[str, Any]], who: str) -> bool:
     return bool(said and (COMMIT.search(said) or QUOTE.search(said)))
 
 
-def need_extract(dialogue: Dict[str, Any], a: str, b: str) -> bool:
-    """要不要问：回话那方填了答应的字段（整笔条款可能不止这些），或者哪一方的台词像是谈成了什么。"""
+def need_extract(dialogue: Dict[str, Any], a: str, b: str, *, asked: str = "") -> bool:
+    """要不要问：回话那方填了答应的字段（整笔条款可能不止这些），或者哪一方的台词像是谈成了什么。
+    asked：a 这次是来跟 b 要这样东西的。先单问 b 肯不肯给：「在这儿，我给你。不过门在哪？」
+    不像谈成了一笔交易（没有讲价，还反问了一句），可他是答应了。"""
     lines = list(dialogue.get("lines") or [])
     if dialogue.get("promise") or dialogue.get("will_do"):
         return True
+    enough = float(os.getenv("AGREEMENT_DECIDE_MIN", "0.7"))
+    if asked and (decided_yes(dialogue, a, b, asked) or 0.0) >= enough:
+        return True
     p = decided_agreed(dialogue, a, b)
     if p is not None:
-        return p >= float(os.getenv("AGREEMENT_DECIDE_MIN", "0.7"))
+        return p >= enough
     return looks_agreed(lines, b) or looks_agreed(lines, a)
 
 
-def decided_agreed(dialogue: Dict[str, Any], a: str, b: str) -> Optional[float]:
-    """decision-model：这几句里 a、b 真谈成了一笔（答应、接单、讲定价）的概率；问不到是 None。"""
+def _decide(dialogue: Dict[str, Any], question: str) -> Optional[float]:
+    """拿最近几句问 decision-model 一个是非题：P(是)；没配 / 出错 / 没有台词是 None。"""
     import decision_model
 
     if not decision_model.available():
         return None
     rows = list(dialogue.get("_history") or []) + list(dialogue.get("lines") or [])
     talk = decision_model.lines_text(rows[-8:])
-    if not talk:
-        return None
-    return decision_model.yes_prob(
-        talk,
+    return decision_model.yes_prob(talk, question) if talk else None
+
+
+def decided_yes(dialogue: Dict[str, Any], asker: str, other: str, thing: str) -> Optional[float]:
+    """decision-model：asker 来要 thing，other 肯给（借、交、替他弄来）的概率；问不到是 None。"""
+    what = thing.removeprefix("kind:").replace("_", " ")
+    return _decide(
+        dialogue,
+        f"{asker} asked {other} for this: {what}. In the last lines, does {other} say yes to giving, lending, "
+        "handing over or getting it (now or later)? Asking a question back does not cancel a yes; "
+        "a refusal or dodging is no.",
+    )
+
+
+def decided_agreed(dialogue: Dict[str, Any], a: str, b: str) -> Optional[float]:
+    """decision-model：这几句里 a、b 真谈成了一笔（答应、接单、讲定价）的概率；问不到是 None。"""
+    return _decide(
+        dialogue,
         f"In the last lines, did {a} and {b} actually agree on a deal: someone said yes to doing, giving, "
         "lending or paying something for the other, took an order, or struck a bargain? "
         "Offers still open, questions, refusals, small talk, or things already done in these lines are not deals.",

@@ -308,8 +308,9 @@ def _plan_interact_with(
             )
             ids = {getattr(a, "id", "") for a in actions}
             if option not in ids:
-                # 模糊匹配
-                hit = next((i for i in ids if option in i or i in option), "")
+                from item_scripts import match_action
+
+                hit = match_action([(a.id, a.label) for a in actions], option)
                 if hit:
                     option = hit
                 else:
@@ -1088,6 +1089,17 @@ def _cannot_perform(world: "Neo4jWorld", character: str, action: Any, args: List
     return "" if ok else why
 
 
+def _just_refused(world: Any, character: str, conditions: List[Dict[str, Any]], goal_data: Optional[Dict[str, Any]]) -> str:
+    """点名要托的那个人刚拒绝过这件事（所以没有托他这一步）：告诉她的话；不是就是 ""。"""
+    import asking
+
+    who = str((goal_data or {}).get("ask_from") or "")
+    what = next((asking.subject(c) for c in conditions or []
+                 if who and asking.refused_lately(world, character, who, asking.subject(c), now=_sim_now(world))), "")
+    return (f"{who} didn't agree to help with {what} when you asked; asking them again so soon won't help. "
+            "Find another way, or ask someone else") if what else ""
+
+
 def asked_kind(goal_data: Dict[str, Any], world: Optional["Neo4jWorld"] = None) -> str:
     """Fulfil request 的 args[0]：对方当面要的那类东西（"stew" / "kind:stew"）。
     给了 world 就把口头说法对到真的物品种类上（"beans" → canned）。"""
@@ -1624,6 +1636,9 @@ def _plan_compiled_once(
             err = f"{note}. {err}"
         if gaps:
             err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
+        no = _just_refused(world, character, conditions, goal_data)
+        if no:
+            err = no
         lacks = _lacks(snap, character, conditions, overrides)
         if lacks:
             err = f"What it takes: {'; '.join(g['what'] for g in lacks)}. {err}"

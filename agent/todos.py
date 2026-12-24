@@ -1298,6 +1298,18 @@ def _words(text_: str) -> set:
     return {w for w in re.split(r"[^a-z]+", str(text_ or "").lower()) if len(w) > 1}
 
 
+def _said_by_name(world: Any, word: str, kind: str, heard: Iterable[str]) -> bool:
+    """不用英文玩时，台词里说的是译名（银钥匙）：这类东西的叫法有没有哪个出现在话里。"""
+    import game_lang
+
+    if game_lang.current() == "en":
+        return False
+    rows = world.run_query(f"MATCH (i:Item) WHERE {IS_KIND} RETURN DISTINCT i.name AS n, i.archetype AS a", k=kind) or []
+    ids = {word, kind} | {str(r[k]) for r in rows for k in ("n", "a") if r.get(k)}
+    names = game_lang.display_names(*ids)
+    return any(n in str(line) for line in heard for n in names)
+
+
 def asked_for(world: Any, me: str, target: str, what: str, heard: Iterable[str]) -> bool:
     """me 要替 target 弄 what：target 挂着这类东西的委托，或者 target 自己说过要它（heard 是他说的原话）。
     只认对方嘴里出现过的东西（单复数都算，也认对到同一个种类上的说法）；自己顺口提的不算。"""
@@ -1312,6 +1324,9 @@ def asked_for(world: Any, me: str, target: str, what: str, heard: Iterable[str])
     if any(r.get("poster") == target and (str(r.get("kind") or "").lower() in (kind, word)
                                           or (kind and _kind(world, str(r.get("kind") or "")) == kind))
            for r in open_requests(world, exclude=me)):
+        return True
+    heard = list(heard)
+    if _said_by_name(world, word, kind, heard):
         return True
     said = set()
     for line in heard:
