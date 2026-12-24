@@ -1210,10 +1210,6 @@ pub fn interaction_input(
     }
 
     global_keys(&keys, &mut ui, &mut net);
-    if keys.just_pressed(KeyCode::KeyB) {
-        run_ui_action(UiAction::Build, &world, &nearby, &mut ui, &mut net);
-        return;
-    }
     if keys.just_pressed(KeyCode::KeyM) {
         run_ui_action(UiAction::Map, &world, &nearby, &mut ui, &mut net);
         return;
@@ -2542,11 +2538,8 @@ pub fn update_toolbar(
         icon_button(p, i(Icon::Bag), format!("Bag {bag}"), UiAction::Bag, false);
         icon_button(p, i(Icon::Tool), "Craft", UiAction::Craft, false);
         icon_button(p, i(Icon::Scroll), "Requests", UiAction::Requests, false);
-        icon_button(p, i(Icon::Star), "Quests", UiAction::Quests, false);
-        icon_button(p, i(Icon::House), "Build", UiAction::Build, false);
         icon_button(p, i(Icon::Map), "Map", UiAction::Map, false);
         icon_button(p, i(Icon::Heart), "Relations", UiAction::Relations, false);
-        icon_button(p, i(Icon::Flag), "Factions", UiAction::Factions, false);
         icon_button(p, i(Icon::Disk), "Save", UiAction::SaveMenu, false);
         // NPC minds, run / pause, +1h, worlds: one level down
         icon_button(p, i(Icon::Dial), "Debug", UiAction::DebugMenu, false);
