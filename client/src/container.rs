@@ -148,11 +148,21 @@ pub fn plan_drop(world: &WorldSnapshot, item: &ItemInfo) -> Move {
     }
 }
 
+/// Read something in the bag for the first time (the server says what is written on it).
+pub fn plan_read(world: &WorldSnapshot, item: &ItemInfo) -> Move {
+    Move::Act {
+        action: "read",
+        params: vec![("c", world.player.name.clone()), ("b", item.name.clone()), ("l", world.current_location.name.clone())],
+    }
+}
+
 /// What a right-click menu entry does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuAct {
     /// Eat / drink / take one.
     Use,
+    /// Read what is written on it.
+    Read,
     /// Move this many to the other window (put in / give / sell / take / buy / loot).
     Transfer(usize),
     /// Drop this many on the ground.
@@ -194,6 +204,9 @@ pub fn slot_menu(world: &WorldSnapshot, other: Option<&Other>, side: Side, items
     if side == Side::Bag {
         if let Some(verb) = first.consume_verb() {
             out.push((format!("{verb} one"), MenuAct::Use));
+        }
+        if first.unread || !first.writing.is_empty() {
+            out.push(("Read".into(), MenuAct::Read));
         }
     }
     if let Some(other) = other {
@@ -269,6 +282,14 @@ pub fn item_info(items: &[ItemInfo], me: &str, side: Side) -> String {
         lines.push(String::new());
         lines.push(item.description.clone());
     }
+    if item.unread {
+        lines.push(String::new());
+        lines.push("There is writing on it you haven't read yet.".into());
+    } else if !item.writing.is_empty() {
+        lines.push(String::new());
+        lines.push("It says:".into());
+        lines.push(item.writing.clone());
+    }
     if items.len() > 1 {
         let mut names: Vec<&str> = items.iter().take(4).map(|i| i.name.as_str()).collect();
         if items.len() > 4 {
@@ -329,6 +350,8 @@ pub fn stacks_split(items: &[ItemInfo], apart: &HashMap<String, u32>) -> Vec<Sta
                 && first.owner == item.owner
                 && first.for_sale == item.for_sale
                 && first.price == item.price
+                && first.unread == item.unread
+                && first.writing == item.writing
                 && pile(&first.name) == pile(&item.name)
         };
         match out.iter_mut().find(same) {
@@ -766,6 +789,14 @@ fn run_menu(act: &MenuAct, menu: &SlotMenu, world: &WorldSnapshot, layout: &mut 
         MenuAct::Split(count) => {
             layout.split(&menu.items, *count);
             return;
+        }
+        MenuAct::Read => {
+            let Some(item) = menu.items.first() else { return };
+            if !item.unread {
+                ui.dialogue = Some(crate::ui::DialogueView::shown(item.name.clone(), vec![(String::new(), item.writing.clone())]));
+                return;
+            }
+            vec![plan_read(world, item)]
         }
         MenuAct::Use => menu.items.first().map(|i| plan_use(world, i)).into_iter().collect(),
         MenuAct::Drop(count) => each_unit(&menu.items).take(*count).map(|i| plan_drop(world, i)).collect(),
@@ -1487,6 +1518,18 @@ mod tests {
         let bread = vec![ItemInfo { satiety: Some(30.0), ..item("Bread1", "Tom") }];
         let text = item_info(&bread, "Hero", Side::Bag);
         assert!(text.contains("Eat: Food +30") && text.contains("Tom's"), "{text}");
+    }
+
+    #[test]
+    fn a_letter_can_be_read_and_then_shows_what_it_says() {
+        let w = world();
+        let info = |l: &ItemInfo| item_info(std::slice::from_ref(l), "Hero", Side::Bag);
+        let offers_read = |l: &ItemInfo| slot_menu(&w, None, Side::Bag, std::slice::from_ref(l)).contains(&("Read".into(), MenuAct::Read));
+        let letter = ItemInfo { unread: true, description: "A folded letter.".into(), ..item("Letter", "Hero") };
+        assert!(offers_read(&letter) && info(&letter).contains("haven't read yet"));
+        let read = ItemInfo { unread: false, writing: "The key is at the Mill.".into(), ..letter };
+        assert!(offers_read(&read) && info(&read).contains("It says:\nThe key is at the Mill."));
+        assert!(!offers_read(&item("Stick", "Hero")));
     }
 
     #[test]

@@ -754,6 +754,8 @@ pub struct ActionResult {
     pub lines: Vec<(String, String)>,
     /// What the NPC looked up or handed over before replying (tool calls); shown as a grey aside.
     pub aside: String,
+    /// Something was read: (what, the text on it).
+    pub reading: Option<(String, String)>,
 }
 
 impl ActionResult {
@@ -795,6 +797,10 @@ impl ActionResult {
             message,
             lines,
             aside,
+            reading: value.get("reading").and_then(|r| {
+                let part = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
+                Some((part("item")?, part("text")?))
+            }),
         }
     }
 }
@@ -902,6 +908,9 @@ pub fn receive_network_messages(
                         lines
                     };
                     ui.dialogue = Some(DialogueView::shown(partner, lines));
+                } else if let (true, Some((item, text))) = (result.success, result.reading) {
+                    ui.toast(result.message);
+                    ui.dialogue = Some(DialogueView::shown(item, vec![(String::new(), text)]));
                 } else if result.success {
                     if !ui.travelling() {
                         ui.toast(result.message);
@@ -1568,6 +1577,12 @@ pub struct Thing {
     /// A chest / box: things can be put in and taken out (opens the container panel).
     #[serde(default)]
     pub container: bool,
+    /// Something is written on it that the player has not read yet.
+    #[serde(default)]
+    pub unread: bool,
+    /// What is written on it, once read ("" = nothing, or not read yet).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub writing: String,
 }
 
 /// One carried or stored item (bag, chest, someone's pockets).
@@ -1610,6 +1625,12 @@ pub struct ItemInfo {
     /// A stack (cash): how many are in this one node. Missing / 0 = one thing.
     #[serde(default, deserialize_with = "lenient_i32")]
     pub count: i32,
+    /// Something is written on it that the player has not read yet.
+    #[serde(default)]
+    pub unread: bool,
+    /// What is written on it, once read ("" = nothing, or not read yet).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub writing: String,
 }
 
 impl ItemInfo {

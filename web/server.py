@@ -839,11 +839,19 @@ async def api_execute(req: ExecuteActionRequest):
                     reason = interaction["narrative"]
             except Exception as e:
                 interaction = {"ok": False, "error": str(e)}
+        reading = None
+        if ok and req.action == "read" and len(positional) > 1:
+            from knowledge import writings
+
+            text = writings(world, positional[0], [positional[1]]).get(positional[1], {}).get("writing")
+            if text:
+                reading = {"item": positional[1], "text": text}
         return {
             "success": ok,
             "message": reason,
             "action": req.action,
             "params": kwargs,
+            "reading": reading,  # 读了一样东西：上面写着什么
             "dialogue": dialogue,
             "interaction": interaction,
             "faction_changes": faction_changes,

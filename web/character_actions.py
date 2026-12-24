@@ -1076,6 +1076,22 @@ def get_play_state(world) -> Dict[str, Any]:
         if it["name"] in told:
             it.update(told[it["name"]])
 
+    inventory_detail = held_item_details(world, name)
+    seen_world = world_view(world, name)
+    # 写着字的东西（信、书、告示）：没读过的能读，读过的看得到写了什么
+    here_items = list(context.get("items_here_detail") or []) + list(context.get("interactables_here") or [])
+    with_writing = (inventory_detail + here_items + seen_world["items"]
+                    + [x for box in containers for x in box["items"]] + [x for items in person_items.values() for x in items])
+    try:
+        from knowledge import writings
+
+        written = writings(world, name, [it["name"] for it in with_writing])
+    except Exception as e:  # noqa: BLE001  查不了只是少了「阅读」，不挡着出 play state
+        print(f"[WARN] writings: {e}")
+        written = {}
+    for it in with_writing:
+        it.update(written.get(it["name"], {}))
+
     return {
         "found": True,
         "player": player,
@@ -1090,7 +1106,7 @@ def get_play_state(world) -> Dict[str, Any]:
         },
         "inventory": player.get("held_items") or [],
         # 身上东西的详情（类别 / 价值 / 主人），容器面板和背包用
-        "inventory_detail": held_item_details(world, name),
+        "inventory_detail": inventory_detail,
         # 这里的容器和里面装的东西（放入 put_in / 取出 take_out）
         "containers": containers,
         # 这里的人身上带着什么（送 give / 买 buy / 搜尸体 loot）
@@ -1107,7 +1123,7 @@ def get_play_state(world) -> Dict[str, Any]:
         "economy": economy,
         "panels": panels,
         "map": list_locations_graph(world),
-        "world": world_view(world, name),
+        "world": seen_world,
         "simulation": _play_simulation_snapshot(world),
         "characters": list_characters(world),
     }
