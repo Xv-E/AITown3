@@ -152,7 +152,8 @@ def recipe_from_interaction(inter: Any) -> Recipe:
     )
 
 
-def load_world_view(world: "Neo4jWorld", viewer: Optional[str] = None, wants: str = "") -> WorldView:
+def load_world_view(world: "Neo4jWorld", viewer: Optional[str] = None, wants: str = "",
+                    try_out: bool = False) -> WorldView:
     """viewer 给定时只保留他知道的地点 / 物品（knowledge.py）：按范围读（_load_known_view），不读整个世界，
     结果跟读整个再过滤（filter_view）一样。
     wants：为了弄到 / 用这样东西来看的；她记得的东西太多时只取跟它有关、离得近的（coarse.narrow）。
@@ -163,6 +164,8 @@ def load_world_view(world: "Neo4jWorld", viewer: Optional[str] = None, wants: st
         k = load_knowledge(world, viewer)
         if k.omniscient:
             return _load_true_view(world)
+        if try_out:  # 点名拿什么去用在什么上：不知道有没有用也可以试
+            k.hidden_rules = set()
         if wants:
             from coarse import narrow
 

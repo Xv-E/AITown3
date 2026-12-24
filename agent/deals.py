@@ -696,7 +696,13 @@ def _credit(world: Any, deal: Dict[str, Any], t: Dict[str, Any]) -> List[str]:
 
     hit = todos.close(world, t["by"], t["todo"], status="done")
     t.update(state=DONE, done_by=t["by"])
-    _transfer(world, t)
+    sold = _transfer(world, t)
+    paid = sum(int(x.get("cash") or 0) for x in deal["terms"]
+               if x.get("kind") == "pay" and x.get("by") == t["for"] and x.get("for") == t["by"])
+    if sold and paid > 0:
+        import sales
+
+        sales.note_sold(world, t["by"], t["for"], sold, paid)
     save(world, deal)
     notes = todos.settle(world, t["by"], hit, "kept") if hit else []
     if not hit:
@@ -708,22 +714,26 @@ def _credit(world: Any, deal: Dict[str, Any], t: Dict[str, Any]) -> List[str]:
     return notes
 
 
-def _transfer(world: Any, t: Dict[str, Any]) -> None:
-    """办的人自己的东西让"对方手上有"成立了：那是卖给对方的，归拿着的人（借来的、对方自己的不动）。"""
+def _transfer(world: Any, t: Dict[str, Any]) -> List[str]:
+    """办的人自己的东西让"对方手上有"成立了：那是卖给对方的，归拿着的人（借来的、对方自己的不动）。
+    返回换了主人的那几件。"""
     from job_board import IS_KIND
 
+    moved: List[str] = []
     for c in t.get("conditions") or []:
         if c.get("op") != "has_item":
             continue
         to, item = str(c.get("person") or ""), str(c.get("item") or "")
         if item.lower().startswith("kind:"):
-            world.run_query(
+            got = world.run_query(
                 f"MATCH (s:Person {{name: $s}})-[r:OWNS]->(i:Item)<-[:HAS_ITEM]-(b:Person {{name: $b}}) WHERE {IS_KIND} "
-                "DELETE r MERGE (b)-[:OWNS]->(i)", s=t["by"], b=to, k=item[5:].lower())
+                "DELETE r MERGE (b)-[:OWNS]->(i) RETURN i.name AS n", s=t["by"], b=to, k=item[5:].lower())
         else:
-            world.run_query(
+            got = world.run_query(
                 "MATCH (s:Person {name: $s})-[r:OWNS]->(i:Item {name: $i})<-[:HAS_ITEM]-(b:Person {name: $b}) "
-                "DELETE r MERGE (b)-[:OWNS]->(i)", s=t["by"], b=to, i=item)
+                "DELETE r MERGE (b)-[:OWNS]->(i) RETURN i.name AS n", s=t["by"], b=to, i=item)
+        moved += [str(x["n"]) for x in got or [] if x.get("n")]
+    return moved
 
 
 def _rebase(world: Any, deal: Dict[str, Any], t: Dict[str, Any]) -> None:

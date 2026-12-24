@@ -326,6 +326,8 @@ class FactSpec:
     faction: Optional[str] = None  # 属于某势力的内情：只与自己人 / 盟友分享
     # 说的是哪几类东西（["fish"]）：话里直接提到的会自动认出来，这里补认不出的（agent/leads.py）
     tags: List[str] = field(default_factory=list)
+    # 它说明的规则（什么开什么锁、哪个机关弄动什么）：知道这件事才知道（agent/rules_known.py）
+    rules: List[Dict[str, Any]] = field(default_factory=list)
 
     def normalized(self) -> "FactSpec":
         return FactSpec(
@@ -335,6 +337,7 @@ class FactSpec:
             known_by=[_clean_name(x) for x in (self.known_by or []) if x],
             faction=_clean_name(self.faction) if self.faction else None,
             tags=_tags(self.tags),
+            rules=[dict(r) for r in self.rules or [] if isinstance(r, dict)],
         )
 
 
@@ -1128,6 +1131,7 @@ class EventBlueprint:
                 known_by=list(x.get("known_by") or []),
                 faction=x.get("faction") or None,
                 tags=_tags(x.get("tags")),
+                rules=list(x.get("rules") or []),
             )
             for x in (data.get("facts") or [])
             if isinstance(x, dict)

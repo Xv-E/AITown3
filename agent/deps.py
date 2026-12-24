@@ -348,10 +348,12 @@ def _drop_unneeded(world: Any, who: str) -> List[Dict[str, Any]]:
         notes = deals.call_off(world, str(d["id"]), who, why=f"{who} no longer needs it")
         out.append({"deal": str(d["id"]), "text": deals.summary(d), "notes": notes})
     import purpose
+    import sales
 
     for t in items:
         up = t.get("parent_todo")
-        if (up and up not in open_keys) or purpose.needless(world, who, t, open_keys):
+        if (up and up not in open_keys) or purpose.needless(world, who, t, open_keys) \
+                or (todos.is_own(t) and sales.gone(world, who, t.get("goal"))):  # 要卖的那件已经卖掉了
             todos.close(world, who, todos.key(t), status="cancelled")
             if t.get("source") != LEG:
                 out.append({"todo": todos.key(t), "text": todos.text(t), "notes": []})

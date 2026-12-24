@@ -70,6 +70,10 @@ def load_world(world_id: str) -> EventBlueprint:
 
         data = merge_into_world(data, path.parent / str(data["tiled"]))
     bp = EventBlueprint.from_dict(data, source="world")
+    from .rule_sources import problems
+
+    for p in problems(bp):  # 要学的规则学不到：谜题解不开
+        logger.warning("World %s: %s", wid, p)
     return bp
 
 

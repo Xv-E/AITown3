@@ -194,6 +194,8 @@ def test_she_works_a_winch_far_from_the_door_and_knows_it_is_open(nora):
         knowledge.observe(nora, "Nora", place, places=True)
     knowledge.know_places(nora, "Nora", ["LampRoom"])
     _put(nora, "Lighthouse")
+    assert not _go(nora, "LampRoom").success, "she has seen the winch, but nobody told her what it hauls"
+    knowledge.learn_facts(nora, "Nora", ["WinchInTheGraveyard"])
     got = _go(nora, "LampRoom")
     steps = [(n, list(a)) for n, a in got.plan]
     assert got.success and ("interact", ["Nora", "OldWinch", "turn"]) in steps, steps
@@ -218,6 +220,8 @@ def test_a_weight_on_the_pedestal_opens_the_door_beside_it(nora):
         knowledge.observe(nora, "Nora", place, places=True)
     knowledge.know_places(nora, "Nora", ["ObservatoryHall"])
     _put(nora, "HillPath")
+    assert not _go(nora, "ObservatoryHall").success, "she doesn't know yet what goes in the bowl"
+    knowledge.learn_facts(nora, "Nora", ["SphereInTheGreenhouse"])
     steps = [(n, list(a)) for n, a in _go(nora, "ObservatoryHall").plan]
     assert ("use_on", ["Nora", "BronzeSphere", "StonePedestal", "HillPath", "HillPath"]) in steps, steps
 
