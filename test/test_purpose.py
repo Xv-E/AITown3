@@ -137,3 +137,82 @@ def test_a_favour_is_not_turned_round(town):
     assert register_favor(town, "Tess", "Nora", {"item": "brass_key", "why": "it opens the library"}) is None
     assert register_favor(town, "Tess", "Nora", {"item": "bronze_sphere", "why": "a present"})
     assert register_favor(town, "Nora", "Tess", {"item": "brass_key", "why": "I need it"})
+
+
+# ---------- 说到别人时，也按她知道的 ----------
+
+def _put(world, who, place):
+    world.run_query("MATCH (p:Person {name: $p}) OPTIONAL MATCH (p)-[r:LOCATED_AT]->() DELETE r "
+                    "WITH DISTINCT p MATCH (l:Location {name: $l}) MERGE (p)-[:LOCATED_AT]->(l)", p=who, l=place)
+
+
+def _has(who, item):
+    return {"op": "has_item", "person": who, "item": item}
+
+
+@pytest.mark.parametrize("item", ["BronzeSphere", "kind:bronze_sphere"])
+def test_what_someone_far_away_got_she_only_knows_once_she_sees_it(town, item):
+    """Nora 想让 Milo 有那样东西。别人在远处给了 Milo：她没看见，不知道；看见了才算，走开了也还记得。"""
+    import knowledge
+    import purpose
+
+    goal = {"goal": "Achieve", "conditions": [_has("Milo", item)]}
+    _put(town, "Nora", "Quay"), _put(town, "Milo", "Market")
+    before = purpose.had(town, "Nora", goal)
+    _hand(town, "BronzeSphere", "Milo")
+    assert not purpose.reached(town, "Nora", goal, before) and not purpose.believes(town, "Nora", _has("Milo", item))
+    _put(town, "Nora", "Market")
+    assert purpose.reached(town, "Nora", goal, before)
+    knowledge.observe(town, "Nora", "Market", t=5)
+    _put(town, "Nora", "Quay")
+    assert purpose.reached(town, "Nora", goal, before) and purpose.believes(town, "Nora", _has("Milo", item))
+
+
+def test_a_wish_for_someone_elses_sake_goes_once_she_sees_they_have_it(town):
+    """为了让 Milo 有灯去找图纸：看见 Milo 手上有了，图纸也不用找了；没看见时接着找。"""
+    import deps
+    import intents
+    import todos
+
+    _put(town, "Nora", "Quay"), _put(town, "Milo", "Market")
+    intents.park(town, "Nora", {"goal": "Achieve", "conditions": [_has("Milo", "BronzeSphere")]}, missing="no way", now=1,
+                 gaps=[{"kind": "need", "what": "SilverKey", "needs": [_has("Nora", "SilverKey")]}])
+    intents.ensure(town, "Nora", {"goal": "Collect item", "target_entity": "SilverKey"}, now=2)
+    _hand(town, "BronzeSphere", "Milo")
+    assert not todos.review(town, "Nora") and not deps.sweep(town, "Nora")["dropped"] and len(todos.load(town, "Nora")) == 2
+    _put(town, "Nora", "Market")
+    assert len(todos.review(town, "Nora")) == 1
+    assert len(deps.sweep(town, "Nora")["dropped"]) == 1 and not todos.load(town, "Nora")
+
+
+def test_where_someone_is_only_counts_while_she_sees_them(town):
+    import purpose
+
+    there = {"op": "person_at", "person": "Milo", "location": "Market"}
+    _put(town, "Milo", "Market"), _put(town, "Nora", "Quay")
+    assert not purpose.believes(town, "Nora", there)
+    _put(town, "Nora", "Market")
+    assert purpose.believes(town, "Nora", there)
+    town.run_query("MATCH (p:Person {name: 'Nora'}) SET p.knows_all = true")
+    _put(town, "Nora", "Quay")
+    assert purpose.believes(town, "Nora", there), "someone who knows everything does"
+
+
+def test_the_plan_does_not_stop_for_what_she_has_not_seen(loop):
+    """跑计划时也一样：远处的人拿到了，她照样接着走。"""
+    w, st = loop.world, loop.get_agent_state("Nora")
+    _put(w, "Nora", "Quay"), _put(w, "Milo", "Market")
+    st.last_goal = {"goal": "Achieve", "conditions": [_has("Milo", "BronzeSphere")]}
+    st.current_plan, st.plan_index = [("talk", ["Nora", "Milo", "Market"])], 0
+    assert not loop._goal_came_through(st)
+    _hand(w, "BronzeSphere", "Milo")
+    assert not loop._goal_came_through(st)
+    _put(w, "Nora", "Market")
+    assert loop._goal_came_through(st)
+
+
+def test_a_condition_that_names_nobody_is_taken_as_it_is(town):
+    import purpose
+
+    some = {"op": "count", "kind": "letter", "gte": 1}
+    assert purpose.believes(town, "Nora", some) and not purpose.believes(town, "Nora", dict(some, gte=999))

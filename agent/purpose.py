@@ -38,11 +38,8 @@ def had(world: Any, who: str, goal: Dict[str, Any]) -> List[int]:
 
 
 def reached(world: Any, who: str, goal: Dict[str, Any], before: Optional[List[int]] = None) -> bool:
-    """这个目标已经成了：要的东西到手了、要的条件都成立。before：had 记下的（没有就当一件都没有过）。
+    """按 who 知道的，这个目标已经成了：要的东西到手了、要的条件都成立。before：had 记下的（没有就当一件都没有过）。
     别的目标（去找人聊、做一个动作……）不在这里判断，一律 False。"""
-    import stacks
-    from graph_ops import check_condition
-
     conds = [_mine(who, c) for c in goal.get("conditions") or []]
     if goal.get("goal") in RESULTS[:2] and goal.get("target_entity"):
         conds = [{"op": "has_item", "person": who, "item": str(goal["target_entity"])}]
@@ -55,13 +52,9 @@ def reached(world: Any, who: str, goal: Dict[str, Any], before: Optional[List[in
             start = before[n] if n < len(before) else 0
             n += 1
             need = int(c.get("count") or 1) if base is not None else start + int(c.get("count") or 1)
-            if stacks.held_any(world, str(c.get("person") or ""), str(c["item"])[5:].lower()) < need:
+            if _held(world, who, c) < need:
                 return False
-            continue
-        try:
-            if not check_condition(world, c, {})[0]:
-                return False
-        except Exception:  # noqa: BLE001
+        elif not believes(world, who, c):
             return False
     return True
 
@@ -192,35 +185,90 @@ def settled(world: Any, who: str, chains: List[Any]) -> bool:
 
 
 def believes(world: Any, who: str, cond: Dict[str, Any]) -> bool:
-    """按 who 知道的，这个条件成立：自己有什么、在哪总是知道的；别人的不算；门锁没锁看她上次见到的；
-    别的状态要东西就在她眼前（或手上）才看得到。"""
-    import stacks
+    """按 who 知道的，这个条件成立。说到的都在她眼前（她自己、手上的、同一个地方的）：看得到，照实；
+    不在眼前的只凭记得的：东西上次见到在谁手上 / 在哪、门上次见到锁没锁。别人在哪一会儿就变，不在眼前不算。
+    说不准就是 False：别人在远处办成了，她没看见就不知道。"""
     from graph_ops import check_condition
 
-    if cond.get("op") in ("has_item", "person_at"):
-        if cond.get("person") != who:
-            return False
-        item = str(cond.get("item") or "")
-        try:
-            if item.lower().startswith("kind:"):
-                return stacks.held_any(world, who, item[5:].lower()) >= int(cond.get("count") or 1)
-            return bool(check_condition(world, cond, {})[0])
-        except Exception:  # noqa: BLE001
-            return False
-    if cond.get("prop") is None or not cond.get("entity"):
-        return False
-    if cond.get("prop") == "locked":
-        rows = world.run_query("MATCH (:Person {name: $n})-[r:KNOWS]->(:Item {name: $i}) RETURN r.locked AS locked",
-                               n=who, i=cond["entity"]) or []
-        return bool(rows) and rows[0].get("locked") is not None and bool(rows[0]["locked"]) == bool(cond.get("value"))
-    here = world.run_query(
-        "MATCH (p:Person {name: $n}), (i:Item {name: $i}) WHERE (p)-[:HAS_ITEM]->(i) "
-        "OR EXISTS { MATCH (p)-[:LOCATED_AT]->(:Location)<-[:LOCATED_AT]-(i) } RETURN i.name AS i",
-        n=who, i=cond["entity"]) or []
     try:
-        return bool(here) and bool(check_condition(world, cond, {})[0])
+        if _in_sight(world, who, cond):
+            if _counted(cond):
+                return _held(world, who, cond) >= int(cond.get("count") or 1)
+            return bool(check_condition(world, cond, {})[0])
+        return _recalls(world, who, cond)
     except Exception:  # noqa: BLE001
         return False
+
+
+def _in_sight(world: Any, who: str, cond: Dict[str, Any]) -> bool:
+    """条件说到的人、东西、地方都在 who 眼前（全知的人什么都算在眼前）。
+    「某人有某样东西」「某人在某处」只看那个人：他就在这儿，有没有、在哪一看就知道。"""
+    import leads
+
+    if leads._knows_all(world, who):
+        return True
+    op = cond.get("op")
+    if op in ("has_item", "person_at"):
+        names = [cond.get("person")]
+        if op == "person_at" and cond["person"] != who and _here(world, who) == cond.get("location"):
+            return True  # 她就在那个地方：他在不在一看就知道
+    elif op == "item_at":
+        names = [cond.get("location")]
+    else:
+        subs = [cond, *(c for c in cond.get("of") or [] if isinstance(c, dict))]
+        names = [c.get(k) for c in subs for k in ("entity", "person", "item", "location", "a", "b") if c.get(k)]
+        if not names:
+            return True  # 没点名谁、哪样东西（一共有几件、一条规则成不成立）：说不出要去哪里看，照实
+    if not all(names):
+        return False
+    rows = world.run_query(
+        """
+        MATCH (me:Person {name: $me}) OPTIONAL MATCH (me)-[:LOCATED_AT]->(l:Location)
+        UNWIND $names AS n
+        MATCH (x {name: n}) WHERE (x:Person OR x:Item OR x:Location)
+            AND (x = me OR coalesce(x.invisible, false) = false)
+        RETURN n, x = me OR x = l OR (x)-[:LOCATED_AT]->(l) OR (me)-[:HAS_ITEM]->(x)
+            OR EXISTS { MATCH (x)<-[:HAS_ITEM]-(:Person)-[:LOCATED_AT]->(l) } AS seen
+        """, me=who, names=list(dict.fromkeys(map(str, names)))) or []
+    return {r["n"] for r in rows if r.get("seen")} == set(map(str, names))
+
+
+def _here(world: Any, who: str) -> Optional[str]:
+    import knowledge
+
+    return knowledge.current_location(world, who)
+
+
+def _held(world: Any, who: str, cond: Dict[str, Any]) -> int:
+    """按 who 知道的，条件里那个人手上这一类有几件：人在眼前就照实，不在就数上次见到在他手上的。"""
+    import stacks
+
+    owner, kind = str(cond.get("person") or ""), str(cond["item"])[5:].lower()
+    if _in_sight(world, who, cond):
+        return stacks.held_any(world, owner, kind)
+    rows = world.run_query(
+        "MATCH (:Person {name: $me})-[r:KNOWS]->(i:Item) WHERE r.holder = $o "
+        "AND (toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k) "
+        f"RETURN sum({stacks.units('i')}) AS n", me=who, o=owner, k=kind) or []
+    return int(rows[0].get("n") or 0) if rows else 0
+
+
+def _recalls(world: Any, who: str, cond: Dict[str, Any]) -> bool:
+    op = cond.get("op")
+    if _counted(cond):
+        return _held(world, who, cond) >= int(cond.get("count") or 1)
+    name = cond.get("item") if op == "has_item" else cond.get("entity")
+    if op not in ("has_item", "item_at") and (op != "prop_eq" or cond.get("prop") != "locked"):
+        return False
+    rows = world.run_query("MATCH (:Person {name: $n})-[r:KNOWS]->(:Item {name: $i}) "
+                           "RETURN r.locked AS locked, r.holder AS holder, r.loc AS loc", n=who, i=name) or []
+    if not rows:
+        return False
+    if op == "has_item":
+        return rows[0].get("holder") == cond.get("person")
+    if op == "item_at":
+        return bool(rows[0].get("loc")) and rows[0]["loc"] == cond.get("location")
+    return rows[0].get("locked") is not None and bool(rows[0]["locked"]) == bool(cond.get("value"))
 
 
 def needless(world: Any, who: str, todo: Dict[str, Any], open_keys: set) -> bool:
