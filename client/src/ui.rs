@@ -544,14 +544,15 @@ impl UiState {
         self.open_menu(menu, None);
     }
 
-    /// Settings: the game language, the one in use marked.
+    /// System: save / load, and the game language with the one in use marked.
     pub fn open_settings_menu(&mut self) {
-        let mut menu = Menu::new("Settings", "Language");
+        let mut menu = Menu::new("System", "Save, load and language");
+        menu.add("Save / load", Command::Ui(UiAction::SaveMenu));
         let now = crate::i18n::language();
         for (i, (code, name)) in crate::i18n::LANGUAGES.iter().enumerate() {
             let label = if *code == now { format!("{name}  (in use)") } else { name.to_string() };
             if *code == now {
-                menu.selected = i;
+                menu.selected = i + 1; // after Save / load
             }
             menu.add(label, Command::Ui(UiAction::SetLanguage(code)));
         }
@@ -2475,7 +2476,7 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
             }
         }
         UiAction::SettingsMenu => {
-            if ui.menu.as_ref().is_some_and(|m| m.title == "Settings") {
+            if ui.menu.as_ref().is_some_and(|m| m.title == "System") {
                 ui.menu = None;
             } else {
                 ui.open_settings_menu();
@@ -2615,9 +2616,8 @@ pub fn update_toolbar(
     mut shown: Local<String>,
 ) {
     let Ok(bar) = bar.single() else { return };
-    let bag = world.held_items().len();
     let away = ui.camera_away();
-    let signature = format!("{}|{bag}|{away}", world.online);
+    let signature = format!("{}|{away}", world.online);
     if *shown == signature {
         return;
     }
@@ -2629,15 +2629,14 @@ pub fn update_toolbar(
             return;
         }
         let i = |icon: Icon| icons.get(icon);
-        icon_button(p, i(Icon::Bag), format!("Bag {bag}"), UiAction::Bag, false);
+        icon_button(p, i(Icon::Bag), "Bag", UiAction::Bag, false);
         icon_button(p, i(Icon::Tool), "Craft", UiAction::Craft, false);
         icon_button(p, i(Icon::Scroll), "Requests", UiAction::Requests, false);
         icon_button(p, i(Icon::Map), "Map", UiAction::Map, false);
         icon_button(p, i(Icon::Heart), "Relations", UiAction::Relations, false);
-        icon_button(p, i(Icon::Disk), "Save", UiAction::SaveMenu, false);
         // NPC minds, run / pause, +1h, worlds: one level down
         icon_button(p, i(Icon::Dial), "Debug", UiAction::DebugMenu, false);
-        icon_button(p, i(Icon::Gear), "Settings", UiAction::SettingsMenu, false);
+        icon_button(p, i(Icon::Gear), "System", UiAction::SettingsMenu, false);
         if away {
             icon_button(p, i(Icon::House), "Back to me", UiAction::CameraHome, true);
         }

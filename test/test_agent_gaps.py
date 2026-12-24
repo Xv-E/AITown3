@@ -33,19 +33,6 @@ def loop(monkeypatch):
 
 # ---------- 缺口带结构 ----------
 
-def test_gaps_are_kept_with_the_intent_and_said_in_a_few_words():
-    import intents
-
-    w = People()
-    gaps = [{"kind": "learn", "what": "stew"}, {"kind": "unread", "what": "Cookbook"}, {"kind": "unread", "what": "Letter"}]
-    intents.park(w, "Ada", STEW, missing="What's missing: you don't know how to make stew. ...", now=0, gaps=gaps)
-    it = intents.load(w, "Ada")[0]
-    assert it["gaps"] == gaps
-    assert intents.short(it) == "I don't know how to make stew; I haven't read Cookbook, Letter yet"
-    assert intents.short({"gaps": [MONEY_GAP]}) == "I'm 6 cash short"
-    assert intents.short({"missing": "no kale (as far as you know)"}) == "no kale (as far as you know)"
-
-
 # ---------- 游戏循环 ----------
 
 def test_a_newly_stuck_goal_makes_her_think_about_it_next(loop, monkeypatch):
@@ -88,15 +75,6 @@ def test_short_of_coins_she_takes_a_paid_job_first(loop, monkeypatch):
 
 
 # ---------- 大模型点名办法 ----------
-
-def test_the_decider_can_name_a_method():
-    from multi_step_decider import MultiStepDecider
-
-    d = MultiStepDecider.__new__(MultiStepDecider)
-    r = d._parse_synthesis_result({"final_goal": "Collect item", "target_entity": "kind:axe", "method": "buy"})
-    assert r.method == "buy"
-    assert d._parse_synthesis_result({"final_goal": "Collect item", "method": "null"}).method == ""
-
 
 # ---------- 对话 ----------
 

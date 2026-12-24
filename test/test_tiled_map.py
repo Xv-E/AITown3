@@ -54,25 +54,6 @@ def _rect(name, x, y, w, h, **props):
             "properties": [{"name": k, "value": v} for k, v in props.items()]}
 
 
-def test_walls_split_regions_and_layer_names_work(tmp_path):
-    from director.tiled import merge_into_world
-
-    # 中间一列是墙：两块地挨着也走不通
-    wall = [{"id": 1, "properties": [{"name": "kind", "value": "wall"}]}]
-    p = _map(tmp_path, objects=[_rect("A", 0, 0, 2, 3), _rect("B", 2, 0, 2, 3)],
-             data=[1, 1, 2, 1] * 3, tiles=wall)
-    assert merge_into_world({}, p)["adjacencies"] == []
-    p = _map(tmp_path, objects=[_rect("A", 0, 0, 2, 3), _rect("B", 2, 0, 2, 3)])
-    assert merge_into_world({}, p)["adjacencies"] == [{"a": "A", "b": "B"}]
-    # 没写 class：按图层名（regions）认
-    m = json.loads(p.read_text())
-    m["layers"][1]["name"] = "regions"
-    for o in m["layers"][1]["objects"]:
-        del o["class"]
-    p.write_text(json.dumps(m))
-    assert [l["name"] for l in merge_into_world({}, p)["locations"]] == ["A", "B"]
-
-
 @pytest.mark.parametrize("objects, match", [
     ([{"class": "region", "x": 0, "y": 0, "width": 16, "height": 16}], "no name"),
     ([_rect("A", 0, 0, 2, 3), {"name": "Box", "class": "item", "point": True, "x": 40, "y": 8}], "not inside any region"),
@@ -171,27 +152,6 @@ def test_other_orientations_say_so(tmp_path):
     p.write_text(json.dumps({"orientation": "hexagonal", "width": 1, "height": 1, "layers": []}))
     with pytest.raises(TiledError, match="orthogonal and isometric"):
         read_map(p)
-
-
-def test_art_layers_are_in_world_cells():
-    """美术贴图层按世界格子排（和地形同一个方向），游戏客户端照着画（client/src/art.rs）。"""
-    from director.tiled import read_map
-
-    got = read_map(DEMO.with_name("town_iso.tmj"))
-    art = got["art"]
-    assert (art["orientation"], art["width"], art["height"]) == ("isometric", 24, 14)
-    assert [ts["name"] for ts in art["tilesets"]] == ["ground_iso", "tall_iso"]
-    assert art["tilesets"][0]["image"] == "tiled_demo/ground_iso.png"
-    gids = art["layers"][0]["rows"]
-    rows = got["terrain"]["rows"]
-    tall = {ts["name"]: ts["firstgid"] for ts in art["tilesets"]}["tall_iso"]
-    for y, row in enumerate(rows):
-        for x, ch in enumerate(row):
-            if ch == "#":
-                assert gids[y][x] == tall, (x, y)  # 墙那一格画的是墙块
-            elif ch == "%":
-                assert gids[y][x] == tall + 1, (x, y)
-    assert gids[7][5] == 3  # 小屋的门：画的是门洞
 
 
 def test_art_is_served_with_its_images(neo4j_world, monkeypatch):

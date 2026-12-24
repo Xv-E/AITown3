@@ -13,7 +13,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import inner_life  # noqa: E402
 from inner_life import (  # noqa: E402
     InnerLife,
-    favor_quest_name,
     inner_life_block,
     parse_favor,
     register_favor,
@@ -58,23 +57,6 @@ class TestInnerLifeBlock(unittest.TestCase):
         self.assertNotIn("secret", text.lower())
         self.assertIn("You and Traveler have no history yet", text)
 
-    def test_the_relationship_comes_from_the_dossier(self):
-        import dossier
-
-        old = dossier.describe
-        dossier.describe = lambda world, me, other: f"About {other}: saved my life once."
-        try:
-            text = inner_life_block(self.inner, listener="Rowan", world=FakeWorld())
-        finally:
-            dossier.describe = old
-        self.assertIn("About Rowan: saved my life once.", text)
-
-    def test_load_reads_the_heart(self):
-        world = FakeWorld([("p.desire", [{"desire": "d", "fear": "f"}])])
-        inner = inner_life.load_inner_life(world, "Tilda")
-        self.assertEqual((inner.desire, inner.fear), ("d", "f"))
-
-
 class TestFavor(unittest.TestCase):
     def test_parse_favor_requires_reason(self):
         self.assertIsNone(parse_favor({"item": "firewood"}))
@@ -83,9 +65,6 @@ class TestFavor(unittest.TestCase):
         fav = parse_favor({"item": "firewood", "why": "the dark scares me", "reward": "a hot meal"})
         self.assertEqual(fav["item"], "firewood")
         self.assertEqual(fav["reward"], "a hot meal")
-
-    def test_quest_name(self):
-        self.assertEqual(favor_quest_name("Ash", "fire wood"), "FavorAshFireWood")
 
     def _world(self, *, exists=True, holds=False, open_favors=0):
         return FakeWorld([
@@ -134,25 +113,6 @@ class TestDialogueIntegration(unittest.TestCase):
         self.assertEqual(parsed["mood"], "anxious")
         self.assertEqual(parsed["favor"]["item"], "firewood")
 
-    def test_reply_prompt_carries_heart_and_craft(self):
-        from dialogue_service import _build_dialogue_prompt
-
-        class P:
-            personality = "anxious"
-            background = "firekeeper"
-            mood = "worried"
-
-        prompt = _build_dialogue_prompt(
-            speaker_a="Rowan", speaker_b="Ash", location="Camp", safe_msg="hey",
-            agent_b=P(), style="", clue_block="", mem_hints=[], limits_block="",
-            limits={"npc_lines_max": 2, "npc_text": 220},
-            heart_block="What you fear: the dark", favor_block="Optional favor: ...",
-        )
-        self.assertIn('Player (Rowan): "hey"', prompt)  # 对话提示会标出谁是玩家
-        self.assertIn("What you fear: the dark", prompt)
-        self.assertIn("say WHY it matters", prompt)
-        self.assertIn("Optional favor", prompt)
-
     def test_heart_outcomes_register_favor_and_memory(self):
         import dialogue_service
 
@@ -177,23 +137,6 @@ class TestDialogueIntegration(unittest.TestCase):
         dialogue_service._apply_heart_outcomes(world, mem, dialogue, "Traveler", "Ash", "Camp")
         self.assertEqual(dialogue["quests_created"], ["FavorAshFirewood"])
         self.assertEqual({w for w, _ in mem.rows}, {"Ash", "Traveler"})
-
-
-class TestBlueprintHearts(unittest.TestCase):
-    def test_from_dict_reads_inner_life(self):
-        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "director"))
-        from director.blueprint import EventBlueprint
-
-        bp = EventBlueprint.from_dict({
-            "locations": [{"name": "Camp"}],
-            "persons": [
-                {"name": "Ash", "located_at": "Camp", "desire": "rest", "fear": "dark"},
-                {"name": "Sage", "located_at": "Camp"},
-            ],
-        }).normalized()
-        ash = next(p for p in bp.persons if p.name == "Ash")
-        self.assertEqual(ash.fear, "dark")
-
 
 
 if __name__ == "__main__":

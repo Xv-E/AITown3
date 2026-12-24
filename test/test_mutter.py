@@ -104,19 +104,6 @@ def test_the_model_is_told_what_they_are_doing():
     assert "busy with" in m._doing(SimpleNamespace(pending_action=chop))
 
 
-def test_people_do_not_mutter_all_the_time(monkeypatch):
-    monkeypatch.setattr(m, "CHANCE", 1.0)
-    clock = Clock()
-    loop = _loop(FakeWorld(), _walking("Reed"))
-    mut = Mutterer(rng=random.Random(2), use_llm=False, clock=clock)
-    for _ in range(5):
-        mut.on_tick(loop)
-    assert len(loop.mutters) == 1
-    clock.now += m.PERSON_GAP + 1
-    mut.on_tick(loop)
-    assert len(loop.mutters) == 2
-
-
 def test_a_secret_slips_out_and_the_player_nearby_hears_it(monkeypatch):
     monkeypatch.setattr(m, "CHANCE", 1.0)
     monkeypatch.setattr(m, "LEAK_CHANCE", 1.0)

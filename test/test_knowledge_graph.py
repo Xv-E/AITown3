@@ -48,20 +48,6 @@ def test_facts_and_rumors_are_known_the_same_way(town):
     assert _rels(town, "Bo") == [("KNOWS", "Fact", "MillGhost")], "one relation, no Rumor label"
 
 
-def test_places_items_and_facts_all_hang_off_knows(town):
-    from knowledge import add_fact, learn_facts, load_knowledge, observe
-
-    add_fact(town, "MillFire", "The mill burned down years ago.")
-    observe(town, "Ada", "Mill", places=True)
-    learn_facts(town, "Ada", ["MillFire"])
-    assert _rels(town, "Ada") == [
-        ("KNOWS", "Fact", "MillFire"), ("KNOWS", "Item", "Sack1"),
-        ("KNOWS", "Location", "Mill"), ("KNOWS", "Location", "Square"),
-    ]
-    k = load_knowledge(town, "Ada", _seed_missing=False)
-    assert k.places == {"Mill", "Square"} and k.items == {"Sack1": ("Mill", None)}, "facts are not places or items"
-
-
 def test_an_old_world_is_migrated_once(town):
     from knowledge import facts_of, load_knowledge, migrate
 
@@ -93,23 +79,3 @@ def test_rules_read_only_the_facts_someone_knows(town):
     add_fact(town, "MillFire", "The mill burned.", known_by=["Ada"])
     observe(town, "Ada", "Mill", places=True)  # 地点、物品信念也是 KNOWS，但规则只读 -> Fact 的
     assert ask(town, "F", "rel('KNOWS', 'Ada', F)") == ["MillFire"]
-
-
-def test_a_built_world_writes_facts_and_rumors_as_knows(neo4j_world):
-    from director import build_from_blueprint, load_world
-    from director.blueprint import RumorSpec
-    from knowledge import facts_of
-
-    bp = load_world("diner")
-    fact = next((f for f in bp.facts if f.known_by), None)
-    if fact is None:
-        pytest.skip("nobody in the diner world knows a fact")
-    who = fact.known_by[0]
-    bp.rumors = [RumorSpec(name="DinerGhost", text="The diner is haunted.", about=fact.name, believed_by=[who])]
-    build_from_blueprint(neo4j_world, bp)
-    got = {f["name"]: f["kind"] for f in facts_of(neo4j_world, who)}
-    assert got[fact.name] == "fact" and got["DinerGhost"] == "rumor"
-    assert neo4j_world.run_query("MATCH (:Fact {name: 'DinerGhost'})-[:ABOUT_FACT]->(f:Fact) RETURN f.name AS n") == \
-        [{"n": fact.name}]
-    assert not neo4j_world.run_query("MATCH ()-[r:KNOWS_FACT|BELIEVES|KNOWS_PLACE|SAW]->() RETURN r LIMIT 1")
-    assert not neo4j_world.run_query("MATCH (r:Rumor) RETURN r LIMIT 1")

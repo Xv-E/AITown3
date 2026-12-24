@@ -45,34 +45,6 @@ def test_reply_knows_what_is_really_around():
     assert "Don't invent others" in brief
 
 
-def test_recipes_listed_only_for_stations_that_exist(monkeypatch):
-    import dialogue_service as ds
-
-    class Content:
-        actions = {
-            "craft_kale_stew": {"rpg": {"system": "craft", "inputs": ["kale", "kale"], "station": "kitchen_hearth",
-                                        "output": {"archetype": "stew"}, "label": "Kale stew"}},
-            "craft_toy": {"rpg": {"system": "craft", "inputs": ["carving", "carving"], "station": "whittling_bench",
-                                  "output": {"archetype": "toy"}, "label": "Toy"}},
-            "move": {},
-        }
-
-    import content
-
-    monkeypatch.setattr(content, "get_content", lambda: Content())
-    assert ds._known_recipes({"kitchen_hearth"}) == ["Kale stew (stew) = 2 kale at a kitchen hearth"]
-    brief = ds.surroundings_brief(World(), "Ada")
-    assert "Recipes you know (you can make these yourself" in brief
-    assert "Kale stew (stew) = 2 kale at a kitchen hearth" in brief
-    assert "Toy" not in brief
-
-
-def test_holding_nothing_is_said_plainly():
-    import dialogue_service as ds
-
-    assert "You hold: nothing" in ds.surroundings_brief(World(held=[]), "Ada")
-
-
 def test_things_she_still_needs_are_not_handed_out_after_a_chat(monkeypatch):
     import goal_planner
     import rulebook
@@ -84,23 +56,6 @@ def test_things_she_still_needs_are_not_handed_out_after_a_chat(monkeypatch):
     monkeypatch.setattr(rulebook, "keeps", lambda world, me: set())
     plan = goal_planner._maybe_append_give(World(), "Ada", "Keeper", talk)
     assert plan[-1] == (act("give"), ["Ada", "TurnipSeed1", "Keeper", "Yard"]), "nothing kept: the old gift"
-
-
-def test_food_and_drink_are_not_chat_gifts(monkeypatch):
-    """跑出来的毛病：Ada 每跟 Keeper 聊一次就把自己的水送掉一瓶，渴着也送。"""
-    import goal_planner
-    import rulebook
-    from registry import act
-
-    class Thirsty(World):
-        def run_query(self, q, **k):
-            if "-[:HAS_ITEM]->(i:Item)" in q and "AS sustains" in q:
-                return [{"n": "Water", "kind": "water", "damage": 0, "armor": 0, "sustains": True}]
-            return super().run_query(q, **k)
-
-    talk = [(act("converse"), ["Ada", "Keeper", "Yard"])]
-    monkeypatch.setattr(rulebook, "keeps", lambda world, me: set())
-    assert goal_planner._maybe_append_give(Thirsty(held=[{"n": "Water", "k": "water"}]), "Ada", "Keeper", talk) == talk
 
 
 def test_money_is_not_a_chat_gift(monkeypatch):

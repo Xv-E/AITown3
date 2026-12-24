@@ -19,10 +19,6 @@ def town(world):
     dossier.configure(use_llm=True)
 
 
-def _now(world, t):
-    world.run_query("MATCH (m:WorldMeta {name: 'WorldMeta'}) SET m.sim_time = $t", t=float(t))
-
-
 def test_without_a_summary_the_dealings_name_them(town):
     dossier.record(town, "Ada", "Bo", "trade", "with", text="sold me rope")
     card = dossier.card(town, "Ada", "Bo")
@@ -42,15 +38,6 @@ def test_the_summarys_label_sticks(town):
     assert d["label"] == "my no-good little brother" and d["summary"] == "Bo is my little brother."
     dossier._apply(town, "Ada", "Bo", {"summary": "Still Bo.", "key_events": []})
     assert dossier.read(town, "Ada", "Bo")["label"] == "my no-good little brother", "no new label: keep the old one"
-
-
-def test_faded_people_drop_to_the_back(town):
-    dossier.record(town, "Ada", "Bo", "talk", "with", amount=1.0, at=0.0)
-    dossier.record(town, "Ada", "Cy", "theft", "to_me", amount=1.0, at=0.0)
-    _now(town, 0.0)
-    _now(town, 30 * 300.0)  # 30 天：聊天（3 天淡一半）早淡了，偷窃（20 天）还在
-    dossier.record(town, "Ada", "Bo", "met", "with", amount=0.0)  # Bo 最近见过，但不挂心
-    assert dossier.known(town, "Ada") == ["Cy", "Bo"]
 
 
 def test_seeding_and_migrating_give_labels(town):

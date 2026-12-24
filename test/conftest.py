@@ -62,6 +62,12 @@ def _no_npc_tools(monkeypatch):
     monkeypatch.setenv("AITOWN3_NPC_TOOLS", "off")
 
 
+@pytest.fixture(autouse=True)
+def _default_active_hops(monkeypatch):
+    """.env 里可能把远近分级关了（AITOWN3_ACTIVE_HOPS=off）；测试一律用默认的 6 步。"""
+    monkeypatch.setenv("AITOWN3_ACTIVE_HOPS", "6")
+
+
 @pytest.fixture(scope="session")
 def neo4j_world():
     """测试库（TEST_DATABASE，不是游戏用的库）；连不上 / 建不了就跳过。图测试会清空并重建它。"""
@@ -123,6 +129,44 @@ def default_content_packs():
     default = content.active_packs()
     if content._content is not None and content._content.packs != default:  # noqa: SLF001
         content.reload_content(default)
+
+
+_built = {}  # 蓝图 -> (建好的图, 世界交互, 返回值)
+
+
+@pytest.fixture(autouse=True)
+def _build_each_world_once(request, monkeypatch):
+    """同一个世界只真建一次，之后把建好的图原样放回去（agent/savegame.py），快得多。
+    测建世界本身的（test_director / test_build_neo4j）照旧每次真建。"""
+    if request.node.path.stem in ("test_director", "test_build_neo4j"):
+        return
+    import copy
+    import json
+
+    import director
+    import savegame
+    import world_interactions
+    from content import use_packs
+
+    real = director.build_from_blueprint
+
+    def build(world, blueprint, *, clear=True):
+        if not clear:
+            return real(world, blueprint, clear=False)
+        key = json.dumps(blueprint.to_dict(), sort_keys=True, default=str)
+        if key not in _built:
+            summary = real(world, blueprint, clear=True)
+            _built[key] = (savegame.dump_graph(world), copy.deepcopy(world_interactions.list_interactions()), summary)
+            return copy.deepcopy(summary)
+        graph, interactions, summary = _built[key]
+        use_packs(blueprint.normalized().packs)
+        world.clear_all()
+        savegame.restore_graph(world, graph)
+        world_interactions.clear_interactions()
+        world_interactions.set_interactions(copy.deepcopy(interactions))
+        return copy.deepcopy(summary)
+
+    monkeypatch.setattr(director, "build_from_blueprint", build)
 
 
 # ---------- 脚本式测试 ----------

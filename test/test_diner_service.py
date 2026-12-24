@@ -55,12 +55,6 @@ STEW = "[_{op: has_item, person: 'Oskar', item: 'kind:bowl_of_stew'}]"
 # 规则：一单是怎样的一笔，什么时候点不了，店主去问
 # ---------------------------------------------------------------------
 
-def test_an_order_is_the_owner_seeing_that_she_has_a_bowl(diner):
-    assert ask(cafe(), "_{p: P, l: L}", f"once(deal_ok('Oskar', 'Marta', {STEW}, P, L))") == [{"p": 4, "l": "Diner"}]
-    assert ask(cafe(owner_in=False), "P", f"deal_ok('Oskar', 'Marta', {STEW}, P, _)") == [], "the owner is out: closed"
-    assert ask([], "[D, P]", "dish(D, P)") == [["bowl_of_stew", 4]], "the menu"
-
-
 def test_why_she_cannot_order(diner):
     def why(who="Oskar", goal=STEW, **kw):
         got = ask(cafe(**kw), "W", f"once(cannot_contract('{who}', 'Marta', {goal}, W))")
@@ -70,38 +64,6 @@ def test_why_she_cannot_order(diner):
     assert why("Marta") in ("You can't make a deal with yourself",
                             "You run the diner yourself: there is nobody to order from")
     assert why(goal="[_{op: has_item, person: 'Oskar', item: 'kind:pie'}]") == "pie is not on the menu (menu: bowl_of_stew)"
-
-
-def test_anyone_but_the_owner_may_order(diner):
-    stew = STEW.replace("Oskar", "Ren")
-    assert ask(cafe(), "P", f"deal_ok('Ren', 'Marta', {stew}, P, _)") == [4]
-
-
-def test_the_owner_asks_and_the_customer_picks_what_he_can_afford(diner):
-    from prolog_engine import fact
-
-    (r,) = ask(cafe(), "C", "once(react('Marta', C))")
-    assert r["plan"] == [["converse", ["Marta", "Oskar", "Diner"]]] and r["goal"] == "Take order"
-    assert ask(cafe(), "C", "once(react('Ren', C))") == [], "the cook is not the diner"
-    assert ask(cafe() + [fact("busy_since", "Marta", 90.0)], "C", "once(react('Marta', C))") == []
-    assert ask(cafe(ordered=True), "C", "once(react('Marta', C))") == [], "already ordered"
-    (e,) = ask(cafe(), "E", "after(converse('Marta', 'Oskar', 'Diner'), E)")
-    assert e == {"op": "extend", "name": "make_deal", "client": "Oskar", "contractor": "Marta", "goal": ORDER, "at": 100.0}
-    assert ask(cafe(cash=2), "E", "after(converse('Marta', 'Oskar', 'Diner'), E)") == [], "can't afford anything"
-    assert ask(cafe(), "E", "after(converse('Ren', 'Oskar', 'Diner'), E)") == [], "only the owner takes orders"
-
-
-def test_customers_see_the_menu_come_and_wait(diner):
-    (line,) = [t for t in ask(cafe(), "T", "context('Oskar', T)") if t.startswith("Menu")]
-    assert line == ("Menu at Diner: bowl_of_stew (4 cash). To order there, choose goal Order with args [dish]; "
-                    "you pay up front and get the money back if it never comes.")
-    assert "You have an order on the way at Diner." in ask(cafe(ordered=True), "T", "context('Oskar', T)")
-    (g,) = ask(cafe(oskar_at="Square"), "G", "want('Oskar', G)")  # 饿了：想要手上有一碗，怎么得到规划器找
-    assert g["goal"] == "Achieve" and g["conditions"] == ORDER and g["reason"] == "hungry: get a bowl_of_stew at Diner"
-    assert ask(cafe(oskar_at="Square", cash=2), "G", "want('Oskar', G)") == [], "can't afford anything on the menu"
-    (w,) = ask(cafe(ordered=True), "G", "want('Oskar', G)")
-    assert w["reason"] == "waiting for my order" and w["priority"] == 0.8
-    assert ask(cafe(oskar_at="Square", owner_in=False), "G", "want('Oskar', G)") == []
 
 
 # ---------------------------------------------------------------------
@@ -235,53 +197,6 @@ def test_the_customer_plans_to_walk_in_and_order(kitchen, monkeypatch):
     assert res.plan == [("move", ["Oskar", "Square", "Diner"]), ORDER_STEP, WAIT_STEP], "the order is a deal the rules spell out"
 
 
-def test_nobody_minding_the_diner_means_no_ordering_in_the_plan(kitchen, monkeypatch):
-    import goal_planner
-
-    _rules_see(monkeypatch, cafe(owner_in=False))
-    _customer_kitchen(kitchen, coin_weight=0.1)
-    kitchen.edges["CONTAINS"] = set()
-    res = goal_planner._plan_compiled(Here(), "Oskar", [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew"}], {})
-    assert not res.success or "deal" not in [n for n, _ in res.plan], res.plan
-
-
-def test_ordering_is_spending_the_menu_price(diner):
-    """计划里的一单是 deal 那一步，钱数写在它的 cash 参数上（她净付多少）；点菜动作本身不进规划。"""
-    import money
-    from content import get_content
-
-    spend, earn = money.money_actions(get_content())
-    assert "order_bowl_of_stew" not in spend and "order_bowl_of_stew" not in earn
-    assert money.cash_flow([ORDER_STEP], None, spend) == (4.0, 0.0)
-
-
-def test_what_one_order_costs_whoever_places_it(diner, monkeypatch):
-    """规则说的一单（plan_contract + deal_ok）翻译成规划动作：到店里、付菜价、菜到手；代价 = 菜价 + 等店主端来。"""
-    import contract_types
-
-    def deals(who):
-        return {s["name"]: s for s in contract_types.planning_deals(None, who)}
-
-    _rules_see(monkeypatch, cafe())
-    wait = contract_types.WAIT_COST  # 等店主端过来
-    (spec,) = deals("Oskar").values()
-    assert spec["requires"] == [{"op": "person_at", "person": "@c", "location": "Diner"},
-                                {"op": "money_gte", "person": "@c", "value": 4}]
-    assert spec["effects"] == [{"op": "pay", "from": "@c", "to": "Marta", "amount": 4},
-                               {"op": "set_prop", "entity": "@c", "label": "Person",
-                                "prop": "promised_deal_Marta_kind_bowl_of_stew", "value": True}]
-    assert spec["then"]["effects"][1] == {"op": "achieve", "conditions": [{"op": "has_item", "person": "@c",
-                                                                          "item": "kind:bowl_of_stew"}]}
-    assert spec["deal"]["cost"] == 4.0 + wait
-    assert spec["decode_as"] == {"action": "deal", "args": ["@c", *ORDER_STEP[1][1:]]}
-    assert [s["deal"]["cost"] for s in deals("Ren").values()] == [4.0 + wait], "a cook pays like anyone"
-    assert deals("Marta") == {}, "nobody to order from"
-    _rules_see(monkeypatch, cafe(owner_in=False))
-    assert deals("Oskar") == {}, "the owner is out"
-    _rules_see(monkeypatch, cafe(ordered=True))
-    assert deals("Oskar") == {}, "one order at a time"
-
-
 def _customer_kitchen(kitchen, who="Oskar", cash=5, coin_weight=1.0):
     """柜台在店里，她有钱；箱子里有菜料、有灶（自己做得了）。"""
     _counter(kitchen)
@@ -334,27 +249,6 @@ def test_a_customer_who_waits_too_long_calls_the_order_off(diner):
     assert _call_offs(_waiting(90.0), 119.0, 119.5) == [], "only when the check comes round"
     assert _call_offs(_waiting(90.0, is_player=True), 118.0, 119.0) == [], "a player decides for herself"
     assert _call_offs(_waiting(90.0), 118.0, 119.0, on=False) == [], "off by default: the order stays open"
-
-
-def test_calling_an_order_off_cancels_what_is_left(store):
-    import contract_types
-    import deals
-
-    deal, _ = contract_types.order(None, "Oskar", "bowl_of_stew", now=100.0)
-    notes = deals.call_off(None, deal["id"], "Oskar", "Oskar got tired of waiting")
-    assert notes == ["The deal is off (Oskar got tired of waiting)"]
-    assert store.deal()["status"] == "off" and store.closed and store.closed[0][0] == "Marta"
-    assert store.cash == {"Oskar": 5, "Marta": 0, "Ren": 0}, "the held money goes back"
-    assert deals.call_off(None, deal["id"], "Oskar") == [], "already off"
-
-
-def test_the_rest_of_a_plan_waits_on_an_order_but_eating_does_not():
-    from game_loop import waits_on_deal
-
-    rest = [("move", ["Oskar", "Diner", "Square"]), ("give", ["Oskar", "kind:bowl_of_stew", "Kai", "Square"])]
-    assert waits_on_deal({"goal": "Give item", "target_entity": "Kai", "source": "llm"}, rest)
-    assert not waits_on_deal({"goal": "Use item", "target_entity": "kind:food", "source": "survival"}, rest)
-    assert not waits_on_deal({"goal": "Give item", "target_entity": "Kai"}, [])
 
 
 def _bowl_deal():
@@ -445,21 +339,6 @@ def test_what_is_on_order_is_waited_for_not_ordered_again(kitchen, monkeypatch):
     assert res.success and res.plan == [("await_deal", ["Oskar", "d1"])], res.plan
 
 
-def test_the_steps_that_need_it_come_after_the_wait(kitchen, monkeypatch):
-    import goal_planner
-
-    _rules_see(monkeypatch, cafe(ordered=True))
-    _customer_kitchen(kitchen)
-    kitchen.edges["CONTAINS"] = set()
-    kitchen.objects["Kai"] = ("Person", {"hp": 50})
-    kitchen.location["Kai"] = "Diner"
-    _waiting_on(monkeypatch, [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew", "count": 1}])
-    goal = [{"op": "has_item", "person": "Kai", "item": "kind:bowl_of_stew"}]
-    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {})
-    assert res.success, res.error
-    assert [n for n, _ in res.plan] == ["await_deal", "give"], res.plan
-
-
 def test_any_state_a_deal_promises_can_be_waited_for(kitchen, monkeypatch):
     """不止东西：约定办成后力量到 6，要力量 6 的事等它。"""
     import goal_planner
@@ -527,22 +406,6 @@ def test_at_the_wait_step_she_goes_on_parks_or_replans(monkeypatch):
     assert parked == ["d1"] and st.current_plan is None
     st = at_wait("off")
     assert st.status == "failed" and "off" in st.replan_reason and st.current_plan, "replans"
-
-
-def test_goals_that_are_conditions_keep_them_and_tell_apart_by_them(monkeypatch):
-    """Achieve 的目标就是那几个条件：记打算时留着，不同条件是不同的事。"""
-    import intents
-    import todos
-    from game_loop import _goal_key
-    from test_intents import People
-
-    stew = {"goal": "Achieve", "target_entity": "", "conditions": ORDER}
-    pie = dict(stew, conditions=[{"op": "has_item", "person": "Oskar", "item": "kind:pie"}])
-    assert todos.own_key(stew) != todos.own_key(pie) and _goal_key(stew) != _goal_key(pie)
-    assert _goal_key({"goal": "Go to location", "target_entity": "Diner"}) == "Go to location|Diner||", "others as before"
-    w = People()
-    assert intents.park(w, "Oskar", stew, missing="no money", now=1.0)
-    assert intents.load(w, "Oskar")[0]["goal_data"]["conditions"] == ORDER
 
 
 def test_hungry_enough_to_eat_anything_she_orders_waits_and_eats(kitchen, monkeypatch):

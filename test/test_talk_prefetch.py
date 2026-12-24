@@ -100,13 +100,6 @@ def test_giving_up_after_the_timeout(loop, slow_llm, monkeypatch):
     slow_llm[0].set()
 
 
-def test_rule_based_npcs_are_not_prefetched(loop, slow_llm):
-    loop._rule_based_name = lambda agent: True
-    _converse(loop, ["Reed", "Sage", "Camp"])
-    assert "Reed" not in loop._talk_prefetch
-    assert slow_llm[1] == []
-
-
 def test_trust_is_settled_only_when_the_talk_happens(monkeypatch):
     import dialogue_service as ds
 

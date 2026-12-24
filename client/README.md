@@ -40,8 +40,7 @@ the game-side loop can still be developed.
 
 The toolbar keeps what a player uses: Bag, Craft, Requests, Map, **Relations** (who
 you are to everyone who has dealt with you, in their words: "an old friend", "a stranger who
-owes money", with the dossier summary and the key events; `GET /api/relations`) and
-Save. Quests, Build and Factions have no button. **Settings** holds the game language. Everything for looking under the hood sits in the
+owes money", with the dossier summary and the key events; `GET /api/relations`). Quests, Build and Factions have no button. **System** holds saving / loading and the game language. Everything for looking under the hood sits in the
 **Debug** menu one level down: NPC minds (People), run / pause the NPCs, +1 hour, switch world,
 become invisible (NPCs don't see you, come to you or fight you, and talking to them gets no answer; you are drawn
 see-through; `POST /api/player/invisible`, `agent/stealth.py`), the debug overlay and refresh. People has a strip of

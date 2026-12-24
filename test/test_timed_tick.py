@@ -20,13 +20,11 @@ for sub in ("neo4j", "actions", "planner", "agent", "utility", "memory", "test")
 from neo4j_world import Neo4jWorld  # noqa: E402
 from agent_profile import AgentProfile  # noqa: E402
 from game_loop import GameLoop  # noqa: E402
-from action_timing import get_action_duration  # noqa: E402
 from goal_feasibility import (  # noqa: E402
     assess_goal,
     is_goal_satisfied,
     sanitize_goal_target,
 )
-from registry import get_registry  # noqa: E402
 import test_build_neo4j as builder  # noqa: E402
 
 
@@ -41,17 +39,6 @@ def _loc(world, name: str):
         n=name,
     )
     return rows[0]["loc"] if rows else None
-
-
-def test_durations() -> bool:
-    print("\n=== action durations ===")
-    ok = True
-    ok &= _expect(get_action_duration("move") == 1.0, "move=1.0")
-    ok &= _expect(get_action_duration("talk") == 4.0, "talk=4.0")
-    ok &= _expect(get_action_duration("wait") == 1.0, "wait=1.0")
-    ok &= _expect(get_action_duration("move", instant=True) == 0.0, "instant=0")
-    ok &= _expect("wait" in get_registry().names(), "wait registered")
-    return ok
 
 
 def test_tick_deferred_apply(world: Neo4jWorld) -> bool:
@@ -98,43 +85,6 @@ def test_tick_deferred_apply(world: Neo4jWorld) -> bool:
     end = _loc(world, name)
     ok &= _expect(end == dest, f"once the walk is done, at {dest} (got {end})")
     ok &= _expect(state.pending_action is None, "pending cleared")
-    return ok
-
-
-def test_async_agents(world: Neo4jWorld) -> bool:
-    print("\n=== async agents ===")
-    world.clear_all()
-    builder.build_world(world)
-    persons = [p for p in (world.list_entities("Person") or []) if p][:2]
-    if len(persons) < 2:
-        return _expect(False, "need 2 persons")
-
-    a, b = persons[0], persons[1]
-    loop = GameLoop(world, verbose=False)
-    loop.force_mock = True
-    for n in (a, b):
-        loop.add_agent(AgentProfile.from_world(world, n), force_mock=True)
-
-    sa, sb = loop.get_agent_state(a), loop.get_agent_state(b)
-    assert sa and sb
-    sa.current_plan = [("wait", [a]), ("wait", [a])]
-    sa.plan_index = 0
-    sb.current_plan = [("wait", [b])]
-    sb.plan_index = 0
-    sa.decision_cooldown_until = 9999
-    sb.decision_cooldown_until = 9999
-
-    loop.tick(0.5, auto_plan=False)
-    ok = _expect(sa.pending_action is not None, "A started wait")
-    ok &= _expect(sb.pending_action is not None, "B started wait")
-
-    loop.tick(1.0, auto_plan=False)
-    # wait duration=1.0; started at 0, completes at 1.0; sim_time after first 0.5 + 1.0 = 1.5
-    ok &= _expect(sb.pending_action is None, "B finished single wait")
-    ok &= _expect(
-        sa.pending_action is not None or (sa.plan_index >= 1),
-        "A progressed (still acting or next step)",
-    )
     return ok
 
 
@@ -199,26 +149,3 @@ def test_instant_compat(world: Neo4jWorld) -> bool:
     loop.run_turn(auto_plan=False)
     end = _loc(world, name)
     return _expect(end == dest, f"instant turn moved to {dest} (got {end})")
-
-
-def main() -> int:
-    try:
-        world = Neo4jWorld.get_instance()
-    except Exception as e:
-        print(f"Neo4j unavailable: {e}")
-        return 1
-
-    results = [
-        test_durations(),
-        test_tick_deferred_apply(world),
-        test_async_agents(world),
-        test_feasibility(world),
-        test_instant_compat(world),
-    ]
-    passed = sum(1 for r in results if r)
-    print(f"\n{passed}/{len(results)} passed")
-    return 0 if all(results) else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

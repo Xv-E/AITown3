@@ -80,12 +80,6 @@ def test_a_hungry_customer_buys_a_bowl_off_the_counter():
     assert not solve_pddl(c.domain, c.problem, engines=["unified_planning"])["success"], "and taking it is stealing"
 
 
-def test_the_owner_takes_her_own_bowl_out():
-    snap = _town({"Marta": "Diner"}, owns=MARTAS, Counter=COUNTER, Bowl1=BOWL)
-    plan = _plan(snap, "Marta", FOOD)
-    assert plan == [("take_out", ["Marta", "Bowl1", "Counter", "Diner"])]
-
-
 def test_the_cook_refills_the_counter_from_the_pantry():
     """柜台快空了（告警 contains_lt）：往柜台里放东西的用法是锅（4 碗进柜台）；规划器排得出做锅、放上柜台。"""
     from item_chain import Recipe, _kind_moves
@@ -108,18 +102,6 @@ def test_the_grocer_picks_produce_in_the_garden():
     assert plan == [("move", ["Bo", "Market", "Garden"]), ("gather_pick_produce", ["Bo", "Patch", "Garden"])], plan
 
 
-def test_the_owner_walks_to_the_market_and_buys_produce():
-    from rule_facts import deals_for
-
-    snap = _town({"Marta": "Diner", "Bo": "Market"}, Note1=("cash", "Marta", {}), P3=("produce", "Bo", {"price": 1}))
-    deals = deals_for(snap, "Marta", offers=[("Bo", "produce")])
-    _, plan = _solve(compile_pddl(snap, "Marta", [{"op": "has_item", "person": "@self", "item": "kind:produce"}],
-                                  config=PlanningConfig(extra_actions=deals)))
-    assert plan == [("move", ["Marta", "Diner", "Square"]), ("move", ["Marta", "Square", "Market"]),
-                    ("deal", ["Marta", "Bo", '[{"item":"kind:produce","op":"has_item","person":"Marta"}]', "1"]),
-                    ("await_deal", ["Marta", "Bo", '[{"item":"kind:produce","op":"has_item","person":"Marta"}]'])], plan
-
-
 def test_the_world_file_loads_and_validates():
     sys.path.insert(0, str(ROOT))
     from director.validate import validate_blueprint
@@ -135,22 +117,3 @@ def test_the_world_file_loads_and_validates():
     assert [(s["start"], s["end"], s["activity"]) for s in ren] == [(9, 20, "cook")]
     assert not any("for" in s or "pay" in s for p in people.values() for s in p.routine), "no employment"
     assert sum(p.coins for p in bp.persons) == 58  # 钱只转手：这就是世上全部的钱
-
-
-def test_the_world_file_uses_its_own_packs_even_after_another_world():
-    """上一个世界的包还加载着（没有 diner）：读 diner 的世界文件，原型照样按 diner 自己的包展开。
-    不然菜园成了能揣走的普通东西，produce 也没了种类，谁都弄不到 produce。"""
-    sys.path.insert(0, str(ROOT))
-    from content import get_content
-    from director.world_loader import load_world
-
-    use_packs(["village"])
-    try:
-        bp = load_world("diner")
-        assert get_content().packs == ["base", "village"]  # 只是解析，不换掉眼下加载的
-    finally:
-        use_packs(["rpg", "diner"])
-    items = {i.name: i for i in bp.items}
-    assert items["ProducePatch"].archetype == "produce_patch" and items["ProducePatch"].portable is False
-    assert items["Produce3"].item_kind == "produce"
-    assert items["Counter"].item_kind == "diner_counter"

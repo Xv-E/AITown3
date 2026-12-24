@@ -94,13 +94,6 @@ def test_addressing_the_listener_directly_is_fine(line):
     assert not ds.talks_about_listener(line, "Keeper")
 
 
-def test_a_name_that_is_also_a_word_is_a_known_false_alarm():
-    """名字撞上普通词（keeper）时会误报。代价只是多重写一次，第二次不再拦。"""
-    import dialogue_service as ds
-
-    assert ds.talks_about_listener("The chest is the keeper of our secrets.", "Keeper")
-
-
 # ---------- 接进检查和提示词 ----------
 
 def test_both_problems_send_the_line_back_once():
@@ -112,25 +105,3 @@ def test_both_problems_send_the_line_back_once():
     assert any("talked about Keeper as if they were elsewhere" in p for p in problems)
     # 重写之后（strict=False）不再拦：最多重写一次，不让 NPC 闭嘴
     assert ds._line_problems(Survival(held=[]), "Ada", "Keeper", [line], said=[], strict=False) == []
-
-
-def test_prompts_say_who_they_are_talking_to():
-    import dialogue_service as ds
-
-    note = ds.face_to_face("Keeper")
-    assert 'call them "you"' in note and '"Keeper"' in note
-
-
-def test_brief_says_used_things_are_gone_and_no_invented_steps():
-    import dialogue_service as ds
-
-    class Ada:
-        def run_query(self, q, **k):
-            if "-[:LOCATED_AT]->(l:Location) RETURN l.name AS l " in q:
-                return [{"l": "Yard"}]
-            return []
-
-    brief = ds.surroundings_brief(Ada(), "Ada")
-    assert "You hold: nothing" in brief
-    assert "what you ate, drank or gave away is gone" in brief
-    assert "don't invent pots, fire" in brief

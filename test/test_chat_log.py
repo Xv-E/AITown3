@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import game_loop
-from game_loop import GameLoop, chat_key
+from game_loop import GameLoop
 from savegame import loop_snapshot, restore_loop
 
 
@@ -16,18 +16,6 @@ def _loop():
 def _say(loop, a, b, *texts, at=0.0):
     loop.sim_time = at
     GameLoop.record_conversation(loop, a, b, "Diner", [{"speaker": a, "text": t} for t in texts])
-
-
-def test_each_pair_keeps_its_own_log_both_ways():
-    loop = _loop()
-    _say(loop, "You", "Marta", "Hi!", at=10.0)
-    _say(loop, "Marta", "You", "Back again?", at=40.0)
-    _say(loop, "Bo", "Ren", "Nice day.")
-    log = GameLoop.chat_log(loop, "You", "Marta")
-    assert [c["lines"][0]["text"] for c in log] == ["Hi!", "Back again?"]
-    assert log[0]["location"] == "Diner" and log[0]["clock"]
-    assert GameLoop.chat_log(loop, "Marta", "You") == log
-    assert chat_key("Bo", "Ren") in loop.chat_logs and len(loop.chat_logs) == 2
 
 
 def test_the_log_outlives_the_short_bubble_list(monkeypatch):

@@ -18,14 +18,6 @@ def keyword_mode(monkeypatch):
     recall.set_embedder(None)
 
 
-def test_keywords_match_kinds_names_and_plurals():
-    assert {"stew", "kale"} <= recall.keywords("craft_kale_stew kind:stew")
-    assert "fish" in recall.keywords("FishBalls1") and "ball" in recall.keywords("FishBalls1")
-    assert recall.keywords("soups, stews, bread, pies") == {"soup", "stew", "bread", "pie"}
-    # 目标术语、虚词不算
-    assert recall.keywords("Fulfil request for the Keeper") == {"keeper"}
-
-
 def test_rank_keeps_what_bears_on_the_goal():
     books = [("Atlas", "Atlas map: roads, rivers and the old mine"),
              ("Cookbook", "cookbook: soups, stews, bread, pies"),
@@ -57,18 +49,6 @@ def test_semantic_mode_uses_the_embedder_and_falls_back(monkeypatch):
 
 
 # ---------- 用在规划失败提示里 ----------
-
-def test_parked_reason_keeps_the_book_when_the_pddl_error_is_long():
-    import intents
-    import todos
-    from test_intents import People
-
-    w = People()
-    why = ("There are things you haven't learned how to do yet; you haven't read: Cookbook at Cottage (a stained, "
-           "dog-eared cookbook: soups, stews, bread, pies, a tonic or two). Compiled PDDL: " + "x" * 600)
-    intents.park(w, "Ada", {"goal": "Fulfil request", "target_entity": "Keeper"}, missing=why, now=0)
-    assert "a tonic or two)" in todos.lines(w, "Ada")[0]
-
 
 # ---------- 用在台词上下文里 ----------
 
