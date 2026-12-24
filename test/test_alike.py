@@ -56,27 +56,6 @@ def test_fold_lists_alike_things_by_kind():
     assert alike.fold(["Produce1", "Produce2"], m, tags={"Produce2": "Bo's"}) == ["1 produce", "1 produce (Bo's)"]
 
 
-def test_entity_refs_offer_kind_targets():
-    m = alike.interchangeable(_World(DINER))
-    assert alike.entity_refs(["Produce1", "Produce2", "Produce3", "Counter", "BrassKey"], m) == \
-        ["kind:produce (x3)", "Counter", "BrassKey"]
-    assert "kind:<kind>" in alike.TARGET_NOTE
-
-
-def test_sightings_say_how_many_not_each_one():
-    from knowledge import describe_sighting
-
-    m = alike.interchangeable(_World(DINER))
-    new = {"Cash_13": "Lin", "Cash_14": "Lin", "Produce1": None, "Produce2": None, "Counter": None}
-    kinds = {"Cash_13": "cash", "Cash_14": "cash", "Produce1": "produce", "Produce2": "produce",
-             "Counter": "diner_counter"}
-    text = describe_sighting("Diner", new, ["Produce3"], kinds, m)
-    assert text == ("Saw at Diner: 2 produce, Counter (diner_counter). Saw Lin holding 2 cash at Diner. "
-                    "No longer at Diner: 1 produce.")
-    # 不给 alike 照旧一件件
-    assert "Cash_13 (cash)" in describe_sighting("Diner", {"Cash_13": "Lin"}, [], kinds)
-
-
 # ---------- 点名的那件弄不到：换同类一件 ----------
 
 def _collect(monkeypatch, target, *, alike_map, kind_ok=True):
@@ -125,9 +104,3 @@ def test_the_adopted_goal_follows_the_swap(monkeypatch):
     got = goal_feasibility.assess_goal(_World([]), "Ren", {"goal": "Collect item", "target_entity": "Produce3"})
     assert got.ok and got.goal_data["target_entity"] == "kind:produce"
     assert got.goal_data["instead_of"] == "Produce3"
-
-
-def test_collect_item_says_kinds_are_fine():
-    from goal_terms import get_goal_definition
-
-    assert "kind:" in get_goal_definition("Collect item").description

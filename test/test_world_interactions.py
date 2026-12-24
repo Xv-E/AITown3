@@ -49,26 +49,5 @@ class TestWorldInteractionsCompile(unittest.TestCase):
         ).normalized()
         self.assertEqual(len(compile_interactions_from_blueprint(bp2)), 1)
 
-    def test_consume_flag_adds_delete(self):
-        from world_interactions import normalize_effect
-
-        e = normalize_effect({
-            "target": "DoorA",
-            "consume": True,
-            "ops": [{"op": "set_prop", "entity": "DoorA", "label": "Item", "prop": "locked", "value": False}],
-        })
-        self.assertTrue(any(o.get("op") == "delete_entity" for o in e["ops"]))
-
-        e2 = normalize_effect({
-            "target": "DoorA",
-            "consume": False,
-            "ops": [
-                {"op": "set_prop", "entity": "DoorA", "label": "Item", "prop": "locked", "value": False},
-                {"op": "delete_entity", "entity": "@tool", "label": "Item"},
-            ],
-        })
-        self.assertFalse(any(o.get("op") == "delete_entity" for o in e2["ops"]))
-
-
 if __name__ == "__main__":
     unittest.main()

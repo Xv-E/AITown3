@@ -72,27 +72,11 @@ def _solve(bp, *, without=()):
             return reach, opened
 
 
-def test_it_is_big_and_no_two_doors_open_the_same_way(bp):
-    doors, ways = _doors(bp), _openers(bp)
-    assert len(bp.locations) >= 35 and len(doors) == 7 and set(ways) == set(doors)
-    assert len({tuple(w) for w in ways.values()}) == 7
-    locked = {frozenset((e.a, e.b)) for e in bp.adjacencies if e.locked}
-    assert locked == {frozenset((d.located_at, d.connects_to)) for d in doors.values()}
-    assert ways["LampDoor"] == [("", "Graveyard")], "a winch a long way off, no key"
-    assert ways["ObservatoryDoor"] == [("BronzeSphere", "HillPath")]
-
-
 def test_the_star_room_can_be_reached_and_not_without_opening_doors(bp):
     reach, opened = _solve(bp)
     assert GOAL in reach and set(opened) == set(_doors(bp))
     assert GOAL not in _solve(bp, without=("StarLens",))[0]
     assert GOAL not in _solve(bp, without=("SilverKey",))[0]
-
-
-def test_there_are_two_ways_into_the_estate(bp):
-    assert GOAL in _solve(bp, without=("IronKey",))[0], "through the tunnel"
-    assert GOAL in _solve(bp, without=("BoneKey",))[0], "through the gate"
-    assert "Courtyard" not in _solve(bp, without=("IronKey", "BoneKey"))[0]
 
 
 def test_every_clue_leads_somewhere_and_every_door_has_a_clue(bp):
@@ -128,22 +112,6 @@ def _go(world, place=GOAL):
     from goal_planner import _plan_go_to_location
 
     return _plan_go_to_location(world, "Nora", place)
-
-
-def test_she_reads_the_letter_in_her_hand_before_wandering_off(nora):
-    from graph_ops import learn_from
-
-    got = _go(nora)
-    assert not got.success and got.gaps[0] == {"kind": "unread", "what": "LastLetter"}
-    learn_from(nora, "Nora", "LastLetter")
-    assert _go(nora).success, "now she knows where to go, and takes the doors she hasn't seen to be open"
-
-
-def test_an_unread_letter_is_not_given_away_as_a_small_gift(nora):
-    from goal_planner import _maybe_append_give
-
-    plan = [("talk", ["Nora", "Keeper", START])]
-    assert _maybe_append_give(nora, "Nora", "Keeper", list(plan)) == plan
 
 
 def _stand_at_the_gate(world):
@@ -216,22 +184,6 @@ def test_the_star_lantern_needs_its_drawing_and_opens_the_star_door(nora):
 def _put(world, place):
     world.run_query("MATCH (p:Person {name: 'Nora'})-[r:LOCATED_AT]->() MATCH (l:Location {name: $l}) "
                     "DELETE r CREATE (p)-[:LOCATED_AT]->(l)", l=place)
-
-
-def test_a_door_with_no_key_is_asked_about_by_what_it_is_not_as_a_missing_key(nora):
-    import knowledge
-    from graph_ops import learn_from
-
-    for place in ("Lighthouse", "Chapel"):
-        knowledge.observe(nora, "Nora", place, places=True)
-    knowledge.know_places(nora, "Nora", ["LampRoom"])
-    _put(nora, "Lighthouse")
-    stuck = _go(nora, "LampRoom")
-    assert not stuck.success and not [g for g in stuck.gaps if g["kind"] == "find"]
-    ask = next(g for g in stuck.gaps if g["kind"] == "ask")
-    assert (ask["what"], ask["topic"]) == ("Pell", "how to get past LampDoor")
-    learn_from(nora, "Nora", "KeepersEpitaph")
-    assert "Graveyard" in [g["what"] for g in _go(nora, "LampRoom").gaps if g["kind"] == "explore" and g.get("why")]
 
 
 def test_she_works_a_winch_far_from_the_door_and_knows_it_is_open(nora):

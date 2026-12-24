@@ -279,12 +279,12 @@ def _rows(world: Any, q: str, **kw: Any) -> List[Dict[str, Any]]:
 def saw_people(world: Any, me: str, loc: str, *, t: float = 0.0) -> None:
     """站在 loc 看一圈：谁在这里；以为在这里的人不在，就不知道他去哪了。没变化不写库。"""
     rows = _rows(world, """
-        MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc}) WHERE p.name <> $me
+        MATCH (p:Person)-[:LOCATED_AT]->(:Location {name: $loc}) WHERE p.name <> $me AND coalesce(p.invisible, false) = false
         OPTIONAL MATCH (:Person {name: $me})-[s:LAST_SAW]->(p)
         RETURN p.name AS who, true AS here, s.loc AS believed
         UNION
         MATCH (:Person {name: $me})-[s:LAST_SAW]->(p:Person)
-        WHERE s.loc = $loc AND NOT (p)-[:LOCATED_AT]->(:Location {name: $loc})
+        WHERE s.loc = $loc AND (NOT (p)-[:LOCATED_AT]->(:Location {name: $loc}) OR p.invisible = true)
         RETURN p.name AS who, false AS here, s.loc AS believed
         """, me=me, loc=loc)
     new = [{"who": r["who"], "loc": loc if r.get("here") else ""} for r in rows
@@ -299,7 +299,7 @@ def saw_people(world: Any, me: str, loc: str, *, t: float = 0.0) -> None:
 def saw_move(world: Any, who: str, a: str, b: str, *, t: float = 0.0) -> None:
     """who 从 a 走到 b：两头的人都看见他去了哪。"""
     _rows(world, """
-        MATCH (p:Person {name: $who})
+        MATCH (p:Person {name: $who}) WHERE coalesce(p.invisible, false) = false
         MATCH (w:Person)-[:LOCATED_AT]->(l:Location) WHERE l.name IN [$a, $b] AND w.name <> $who
         MERGE (w)-[s:LAST_SAW]->(p) SET s.loc = $b, s.t = $t
         """, who=who, a=a, b=b, t=float(t))
@@ -609,7 +609,7 @@ def saw_doing(world: Any, who: str, action: str, loc: str, *, t: float = 0.0) ->
     if not kind or not loc:
         return
     for r in _rows(world, "MATCH (w:Person)-[:LOCATED_AT]->(:Location {name: $l}) WHERE w.name <> $who "
-                          "RETURN w.name AS w", l=loc, who=who):
+                          "AND NOT EXISTS { MATCH (:Person {name: $who, invisible: true}) } RETURN w.name AS w", l=loc, who=who):
         if r.get("w"):
             _expect(world, r["w"], who, kind, "does", strength=SEEN_DOING, conf=0.9, t=t, source="seen",
                     more=SEEN_AGAIN)

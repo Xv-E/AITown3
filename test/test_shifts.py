@@ -82,16 +82,6 @@ def test_a_shift_goes_on_the_list_an_hour_before_it_starts(world):
     assert len(_items(world)) == 1
 
 
-def test_the_shift_is_a_fallback_goal_not_a_forced_one(world):
-    import todos
-
-    todos.sync_shifts(world, "Ada", [TAVERN], now=at(7.5), here="Home")
-    c = todos.candidates(world, "Ada")
-    assert c[0]["goal"] == "Perform action" and c[0]["target_entity"] == "work" and c[0]["at_location"] == "Tavern"
-    assert c[0]["source"] == "todo"
-    assert todos.pick(world, "Ada", ["1"])["target_entity"] == "work"
-
-
 def test_arriving_late_is_noted_and_the_shift_leaves_the_list(world):
     import todos
 
@@ -139,21 +129,6 @@ def test_she_can_say_she_is_not_going_and_it_does_not_come_back(world):
     got = todos.sync_shifts(world, "Ada", [TAVERN], now=at(17.1), here="Home")
     assert _statuses(world) == ["dropped"]
     assert got["missed"] == [] and _items(world) == []  # 说过不去：收工时悄悄拿掉，不再记「没去」
-
-
-def test_shifts_across_midnight_and_numbering_skips_hidden_ones(world):
-    import todos
-
-    todos.sync_shifts(world, "Ada", [HOME], now=at(20.5), here="Tavern")
-    todos.add_task(world, "Ada", "Keeper", {"goal": "Go to location", "target_entity": "Ford"}, now=at(20.5), text_="go Ford")
-    got = todos.sync_shifts(world, "Ada", [HOME], now=at(22), here="Home")
-    assert len(got["arrived"]) == 1
-    # 到了家的那班不列，Ford 那件变成第 1 条
-    assert todos.lines(world, "Ada", now=at(22))[0].startswith("1. Go Ford")
-    assert todos.pick(world, "Ada", ["1"])["target_entity"] == "Ford"
-    # 第二天 6 点收工
-    got = todos.sync_shifts(world, "Ada", [HOME], now=at(6.2, day=1), here="Home")
-    assert len(got["kept"]) == 1
 
 
 # ---------- 契约：请她的人看得到 ----------

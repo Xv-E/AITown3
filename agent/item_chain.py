@@ -236,7 +236,8 @@ def _load_known_view(world: "Neo4jWorld", me: str, k: Any) -> WorldView:
         """
         MATCH (p:Person {name: $me})-[:LOCATED_AT]->(l:Location) RETURN p.name AS name, l.name AS loc
         UNION
-        MATCH (p:Person)-[:LOCATED_AT]->(l:Location) WHERE l.name IN $places RETURN p.name AS name, l.name AS loc
+        MATCH (p:Person)-[:LOCATED_AT]->(l:Location) WHERE l.name IN $places AND coalesce(p.invisible, false) = false
+        RETURN p.name AS name, l.name AS loc
         """, me=me, places=places) or []:
         if r.get("name"):
             view.person_loc[r["name"]] = r.get("loc")

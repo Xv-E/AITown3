@@ -338,7 +338,7 @@ AITown3/
 
 ```bash
 # From project root, with Neo4j up for graph-backed tests
-python scripts/run_tests.py      # everything, 6 parts at a time (each with its own test database)
+python scripts/run_tests.py      # everything, 8 parts at a time (each with its own test database)
 pytest test/test_deals.py -v     # one file
 ```
 

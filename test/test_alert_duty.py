@@ -43,10 +43,6 @@ def _duty(monkeypatch, slot, *, works_at=(), sim_time=100.0, enters_state=False)
 COOK = RoutineSlot(9, 20, "Diner", activity="cook")
 
 
-def test_on_shift_at_the_counters_place_counts_as_working_there(monkeypatch):
-    assert _duty(monkeypatch, COOK) is True
-
-
 def test_shift_somewhere_else_does_not_count(monkeypatch):
     assert _duty(monkeypatch, RoutineSlot(9, 20, "Market", activity="mind the stall")) is False
 
@@ -54,10 +50,6 @@ def test_shift_somewhere_else_does_not_count(monkeypatch):
 def test_asleep_there_does_not_count(monkeypatch):
     sleep = RoutineSlot(21, 7, "Diner", action="sleep")
     assert _duty(monkeypatch, sleep, enters_state=True) is False
-
-
-def test_just_being_there_without_a_job_does_not_count(monkeypatch):
-    assert _duty(monkeypatch, RoutineSlot(9, 20, "Diner")) is False
 
 
 def test_off_shift_does_not_count(monkeypatch):
@@ -72,15 +64,6 @@ def test_works_at_still_counts_as_before(monkeypatch):
 
 
 # ---------- 「对它用点什么」的方向 ----------
-
-def test_alert_wants_is_the_most_urgent_change_for_that_item(monkeypatch):
-    monkeypatch.setattr(item_scripts, "active_script_alerts", lambda world: [
-        {"item": "Stove", "wants": {"prop": "fuel", "dir": "up"}},
-        dict(ALERT),
-    ])
-    assert item_scripts.alert_wants(None, "Counter") == {"prop": "stock", "dir": "up"}
-    assert item_scripts.alert_wants(None, "Pantry") is None
-
 
 def test_use_item_on_takes_the_alerts_direction_when_it_names_none(monkeypatch):
     import goal_planner

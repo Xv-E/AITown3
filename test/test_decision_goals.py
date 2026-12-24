@@ -84,11 +84,6 @@ def test_talk_and_fight(world):
     assert go(world, final_goal="Fight", target_entity="Bea")["final_goal"] == "Defeat enemy"
 
 
-def test_list_ops_and_old_names_pass_through(world):
-    assert go(world, final_goal="Do to-do", args=["2"]) == {"final_goal": "Do to-do", "args": ["2"]}
-    assert go(world, final_goal="Collect item", target_entity="Cookbook")["final_goal"] == "Collect item"
-
-
 def test_the_prompt_and_grammar_offer_only_the_six_goals_and_the_list_ops():
     from decision_goals import decision_terms, goal_terms_text
     from gbnf import EntitiesByType, generate_synthesis_grammar

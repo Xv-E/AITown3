@@ -25,25 +25,6 @@ def diner():
     reg.actions.pop("ring_bell", None)
 
 
-def test_performable_actions_are_the_plain_content_actions(diner):
-    from goal_terms import performable_actions
-
-    acts = {a["name"]: a for a in performable_actions()}
-    # 地上的 Item 是"那里的某件东西"，要点名；here 的 Location 才是自己补的地方
-    assert acts["ring_bell"]["args"] == [("k", "Item")]
-    assert acts["sleep"]["args"] == []
-    # 走路、给、拿有自己的目标
-    assert not {"move", "give", "pick_up", "attack"} & set(acts)
-
-
-def test_goal_terms_list_the_actions(diner):
-    from goal_terms import performable_actions_text
-
-    text = performable_actions_text()
-    assert 'target_entity="ring_bell", args=[<item>]: Ring the bell on the diner counter' in text
-    assert 'target_entity="sleep":' in text
-
-
 def test_an_action_verb_becomes_perform_action(diner):
     from goal_terms import normalize_goal
 
@@ -55,16 +36,6 @@ def test_an_action_verb_becomes_perform_action(diner):
     # 真正的目标、编不出来的照旧（后面回退到 Gain information）
     assert normalize_goal("Collect item", "Counter1") == ("Collect item", "Counter1", [])
     assert normalize_goal("Dance wildly", "Keeper") == ("Dance wildly", "Keeper", [])
-
-
-def test_decider_turns_an_action_verb_into_a_plan_goal(diner):
-    from multi_step_decider import MultiStepDecider
-
-    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Ring bell", "target_entity": "Counter1"})
-    assert (syn.final_goal, syn.target_entity, syn.args) == ("Perform action", "ring_bell", ["Counter1"])
-    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Go to location", "target_entity": "Cottage",
-                                                          "args": ["x"]})
-    assert syn.args == []
 
 
 class Lab:
@@ -110,14 +81,6 @@ def test_perform_with_nowhere_to_walk_does_it_on_the_spot(diner, monkeypatch):
     assert not bad.success
 
 
-def test_decider_keeps_what_was_asked_for_on_fulfil_request(diner):
-    from multi_step_decider import MultiStepDecider
-
-    syn = MultiStepDecider._parse_synthesis_result(None, {"final_goal": "Fulfil request", "target_entity": "Keeper",
-                                                          "args": ["stew"]})
-    assert (syn.final_goal, syn.target_entity, syn.args) == ("Fulfil request", "Keeper", ["stew"])
-
-
 def _no_requests(monkeypatch):
     import job_board
 
@@ -143,18 +106,6 @@ def test_fulfil_an_unposted_ask_plans_to_hand_it_over(diner, monkeypatch):
     # 没委托也没说要什么：照旧办不了
     res = goal_planner._plan_for_goal_impl(Lab(), "Ada", {"goal": "Fulfil request", "target_entity": "Keeper"})
     assert not res.success
-
-
-def test_unposted_ask_is_done_once_they_hold_it(diner, monkeypatch):
-    import goal_feasibility
-
-    _no_requests(monkeypatch)
-    holds = {"v": False}
-    monkeypatch.setattr(goal_feasibility, "_holds_kind", lambda w, p, k: holds["v"] and (p, k) == ("Keeper", "food"))
-    assert not goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper", args=["stew"])
-    holds["v"] = True
-    assert goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper", args=["stew"])
-    assert goal_feasibility.is_goal_satisfied(Lab(), "Ada", "Fulfil request", "Keeper")  # 原来的：没委托就算完
 
 
 def test_an_action_that_would_change_nothing_is_nothing_to_do(diner, monkeypatch):

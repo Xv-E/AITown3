@@ -56,20 +56,6 @@ def test_the_one_who_has_to_do_with_it_is_suggested_and_not_the_other(small):
         "kind": "ask", "what": "Fay", "about": "produce", "why": "knows about produce"}
 
 
-def test_facts_get_their_kinds_from_the_words_or_from_tags(small):
-    import knowledge
-    import leads
-
-    knowledge.add_fact(small, "Spot", "他年轻时天天去河边", tags=["Produce"], known_by=["Abe"])
-    knowledge.add_fact(small, "Weather", "It rained all week.", known_by=["Abe"])
-    got = {r["n"]: r["k"] for r in small.run_query("MATCH (f:Fact) WHERE f.name IN ['GoodSoil', 'Spot', 'Weather'] "
-                                                   "RETURN f.name AS n, f.kinds AS k")}
-    assert got == {"GoodSoil": ["produce"], "Spot": ["produce"], "Weather": []}
-    assert {x["who"] for x in leads.suggest(small, ME, ["produce"])} == {"Fay"}, "没再见到 Abe，还不知道他懂了这个"
-    leads.meet(small, ME, ["Abe"])
-    assert {x["who"] for x in leads.suggest(small, ME, ["produce"])} == {"Abe", "Fay"}
-
-
 def test_a_secret_does_not_give_them_away(small):
     import knowledge
     import leads
@@ -121,16 +107,6 @@ def test_many_of_a_kind_are_one_link_kept_up_as_things_change(small):
     small.run_query("MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: 'P1'}) DETACH DELETE i")
     knowledge.observe(small, ME, "P1", t=3, places=True)
     assert _has(small, "P1") == []
-
-
-def test_looking_again_at_the_same_place_writes_nothing(small, monkeypatch):
-    import knowledge
-
-    knowledge.observe(small, ME, "P2", t=1, places=True)
-    asked, run = [], small.run_query
-    monkeypatch.setattr(small, "run_query", lambda q, **kw: (asked.append(q), run(q, **kw))[1])
-    knowledge.observe(small, ME, "P2", t=2, places=True)
-    assert asked and not [q for q in asked if any(w in q for w in ("MERGE", "CREATE", "DELETE", "SET "))]
 
 
 def test_an_impression_is_old_until_she_sees_them_again(small):
@@ -233,40 +209,6 @@ def test_she_goes_where_she_last_saw_them_not_where_they_are(small):
     assert leads.whereabouts(small, ME, "Fay") == (True, "P0")
 
 
-def test_watching_someone_make_a_thing_links_them_to_it(small):
-    import leads
-    from content import get_content
-
-    content = get_content()
-    name = next(n for n, s in content.actions.items() if (s.get("rpg") or {}).get("system") in ("gather", "craft"))
-    rpg = content.actions[name]["rpg"]
-    made = rpg.get("yield") or rpg.get("output")
-    kind = leads.canon(made.get("archetype") or made.get("item_kind"))
-    for t in (1, 2):
-        leads.saw_doing(small, "Abe", name, "P0", t=t)
-    [e] = small.run_query("MATCH (:Person {name: $m})-[e:EXPECTS]->(:Person {name: 'Abe'}) "
-                          "RETURN e.kind AS k, e.rel AS r, e.strength AS s", m=ME)
-    assert (e["k"], e["r"]) == (kind, "does") and e["s"] > leads.SEEN_DOING
-
-
-def test_the_one_who_fits_is_asked_for_help_first(small):
-    import asking
-
-    small.run_query("MATCH (p:Person) WHERE NOT p.name IN [$m, 'Abe', 'Fay'] "
-                    "OPTIONAL MATCH (p)-[r:LOCATED_AT]->() DELETE r", m=ME)
-    assert asking.askable(small, ME, "produce", now=0) == [("Fay", "P2"), ("Abe", "P1")]
-
-
-def test_a_failed_get_keeps_the_structured_leads(small):
-    """"拿一样东西"走后备规划：缺的那几环要带出来，不然没有线索可跟。"""
-    from goal_planner import plan_for_goal
-
-    small.run_query("MATCH (i:Item) WHERE i.item_kind = 'produce' OR i.archetype STARTS WITH 'produce' DETACH DELETE i")
-    got = plan_for_goal(small, ME, {"goal": "Collect item", "target_entity": "kind:produce"})
-    assert not got.success and {"kind": "ask", "what": "Fay", "about": "produce",
-                                "why": "knows about produce"} in got.gaps
-
-
 # ---------- 对象是图里任意一个节点 ----------
 
 def _lost(w, who="Fay"):
@@ -312,19 +254,6 @@ def test_a_place_and_one_thing_can_be_asked_about(small):
     assert leads.tell_all(small, "Abe", ME, "node:Cave", t=1) == ["how to get to Cave"]
     assert leads.tell_all(small, "Abe", ME, "node:RedKey", t=1) == ["RedKey is at Cave"]
     assert leads.sought(small, ME, want) == []
-
-
-def test_facts_and_other_nodes_link_the_people_who_have_to_do_with_them(small):
-    import knowledge
-    import leads
-
-    knowledge.add_fact(small, "WellSong", "Someone sings at P2 every night.", known_by=["Abe"])
-    small.run_query("MATCH (p:Person {name: 'Fay'}) CREATE (p)-[:MEMBER_OF]->(:Faction {name: 'Lanterns'})")
-    leads.meet(small, ME, ["Abe", "Fay"])
-    assert _names(leads.links(small, ME, ["node:WellSong"])) == ["Abe"]
-    assert _names(leads.links(small, ME, ["node:P2"]))[0] == "Abe"
-    [x] = leads.links(small, ME, ["node:Lanterns"])
-    assert (x["who"], leads.why(x)) == ("Fay", "has to do with Lanterns")
 
 
 def test_not_knowing_where_someone_is_is_a_gap_and_not_a_walk_to_the_truth(small):

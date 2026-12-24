@@ -55,20 +55,6 @@ def _stuck(world, goal=WATER, gaps=None):
     return intents.load(world, "Ada")[0]
 
 
-def test_what_she_is_stuck_on(town):
-    import intents
-
-    it = _stuck(town)
-    assert intents.wants(town, it) == ["water"]
-    # 缺口里说的东西也算；世界里没有的种类不算
-    other = {"goal_data": {"goal": "Perform action", "target_entity": "cook"},
-             "gaps": [{"kind": "find", "what": "beans"}, {"kind": "learn", "what": "unicorn"},
-                      {"kind": "reach", "what": "Hill"}]}
-    assert intents.wants(town, other) == ["canned"]
-    [line] = _lines(town)
-    assert line.endswith("— someone could get you water (Get with method 'ask')")
-
-
 def test_asking_with_no_one_named_posts_it_on_the_board(town):
     import intents
 

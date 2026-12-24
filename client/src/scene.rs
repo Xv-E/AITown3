@@ -615,7 +615,14 @@ pub fn player_input(
     grid: Res<WalkGrid>,
     mut ui: ResMut<UiState>,
     mut query: Query<&mut Transform, With<PlayerAvatar>>,
+    mut was_travelling: Local<bool>,
 ) {
+    // Setting off somewhere brings the camera back; looking around on the way is fine.
+    let set_off = ui.travelling() && !*was_travelling;
+    *was_travelling = ui.travelling();
+    if set_off {
+        ui.camera_home();
+    }
     if ui.blocks_movement() {
         return;
     }
@@ -635,6 +642,12 @@ pub fn player_input(
     }
     if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
         direction.y -= 1.0;
+    }
+    if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        direction = Vec2::ZERO; // Shift + move keys: the camera moves instead (camera_pan)
+    }
+    if direction != Vec2::ZERO {
+        ui.camera_home(); // walking again: the camera comes back
     }
     if direction != Vec2::ZERO {
         // Keys mean screen directions: up is up the screen, i.e. diagonally across the grid.
@@ -732,7 +745,7 @@ pub fn camera_zoom(
     ui: Res<UiState>,
     mut camera: Query<&mut Projection, With<Camera2d>>,
 ) {
-    if scroll.delta.y == 0.0 || ui.history.is_some() || ui.dialogue.as_ref().is_some_and(|d| d.chat) || ui.world_map.is_some() || ui.menu.is_some() || ui.relations.is_some() {
+    if scroll.delta.y == 0.0 || (ui.follow.is_some() && ui.pointer_on_ui) || ui.history.is_some() || ui.dialogue.as_ref().is_some_and(|d| d.chat) || ui.world_map.is_some() || ui.menu.is_some() || ui.relations.is_some() {
         return;
     }
     let Ok(mut projection) = camera.single_mut() else { return };
@@ -745,15 +758,81 @@ pub fn camera_zoom(
     }
 }
 
+/// How fast Shift + move keys push the view (screen pixels per second).
+const PAN_SPEED: f32 = 900.0;
+
+/// Keep a view centre on the map (`cells` = its size): panning must not lose the world.
+fn on_map(at: Vec2, cells: IVec2) -> Vec2 {
+    let size = cells.as_vec2() * TILE;
+    Vec2::new(at.x.clamp(0.0, size.x), at.y.clamp(-size.y, 0.0))
+}
+
+/// Looking around: drag with the middle mouse button, or hold Shift with the move keys.
+/// Starts from what the camera shows now (also when it was following someone).
+#[allow(clippy::too_many_arguments)]
+pub fn camera_pan(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    time: Res<Time>,
+    windows: Query<&Window>,
+    world: Res<WorldSnapshot>,
+    camera: Query<(&Transform, &Projection), With<Camera2d>>,
+    mut ui: ResMut<UiState>,
+    mut grabbed: Local<Option<Vec2>>,
+) {
+    let cursor = windows.single().ok().and_then(|w| w.cursor_position());
+    if ui.blocks_movement() || ui.relations.is_some() || !mouse.pressed(MouseButton::Middle) {
+        *grabbed = None;
+    } else if mouse.just_pressed(MouseButton::Middle) && !ui.pointer_on_ui {
+        *grabbed = cursor;
+    }
+    if ui.blocks_movement() || ui.relations.is_some() {
+        return;
+    }
+    // Screen pixels, y up. The ground sticks to the mouse, so the view goes the other way.
+    let mut moved = Vec2::ZERO;
+    if let (Some(from), Some(to)) = (*grabbed, cursor) {
+        moved += Vec2::new(from.x - to.x, to.y - from.y);
+        *grabbed = Some(to);
+    }
+    if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        let held = |a, b| keys.any_pressed([a, b]) as i32 as f32;
+        let push = Vec2::new(
+            held(KeyCode::KeyD, KeyCode::ArrowRight) - held(KeyCode::KeyA, KeyCode::ArrowLeft),
+            held(KeyCode::KeyW, KeyCode::ArrowUp) - held(KeyCode::KeyS, KeyCode::ArrowDown),
+        );
+        moved += push.normalize_or_zero() * PAN_SPEED * time.delta_secs().min(MAX_FRAME_STEP);
+    }
+    if moved == Vec2::ZERO {
+        return;
+    }
+    let Ok((at, projection)) = camera.single() else { return };
+    let from = ui.look.unwrap_or(at.translation.truncate());
+    let to = from + iso::from_screen(moved * crate::world_map::zoom(projection));
+    let tiles = &world.world.tiles;
+    let cells = IVec2::new(tiles.iter().map(|r| r.chars().count()).max().unwrap_or(0) as i32, tiles.len() as i32);
+    ui.follow = None;
+    ui.look = Some(if tiles.is_empty() { to } else { on_map(to, cells) });
+}
+
+/// The camera stays on the player, or on the person picked to follow (Debug, People).
 pub fn camera_follow(
     time: Res<Time>,
+    ui: Res<UiState>,
+    npcs: Query<(&crate::adapter::NpcAvatar, &Transform), (Without<PlayerAvatar>, Without<Camera2d>)>,
     player: Query<&Transform, (With<PlayerAvatar>, Without<Camera2d>)>,
     mut camera: Query<&mut Transform, With<Camera2d>>,
 ) {
     let (Ok(player), Ok(mut camera)) = (player.single(), camera.single_mut()) else {
         return;
     };
-    let target = player.translation.truncate();
+    if let Some(at) = ui.look {
+        camera.translation.x = at.x;
+        camera.translation.y = at.y;
+        return;
+    }
+    let followed = ui.follow.as_ref().and_then(|name| npcs.iter().find(|(a, _)| a.name() == name));
+    let target = followed.map_or(player.translation, |(_, t)| t.translation).truncate();
     let current = camera.translation.truncate();
     let t = (CAMERA_FOLLOW * time.delta_secs()).min(1.0);
     let next = if current.distance(target) > TILE * 20.0 { target } else { current.lerp(target, t) };
@@ -812,6 +891,15 @@ pub fn draw_world_gizmos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looking_around_stays_on_the_map() {
+        let cells = IVec2::new(10, 5);
+        let inside = cell_center(IVec2::new(3, 2));
+        assert_eq!(on_map(inside, cells), inside);
+        assert_eq!(on_map(Vec2::new(-50.0, 80.0), cells), Vec2::ZERO);
+        assert_eq!(on_map(Vec2::new(1e6, -1e6), cells), Vec2::new(10.0 * TILE, -5.0 * TILE));
+    }
 
     fn grid_of(cells: &[(i32, i32)]) -> WalkGrid {
         WalkGrid {
@@ -873,6 +961,13 @@ pub fn player_look(
     mut player: Query<(&mut Sprite, &mut crate::anim::Figure), With<PlayerAvatar>>,
     mut drawn_as: Local<String>,
 ) {
+    // Invisible to NPCs (Debug menu): see-through, so it isn't forgotten.
+    let alpha = if world.player.invisible { 0.4 } else { 1.0 };
+    if let Ok((mut sprite, _)) = player.single_mut() {
+        if sprite.color.alpha() != alpha {
+            sprite.color = sprite.color.with_alpha(alpha);
+        }
+    }
     let name = &world.player.name;
     if name.is_empty() || *drawn_as == *name {
         return;
@@ -880,6 +975,6 @@ pub fn player_look(
     let Ok((mut sprite, mut figure)) = player.single_mut() else { return };
     figure.look = looks.look(name, false, true, &mut images);
     sprite.image = figure.look.get(crate::icons::Pose::Stand);
-    sprite.color = Color::WHITE;
+    sprite.color = Color::WHITE.with_alpha(alpha);
     *drawn_as = name.clone();
 }

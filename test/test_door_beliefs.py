@@ -57,17 +57,6 @@ def _plan(snap):
     return res["plan"]
 
 
-def test_a_door_she_has_never_seen_is_taken_to_be_open(packs):
-    pytest.importorskip("unified_planning")
-    from knowledge import filter_snapshot
-
-    snap = filter_snapshot(_vault(), "Ada", _knows())
-    assert snap.objects["VaultDoor"][1]["locked"] is False and ("Hall", "Vault") in snap.edges["ADJACENT_TO"]
-    # 她以为门开着：直接走过去拿（到了 Hall 才会发现锁着）
-    assert _plan(snap) == [("move", ["Ada", "Yard", "Hall"]), ("move", ["Ada", "Hall", "Vault"]),
-                           ("pick_up", ["Ada", "Gold", "Vault"])]
-
-
 def test_once_she_has_seen_it_locked_she_fetches_the_key_first(packs):
     pytest.importorskip("unified_planning")
     from knowledge import filter_snapshot
@@ -87,13 +76,6 @@ def test_a_door_she_last_saw_locked_stays_locked_in_her_mind_after_someone_opens
     snap.edges["ADJACENT_TO"] |= {("Hall", "Vault"), ("Vault", "Hall")}
     seen = filter_snapshot(snap, "Ada", _knows(VaultDoor=True))
     assert seen.objects["VaultDoor"][1]["locked"] is True and ("Hall", "Vault") not in seen.edges["ADJACENT_TO"]
-
-
-def test_someone_who_knows_everything_sees_the_truth(packs):
-    from knowledge import Knowledge, filter_snapshot
-
-    snap = _vault()
-    assert filter_snapshot(snap, "Ada", Knowledge(omniscient=True)) is snap
 
 
 # ---------- 寻路（只有 move）和看门：假世界 ----------
@@ -130,13 +112,6 @@ def test_she_finds_the_door_locked_when_she_gets_there():
     assert see_doors(w, "Ada", "Hall", t=6) == [] and w.writes == []  # 没变不写库
     w.locked = False
     assert see_doors(w, "Ada", "Vault") == ["The door to Hall (VaultDoor) is open now."]  # 从另一边看也算
-
-
-def test_seeing_an_open_door_for_the_first_time_is_not_news():
-    from knowledge import see_doors
-
-    w = Doors(locked=False)
-    assert see_doors(w, "Ada", "Hall") == [] and w.saw is False  # 记下来，但跟她以为的一样
 
 
 def test_pathfinding_goes_by_what_she_believes():

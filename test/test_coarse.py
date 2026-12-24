@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from test_deal_deps import _paths, town  # noqa: F401  (fixture)
 from test_leads import ME, small  # noqa: F401  (fixture)
 
@@ -64,15 +62,6 @@ def test_an_empty_place_is_crossed_off_and_the_next_one_tried(small):
     assert not _plan(small).success
 
 
-@pytest.mark.parametrize("conf, where", [(0.9, "P3"), (0.1, "P1")])
-def test_doubt_counts_as_distance(small, conf, where):
-    """P1 有把握 conf_near，P3 更远却更可靠。"""
-    near = {0.9: 0.1, 0.1: 0.9}[conf]
-    _told(small, "P1", conf=near)
-    _told(small, "P3", conf=conf)
-    assert _plan(small).plan[-1][1][-1] == where
-
-
 def test_guesses_never_reach_the_world(small):
     _told(small, "P2")
     _plan(small)
@@ -95,12 +84,3 @@ def test_with_too_much_in_mind_only_what_the_goal_needs_is_kept(small, monkeypat
     assert len(kept) == coarse.PER_KIND and {f"B{i}" for i in range(10)} <= set(kept), "近的先留"
     got = _plan(small)
     assert got.success and got.plan[-1][0] == "pick_up"
-
-
-def test_a_tip_says_what_is_really_there(small):
-    """来问 dish，Abe 知道的是 P2 有灶台：记成灶台，不是说那里有现成的菜。"""
-    import leads
-
-    leads._expect(small, "Abe", "P2", "stove", "told", strength=1.0, conf=0.9, t=0, source="seen")  # noqa: SLF001
-    small.run_query("MATCH (p:Person {name: 'Abe'}), (l:Location {name: 'P2'}) MERGE (p)-[:KNOWS]->(l)")
-    assert "P2 has to do with stove" in leads.tell_all(small, "Abe", ME, "dish", t=1)

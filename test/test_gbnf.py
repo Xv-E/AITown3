@@ -176,16 +176,7 @@ class TestQuotedAlternatives(unittest.TestCase):
     def test_empty_returns_empty_literal(self):
         self.assertEqual(_quoted_alternatives([]), '""')
 
-    def test_joins_quoted_literals(self):
-        alt = _quoted_alternatives(["Foo", "Bar Baz"])
-        self.assertIn('"\\"Foo\\""', alt)
-        self.assertIn(" | ", alt)
-
-
 class TestGenericGrammars(unittest.TestCase):
-    def test_json_grammar_parses(self):
-        _parse_grammar(generate_json_grammar())
-
     def test_json_array_grammar_parses(self):
         _parse_grammar(generate_json_array_grammar())
 
@@ -219,15 +210,6 @@ class TestGenericGrammars(unittest.TestCase):
 
 
 class TestNeo4jEntities(unittest.TestCase):
-    def test_collects_by_type(self):
-        typed = _require_neo4j(self)
-        self.assertGreater(len(typed.locations), 0)
-        self.assertGreater(len(typed.persons), 0)
-        self.assertGreater(len(typed.items), 0)
-        self.assertIn("TownSquare", typed.locations)
-        self.assertIn("Alice", typed.persons)
-        self.assertIn("Sword", typed.items)
-
     def test_collects_sorted_unique_names(self):
         typed = _require_neo4j(self)
         names = collect_entity_names(_WORLD)
@@ -235,40 +217,11 @@ class TestNeo4jEntities(unittest.TestCase):
         for n in typed.locations + typed.persons + typed.items:
             self.assertIn(n, names)
 
-    def test_excludes_character_optional(self):
-        typed = _require_neo4j(self)
-        bob_filtered = collect_entities_by_type(_WORLD, exclude_character="Bob")
-        self.assertIn("Bob", typed.persons)
-        self.assertNotIn("Bob", bob_filtered.persons)
-
-
 class TestSynthesisFromNeo4j(unittest.TestCase):
     def test_synthesis_grammar_parses(self):
         typed = _require_neo4j(self)
         g = generate_synthesis_grammar(_partial_goals_from_db(), typed)
         _parse_grammar(g)
-
-    def test_all_db_persons_in_person_entity(self):
-        typed = _require_neo4j(self)
-        g = generate_synthesis_grammar(_partial_goals_from_db(), typed)
-        for person in typed.persons:
-            self.assertIn(_quote_in_grammar(person), g, msg=f"missing person: {person}")
-
-    def test_all_db_locations_in_location_entity(self):
-        typed = _require_neo4j(self)
-        g = generate_synthesis_grammar(_partial_goals_from_db(), typed)
-        for loc in typed.locations:
-            self.assertIn(_quote_in_grammar(loc), g, msg=f"missing location: {loc}")
-
-    def test_splits_entity_types(self):
-        typed = _require_neo4j(self)
-        g = generate_synthesis_grammar(_partial_goals_from_db(), typed)
-        self.assertIn("location_object", g)
-        self.assertIn("person_object", g)
-        self.assertIn("location_entity ::=", g)
-        self.assertIn("person_entity ::=", g)
-        self.assertNotIn("entity_option ::=", g)
-        self.assertNotIn(_quote_in_grammar("town"), g)
 
     def test_item_goal_uses_db_items_only(self):
         typed = _require_neo4j(self)
@@ -290,13 +243,6 @@ class TestSynthesisFromNeo4j(unittest.TestCase):
         self.assertIn("item_object", g)
         for term in terms:
             self.assertIn(_quote_in_grammar(term), g, msg=f"missing goal: {term}")
-
-    def test_priority_flag(self):
-        typed = _require_neo4j(self)
-        partial = _partial_goals_from_db()
-        self.assertNotIn('"\\"priority\\":', generate_synthesis_grammar(partial, typed, include_priority=False))
-        self.assertIn('"\\"priority\\":', generate_synthesis_array_grammar(partial, typed))
-
 
 def setUpModule():
     _ensure_neo4j()

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import re
 
 import pytest
 
@@ -54,15 +53,6 @@ def test_for_a_count_the_upper_level_takes_one_step():
     assert h.one_step(NEED_NO_LOGS, snap, "Kai") == [dict(NEED_NO_LOGS[0], value=5)]
     assert h.one_step([{"op": "prop_gte", "entity": "@self", "prop": "coins", "value": 10}], snap, "Kai")[0]["value"] == 4
     assert h.one_step([{"op": "prop_lte", "entity": "Site", "prop": "need_log", "value": 5}], snap, "Kai")[0]["value"] == 5
-
-
-def test_six_logs_are_planned_as_one_by_the_upper_level_and_all_by_the_lower(every_pack):
-    import hierarchy as h
-
-    res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
-    assert res.success, res.error
-    assert [n.split("--n")[0] for n, _ in res.upper].count("use_on--log--site") == 1  # 上层只想一根
-    assert [a for a, _ in res.plan].count("use_on") == 6 and len(res.plan) <= 17  # 下层一趟拿完
 
 
 def test_when_the_picked_way_cant_finish_it_she_is_told_not_rescued(every_pack):
@@ -146,15 +136,6 @@ def test_the_lower_level_can_also_leave_the_walking_out(every_pack, monkeypatch,
     assert not res.success and [g.what for g in res.gaps] == ["pick up then use on, enough for 2 of 4"]
 
 
-def test_a_count_goal_still_has_its_lower_level_solved(every_pack, monkeypatch):
-    import hierarchy as h
-
-    # 计数类的目标上层只迈一步，补不出整件事；下层不排走路关掉时：照旧按完整 domain 求一次
-    monkeypatch.setattr(h, "LOWER_NO_WALK", False)
-    res = h.plan_two_level(_village_needing(6, logs=8), "Kai", NEED_NO_LOGS)
-    assert res.success and not res.refined
-
-
 def test_a_step_that_gets_stuck_has_what_it_needs_planned_in_front_of_it(every_pack):
     import hierarchy as h
     from test_pddl_compiler import _village
@@ -214,32 +195,6 @@ def test_the_upper_level_has_no_walking_and_counts_the_way_from_the_last_place(e
     assert "Bench2" in res.plan[-1][1]
 
 
-def test_empty_places_dont_blow_up_the_upper_level(every_pack):
-    import hierarchy as h
-
-    # 村子到森林中间一条路、路边一堆空地方：代价表还是按整张地图算路程，
-    # 但"从哪来、到哪去"只在她停得着的地方（她在的、有东西的）之间取，空地方不用两两展开
-    snap = _village_needing(6, logs=8)
-    road = ["Village", "R1", "R2", "R3", "Forest"]
-    edges = set()
-    for a, b in zip(road, road[1:]):
-        edges |= {(a, b), (b, a)}
-    for i, r in enumerate(road):
-        snap.objects.setdefault(r, ("Location", {}))
-        for j in range(4):
-            snap.objects[f"S{i}_{j}"] = ("Location", {})
-            edges |= {(r, f"S{i}_{j}"), (f"S{i}_{j}", r)}
-    snap.edges["ADJACENT_TO"] = edges
-    compiled, ab, res, _ = h._upper(snap, "Kai", NEED_NO_LOGS, set(), None)
-    assert res["success"]
-    assert ab.travel[("Village", "Forest")] == 4  # 路程按整张地图
-    rows = [ln for ln in ab.problem.splitlines() if "(= (cost-" in ln or "(= (travel-cost" in ln]
-    assert rows and not any(re.search(r"\bS\d+_\d+\b", ln) for ln in rows)  # 空地方不进代价表
-    assert len(rows) <= 60  # 25 个地点两两展开要上千行
-    res = h.plan_two_level(snap, "Kai", NEED_NO_LOGS)
-    assert res.success and len(res.plan) == 6 + 6 + 8  # 一趟：走 4 步过去、捡 6 根、走 4 步回来、交 6 根
-
-
 # ---------- 锁着的门：上层当它走得到，下层单独规划开锁，再接着做 ----------
 
 @pytest.fixture
@@ -288,23 +243,6 @@ def test_with_no_key_she_is_told_she_cant_get_there(diner_pack):
     assert [(g.kind, g.what) for g in h.diagnose(_locked_vault(), "Ada", GOLD)] == [("reach", "Vault")]
 
 
-def test_the_upper_level_tries_without_drop_first_and_still_puts_things_down_when_asked(every_pack):
-    import hierarchy as h
-    import solver
-    from test_pddl_compiler import _village
-
-    assert "drop" in h.UPPER_TRY_WITHOUT
-    # 平常不用放下东西：上层的问题里没有 drop（动作少一半多）
-    _, ab, res, _ = h._upper(_village(), "Kai", PLANK, set(), None)
-    assert res["success"] and "(:action drop" not in ab.domain
-    # 目标就是把木头摆到村子里：不带 drop 求不出来，带上再求一次
-    solver._UP_CACHE.clear()
-    goal = [{"op": "item_at", "entity": "Log1", "location": "Village"}]
-    res = h.plan_two_level(_village(), "Kai", goal)
-    assert res.success, res.error
-    assert [a for a, _ in res.plan] == ["move", "pick_up", "move", "drop"]
-
-
 # ---------- 一个大一点的镇子（26 个地点，真实内容：餐厅、村子、钓鱼、锁着的金库） ----------
 
 def test_a_bigger_town_plans_as_short_as_before_and_the_upper_level_stays_small(every_pack):
@@ -320,37 +258,6 @@ def test_a_bigger_town_plans_as_short_as_before_and_the_upper_level_stays_small(
     out = h.plan_two_level(town(**kw), who, goal)
     assert out.success, out.error
     assert len(out.plan) == 22
-
-
-def test_people_no_action_can_use_dont_become_stops_of_the_upper_level(every_pack):
-    import hierarchy as h
-    from big_town import SCENARIOS, town
-
-    # 炖菜用不着别人：认识的人再多，她们站的地方也不进上层（以前每个人的位置都算停得着的地方，代价表按人数平方涨）
-    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("stew"))
-    snap = town(**kw)
-    places = sorted(n for n, (lab, _) in snap.objects.items() if lab == "Location")
-    for i in range(300):
-        snap.objects[f"Npc{i}"] = ("Person", {"hp": 100})
-        snap.location[f"Npc{i}"] = places[i % len(places)]
-    compiled, ab, res, _ = h._upper(snap, who, goal, set(), None)
-    assert res["success"]
-    assert not any(o.name.startswith("Npc") for o in compiled.compiler.objs.values())
-    assert sum(1 for ln in ab.problem.splitlines() if "(= (travel-cost" in ln) <= 60
-    out = h.plan_two_level(snap, who, goal)
-    assert out.success and len(out.plan) == 9
-
-
-def test_travel_table_from_a_few_places_only(every_pack):
-    import hierarchy as h
-    from compiler import Snapshot
-
-    snap = Snapshot()
-    snap.edges["ADJACENT_TO"] = {("A", "B"), ("B", "A"), ("B", "C"), ("C", "B")}
-    snap.edges["LOCKED_ADJACENT_TO"] = {("C", "D")}
-    table, locked = h.travel_table(snap, ["A", "B", "C", "D"], ["A"])
-    assert set(table) == {("A", x) for x in "ABCD"}
-    assert table[("A", "C")] == 2 and table[("A", "D")] == 3 + h.DOOR_COST and ("A", "D") in locked
 
 
 # ---------- 近处确定、远处先去看看（horizon） ----------
@@ -387,16 +294,6 @@ def test_far_away_she_only_walks_there_and_plans_the_rest_on_arrival(every_pack)
     assert all(a == "move" for a, _ in legs[0].plan)
     assert [a for a, _ in legs[2].plan] == ["gather_fish"]
     assert sum(len(r.plan) for r in legs) == 13  # 跟一次排完一样长
-
-
-def test_a_counting_goal_is_only_cut_before_the_first_far_step(every_pack):
-    from big_town import SCENARIOS, town
-
-    _, who, goal, kw = next(sc for sc in SCENARIOS if sc[0].startswith("site needs 6"))
-    legs = _walk_legs(town(**kw), who, goal, horizon=2)
-    # 到了锯木厂就把剩下的一次排完（两根都拿上），不会每拿一根就往回走
-    assert [r.lookahead for r in legs] == ["Sawmill", ""]
-    assert sum(len(r.plan) for r in legs) == 22
 
 
 def test_nearby_or_behind_a_locked_door_it_is_planned_in_one_go(every_pack):

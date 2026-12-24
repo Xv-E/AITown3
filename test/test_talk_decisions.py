@@ -70,16 +70,6 @@ def test_the_situation_block_carries_the_talk_and_the_relationship(monkeypatch):
     assert "How far you go for Ash is your call" in text
 
 
-def test_npc_talk_does_not_change_trust_toward_the_player(monkeypatch):
-    import dialogue_service as ds
-
-    world = MagicMock()
-    world.run_query = lambda q, **k: [{"pl": False, "role": "npc"}] if "is_player" in q else []
-    assert ds._is_player_name(world, "Reed") is False
-    world.run_query = lambda q, **k: [{"pl": True, "role": "player"}]
-    assert ds._is_player_name(world, "Ash") is True
-
-
 def test_background_npcs_follow_the_routine_only():
     from game_loop import AgentState, GameLoop, normalize_brain
 

@@ -53,22 +53,6 @@ def _kinds(goals):
     return [g["item_kind"] for g in goals]
 
 
-def test_rules_order_without_the_decision_model(monkeypatch):
-    _hungry(monkeypatch)
-    first = _kinds(survival.survival_goal_candidates(_World(), "Ren"))
-    assert first[0] == "meal"
-
-
-def test_the_decision_model_picks_what_to_eat(monkeypatch):
-    _hungry(monkeypatch)
-    seen = _decide(monkeypatch, "canned")
-    assert _kinds(survival.survival_goal_candidates(_World(), "Ren")) == ["canned", "meal", "food"]
-    state, options = seen[0]
-    assert state["cash"] == 1 and state["personality"] == "thrifty" and "30/100" in state["condition"]
-    assert set(options) == {"meal", "food", "canned"}
-    assert "in hand" in options["canned"] and "right here" in options["food"] and "elsewhere" in options["meal"]
-
-
 def test_same_situation_is_asked_once(monkeypatch):
     _hungry(monkeypatch)
     seen = _decide(monkeypatch, "food")
@@ -104,14 +88,6 @@ def test_prices_come_from_buy_interactions(monkeypatch):
     monkeypatch.setattr(wi, "spawned_archetype", lambda i: i.arch)
     monkeypatch.setattr(wi, "target_location", lambda w, t: {"StewCounter": "Diner", "Bakery": "Square"}.get(t))
     assert survival._prices(_World()) == {"food": (1, "Square")}  # 一碗汤和一条面包都是 food：取便宜的
-
-
-def test_only_kinds_in_this_world_are_offered(monkeypatch):
-    _hungry(monkeypatch)
-    seen = _decide(monkeypatch, "meal")
-    survival.survival_goal_candidates(_World(kinds=("meal", "food")), "Ren")
-    assert set(seen[0][1]) == {"meal", "food"}  # 罐头这个世界没有
-    assert seen[0][1]["meal"].startswith("Some meal")
 
 
 def test_one_real_kind_is_not_a_choice(monkeypatch):

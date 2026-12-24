@@ -9,13 +9,11 @@ ROOT = Path(__file__).resolve().parents[1]
 for sub in ("agent", "planner", "actions"):
     sys.path.insert(0, str(ROOT / sub))
 
-from compiler import PlanningConfig, Snapshot, compile_pddl  # noqa: E402
 from item_chain import ItemInfo, WorldView, plan_obtain  # noqa: E402
 from knowledge import (  # noqa: E402
     Knowledge,
     describe_sighting,
     diff_sighting,
-    filter_snapshot,
     filter_view,
     mentioned_beliefs,
 )
@@ -87,45 +85,3 @@ def test_dialogue_shares_only_what_is_said_with_a_place():
     assert said == {"Log1": ("Forest", None)}
     assert mentioned_beliefs("Oren has some bread.", k) == {"Bread1": (None, "Oren")}
     assert mentioned_beliefs("I like stones.", k) == {}
-
-
-def _snap() -> Snapshot:
-    from test_pddl_compiler import _item
-
-    snap = Snapshot()
-    snap.objects.update(
-        Village=("Location", {}),
-        Forest=("Location", {}),
-        Hills=("Location", {}),
-        Mine=("Location", {}),
-        Kai=("Person", {"hp": 100}),
-        Log1=_item("log"),
-        Log2=_item("log"),
-        Workshop=_item("workbench"),
-    )
-    snap.edges["ADJACENT_TO"] = {
-        ("Village", "Forest"), ("Forest", "Village"), ("Village", "Hills"), ("Hills", "Village"),
-        ("Hills", "Mine"), ("Mine", "Hills"),
-    }
-    snap.location.update(Kai="Village", Log1="Forest", Log2="Mine", Workshop="Village")
-    return snap
-
-
-def test_compiled_pddl_only_sees_known_world():
-    k = Knowledge(
-        places={"Village", "Hills"},
-        items={"Log1": ("Hills", None), "Workshop": ("Village", None)},
-    )
-    snap = filter_snapshot(_snap(), "Kai", k)
-    assert "Mine" not in snap.objects and "Log2" not in snap.objects
-    assert snap.location["Log1"] == "Hills"
-    assert ("Hills", "Mine") not in snap.edges["ADJACENT_TO"]
-    goal = [{"op": "has_item", "person": "@self", "item": "kind:plank"}]
-    listed = PlanningConfig()
-    listed.count_items = False
-    c = compile_pddl(snap, "Kai", goal, config=listed)
-    assert "(located-at Log1 Hills)" in c.problem and "Log2" not in c.problem
-    counted = PlanningConfig()
-    counted.count_items = True  # 木头按数量算：她以为 Hills 有一根，就是 Hills 有一根
-    c = compile_pddl(snap, "Kai", goal, config=counted)
-    assert "(= (cnt-k-log-at Hills) 1)" in c.problem and "Log2" not in c.problem

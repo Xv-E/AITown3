@@ -160,6 +160,7 @@ def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, onl
     try:
         others = world.run_query(
             "MATCH (p:Person)-[:LOCATED_AT]->(l:Location) WHERE p.name <> $me AND coalesce(p.hp, 1) >= 1 "
+            "AND coalesce(p.invisible, false) = false "
             "AND ($only = '' OR p.name = $only) "
             "RETURN p.name AS p, l.name AS l ORDER BY p.name LIMIT $n", me=who, only=only, n=MAX_LOOKED_AT) or []
     except Exception:  # noqa: BLE001

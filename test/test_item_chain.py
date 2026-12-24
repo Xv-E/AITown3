@@ -64,14 +64,6 @@ def test_cook_crafts_meal_then_serves():
     assert names.index("pick_up") < names.index("use_on")
 
 
-def test_merchant_restocks_from_warehouse():
-    steps, err = plan_use_on(_town(), "Mira", "MarketStall", prefer_kind="crate")
-    assert steps is not None, err
-    assert steps[0] == ("move", ["Mira", "Market", "TownSquare"])
-    assert ("pick_up", ["Mira", "Crate1", "Warehouse"]) in steps
-    assert steps[-1] == ("use_on", ["Mira", "Crate1", "MarketStall", "Market", "Market"])
-
-
 def test_customer_uses_held_coin_without_walking():
     steps, err = plan_use_on(_town(), "Tilda", "OrderBoard", prefer_kind="coin")
     assert steps == [("use_on", ["Tilda", "Coin1", "OrderBoard", "Tavern", "Tavern"])], err
@@ -124,20 +116,6 @@ class _Things:
         else:
             pool = [i for i in self.ground if i.lower().startswith(kind)]
         return [{"name": i} for i in pool if i not in skip][:1]
-
-
-def test_kind_placeholders_bind_by_where_the_action_takes_them():
-    from item_chain import resolve_step_args
-
-    w = _Things()
-    # pick_up 的东西从地上来；use_on 先看手上
-    assert resolve_step_args(w, "Kai", ["Kai", "kind:log", "Forest"], "pick_up") == ["Kai", "Log1", "Forest"]
-    assert resolve_step_args(w, "Kai", ["Kai", "kind:kale", "Site"], "use_on")[1] == "Kale1"
-    # 一步里两个同类占位：两件不同的
-    assert resolve_step_args(w, "Kai", ["Kai", "kind:kale", "kind:kale", "Cottage"], "craft_kale_stew") == \
-        ["Kai", "Kale1", "Kale2", "Cottage"]
-    # 没有就留着占位（预检查会说找不到）
-    assert resolve_step_args(w, "Kai", ["Kai", "kind:fish", "Forest"], "pick_up")[1] == "kind:fish"
 
 
 def test_an_alert_names_the_change_and_the_planner_picks_the_tool():

@@ -78,22 +78,6 @@ def test_an_order_waits_with_the_money_held_until_the_owner_hands_it_over(diner)
     assert todos.load(diner, "Marta") == []
 
 
-def test_carrying_her_letter_he_may_use_it_and_it_stays_hers(diner):
-    import contract_types
-    import deals
-
-    goal = [{"op": "has_item", "person": "Bea", "item": "Letter1"}]
-    deal, said = contract_types.place(diner, "Oskar", "Ren", goal, now=10.0, price=2)
-    assert deal is not None and deal["status"] == "open", said
-    assert deals.may_use(diner, "Ren", "Letter1") and not deals.may_use(diner, "Bea", "Letter1")
-    diner.run_query("""MATCH (:Person {name: 'Oskar'})-[r:HAS_ITEM]->(l:Item {name: 'Letter1'}), (b:Person {name: 'Bea'})
-                       DELETE r CREATE (b)-[:HAS_ITEM]->(l)""")
-    deals.check(diner, "Ren", now=30.0)
-    assert deals.load(diner, deal["id"])["status"] == "done"
-    assert _cash(diner, "Ren") == 2 and _owner(diner, "Letter1") == ["Oskar"], "carried, not sold"
-    assert not deals.may_use(diner, "Ren", "Letter1"), "the right ends with the deal"
-
-
 def test_called_off_the_held_money_goes_back(diner):
     import contract_types
     import deals

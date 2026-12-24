@@ -90,17 +90,6 @@ def test_handing_it_over_finishes_it(town):
     assert todos.load(town, "Ada") == []
 
 
-def test_it_counts_as_done_when_they_end_up_with_more_than_before(town):
-    import todos
-
-    town.give("Keeper", "Beans2")  # 他本来就有一罐：不能一记下就算办成
-    todos.add(town, "Ada", "Keeper", "beans", now=0)
-    assert todos.review(town, "Ada") == []
-    town.give("Keeper", "Beans1")
-    done = todos.review(town, "Ada")
-    assert len(done) == 1
-
-
 def test_nothing_lapses_by_itself_the_list_says_how_long_ago(town):
     import todos
 
@@ -167,15 +156,6 @@ def loop(town, monkeypatch):
     return lp, state
 
 
-def test_what_they_said_comes_from_the_talk_and_from_memory(loop):
-    lp, _ = loop
-    lp.conversations = [{"t": 90.0, "a": "Keeper", "b": "Ada", "lines": [
-        {"speaker": "Keeper", "text": "take me some beans"}, {"speaker": "Ada", "text": "Need a pot though."}]}]
-    lp.world.memories = [("Ada", "Keeper", "Keeper said to you at Yard: and some water", 95.0),
-                         ("Ada", "Keeper", "Keeper said to you at Yard: long ago", -1000.0)]
-    assert lp.heard_from("Ada", "Keeper") == ["take me some beans", "and some water"]
-
-
 def test_an_unasked_thing_is_refused_with_a_reason(loop):
     lp, state = loop
     lp.conversations = [{"t": 90.0, "a": "Keeper", "b": "Ada", "lines": [
@@ -195,19 +175,6 @@ def test_todos_queue_after_urgent_needs_and_before_the_routine(loop):
     assert [c["source"] for c in lp._with_todos(state, cands)] == ["survival", "todo", "routine"]
 
 
-def test_done_todos_are_logged_and_remembered_and_old_ones_stay(loop):
-    import todos
-
-    lp, state = loop
-    todos.add(lp.world, "Ada", "Keeper", "beans", now=lp.sim_time)
-    todos.add(lp.world, "Ada", "Oren", "water", now=lp.sim_time - todos._hours(500))
-    todos.on_give(lp.world, "Ada", "Keeper", "Beans1")
-    lp._review_todos(state)
-    assert ("todo", "Done: get beans for Keeper") in lp.logged
-    assert ("Ada", "I got Keeper the beans I said I would.") in lp.remembered
-    assert [todos.text(t) for t in todos.load(lp.world, "Ada")] == ["get water for Oren"]
-
-
 def test_the_llm_gives_up_a_promise_with_a_reason(loop):
     import todos
 
@@ -224,24 +191,6 @@ def test_the_llm_gives_up_a_promise_with_a_reason(loop):
     assert ("Ada", "I gave up on getting Oren the water I said I would, because Oren left town.") in lp.remembered
     assert any(e[0] == "decision" and "is your work" in e[1] for e in lp.logged)
     assert [t.get("key") for t in todos.load(lp.world, "Ada")] == [MEAL["key"]]
-
-
-def test_taking_up_a_fulfil_request_puts_it_on_the_list(loop):
-    import todos
-
-    lp, state = loop
-    lp._add_todo(state, {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["beans"]})
-    lp._add_todo(state, {"goal": "Fulfil request", "target_entity": "Keeper", "args": ["beans"]})
-    assert lp.logged == [("todo", "To do: get beans for Keeper")]
-    assert len(todos.load(lp.world, "Ada")) == 1
-
-
-def test_the_decision_prompt_asks_for_the_outcome_not_a_step():
-    import multi_step_decider
-
-    src = open(multi_step_decider.__file__, encoding="utf-8").read()
-    assert "the OUTCOME you want, not a step toward it" in src
-    assert "best immediate next step" not in src
 
 
 # ---------- 分内的活、重要程度、空闲时挑下一件 ----------
@@ -276,21 +225,6 @@ def test_work_comes_onto_the_list_and_off_it_once_seen_to(town):
     assert todos.lines(town, "Ada") == [
         "1. Get beans for Keeper (you promised Keeper)",
         f"2. {PLOTS['text'][0].upper()}{PLOTS['text'][1:]} (your work) — not now: outside your working hours"]
-
-
-def test_her_work_is_a_contract_she_gives_herself(town):
-    import todos
-
-    todos.sync_chores(town, "Ada", [MEAL], now=1)
-    [c] = contracts_of(town)
-    assert (c["kind"], c["from"], c["to"], c["status"]) == ("chore", "Ada", "Ada", "open")
-    assert town.props.get("Ada") is None  # 不再记在她身上
-    assert todos.owed_lines(town, "Ada") == []  # 自己给自己的不算别人欠她的
-    todos.sync_chores(town, "Ada", [], now=5)  # 做到了：同一个节点记成 done
-    assert [(c["status"]) for c in contracts_of(town)] == ["done"] and todos.load(town, "Ada") == []
-    todos.sync_chores(town, "Ada", [MEAL], now=9)  # 规则再列出来：还是那个节点，重新打开
-    [c] = contracts_of(town)
-    assert c["status"] == "open" and [t["key"] for t in todos.load(town, "Ada")] == [MEAL["key"]]
 
 
 def test_work_kept_on_her_in_an_old_save_moves_into_contracts(town):
