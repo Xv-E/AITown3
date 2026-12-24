@@ -167,6 +167,10 @@ def note_refused(world: Any, who: str, person: str, kind: str, *, now: float) ->
     _set_prop(world, who, "asked_no", seen)
 
 
+def refused_lately(world: Any, who: str, person: str, kind: str, *, now: Optional[float]) -> bool:
+    return now is not None and _refused(world, who).get(f"{person}|{kind}", 0.0) > now
+
+
 def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, only: str = "") -> List[Tuple[str, str]]:
     """能托的人和她以为他在哪：[(人, 地点)]，跟这类东西最有关的在前（leads.py）。only：只看这一个人。
     去那里找过、不在的不算；没留意过在哪的（旧存档）按实际的地方。"""
@@ -189,13 +193,12 @@ def askable(world: Any, who: str, kind: str, *, now: Optional[float] = None, onl
     real = {r.get("p"): r.get("l") for r in others}
     from inner_life import is_player_name, knows_player
 
-    no = _refused(world, who)
     out = []
     for r in rows:
         p = str(r.get("p") or "")
         if not p or (only and p != only):
             continue
-        if now is not None and no.get(f"{p}|{kind}", 0.0) > now:
+        if refused_lately(world, who, p, kind, now=now):
             continue
         try:
             if is_player_name(world, p) and not knows_player(world, who, p):

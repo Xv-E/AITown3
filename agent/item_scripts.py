@@ -27,7 +27,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
@@ -49,6 +49,18 @@ def parse_script(raw: Any) -> Dict[str, Any]:
             # 纯自然语言也当作 lore
             return {"lore": s}
     return {}
+
+
+def match_action(actions: Iterable[Tuple[str, str]], word: str) -> str:
+    """word 说的是哪个动作（actions：[(id, label)]）：先认 id，再认 label（"turn the winch" → turn），
+    再认互相包含的；对不上是 ""。判断做没做完、规划、执行都用这一个，免得各认各的。"""
+    pairs = [(str(i), str(label or "")) for i, label in actions if i]
+    word = str(word or "").strip()
+    if not word:
+        return ""
+    return next((i for i, _ in pairs if i == word), "") \
+        or next((i for i, label in pairs if label.lower() == word.lower()), "") \
+        or next((i for i, _ in pairs if word in i or i in word), "")
 
 
 def load_item_script(world: "Neo4jWorld", name: str) -> Dict[str, Any]:

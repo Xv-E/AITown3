@@ -2656,6 +2656,17 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
     return sorted(out, key=lambda t: int(t.get("step") or 1))
 
 
+def _asked_thing(world, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str) -> str:
+    """speaker_a 这次来跟 speaker_b 要的那样东西：专门来托他弄的（asking.py 的话题），或者开口时求的；没有是 ""。"""
+    import asking
+
+    about = asking.topic_of(world, speaker_a) if world is not None else None
+    if about and about.get("to") == speaker_b and about.get("ask") and asking.is_thing(about["ask"]):
+        return asking.thing_of(about["ask"])
+    favor = dialogue.get("speaker_favor")
+    return str(favor.get("item") or "") if isinstance(favor, dict) else ""
+
+
 def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, speaker_b: str, location: str) -> None:
     """这次对话里谈成的约定，一律记成约定（deals.py）：谁答应谁、给东西还是做事、借出 / 准拿、要不要钱、
     谁先谁后都写在条款里。像是谈成了什么（或回话填了 promise / will_do），再问一次大模型把整笔条款列出来
@@ -2666,7 +2677,8 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     talk = {**dialogue, "_history": history or []}
     found: List[List[Dict[str, Any]]] = []
     if (dialogue.get("source") == "llm" and os.getenv("AGREEMENT_EXTRACT", "1").strip().lower() not in ("0", "false", "no")
-            and agreements.need_extract(talk, speaker_a, speaker_b)):
+            and agreements.need_extract(talk, speaker_a, speaker_b,
+                                        asked=_asked_thing(world, dialogue, speaker_a, speaker_b))):
         found = agreements.extract(talk, speaker_a, speaker_b, location)
     own = reply_terms(world, dialogue, speaker_a, speaker_b)
     if not found:
