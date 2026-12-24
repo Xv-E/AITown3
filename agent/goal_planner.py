@@ -730,6 +730,31 @@ def _plan_to_open(world: "Neo4jWorld", character: str, door: str, here: str, the
     return got
 
 
+def _lacks(snap: Any, character: str, conditions: List[Dict[str, Any]],
+           overrides: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """缺的是哪几条前提（planner/missing.py），写成缺口：needs = [缺的条件, 它是为了让哪条成立, ……]。只看她知道的。"""
+    try:
+        import missing
+
+        return [{"kind": "need", "what": missing.text(x.cond), "needs": [x.cond, *x.above]}
+                for x in missing.explain(snap, character, conditions, overrides=overrides)]
+    except Exception:  # noqa: BLE001  说不出来就照旧只说线索
+        logger.debug("missing preconditions failed", exc_info=True)
+        return []
+
+
+def _to_get(clues: List[Dict[str, Any]], needs: List[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """这几条线索（去读、去问、去看）是为了哪几条缺的前提：都成立了，线索也就不用跟了（purpose.py）。"""
+    return [dict(g, **{"for": needs}) if needs and g.get("kind") in CLUES and not g.get("for") else g for g in clues]
+
+
+def _unlocked(door: str) -> Dict[str, Any]:
+    return {"op": "prop_eq", "entity": door, "label": "Item", "prop": "locked", "value": False}
+
+
+CLUES = ("ask", "explore", "unread")  # 不是缺的东西，是可以去试试的
+
+
 def _way_leads(world: "Neo4jWorld", character: str, shut: List[str], gaps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """被 shut 挡住、不知道怎么打开：围着挡路的那样东西本身打听（她知道的事里跟它一起提到的人、地方和东西），
     不假定它要钥匙，也不说缺的是什么。说得出缘由的在前；一条都没有就问问附近的熟人。换掉 gaps 里没头绪的 ask / explore。"""
@@ -737,7 +762,7 @@ def _way_leads(world: "Neo4jWorld", character: str, shut: List[str], gaps: List[
         import leads
         from combat import now as _now
 
-        found = [dict(g, topic=f"how to get past {door}") if g.get("kind") == "ask" else g
+        found = [dict(g, **{"for": [[_unlocked(door)]]}, **({"topic": f"how to get past {door}"} if g.get("kind") == "ask" else {}))
                  for door in shut for g in leads.gaps(world, character, leads.subjects_of(world, character, door),
                                                       now=_now(world))]
     except Exception:  # noqa: BLE001
@@ -825,7 +850,8 @@ def _plan_go_to_location(
             error=why,
             used_rule_based=True,
             gaps=[{"kind": "locked", "what": d} for d in locked]
-            + _with_unread(world, character, _way_leads(world, character, [d for d, _, _ in way], list(via.gaps or []))),
+            + _to_get(_with_unread(world, character, _way_leads(world, character, [d for d, _, _ in way], list(via.gaps or []))),
+                      [[_unlocked(d)] for d, _, _ in way]),
         )
     engine = "rule:explore" if explore else "rule:goto"
     return PlanResult(
@@ -1581,9 +1607,12 @@ def _plan_compiled_once(
             err = f"{note}. {err}"
         if gaps:
             err = f"What's missing: {'; '.join(g.text() for g in gaps)}. {err}"
-        found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + found
+        lacks = _lacks(snap, character, conditions, overrides)
+        if lacks:
+            err = f"What it takes: {'; '.join(g['what'] for g in lacks)}. {err}"
+        found = [{"kind": g.kind, "what": g.what} for g in gaps or []] + lacks + _to_get(found, [g["needs"] for g in lacks])
         if not know.omniscient:
-            leads = _leads(world, character, conditions)
+            leads = _to_get(_leads(world, character, conditions), [g["needs"] for g in lacks])
             if leads:
                 err = f"{'; '.join(_lead_text(g) for g in leads)}. {err}"
                 found += leads

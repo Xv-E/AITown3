@@ -1328,10 +1328,18 @@ class GameLoop:
         import todos
 
         plan, goal = state.current_plan, dict(state.last_goal or {})
-        if not plan or goal.get("goal") not in purpose.RESULTS or self._is_player(state):
+        if not plan or goal.get("goal") not in purpose.RESULTS + purpose.STEPS:
             return False
         name = state.agent.name
         try:
+            if goal["goal"] in purpose.STEPS:  # 跟着线索去问、去看：想弄成的事已经成了，就不用去了
+                if state.plan_from is None or state.plan_from[0] is not plan:
+                    state.plan_from = (plan, purpose.clue_for(self.world, name, goal))
+                    return False
+                return bool(state.plan_from[1]) and not self._is_player(state) \
+                    and purpose.settled(self.world, name, state.plan_from[1])
+            if self._is_player(state):
+                return False
             key = str(goal.get("todo_key") or "")
             mine = next((t for t in todos.load(self.world, name) if todos.key(t) == key), None) if key else None
             if mine is not None and mine.get("goal") and not goal.get("prep"):  # 先备好的那步：目标是到自己手上
@@ -1359,7 +1367,7 @@ class GameLoop:
         self._drop_done_intent(state)
         self._end_bridge(state, done=True)
         self._settle_done_todos(state)
-        self._plan_finished(state, f"You already have what you were after: {_goal_text(state.last_goal)}.")
+        self._plan_finished(state, f"No need any more: what you wanted from it has already come about ({_goal_text(state.last_goal)}).")
 
     def _todo_withdrawn(self, state: AgentState) -> bool:
         """她正替清单上的一条办着，那条却被撤了（约定作废、托她的人不要了）：计划停下，不接着做（别白交东西）。"""

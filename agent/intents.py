@@ -364,6 +364,8 @@ def gap_text(gap: Dict[str, Any]) -> str:
         return f"the way I picked ({gap.get('what')}) can't get it all done"
     if kind == "find":
         return f"I don't know where to find {gap.get('what')}"
+    if kind == "need":
+        return f"it takes {gap.get('what')}"
     if kind in ("explore", "ask"):
         import leads
 
@@ -397,6 +399,7 @@ def wants(world: Any, intent: Dict[str, Any]) -> List[str]:
     if g.get("goal") in THING_GOALS:
         words += [str(g.get("target_entity") or ""), str(g.get("item_kind") or "")]
     words += [str(x.get("what") or "") for x in intent.get("gaps") or [] if x.get("kind") in THING_GAPS]
+    words += [str(x["needs"][0].get("item") or "") for x in intent.get("gaps") or [] if x.get("needs")]
     try:
         from job_board import known_kind
         from todos import _kind
