@@ -167,8 +167,11 @@ def ensure(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> str:
     if len(mine) >= 2 * todos.MAX_WISHES:
         old = next((t for t in mine if not deps.blocked(t)), mine[0])
         todos.put_aside(world, who, todos.key(old), now=now, why="too much on your mind")
+    import purpose
+
+    aim = purpose.aim_of(world, who, goal, todos.load(world, who))  # 为了哪件卡住的事：那边不卡了，这件就不用办了
     t = todos.add_self_task(world, who, goal, now=now, why=str(goal.get("reason") or ""),
-                            extra={"own": True, "source": "own"})
+                            extra={"own": True, "source": "own", **({"so_that": aim} if aim else {})})
     return todos.key(t) if t else ""
 
 

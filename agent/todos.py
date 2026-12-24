@@ -447,6 +447,10 @@ def add_self_task(world: Any, who: str, goal: Dict[str, Any], *, now: float, why
     items = load(world, who)
     if any(key(t) == key(todo) for t in items):
         return None
+    if goal.get("conditions"):
+        import purpose
+
+        todo["had"] = purpose.had(world, who, goal)  # 「再多几件」从这时候手上有的算起
     items.append(todo)
     save(world, who, items)
     return todo
@@ -694,7 +698,9 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
             keep.append(t)  # 杂务由 sync_chores 管
         elif is_task(t):
             if not t.get("done") and not t.get("deal") and (t.get("goal") or {}).get("conditions"):
-                t["done"] = _conditions_hold(world, t["goal"]["conditions"])  # 还东西这类：条件成立就办成了
+                t["done"] = _came_true(world, who, t)  # 还东西这类：条件成立就办成了
+            if not t.get("done") and is_own(t) and wanted_thing(t["goal"]) and not t["goal"].get("conditions"):
+                t["done"] = _came_true(world, who, t)  # 要的东西到手了（不管是怎么来的）
             if not t.get("done") and not t.get("waiting") and not too_early(t, now) \
                     and _already_there(world, who, t.get("goal") or {}):
                 t["done"] = True  # 轮到「去某处」时人已经在那儿：不用走，算办成（不然没有走路这一步，永远核销不了）
@@ -707,6 +713,15 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     if done:
         save(world, who, keep)
     return done
+
+
+def _came_true(world: Any, who: str, todo: Dict[str, Any]) -> bool:
+    """这一条的目标已经成了。她自己的从记下时手上有的算起（had）；旧存档没记的，写着 @self 的不在这里认。"""
+    import purpose
+
+    if "had" in todo or not todo["goal"].get("conditions"):
+        return purpose.reached(world, who, todo["goal"], todo.get("had"))
+    return _conditions_hold(world, todo["goal"]["conditions"])
 
 
 def _already_there(world: Any, who: str, goal: Dict[str, Any]) -> bool:

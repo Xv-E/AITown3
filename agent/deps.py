@@ -15,7 +15,7 @@
   block     她计划里要等的（别人答应给她的东西、她自己补的一步）：那条待办等它
   sweep     每拍看一遍：等的办成了 / 黄了 → 从 blocked_by 拿掉，报给游戏循环叫醒她；
             她不再需要的（父那条已经办完 / 撤了 / 放下）→ 子约定撤掉（不算谁违约，办了的照比例付）、
-            补的那一步拿掉。往下一层由子约定那边的人自己的 sweep 接着撤。
+            补的那一步拿掉；为了它才起的念头（so_that，purpose.py）也拿掉。往下一层由子约定那边的人自己的 sweep 接着撤。
   depth / cycle  托出去的链最多 MAX_DEPTH 层；链上已经有同一对人为同一个目标的，不再托（A 托 B、B 又托回 A）。
 
 期限：没有（约定一直开着，等办完）。钱：子约定的钱从办事的人自己口袋押，跟父约定不联动。
@@ -347,9 +347,11 @@ def _drop_unneeded(world: Any, who: str) -> List[Dict[str, Any]]:
             continue
         notes = deals.call_off(world, str(d["id"]), who, why=f"{who} no longer needs it")
         out.append({"deal": str(d["id"]), "text": deals.summary(d), "notes": notes})
+    import purpose
+
     for t in items:
         up = t.get("parent_todo")
-        if up and up not in open_keys:
+        if (up and up not in open_keys) or purpose.needless(world, who, t, open_keys):
             todos.close(world, who, todos.key(t), status="cancelled")
             if t.get("source") != LEG:
                 out.append({"todo": todos.key(t), "text": todos.text(t), "notes": []})

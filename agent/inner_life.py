@@ -229,6 +229,10 @@ def register_favor(
     item = favor.get("item") or ""
     if not item or not _item_exists(world, item) or _holds_item(world, giver, item):
         return None
+    import purpose
+
+    if not _holds_item(world, helper, item) and purpose.needs(world, helper, item) and not purpose.needs(world, giver, item):
+        return None  # 要它的是 helper 自己（正在打听它）：记反了，不能变成 giver 托 helper 去弄
     try:
         open_rows = world.run_query(
             """

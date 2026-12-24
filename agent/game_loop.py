@@ -188,6 +188,7 @@ class AgentState:
     plan_engine: str = ""
     plan_outline: List[str] = field(default_factory=list)  # 计划只排到走到远处时：到了以后大致做什么
     plan_error: Optional[str] = None
+    plan_from: Any = None  # (这份计划, 刚开始时目标成了没有, 各有几件)：半路上成了就不接着做；不存档
     # 持续时钟字段
     sim_busy_until: float = 0.0
     pending_action: Optional[PendingAction] = None
@@ -1320,6 +1321,46 @@ class GameLoop:
         state.replan_reason = None
         self._sync_quest_ui(state)
 
+    def _goal_came_through(self, state: AgentState) -> bool:
+        """这份计划要的结果，半路上已经有了（东西有人送来了）：剩下的步骤白做。
+        从计划开始时算起：那时候就成立的不算。清单上的按清单上现在写的目标看（约定里要几件会变）。"""
+        import purpose
+        import todos
+
+        plan, goal = state.current_plan, dict(state.last_goal or {})
+        if not plan or goal.get("goal") not in purpose.RESULTS or self._is_player(state):
+            return False
+        name = state.agent.name
+        try:
+            key = str(goal.get("todo_key") or "")
+            mine = next((t for t in todos.load(self.world, name) if todos.key(t) == key), None) if key else None
+            if mine is not None and mine.get("goal") and not goal.get("prep"):  # 先备好的那步：目标是到自己手上
+                goal = dict(mine["goal"])
+            if state.plan_from is None or state.plan_from[0] is not plan:
+                before = purpose.had(self.world, name, goal)
+                state.plan_from = (plan, purpose.reached(self.world, name, goal, before), before)
+                return False
+            _, already, before = state.plan_from
+            return not already and purpose.reached(self.world, name, goal, before)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] came through {name}: {e}")
+            return False
+
+    def _stop_no_need(self, state: AgentState) -> None:
+        """要的已经有了：剩下的步骤不做，去托人的话也不用说了；照办成了收尾。"""
+        import asking
+
+        name = state.agent.name
+        self._log(state, "todo", f"No need to go on: {_goal_text(state.last_goal)} (it has already come through)")
+        if (asking.topic_of(self.world, name) or {}).get("ask"):
+            asking.clear_topic(self.world, name)
+        state.waiting_for = None
+        self._drop_done_intent(state)
+        self._end_bridge(state, done=True)
+        self._settle_done_todos(state)
+        self._plan_finished(state, f"You already have what you were after: {_goal_text(state.last_goal)}.")
+
     def _todo_withdrawn(self, state: AgentState) -> bool:
         """她正替清单上的一条办着，那条却被撤了（约定作废、托她的人不要了）：计划停下，不接着做（别白交东西）。"""
         import contracts
@@ -2308,6 +2349,9 @@ class GameLoop:
         if state.plan_index > 0 and self._todo_withdrawn(state):
             return None
         action_name, args = state.current_plan[state.plan_index]
+        if action_name != "await_deal" and self._goal_came_through(state):
+            self._stop_no_need(state)
+            return None
         if action_name == "await_deal":
             return self._await_step(state, list(args), instant=instant)
         import asking
@@ -2412,6 +2456,21 @@ class GameLoop:
             return None
         agent = state.agent
         action_name, args = pending.name, pending.args
+        if not pending.travel and self._goal_came_through(state):  # 正要做的时候，要的已经有了
+            state.pending_action = None
+            state.sim_busy_until = 0.0
+            if pending.path:
+                from spatial import end_walk, set_person_cell
+
+                set_person_cell(self.world, agent.name, tuple(pending.path[-1]))
+                end_walk(self.world, agent.name)
+            if action_name == act("converse"):
+                for name in args[:2]:
+                    talker = self.get_agent_state(name)
+                    if talker is not None and talker.engaged_by in args[:2]:
+                        talker.engaged_by, talker.engaged_until = None, 0.0
+            self._stop_no_need(state)
+            return None
         if self.verbose:
             print(
                 f"[EXEC] [{agent.name}] completed {state.plan_index + 1}/"
