@@ -130,7 +130,8 @@ def _tips(m: Dict[str, Any], about: str) -> List[str]:
             label = "has it" if x["who"] == m["by"] or x.get("rel") == "holds" else "ask person"
             seen = f" ({_pair('last seen', x['at'])})" if x.get("at") and x["who"] != m["by"] else ""
             out.append(_pair(label, x["who"]) + seen)
-    return [_w("answer"), about, *(out or []), _pair("look at", *(x["where"] for x in tips if x.get("where"))),
+    return [_w("answer"), about, *(out or []), _pair("look at", *(x["where"] for x in tips if x.get("where") and not x.get("guess"))),
+            _pair("maybe look at", *(x["where"] for x in tips if x.get("guess"))),
             "" if tips else _w("don't know")]
 
 

@@ -2,7 +2,8 @@
 
 一条信息是一个 dict：{"act", "by", "to", "about", ...}。about 引用图里的一个实体，哪一种都行：人、东西、地方、
 知识（Fact）、势力、约定……（或者一类东西，如 "fish"）；编不出来，因为得真有这个节点。
-  ask      打听 about 在哪弄；want：想学会的配方；for：为了清单上哪件事（_purpose）      answer  指点（tips：谁 / 哪里；空的 = 不知道）
+  ask      打听 about 在哪弄；want：想学会的配方；for：为了清单上哪件事（_purpose）      answer  指点（tips：谁 / 哪里；guess = 猜的，听的人最后才去；空的 = 不知道）
+           一次见面能接着问：听完还缺哪样就问哪样（_follow_up），一问只答那一句（_direct），后面问的带 more
   tell     引用一个实体（label），带上我知道它什么（refer）：人 → 上次在哪；东西 → 在哪 / 谁拿着；固定设施 → 是什么样
            （state）；地方 → 怎么去；知识 → 就是它；配方 → 教会他；别的 → 有这么个。t：什么时候的事，src：听谁说的。
            听的人连到同一个节点（hear），所以能原样再转告别人
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "tags"
 MAX_NEWS = 2          # 一次最多告诉对方几条见闻
 MAX_PROMISES = 2      # 手上已经答应了这么多件，就不再答应别人
+MAX_ASKS = 4          # 一次见面最多接着问几样
 MAX_HELP_STEPS = 8    # 比这还费事的忙不帮
 
 Msg = Dict[str, Any]
@@ -452,8 +454,9 @@ def _tips(world: Any, by: str, to: str, subject: str) -> List[Dict[str, Any]]:
     for x in leads.answers(world, by, [subject], asker=to):
         spot = {"who": x["who"]} if "who" in x else {"where": x["where"]}
         at = leads.whereabouts(world, by, x["who"])[1] if x.get("who") and x["who"] != by else ""
-        out.append({"about": leads.tip_about(x, subject), **spot, "rel": x.get("rel") or "", "at": at or ""})
-    return out
+        out.append({"about": leads.tip_about(x, subject), **spot, "rel": x.get("rel") or "", "at": at or "",
+                    **({"guess": True} if leads.is_guess(x, subject) else {})})
+    return sorted(out, key=lambda x: bool(x.get("guess")))  # 猜的放最后说
 
 
 def _purpose(world: Any, who: str, about: str) -> Msg:
@@ -470,6 +473,90 @@ def _purpose(world: Any, who: str, about: str) -> Msg:
                 for g in (deps.clue(t) or {}).get("gaps") or []):
             return {"for": target, "going": goal.get("goal") == "Go to location"}
     return {}
+
+
+def _direct(q: Msg, got: List[Msg], here: str = "") -> List[Msg]:
+    """只留正对着问题的那句：问配方的答配方，问怎么过门的答怎么开。没有正对着的就都说。
+    指点去看的不算眼前这里（here）：她自己看得见。"""
+    import leads
+
+    got = [{**m, "tips": [x for x in m["tips"] if not here or x.get("where") != here]} if m["act"] == "answer" else m
+           for m in got]
+    if q.get("want"):
+        hit = [m for m in got if m.get("label") == "Recipe"]
+    else:
+        x = leads.said(q["about"])
+        hit = [m for m in got if leads.is_node(q["about"])
+               and any(c["x"] == x for w in m.get("ways") or [] for c in w["changes"])]
+    return hit or got
+
+
+def _lacks(world: Any, me: str, told: List[Msg]) -> List[Msg]:
+    """听了 told 之后，照着办还缺什么：[{about, want, for}]，要用的在前。她知道在哪的、这次说到在哪的不算缺。"""
+    import leads
+    from knowledge import load_knowledge, recipe_nodes, recipe_wanted
+
+    k = load_knowledge(world, me)
+    if k.omniscient:
+        return []
+    places = {str(p[0]) for m in told for p in m.get("places") or []}
+    places |= {str(m["about"]) for m in told if m.get("label") == "Item" and (m.get("loc") or m.get("holder"))}
+    have = {leads.canon(v) for i, v in k.kinds.items() if i in k.items and v}
+    for r in world.run_query("MATCH (i:Item) WHERE i.name IN $n OR exists { (:Person {name: $me})-[:HAS_ITEM]->(i) } "
+                             "RETURN i.name AS n, i.archetype AS a, i.item_kind AS k", n=sorted(places), me=me) or []:
+        places.add(str(r["n"]))
+        have |= {leads.canon(x) for x in (r["a"], r["k"]) if x}
+    recipes = {r["name"]: r for r in recipe_nodes()}
+    learned = {m["about"] for m in told if m.get("label") == "Recipe"}
+    out: List[Msg] = []
+
+    def need(kind: str, why: str, seen: Tuple[str, ...] = ()) -> None:
+        options = [leads.canon(x) for x in str(kind).split("/") if x]
+        if not options or set(options) & have or options[0] in seen:
+            return
+        kind = options[0]
+        want = recipe_wanted(world, me, kind)
+        if want and want not in learned:
+            out.append({"about": kind, "want": want, "for": why})
+            return
+        made = next((r for r in recipes.values() if r["makes"] == kind), None)
+        if made is None:
+            out.append({"about": kind, "want": "", "for": why})
+            return
+        for x in [*dict.fromkeys(made["needs"]), *([made["station"]] if made["station"] else [])]:
+            need(x, kind, (*seen, kind))
+
+    for m in told:
+        for w in m.get("ways") or []:
+            x = str(w["tool"] or w["on"])
+            if x.startswith("kind:"):
+                need(x[5:], w["changes"][0]["x"] if w["changes"] else "")
+            elif x not in k.items and x not in places:
+                out.append({"about": leads.node(x), "want": "", "for": w["changes"][0]["x"] if w["changes"] else ""})
+        if m.get("label") == "Recipe":
+            need(str(m["makes"]), "")
+    return out
+
+
+def _asking_on(world: Any, a: str, b: str, q: Msg, got: List[Msg], here: str) -> List[Msg]:
+    """b 答了 a 的 q（got）；a 听完还缺什么，趁他在接着问，问到不缺了、或者问够了 MAX_ASKS 样。只读。"""
+    import leads
+
+    out = _direct(q, got, here)
+    asked = {(leads.canon(q["about"]), bool(q.get("want")))}
+    while len(asked) < MAX_ASKS and any(m["act"] == "tell" for m in out):
+        x = next((x for x in _lacks(world, a, [m for m in out if m["act"] == "tell"])
+                  if (leads.canon(x["about"]), bool(x["want"])) not in asked), None)
+        if x is None:
+            break
+        asked.add((leads.canon(x["about"]), bool(x["want"])))
+        more = {"act": "ask", "by": a, "to": b, "topic": leads.topic(x["about"]), "more": True,
+                **{key: v for key, v in x.items() if v or key != "for"}}
+        told = {m["about"] for m in out if m["act"] == "tell"}
+        new = [m for m in answers(world, b, a, x["about"]) if m["act"] != "tell" or m["about"] not in told]
+        if new:  # 刚才那句里已经有了的，不用再问
+            out += [more, *_direct(more, new, here)]
+    return out
 
 
 def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Optional[Dict[str, Any]] = None,
@@ -499,7 +586,7 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
                 if q.get("for") and all(m["act"] == "answer" and not m["tips"] for m in got):
                     # 问的这样他不知道，可知道她要办的那件事的什么：说那个
                     got = [m for m in answers(world, b, a, leads.node(q["for"])) if m["act"] == "tell"] or got
-                out += got
+                out += _asking_on(world, a, b, q, got, location)
         else:
             out.append({"act": "say", "by": a, "to": b, "about": "", "topic": str(topic["topic"])})
     if listener_speaks:
@@ -641,6 +728,8 @@ def _tip_line(x: Dict[str, Any], by: str) -> str:
     import leads
 
     kind = _word(leads.said(x["about"]))
+    if x.get("guess"):
+        return f"Maybe look at {x['where']} for {kind}, but that is only a guess."
     if x.get("where"):
         return f"You know the way: it is {x['where']}." if x["where"] == kind else f"Try {x['where']} for {kind}."
     if x["who"] == by:
@@ -790,8 +879,13 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
     from knowledge import hear_plan
 
     now, learned = float(dlg.get("tags_t") or 0.0), {}
-    for m in dlg.get("tags") or []:
+    tags = dlg.get("tags") or []
+    for i, m in enumerate(tags):
         by, to, notes = m["by"], m["to"], []
+        if m["act"] == "ask" and m.get("more"):  # 顺着问的也记上问过了，免得为它再跑一趟（头一样由 _after_talk 记）
+            reply = tags[i + 1] if i + 1 < len(tags) else {}
+            leads.asked(world, by, to, m["about"], t=now,
+                        useful=reply.get("act") == "tell" or bool(reply.get("tips")))
         if m["act"] == "tell":
             if hear(world, to, m, now=now):
                 notes = [_tell_line(m, now)]

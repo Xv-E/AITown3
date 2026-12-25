@@ -1230,7 +1230,7 @@
       "tags": [
         "bone_key"
       ],
-      "secret_level": 1
+      "secret_level": 0
     },
     {
       "name": "HermitHasTheBoneKey",

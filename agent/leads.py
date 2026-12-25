@@ -34,7 +34,7 @@ MAX_STEPS, MIN_WEIGHT = 2, 0.15
 SELLS, SKILL, KNOWS, FACT, OWNS, TAG, HERE, HAS = 0.9, 0.7, 0.6, 0.6, 0.5, 0.6, 0.6, 0.4
 CLOSE, TIE, HAUNT = 0.5, 0.6, 0.6  # 跟那个人亲近；图里别的关系连着；他常在那里
 WORKS = 0.5  # 在一个地方干活：沾上那里联系的几成
-TOLD, HEARSAY = 0.7, 0.3  # 听说的：说的人自己也这么以为 / 只是随口一说
+TOLD, HEARSAY, GUESS = 0.7, 0.3, 0.1  # 听说的：说的人自己也这么以为 / 只是随口一说 / 说明了是猜的
 SEEN_DOING, SEEN_AGAIN = 0.5, 0.15  # 见过一次；每多见一次
 ANYONE = 0.1  # 找一个具体的人 / 地方 / 东西：没有任何联系的熟人也可能知道
 UNKNOWN_PLACE = 0.08  # 没去看过、也没有任何联系的地方
@@ -1062,6 +1062,12 @@ def tip_about(x: Dict[str, Any], subject: str) -> str:
     return subject if is_node(subject) or is_node(x.get("kind")) else str(x.get("kind") or subject)
 
 
+def is_guess(x: Dict[str, Any], subject: str) -> bool:
+    """指点去看的这个地方是不是猜的：只有自己见过那里有、知道路、知道那人常在那儿，说的又正是问的这样，才算有把握；
+    听来的事里一起提到的、看着像的、跟它有关的别的东西，都是猜的。指点去问谁的不算猜。"""
+    return "where" in x and not (x.get("rel") in ("seen", "way", "has", "haunt") and canon(x.get("kind")) == canon(subject))
+
+
 def _last_seen(world: Any, me: str, who: Optional[str]) -> str:
     """指给别人的那个人在哪：她说得出就说，不知道就写明不知道（不写，大模型会编一个地方，让人白跑）。"""
     if not who or who == me:
@@ -1152,7 +1158,7 @@ def pass_on(world: Any, speaker: str, listener: str, tips: Iterable[Dict[str, st
             if first["label"] == "Location":
                 continue
         backed = any((x.get("who") or x.get("where")) == name and x["score"] > 0 for x in links(world, speaker, [kind]))
-        _expect(world, listener, name, kind, "told", strength=1.0, conf=TOLD if backed else HEARSAY, t=t,
+        _expect(world, listener, name, kind, "told", strength=1.0, conf=GUESS if tip.get("guess") else TOLD if backed else HEARSAY, t=t,
                 source=f"told:{speaker}")
         if label == "Location":
             know_places(world, listener, [name])

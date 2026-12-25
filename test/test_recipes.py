@@ -100,3 +100,66 @@ def test_the_recipe_line_reads_well():
     m = {"act": "tell", "by": "A", "to": "B", "about": "craft_stone_axe", "label": "Recipe", "makes": "stone_axe",
          "needs": ["stone", "stone", "wood/firewood"], "station": ""}
     assert talk_tags.line_of(m, 0.0) == "To make stone axe you need 2 stone and 1 wood or firewood."
+
+
+# ---------- 一次见面接着问 ----------
+
+def _asked(dlg):
+    return [(m["about"], bool(m["want"])) for m in dlg["tags"] if m["act"] == "ask"]
+
+
+def test_she_keeps_asking_for_what_she_still_lacks(star):  # noqa: F811
+    import leads
+
+    dlg = _ask_about(star, "Nora", "Bram", "node:StarDoor")
+    assert _asked(dlg) == [("node:StarDoor", False), ("star_lantern", True), ("star_lens", False)]
+    speakers = [x["speaker"] for x in dlg["lines"]]
+    assert speakers == ["Nora", "Bram"] * 3
+    assert "for: star lantern" in dlg["lines"][4]["text"]
+    got = star.run_query("MATCH ()-[e:EXPECTS {who: 'Nora', rel: 'asked'}]->(:Person {name: 'Bram'}) RETURN e.kind AS k")
+    assert {leads.canon("star_lens")} <= {r["k"] for r in got}  # 顺着问的也算问过了，不为它再跑一趟
+
+
+def test_what_she_already_knows_she_does_not_ask(star):  # noqa: F811
+    from graph_ops import learn_from
+    from knowledge import learn
+
+    learn_from(star, "Nora", "StarLanternDesign")
+    lens = star.run_query("MATCH (i:Item) WHERE i.archetype = 'star_lens' OR i.item_kind = 'star_lens' RETURN i.name AS n")[0]["n"]
+    learn(star, "Nora", {lens: ("LampRoom", None)}, t=0.5, source="seen")
+    assert _asked(_ask_about(star, "Nora", "Bram", "node:StarDoor")) == [("node:StarDoor", False)]
+
+
+def test_when_the_way_and_the_place_are_told_nothing_is_left_to_ask(star):  # noqa: F811
+    dlg = _ask_about(star, "Nora", "Pell", "node:LampDoor")
+    assert [(m["act"], m["by"]) for m in dlg["tags"]] == [("ask", "Nora"), ("tell", "Pell")]
+
+
+def test_nobody_is_sent_to_look_where_they_stand():
+    q = {"about": "star_lens", "want": ""}
+    got = [{"act": "answer", "by": "A", "to": "B", "about": "star_lens", "tips": [{"where": "Smithy"}, {"where": "Mill"}]}]
+    assert talk_tags._direct(q, got, "Smithy")[0]["tips"] == [{"where": "Mill"}]
+
+
+def test_a_place_only_guessed_at_is_said_to_be_a_guess_and_ranks_last(star):  # noqa: F811
+    import leads
+
+    # Bram 只知道灯架在铁匠铺：镜片跟它一起做灯，铁匠铺就成了猜的
+    tips = {x.get("where"): x for x in talk_tags._tips(star, "Bram", "Nora", "star_lens") if x.get("where")}
+    assert tips["Smithy"]["guess"]
+    m = {"act": "answer", "by": "Bram", "to": "Nora", "about": "star_lens", "tips": [tips["Smithy"]]}
+    assert "maybe look at: Smithy" in talk_tags.render([m], 1.0, raw=True)[0]["text"]
+    assert "guess" in talk_tags.line_of(m, 1.0)
+    leads.pass_on(star, "Bram", "Nora", [tips["Smithy"]], t=1.0)
+    conf = star.run_query("MATCH ()-[e:EXPECTS {who: 'Nora', rel: 'told'}]->(:Location {name: 'Smithy'}) "
+                          "RETURN e.conf AS c")[0]["c"]
+    assert conf == leads.GUESS < leads.HEARSAY
+
+
+@pytest.mark.parametrize("tip, guess", [
+    ({"where": "Mill", "rel": "has", "kind": "star_lens"}, False), ({"where": "Mill", "rel": "has", "kind": "lantern_frame"}, True),
+    ({"where": "Mill", "rel": "fact", "kind": "star_lens"}, True), ({"who": "Bram", "rel": "knows", "kind": "lantern_frame"}, False)])
+def test_what_counts_as_a_guess(tip, guess):
+    import leads
+
+    assert leads.is_guess(tip, "star_lens") == guess

@@ -65,6 +65,7 @@ def test_a_question_is_answered_from_what_they_know(star, say):
 
 
 def test_a_secret_stays_a_secret(star, say):
+    star.run_query("MATCH (f:Fact {name: 'TunnelUnderTheEstate'}) SET f.secret_level = 1")  # 世界里现在没有秘密
     dlg = say("Osric", "what about the tunnel?", {"act": "ask", "about": "TunnelGrate"})
     assert ("withhold", "Osric") in _acts(dlg)
     assert not knows_fact(star, ME, "TunnelUnderTheEstate")

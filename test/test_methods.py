@@ -99,6 +99,7 @@ def test_who_did_it_can_tell_others_how(star):  # noqa: F811
 
 
 def test_a_secret_way_does_not_slip_out(star):  # noqa: F811
+    star.run_query("MATCH (f:Fact {name: 'TunnelUnderTheEstate'}) SET f.secret_level = 1")  # 世界里现在没有秘密
     methods.did(star, "Osric", ["Osric", "BoneKey", "TunnelGrate"])
     dlg = _ask_about(star, "Nora", "Osric", "node:TunnelGrate")
     assert "BoneKey" not in " ".join(x["text"] for x in dlg["lines"][1:])

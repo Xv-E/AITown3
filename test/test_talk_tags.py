@@ -221,6 +221,7 @@ def test_knowledge_is_passed_as_the_very_node(star):
 def test_a_secret_is_kept_from_strangers_and_told_to_friends(star):
     from knowledge import knows_fact
 
+    star.run_query("MATCH (f:Fact {name: 'TunnelUnderTheEstate'}) SET f.secret_level = 1")  # 世界里现在没有秘密
     dlg = _ask_about(star, "Nora", "Osric", "node:TunnelGrate")
     assert ("withhold", "Osric") in _acts(dlg) and "Cave" not in dlg["lines"][1]["text"]
     assert not knows_fact(star, "Nora", "TunnelUnderTheEstate")
