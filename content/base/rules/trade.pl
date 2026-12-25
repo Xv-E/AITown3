@@ -11,6 +11,7 @@
 % Goal 是条件 dict 的列表（同规划器的目标）；has_item 的 count 是"再多几件"。
 %   买：卖家（挂着卖货委托的，agent/sales.py）让"我手上再多 N 件某类"或"我手上有那一件"成立，价钱 = 货价 × N
 %   卖：我让"商人手上有那一件"成立，商人付半价
+%   买他自己带着、没挂出来卖的那一件：各人要价不一样，看他有多看重它（own_price）
 %   请人帮忙：活着、肯帮她的人接任何目标；价钱谈好的照谈好的，没谈就按条件数算（help_rate）
 % =====================================================================
 
@@ -22,6 +23,17 @@ reads(rel('OWNS')).
 reads(rel('HAS_ITEM')).
 
 :- discontiguous after/2.
+
+% 主人有多看重手上这一件（agent/worth.py 按他自己的清单和他知道的事算好，买卖点名的东西时给）：
+%   relies(S, I)    他自己的事要靠它：肯卖，可要贵得多
+%   has_use(S, I)   他知道它有什么用（开得了哪扇还锁着的门、做得了什么）
+% 不知道它有什么用的人只当普通东西卖。挂着卖货委托的照市价
+:- dynamic relies/2, has_use/2.
+const(relies_markup, 5).
+const(use_markup, 2).
+own_price(S, I, P) :-
+    trade_price(I, P0), P0 >= 1,
+    (   relies(S, I) -> const(relies_markup, K) ; has_use(S, I) -> const(use_markup, K) ; K = 1 ), P is P0 * K.
 
 const(help_rate, 2).   % 请人帮忙没谈价钱：每个条件几张
 
@@ -76,13 +88,13 @@ deal_ok(C, S, G, P, L) :-
     one_want(G, C, kind(K), N), S \== C, offering(S, K), living(S), kind_goods(S, K, I),
     trade_price(I, P1), P is P1 * N, goods_at(S, I, L).
 deal_ok(C, S, G, P, L) :-
-    one_want(G, C, item(I), 1), S \== C, goods(S, I), on_sale(S, I), living(S),
+    one_want(G, C, item(I), 1), S \== C, \+ relies(S, I), goods(S, I), on_sale(S, I), living(S),
     trade_price(I, P), P >= 1, goods_at(S, I, L).
 
 % ---- 卖给商人：她让"商人手上有那一件"成立，商人付半价 ----
 deal_ok(B, C, G, P, L) :-
     one_want(G, B, item(I), 1), B \== C, prop(B, trader, true), living(B), rel('HAS_ITEM', C, I), his(C, I),
-    \+ trade_kind(I, cash), ( trade_price(I, P0) -> P is P0 // 2 ; P = 0 ), location(B, L).
+    \+ relies(C, I), \+ trade_kind(I, cash), ( trade_price(I, P0) -> P is P0 // 2 ; P = 0 ), location(B, L).
 
 % ---- 请人帮忙：活着、肯帮她的人接任何目标（玩家自己决定，不由规则替他答应）----
 unwilling(H, _, Why) :- player(H), format(atom(Why), "~w decides for themselves", [H]).
@@ -95,7 +107,7 @@ deal_ok(C, H, G, P, L) :-
     \+ one_want(G, C, kind(_), _),          % 要东西：找卖的人（上面），不白找人帮
     length(G, N), N >= 1,
     (   nonvar(P) -> true
-    ;   one_want(G, C, item(I), _), owner(I, H), rel('HAS_ITEM', H, I), trade_price(I, P0), P0 >= 1 -> P = P0   % 买他自己的东西
+    ;   one_want(G, C, item(I), _), owner(I, H), rel('HAS_ITEM', H, I), own_price(H, I, P0) -> P = P0   % 买他自己的东西
     ;   const(help_rate, R), P is R * N ).
 
 cannot_contract(C, C, _, "You can't make a deal with yourself").

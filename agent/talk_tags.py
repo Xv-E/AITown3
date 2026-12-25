@@ -371,29 +371,6 @@ def _promises(world: Any, who: str) -> int:
                if t.get("kind") == "goal" and t.get("by") == who and t.get("state") == deals.OPEN)
 
 
-def _needs(world: Any, who: str, item: str) -> bool:
-    """who 自己正要用 item 办清单上卡着的事（开挡着他的那扇门……）：不卖。"""
-    import deps
-    import purpose
-    import refer
-    import todos
-    from world_interactions import list_interactions
-
-    for t in todos.load(world, who):
-        for g in (deps.clue(t) or {}).get("gaps") or []:
-            if any(c.get("op") == "has_item" and refer.same(world, str(c.get("item") or ""), item)
-                   for chain in g.get("for") or [] for c in chain):
-                return True
-            if g.get("kind") == "locked":
-                cond = {"op": "prop_eq", "entity": str(g.get("what") or "").split(" (")[0], "label": "Item",
-                        "prop": "locked", "value": False}
-                if any(i.tool == item and purpose.brings(world, dict(o, entity=i.target) if o.get("entity") == "@target"
-                                                         else o, cond)
-                       for i in list_interactions() for o in i.planned_ops if isinstance(o, dict)):
-                    return True
-    return False
-
-
 def _own_item(world: Any, goal: List[Dict[str, Any]], client: str, helper: str) -> str:
     """client 要的正是 helper 自己的、带在身上的某一件（点了名的）：那是来买的。"""
     if len(goal) != 1 or goal[0].get("op") != "has_item" or goal[0].get("person") != client:
@@ -407,6 +384,7 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float) 
     """client 当面托 helper 办一件事，helper 答不答应：规则成交的照规则；要东西又没有卖的，看他办不办得到、忙不忙。
     只读，不成交。"""
     import contract_types
+    import worth
     from goal_feasibility import assess_goal
     from prolog_engine import atom
     from rulebook import ask
@@ -416,16 +394,15 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float) 
     if not goal:
         return {**say, "act": "refuse", "why": "I don't know what you mean"}
     item = _own_item(world, goal, client, helper)
-    if item and _needs(world, helper, item):
-        return {**say, "act": "refuse", "why": "I need it myself"}
-    got = contract_types._terms(world, client, helper, goal, at=now)  # noqa: SLF001
+    dear = worth.facts(world, helper, item) if item else []  # 自己的事要靠它：要价高得多
+    got = contract_types._terms(world, client, helper, goal, at=now, extra=dear)  # noqa: SLF001
     if got is not None:
         import money
 
         price = int(got["price"])
         if money.have(world, client) < price:
             return {**say, "act": "refuse", "why": f"{client} can't pay the {price} cash"}
-        return {**say, "act": "agree", "price": price, "deal": True}
+        return {**say, "act": "agree", "price": price, "deal": True, "own": bool(item)}
     why = ask(world, "W", f"once(unwilling({atom(helper)}, {atom(client)}, W))", at=now)
     if why:
         return {**say, "act": "refuse", "why": str(why[0])}
@@ -454,7 +431,8 @@ def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
 
     client, helper = m["to"], m["by"]
     if m.get("deal"):
-        deal, said = contract_types.place(world, client, helper, m["goal"], now=now, memory=memory)
+        deal, said = contract_types.place(world, client, helper, m["goal"], now=now, memory=memory,
+                                          price=m["price"] if m.get("own") else None)  # 说好多少就多少
         return "" if deal else said
     goal = contract_types.absolute(world, contract_types.parse_goal(m["goal"]))
     deal, said = deals.make(world, [client, helper], [deals.goal(helper, client, goal)], now=now, memory=memory,

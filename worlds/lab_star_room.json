@@ -532,7 +532,7 @@
       "personality": "patient",
       "background": "You run the lab.",
       "mood": "calm",
-      "coins": 20
+      "coins": 100
     },
     {
       "name": "Nora",
@@ -543,7 +543,7 @@
       "aims": [{"goal": "Go to location", "target_entity": "StarRoom", "reason": "Aunt Vera left something for me in the StarRoom"}],
       "speech_style": "quick, asks direct questions",
       "mood": "determined",
-      "coins": 20,
+      "coins": 100,
       "desire": "To know why her aunt stopped writing",
       "fear": "Getting there and finding an empty room",
       "trust_toward_player": 3,
@@ -559,7 +559,7 @@
       "goal": "Keep the inn warm and hear the news",
       "speech_style": "chatty, wanders off the point",
       "mood": "calm",
-      "coins": 25,
+      "coins": 100,
       "knows": {
         "places": [
           "Mill",
@@ -579,7 +579,7 @@
       "goal": "Turn a profit before the ferry leaves",
       "speech_style": "patter, prices in every sentence",
       "mood": "calm",
-      "coins": 30,
+      "coins": 150,
       "trader": true,
       "sells": [
         "silver_key"
@@ -590,6 +590,7 @@
     },
     {
       "name": "Pell",
+      "coins": 60,
       "located_at": "Chapel",
       "personality": "solemn, kind to strangers",
       "background": "The sexton. Buried the last lighthouse keeper and still tends the grave.",
@@ -609,6 +610,7 @@
     },
     {
       "name": "Bram",
+      "coins": 60,
       "located_at": "Farm",
       "personality": "gruff, honest, tired",
       "background": "Was the estate's smith until it shut; now farms. Watched the estate's things being sold off.",
@@ -630,6 +632,7 @@
     },
     {
       "name": "Osric",
+      "coins": 60,
       "located_at": "HermitHut",
       "personality": "wary, softens to anyone who is honest",
       "background": "A hermit who used to run goods through the tunnel. Wears the bone key round his neck. Lends it to someone who tells him truthfully why they need it.",
@@ -651,6 +654,7 @@
     },
     {
       "name": "Tess",
+      "coins": 60,
       "located_at": "Garden",
       "personality": "dreamy, guilty about something",
       "background": "The last gardener, still living on the grounds. Dropped the library's brass key down a well and never told anyone but the stable boy.",

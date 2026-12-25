@@ -264,7 +264,7 @@ def test_nothing_that_is_not_in_the_world_can_be_told_of(star):
     assert talk_tags.refer(star, "Nora", "WinchInTheGraveyard") is None  # 有，可她不知道
 
 
-# ---------- 借东西 ----------
+# ---------- 买东西、请人办事 ----------
 
 KEY = {"op": "has_item", "person": "Nora", "item": "BoneKey"}
 
@@ -297,7 +297,7 @@ def test_a_key_is_bought_for_what_it_is_worth_and_is_hers_for_good(star):
     dlg = _buy_the_key(star)
     assert _acts(dlg)[:2] == [("request", "Nora"), ("agree", "Osric")] and dlg["lines"][0]["text"] == "buy · BoneKey"
     assert _holder(star, "BoneKey") == "Nora" and deals._owner(star, "BoneKey") == "Nora"
-    assert (_cash(star, "Nora"), _cash(star, "Osric")) == (had[0] - 5, had[1] + 5)
+    assert (_cash(star, "Nora"), _cash(star, "Osric")) == (had[0] - 10, had[1] + 10)  # 他知道它开得了隧道：贵一倍
     assert not deals.open_deals(star) and not [t for t in todos.load(star, "Nora") if t.get("deal")]
 
 
@@ -305,7 +305,7 @@ def test_no_money_no_key(star):
     star.run_query("MATCH (i:Item {name: 'BoneKey'}) SET i.value = 500")
     dlg = _buy_the_key(star)
     assert _acts(dlg)[:2] == [("request", "Nora"), ("refuse", "Osric")]
-    assert "can't pay the 500 cash" in dlg["lines"][1]["text"] and _holder(star, "BoneKey") == "Osric"
+    assert "can't pay the 1000 cash" in dlg["lines"][1]["text"] and _holder(star, "BoneKey") == "Osric"
 
 
 def test_money_buys_a_service_too(star):
@@ -327,15 +327,6 @@ def test_money_buys_a_service_too(star):
     star.run_query("MATCH (d:Item {name: 'TunnelGrate'}) SET d.locked = false")
     deals.check(star, "Osric", now=2.0)
     assert _cash(star, "Osric") == had[1] + price and not deals.open_deals(star)
-
-
-def test_what_the_owner_needs_themselves_is_not_for_sale(star):
-    import intents
-
-    intents.park(star, "Osric", {"goal": "Go to location", "target_entity": "StarRoom", "reason": "x"},
-                 missing="shut", now=1, gaps=[{"kind": "locked", "what": "TunnelGrate (Cave–Tunnel)"}])
-    dlg = _buy_the_key(star)
-    assert ("refuse", "Osric") in _acts(dlg) and _holder(star, "BoneKey") == "Osric"
 
 
 # ---------- 规则模式不造句，直接摆标签 ----------

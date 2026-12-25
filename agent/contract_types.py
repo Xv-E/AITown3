@@ -21,7 +21,7 @@ Goal 在规则里是条件 dict 的列表：has_item 的 count 写"再多几件"
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 WAIT_COST = 0.5  # 规划时：托别人办要等的，算几步（总比当场自己办完慢一点）
 DEAL = "deal"
@@ -68,14 +68,14 @@ def thing_goal(who: str, kind: str, count: int = 1) -> List[Dict[str, Any]]:
 # ---------- 问规则 ----------
 
 def _terms(world: Any, client: str, contractor: str, goal: List[Dict[str, Any]], *, price: Optional[int] = None,
-           at: Optional[float] = None) -> Optional[Dict[str, Any]]:
-    """规则肯不肯：{price, at}；不肯返回 None。"""
+           at: Optional[float] = None, extra: Iterable[str] = ()) -> Optional[Dict[str, Any]]:
+    """规则肯不肯：{price, at}；不肯返回 None。extra：另外告诉规则的（agent/worth.py：接活的人有多看重那件东西）。"""
     from prolog_engine import atom
     from rulebook import ask
 
     p = "P" if price is None else atom(int(price))
     got = ask(world, f"_{{price: {p}, at: L}}",
-              f"once(deal_ok({atom(client)}, {atom(contractor)}, {atom(goal)}, {p}, L))", at=at)
+              f"once(deal_ok({atom(client)}, {atom(contractor)}, {atom(goal)}, {p}, L))", at=at, extra=extra)
     if not got or not isinstance(got[0], dict):
         return None
     out = dict(got[0])
