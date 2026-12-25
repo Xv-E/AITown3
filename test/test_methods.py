@@ -140,3 +140,14 @@ def test_when_she_lost_him_she_looks_where_he_is_said_to_be(star):  # noqa: F811
     star.run_query("MATCH (n:Person {name: 'Nora'}), (m:Person {name: 'Milo'}) MERGE (n)-[s:LAST_SAW]->(m) SET s.loc = '', s.t = 1.0")
     first = leads.gaps(star, "Nora", [leads.node("Milo")], now=2.0)[0]
     assert (first["kind"], first["what"], first.get("look_for")) == ("explore", "Market", "Milo")
+
+
+def test_a_way_someone_taught_her_is_a_rule_she_knows(star):
+    """rules_known.py 藏起来的规则：别人当面教了那个做法，规划器就能用了。"""
+    import methods
+    import rules_known
+
+    winch, silver = ("causes", "OldWinch", "turn"), ("works_on", "silverkey", "TerraceDoor")
+    assert {winch, silver} <= rules_known.hidden(star, "Nora")
+    methods.learn(star, "Nora", ["OldWinch.turn", "silver_key>TerraceDoor"], source="told:Pell")
+    assert not {winch, silver} & rules_known.hidden(star, "Nora")

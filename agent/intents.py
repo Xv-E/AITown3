@@ -163,6 +163,10 @@ def ensure(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> str:
         return k
     if not _kept(goal) or str(goal.get("source") or "") in PASSING:
         return ""
+    import sales
+
+    if sales.gone(world, who, goal):
+        return ""  # 要卖的那件早卖掉了，不会再有：不记，记了也永远办不成
     mine = [t for t in todos.load(world, who) if todos.is_own(t) and not t.get("aside")]
     if len(mine) >= 2 * todos.MAX_WISHES:
         old = next((t for t in mine if not deps.blocked(t)), mine[0])

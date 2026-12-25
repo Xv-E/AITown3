@@ -52,6 +52,7 @@ class Knowledge:
     people: Dict[str, str] = field(default_factory=dict)  # 见过的人 -> 以为他在哪（"" = 不知道）
     now: float = 0.0
     omniscient: bool = False
+    hidden_rules: Set[Tuple[str, str, str]] = field(default_factory=set)  # 要学、还不知道的规则（rules_known.py）
 
     def where_is(self, who: str, here: Optional[str], real: Optional[str]) -> Optional[str]:
         """她以为 who 在哪。就在跟前的看得见；没留意过的照实际的地方。"""
@@ -211,8 +212,15 @@ def filter_view(view: Any, me: str, k: Knowledge) -> Any:
 
         at = {p: believed(p) for p in view.person_loc}
         view = replace(view, person_loc={p: loc for p, loc in at.items() if loc}, lookup=believed)
+    recipes = view.recipes
+    if k.hidden_rules:
+        import rules_known
+
+        items = {n: replace(i, props=rules_known.strip(n, i.props, k.hidden_rules)) for n, i in items.items()}
+        recipes = [r for r in recipes if not rules_known.hides(r.tool, view.kind_of(r.tool), r.target, k.hidden_rules)]
     return replace(
         view,
+        recipes=recipes,
         adjacency={a: [b for b in nbrs if b in places] for a, nbrs in view.adjacency.items() if a in places},
         items=items,
     )
@@ -440,6 +448,12 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
         if kept:
             out.edges[rel] = kept
     _believed_doors(snap, out, k)
+    if k.hidden_rules:
+        import rules_known
+
+        for name, (label, props) in list(out.objects.items()):
+            if label == "Item":
+                out.objects[name] = (label, rules_known.strip(name, props or {}, k.hidden_rules))
     return out
 
 
@@ -728,6 +742,9 @@ def load_knowledge(world: Any, me: str, *, _seed_missing: bool = True) -> Knowle
     import leads
 
     k.people = leads.believed_places(world, me, now=k.now)
+    import rules_known
+
+    k.hidden_rules = rules_known.hidden(world, me)
     if not k.places and _seed_missing:
         seed(world, me)
         return load_knowledge(world, me, _seed_missing=False)
@@ -1034,7 +1051,8 @@ def door_pairs(world: Any, me: str, k: Optional[Knowledge] = None) -> Tuple[Set[
 
 
 def seed(world: Any, me: str, spec: Optional[Dict[str, Any]] = None) -> None:
-    """开局知识：起始地点及相邻地点里的东西；spec 可额外指定 places / items，或 all。"""
+    """开局知识：起始地点及相邻地点里的东西；spec 可额外指定 places / items，或 all。
+    newcomer：刚到这里的外来人，只看得到脚下这一处；相邻的地方只知道有，里面有什么、谁在那、门锁没锁都不知道。"""
     spec = spec or {}
     world.run_query(
         "MATCH (p:Person {name: $me}) SET p.knows_all = $all", me=me, all=bool(spec.get("all"))
@@ -1051,7 +1069,7 @@ def seed(world: Any, me: str, spec: Optional[Dict[str, Any]] = None) -> None:
     ) or []
     looked: List[str] = []
     if rows and rows[0].get("home"):
-        looked = [rows[0]["home"], *(rows[0].get("near") or [])]
+        looked = [rows[0]["home"], *([] if spec.get("newcomer") else rows[0].get("near") or [])]
     looked += [str(p) for p in spec.get("places") or []]
     for loc in dict.fromkeys(looked):
         observe(world, me, loc, places=True)
@@ -1195,7 +1213,8 @@ def knowers(world: Any, fact: str, *, besides: str = "") -> List[Dict[str, str]]
 
 def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: bool = False,
              faction: Optional[str] = None, about: Optional[str] = None,
-             known_by: Iterable[str] = (), tags: Iterable[str] = ()) -> None:
+             known_by: Iterable[str] = (), tags: Iterable[str] = (),
+             rules: Iterable[Dict[str, Any]] = ()) -> None:
     """往世界里放一件事（建世界、剧情补丁用）；known_by 的人一开始就知道。
     kinds：它说的是哪几类东西（tags 写明的 + 话里提到的）：懂这件事的人就跟这几类有关（leads.py）。"""
     import leads
@@ -1205,6 +1224,8 @@ def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: 
                              "kinds": sorted(kinds), "mentions": leads.mentions(world, text)}
     if faction:
         props["faction"] = faction
+    if rules:  # 这件事说明的规则（rules_known.py）：知道了它才知道
+        props["rules"] = json.dumps(list(rules), ensure_ascii=False)
     world.run_query("MERGE (f:Fact {name: $n}) SET f += $props", n=name, props=props)
     if about:
         world.run_query(

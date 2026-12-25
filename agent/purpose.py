@@ -66,7 +66,7 @@ def changes(world: Any, who: str, goal: Dict[str, Any]) -> List[Dict[str, Any]]:
     import todos
     import refer
     from item_scripts import load_item_script
-    from world_interactions import list_interactions
+    from rules_known import hidden, interactions
 
     out: List[Dict[str, Any]] = [_mine(who, c) for c in goal.get("conditions") or []]
     ops: List[Dict[str, Any]] = []
@@ -74,17 +74,19 @@ def changes(world: Any, who: str, goal: Dict[str, Any]) -> List[Dict[str, Any]]:
     thing = todos.wanted_thing(goal)
     if thing:
         out.append({"op": "has_item", "person": who, "item": thing})
-        for inter in list_interactions():
+        for inter in interactions(world, who):
             if refer.same(world, thing, inter.tool):
                 ops += inter.planned_ops
     elif goal.get("goal") == "Go to location" and target:
         out.append({"op": "person_at", "person": who, "location": target})
     elif goal.get("goal") == "Interact with" and target:
         for a in load_item_script(world, target).get("actions") or []:
+            if isinstance(a, dict) and ("causes", target, str(a.get("id"))) in hidden(world, who):
+                continue  # 转了会怎样，她还不知道
             if isinstance(a, dict) and goal.get("interact_action") in (None, "", "auto", a.get("id")):
                 ops += a.get("effects") or []
     elif goal.get("goal") == "Use item on" and target:
-        for inter in list_interactions():
+        for inter in interactions(world, who):
             if inter.target == target:
                 ops += inter.planned_ops
     for o in ops:

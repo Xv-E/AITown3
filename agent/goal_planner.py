@@ -1962,10 +1962,10 @@ def _plan_for_goal_impl(
     if goal_term == "Use item on":
         if not target:
             try:
-                from world_interactions import list_interactions
+                from rules_known import interactions
 
                 held = set(_held_items(world, character))
-                for inter in list_interactions() or []:
+                for inter in interactions(world, character):
                     if inter.tool in held:
                         target = inter.target
                         break
@@ -1983,7 +1983,7 @@ def _plan_for_goal_impl(
             or ""
         )
         tool_hint = goal_data.get("tool_hint")
-        view = load_world_view(world, viewer=character)
+        view = load_world_view(world, viewer=character, **({"try_out": True} if tool_hint else {}))
         if tool_hint and not prefer_kind:
             prefer_kind = view.kind_of(str(tool_hint))
         steps, chain_err = plan_use_on(view, character, target, prefer_kind=prefer_kind,

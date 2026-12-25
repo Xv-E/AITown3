@@ -98,6 +98,9 @@ RETRY_GOAL_AFTER = 12.5
 DEAD_END_LIMIT = 3
 DEAD_END_REST = 50.0
 DEAD_END_FORGET = 100.0
+# 光走路、什么也没办成（没做别的事、没跟人说话、没知道新东西）又回到同一个地方：第 PACING_LIMIT 回走到时告诉她白跑了，
+# 这几个地方过 DEAD_END_REST 再说
+PACING_LIMIT = 2
 STUCK_LIMIT = 3
 # 背景 NPC 临时用大模型想事情多久（模拟秒；两个游戏小时）
 ESCALATE_FOR = 25.0
@@ -217,6 +220,9 @@ class AgentState:
     false_start_of: Any = None
     # 大模型选了却办不成的事：{_dead_end_key: {"n" 几回, "t" 最近一回, "sit" 当时的情况}}（_dead_end）
     dead_ends: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # 光走路白跑的：{"places": 大模型选着去的地方（按先后）, "sit" 当时知道什么, "t" 最近一回,
+    # "rest" 告诉过她别再去的地方 → 什么时候说的}（_paced）
+    pacing: Dict[str, Any] = field(default_factory=dict)
     left_alone: bool = False  # 这拍大模型选的是正放着的死路：不用，照没主意时那样随便找件事做
     waited_told: Dict[str, float] = field(default_factory=dict)  # 等了很久的约定 → 上次提醒她的时间
     asked_no: Dict[Tuple[str, str], str] = field(default_factory=dict)  # 计划里托人被拒了：(对方, 目标) → 他怎么说的
@@ -905,6 +911,67 @@ class GameLoop:
         self._log(state, "decision", f"Not again yet: {_goal_text(goal)}", reason="it kept failing and nothing has changed")
         return True
 
+    # ---------- 来回踱步：每趟都走到了，可什么也没办成 ----------
+
+    def _learned(self, name: str) -> str:
+        """她知道的地方和动作、手上的东西、读过什么。碰见谁、谁手上换了东西不算：路过的人不是再去一趟的理由。"""
+        from knowledge import mark
+
+        rows = self.world.run_query(
+            "MATCH (p:Person {name: $n}) RETURN [(p)-[:HAS_ITEM]->(i:Item) | i.name] AS held, "
+            "size([(p)-[r]->(x) WHERE type(r) = 'READ' | 1]) AS c", n=name) or [{}]
+        return f"{mark(self.world, name)}/{sorted(rows[0].get('held') or [])}/{rows[0].get('c') or 0}"
+
+    def _paced(self, state: AgentState) -> str:
+        """大模型选的 "去某处" 走到了：光走路又回到来过的地方，就是在来回踱步。
+        返回要告诉她的话（替掉 "You finished"），不是就返回 ""。"""
+        goal = state.last_goal or {}
+        place = str(goal.get("target_entity") or "")
+        if self._is_player(state) or self._rule_based(state) or not place \
+                or goal.get("goal") != "Go to location" or goal.get("source") != "llm" or _todo_key_of(goal):
+            return ""
+        name = state.agent.name
+        try:
+            sit, was = self._learned(name), state.pacing
+            same = was.get("sit") == sit and self.sim_time - float(was.get("t") or 0) < DEAD_END_FORGET
+            places = (list(was.get("places") or []) if same else []) + [place]
+            state.pacing = {"places": places, "sit": sit, "t": self.sim_time, "rest": dict(was.get("rest") or {}) if same else {}}
+            if places.count(place) < PACING_LIMIT:
+                return ""
+            state.pacing["rest"].update({p: self.sim_time for p in places})
+            here = self.world.run_query(
+                "MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: $l}) RETURN i.name AS n ORDER BY n LIMIT 12", l=place) or []
+            things = ", ".join(str(r["n"]) for r in here) or "nothing"
+            walk, spots = " -> ".join(places[-6:]), " or ".join(sorted(set(places)))
+            self._log(state, "decision", f"Walking back and forth: {walk}", reason="nothing came of it")
+            if self.memory is not None:
+                self.memory.add(name, f"I walked back and forth ({walk}) and nothing came of it. All there is at {place}: "
+                                      f"{things}.", type="observation", location=place)
+            return (f"You walked {walk} and nothing came of it: you did nothing there and learned nothing new. "
+                    f"All there is at {place}: {things}. Going to {spots} again won't help; you are leaving that for a few "
+                    "hours. If what you are after is not among the things you have seen or been told of as a fact, it may "
+                    "not exist: ask someone about it or let it go, and choose something else.")
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] pacing {name}: {e}")
+            return ""
+
+    def _pacing_again(self, state: AgentState, goal: Dict[str, Any]) -> bool:
+        """刚告诉过她白跑，又要去那几个地方，情况也没变：这拍不接。"""
+        was = state.pacing
+        told = (was.get("rest") or {}).get(goal.get("target_entity"))
+        if told is None or (goal.get("goal") or goal.get("final_goal")) != "Go to location" \
+                or self.sim_time - float(told) >= DEAD_END_REST:
+            return False
+        try:
+            if was.get("sit") != self._learned(state.agent.name):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        state.left_alone = True
+        self._log(state, "decision", f"Not again yet: {_goal_text(goal)}", reason="walking there came to nothing")
+        return True
+
     def _ask_for_help(self, state: AgentState, cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """大模型选了 "Ask for help"（args=[那类东西]，target=人或不写）：托人给她弄来（intents.ask）。
         当面问：返回去找他聊的目标；挂委托板：当场挂上，返回 None。"""
@@ -976,6 +1043,10 @@ class GameLoop:
         for c in cands:
             term = str(c.get("goal") or c.get("final_goal") or "")
             args = [a for a in c.get("args") or [] if str(a).strip()]
+            when_done = c.pop("when_done", None)  # 只用来核对，不跟着目标走
+            if term not in (todos.DROP_TODO, todos.ASIDE_TODO, todos.DO_TODO) \
+                    and self._made_up(state, c, when_done):
+                continue
             if term == "Fulfil request" and len(args) > 1:
                 # 一次要了几样（豆子和水）：一样一件，每件都核对、都记进待办，先办第一件，其余空闲时接着办
                 out.extend(dict(c, args=[a], also_asked=[x for x in args if x != a]) for a in args)
@@ -986,7 +1057,7 @@ class GameLoop:
             if term == todos.ASIDE_TODO:
                 self._set_aside_todo(state, c, shown)
                 continue
-            if self._resting(state, c):
+            if self._resting(state, c) or self._pacing_again(state, c):
                 continue
             if term == "Ask for help":
                 if self._dead_end(state, c, "you asked, and nothing came of it") >= DEAD_END_LIMIT:
@@ -1026,6 +1097,27 @@ class GameLoop:
                 merged.pop("args", None)  # "Do to-do" 的序号不是目标的参数
             out.append(merged)
         return out
+
+    def _made_up(self, state: AgentState, goal: Dict[str, Any], when_done: Any) -> bool:
+        """这个目标要的东西世界里没有（claims.why_not）：这拍不接，告诉她为什么（同一句话不连着催）。"""
+        import claims
+
+        try:
+            why = claims.why_not(self.world, state.agent.name, goal, when_done)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] claims {state.agent.name}: {e}")
+            return False
+        if not why:
+            return False
+        state.left_alone = True
+        self._log(state, "decision", f"Nothing to go on: {_goal_text(dict(goal, goal=goal.get('goal') or goal.get('final_goal')))}",
+                  reason=why)
+        if not any(t.get("kind") == "made_up" for t in state.last_triggers if isinstance(t, dict)):
+            from triggers import Trigger
+
+            self._push_triggers(state, [Trigger("event", "made_up", f"{why}.", STUCK_TRIGGER_PRIORITY, self.sim_time)])
+        return True
 
     def _add_todo(self, state: AgentState, goal_data: Dict[str, Any]) -> None:
         """决定去办一个 Fulfil request：记成待办（已经记着就不重复）。"""
@@ -2603,6 +2695,14 @@ class GameLoop:
             pass
         if action_result.success:
             self._feelings_after(agent, action_name, args)
+            try:
+                import rules_known
+
+                if rules_known.tried(self.world, agent.name, action_name, [str(a) for a in args]):
+                    self._log(state, "event", f"Now knows what it does: {_step_text((action_name, args))}")
+            except Exception as e:  # noqa: BLE001
+                if self.verbose:
+                    print(f"[WARN] rule learned {agent.name}: {e}")
         if pending.path:
             from spatial import end_walk, set_person_cell
 
@@ -2616,6 +2716,8 @@ class GameLoop:
         state.plan_index += 1
         self._remember_action(agent, action_name, args, action_result)
         if action_result.success:
+            if action_name not in (act("travel"), act("idle")):  # 办了点别的事：不算光走路
+                state.pacing = {}
             self._note_items_taken(agent.name, action_name, item_args)
             if not self._is_player(state):
                 self._settle_done_todos(state)
@@ -2731,7 +2833,10 @@ class GameLoop:
 
                 goal = state.last_goal or {}
                 done_text = f"You finished: {goal.get('goal')} -> {goal.get('target_entity')}."
-                self._push_triggers(state, [Trigger("event", "plan_done", done_text, 0.4, self.sim_time)])
+                vain = self._paced(state)
+                self._push_triggers(state, [
+                    Trigger("event", "pacing", vain, STUCK_TRIGGER_PRIORITY, self.sim_time) if vain
+                    else Trigger("event", "plan_done", done_text, 0.4, self.sim_time)])
             state.current_plan = None
             state.plan_index = 0
             state.status = "idle"
@@ -3819,6 +3924,7 @@ class GameLoop:
         state = self.get_agent_state(name)
         if state is None or self._is_player(state) or self._routine_only(state):
             return False  # 玩家自己拿主意；背景 NPC 只照日程，聊什么都不改主意
+        state.pacing = {}  # 聊过了：有新的话头，再去一趟说得过去
         other_state = self.get_agent_state(other)
         from_player = other_state is not None and self._is_player(other_state)
         said = [

@@ -31,6 +31,7 @@ class NpcKnowledge:
     relationship: str = ""       # listener 对他来说是谁（关系档案的称呼，如 "an old friend"）；没给 listener 是 ""
     facts: List[Clue] = field(default_factory=list)
     rumors: List[Clue] = field(default_factory=list)
+    doubts: str = ""  # 聊起过、却没有根据的东西（claims.doubts_line）
     memory_snippets: List[str] = field(default_factory=list)
 
 
@@ -91,6 +92,9 @@ def load_npc_knowledge(
                 secret_level=int(f.get("secret_level") or 0) if f["kind"] == "fact" else 0,
             )
             (kb.rumors if f["kind"] == "rumor" else kb.facts).append(clue)
+        import claims
+
+        kb.doubts = claims.doubts_line(world, name)
     except Exception:
         pass
 
@@ -145,6 +149,8 @@ def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
             parts.append(f"  - [{c.name}] (secret_level={c.secret_level}) {c.text}")
     else:
         parts.append("Known facts: (none)")
+    if knowledge.doubts:
+        parts.append(knowledge.doubts)
     return "\n".join(parts)
 
 

@@ -528,7 +528,8 @@ def _speaker_facts_block(knowledge) -> str:
     blob = "\n".join(parts)
     if len(blob) > 500:
         blob = blob[:500] + "…"
-    return blob
+    doubts = getattr(knowledge, "doubts", "")
+    return f"{blob}\n- {doubts}" if doubts else blob
 
 
 def _parse_utterance_payload(text: str) -> Optional[str]:
@@ -621,7 +622,7 @@ def _heart_blocks(world, me: str, other: str, knowledge=None) -> tuple[str, str]
     favor = ""
     try:
         if not _is_player(world, me):
-            options = local_subgraph(world, me, other).options()
+            options = _askable(world, me, other)
             if options:
                 favor = favor_prompt_block(options)
     except Exception:
@@ -852,7 +853,9 @@ def _llm_speaker_utterance(
     if text:
         text = with_tic(clip_line(text, NPC_LINE_MAX), knowledge_a.verbal_tic)
         extras = _parse_utterance_extras(raw)
-        extras.pop("says", None)  # 只用来核对
+        import claims
+
+        extras["loose"] = claims.loose(world, extras.pop("says", None))  # 说得像真有、世界里没有的：聊完记下（claims.doubt）
         if not favor_block:
             extras.pop("favor", None)
         else:
@@ -1036,7 +1039,7 @@ def _line_problems(
             problems.append("you repeated something you already said in this conversation; answer what they just said instead")
         missing = _unknown_requests(world, texts, speaker, listener)
         if missing:
-            options = ", ".join(local_subgraph(world, speaker, listener).options()) or "nothing"
+            options = ", ".join(_askable(world, speaker, listener)) or "nothing"
             problems.append(
                 f"you asked for {', '.join(missing)}, which you have no reason to think is around; "
                 f"only ask for things from this list: {options}"
@@ -1110,7 +1113,7 @@ def _guess_favor(world, texts: List[str], speaker: str = "", listener: str = "")
     sg = local_subgraph(world, speaker, listener)
     for p in phrases:
         item = next((sg.option_for(k) for k in _phrase_keys(p) if sg.option_for(k)), None)
-        if item:
+        if item and not _has_the_only(world, speaker, item):
             why = next((t for t in texts if p.split()[0] in str(t).lower()), texts[0] if texts else "")
             return {"item": item, "why": str(why).strip()[:160], "reward": ""}
     return None
@@ -1122,7 +1125,25 @@ def _checked_favor(world, favor: Optional[Dict[str, str]], speaker: str, listene
         return favor
     want = favor.get("item") or ""
     item = local_subgraph(world, speaker, listener).option_for(want)
-    return {**favor, "item": item} if item else None
+    return {**favor, "item": item} if item and not _has_the_only(world, speaker, item) else None
+
+
+def _has_the_only(world, speaker: str, item: str) -> bool:
+    """世上只有这一件、就在她自己手上：不用跟别人要。还有别的同类（再要一根木头）就不算。"""
+    from saying import the_one
+
+    try:
+        name = the_one(world, item)
+        return bool(name and world.run_query(
+            "MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {name: $i}) RETURN 1 AS ok LIMIT 1", n=speaker, i=name))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("held check failed: %s", e)
+        return False
+
+
+def _askable(world, speaker: str, listener: str) -> List[str]:
+    """她能开口要的东西：清单上的，去掉已经在她手上的独一件。"""
+    return [o for o in local_subgraph(world, speaker, listener).options() if not _has_the_only(world, speaker, o)]
 
 
 def earlier_block(speaker: str, listener: str, world=None) -> str:
@@ -1886,9 +1907,10 @@ def _llm_dialogue(
             )
             return None
 
+        says = parsed.pop("says", None)
         claims = _line_problems(
             world, speaker_b, speaker_a, [ln.get("text", "") for ln in npc_lines],
-            said=said_before, knowledge=knowledge, strict=attempt == 1, says=parsed.pop("says", None),
+            said=said_before, knowledge=knowledge, strict=attempt == 1, says=says,
         )
         if claims:
             false_claims[:] = claims
@@ -1924,6 +1946,9 @@ def _llm_dialogue(
                 parsed["favor"] = favor
             else:
                 parsed.pop("favor", None)
+        import claims as claims_check
+
+        parsed["loose"] = claims_check.loose(world, says)
         parts = [f'{ln["speaker"]}: "{ln["text"]}"' for ln in parsed["lines"]]
         parsed["summary"] = f"At {location}, " + " | ".join(parts)
         parsed["source"] = "llm"
@@ -2270,7 +2295,7 @@ def generate_talk_dialogue(
         result.pop("price", None)
         result.pop("will_do", None)
         result.pop("tips", None)
-    for key in ("favor", "mood"):
+    for key in ("favor", "mood", "loose"):
         if utterance_meta.get(key):
             result[f"speaker_{key}"] = utterance_meta[key]
     if not apply_trust:
@@ -2850,6 +2875,14 @@ def apply_talk_dialogue(
         dialogue.pop("_history", None)
         talk_tags.apply(world, dialogue, memory=memory)
     lines = dialogue.get("lines") or []
+    loose = [*(dialogue.pop("speaker_loose", None) or []), *(dialogue.pop("loose", None) or [])]
+    if loose:
+        try:
+            import claims
+
+            claims.doubt(world, [speaker_a, speaker_b], loose)
+        except Exception:  # noqa: BLE001
+            logger.debug("doubts not kept", exc_info=True)
     resolved_msg = (dialogue.get("player_message") or player_message or "").strip()
     if not resolved_msg:
         for ln in lines:

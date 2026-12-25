@@ -240,13 +240,13 @@ def is_thing(goal_json: str) -> bool:
     return any(c.get("op") == "has_item" for c in parse_goal(goal_json))
 
 
-def _tools_for(world: Any, snap: Any, cond: Dict[str, Any]) -> List[str]:
+def _tools_for(world: Any, who: str, snap: Any, cond: Dict[str, Any]) -> List[str]:
     """拿着就能让这条条件成立的东西，她知道的那几件。"""
     import purpose
-    from world_interactions import list_interactions
+    from rules_known import interactions
 
     out = []
-    for inter in list_interactions():
+    for inter in interactions(world, who):
         ops = [dict(o, entity=inter.target) if o.get("entity") == "@target" else o
                for o in inter.planned_ops if isinstance(o, dict)]
         if any(purpose.brings(world, o, cond) for o in ops) and inter.tool in snap.objects:
@@ -276,7 +276,7 @@ def who_can(world: Any, who: str, snap: Any, chains: List[List[Dict[str, Any]]],
             ent = str(cond.get("entity") or "")
             if not ent:
                 return []
-            got = [(snap.holder[t], f"has {t}") for t in _tools_for(world, snap, cond) if t in snap.holder]
+            got = [(snap.holder[t], f"has {t}") for t in _tools_for(world, who, snap, cond) if t in snap.holder]
             return got + [(x["who"], f"owns {ent}") for x in leads.links(world, who, [leads.node(ent)])
                           if "who" in x and x["rel"] == "owns"]
         if cond.get("person") not in (who, "@self"):

@@ -547,6 +547,9 @@
       "desire": "To know why her aunt stopped writing",
       "fear": "Getting there and finding an empty room",
       "trust_toward_player": 3,
+      "knows": {
+        "newcomer": true
+      },
       "props": {
         "known_actions": []
       }
@@ -1134,6 +1137,7 @@
     },
     {
       "name": "IronKeyAtTheMill",
+      "rules": [{"op": "works_on", "tool": "IronKey", "target": "EstateGate", "plain": true}],
       "text": "The iron key to the EstateGate hangs on a hook at the Mill.",
       "known_by": [
         "Hanna"
@@ -1144,6 +1148,7 @@
     },
     {
       "name": "BrassKeyDownTheWell",
+      "rules": [{"op": "works_on", "tool": "BrassKey", "target": "LibraryDoor", "plain": true}],
       "text": "The brass key to the LibraryDoor was dropped down the OldWell.",
       "known_by": [
         "Tess"
@@ -1154,6 +1159,7 @@
     },
     {
       "name": "SilverKeySold",
+      "rules": [{"op": "works_on", "tool": "kind:silver_key", "target": "TerraceDoor", "plain": true}],
       "text": "The silver key to the TerraceDoor was sold to Milo, who trades in the Market.",
       "known_by": [
         "Bram"
@@ -1164,6 +1170,7 @@
     },
     {
       "name": "SphereInTheGreenhouse",
+      "rules": [{"op": "works_on", "tool": "kind:bronze_sphere", "target": "StonePedestal"}],
       "text": "The ObservatoryDoor opens to a weight, not a key: the bronze sphere goes in the bowl of the StonePedestal. The sphere is among the ferns in the Greenhouse.",
       "known_by": [],
       "tags": [
@@ -1172,6 +1179,7 @@
     },
     {
       "name": "DesignInTheArchive",
+      "rules": [{"op": "works_on", "tool": "kind:star_lantern", "target": "StarDoor"}],
       "text": "The StarDoor opens to light, not a key: the light of a star lantern. The drawing of it is filed in the Archive.",
       "known_by": [],
       "tags": [
@@ -1203,6 +1211,7 @@
     },
     {
       "name": "WinchInTheGraveyard",
+      "rules": [{"op": "causes", "do": "OldWinch.turn"}],
       "text": "The LampDoor is lifted from far off: the OldWinch in the Graveyard hauls its cable.",
       "known_by": [
         "Pell"
@@ -1213,6 +1222,7 @@
     },
     {
       "name": "TunnelUnderTheEstate",
+      "rules": [{"op": "works_on", "tool": "BoneKey", "target": "TunnelGrate", "plain": true}],
       "text": "A tunnel runs from the Cave to the Crypt, right under the estate wall. The TunnelGrate takes a bone key.",
       "known_by": [
         "Osric"
@@ -1224,6 +1234,7 @@
     },
     {
       "name": "HermitHasTheBoneKey",
+      "rules": [{"op": "works_on", "tool": "BoneKey", "target": "TunnelGrate", "plain": true}],
       "text": "Osric at the HermitHut carries the bone key to the TunnelGrate.",
       "known_by": [
         "Hanna"

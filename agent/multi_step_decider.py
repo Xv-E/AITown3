@@ -209,6 +209,8 @@ class MultiStepDecider:
     ) -> Dict[str, Any]:
         """一次 LLM 调用选出唯一目标（Go / Get / Use / Do / Talk / Fight，或待办清单上的一件）。"""
         self._trace_step = "decide"
+        import claims
+
         personality = ", ".join(self._safe_get_list(agent, "personality", [])) or "none"
         values = ", ".join(self._safe_get_list(agent, "values", [])) or "none"
         situation = ""
@@ -269,6 +271,7 @@ Last action result: {last_action_result or "None"}
 Respond with a single JSON object (leave out the fields your goal doesn't use):
 {{
     "want": "what you want to have or have done in the end, once every step is behind you",
+    {claims.NOTE},
     "final_goal": "one of the goals above: the one that gives you exactly that, not the first step toward it",
     "target_entity": "exact entity name, kind:<kind>, an action name for Do, or null",
     "args": "list: what a Do action names (e.g. [\"Cookbook\"] for read), the number for a to-do, else []",

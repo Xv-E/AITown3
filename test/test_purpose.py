@@ -50,7 +50,9 @@ def test_once_she_knows_the_door_is_open_what_was_to_open_it_is_dropped(town, do
     """跑出来的：别人早把门开了，她还在满地图找那把钥匙。钥匙、绞盘都一样。"""
     import deps
     import intents
+    import knowledge
 
+    knowledge.learn_facts(town, "Nora", ["WinchInTheGraveyard"])  # 绞盘拉的是哪扇门，得有人告诉她
     _knows_door(town, "Nora", door, True)
     _stuck_on(town, "Nora", door)
     intents.ensure(town, "Nora", wish, now=2)
