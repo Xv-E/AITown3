@@ -2962,8 +2962,11 @@ pub fn update_history_panel(
         view.pan = view.pan.min(columns.saturating_sub(PLAN_COLUMNS));
         let body = world.character(&view.name).cloned();
         let plan = if view.page == NpcPage::Plan { view.data.as_ref().map(plan_signature) } else { None };
+        // The "now" mark of the day's timeline moves in steps of five minutes.
+        let clock = &world.simulation.clock;
+        let hour = (view.page == NpcPage::Schedule && !clock.text.is_empty()).then(|| (clock.hour * 12.0).floor() / 12.0);
         let signature = format!(
-            "{}|{}|{}",
+            "{}|{hour:?}|{}|{}",
             mind_signature(view),
             body.as_ref().map(body_signature).unwrap_or_default(),
             plan.unwrap_or_default()
@@ -2979,7 +2982,7 @@ pub fn update_history_panel(
             match view.page {
                 NpcPage::Profile => profile_page(p, view, body.as_ref(), &icons),
                 NpcPage::Plan => plan_page(p, view),
-                NpcPage::Schedule => scrolled(p, view, |p| schedule_page(p, view)),
+                NpcPage::Schedule => scrolled(p, view, |p| schedule_page(p, view, hour)),
                 NpcPage::Todo => scrolled(p, view, |p| todo_page(p, view)),
                 NpcPage::Contracts => scrolled(p, view, |p| contracts_page(p, view)),
                 NpcPage::Memories => scrolled(p, view, |p| memories_page(p, view)),
@@ -3463,7 +3466,7 @@ fn mind_signature(view: &HistoryView) -> String {
             .chain(d.profile.status.clone())
             .chain([d.profile.brain.clone(), format!("{:?}{:?}", d.profile.held, d.profile.owned)])
             .collect();
-        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}", s.hours, s.what, s.now)).collect();
+        let routine: Vec<String> = d.routine.slots.iter().map(|s| format!("{}{}{}{}{}", s.hours, s.r#where, s.what, s.notes, s.now)).collect();
         let a = &d.agenda;
         let agenda = format!(
             "{}|{}|{}",
@@ -3773,19 +3776,138 @@ fn mind_or_wait<'a>(p: &mut ChildSpawnerCommands, view: &'a HistoryView) -> Opti
 }
 
 /// Schedule tab: the day's routine (whose shift each part is, what it pays).
-fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView, hour: Option<f32>) {
     let Some(data) = mind_or_wait(p, view) else { return };
     section(p, "Schedule");
     if data.routine.slots.is_empty() {
         line(p, "  (no routine: they decide everything themselves)".into(), MUTED, 14.0);
+    } else {
+        day_timeline(p, &data.routine.slots, hour);
     }
-    for s in &data.routine.slots {
-        let mark = if s.now { ">" } else { " " };
-        let notes = if s.notes.is_empty() { String::new() } else { format!("  ({})", s.notes) };
-        let color = if s.now { SAID } else { TEXT };
-        line(p, format!(" {mark} {}   {} - {}{notes}", s.hours, s.r#where, s.what), color, 14.0);
-    }
+    card_wall(p, data.routine.slots.iter().map(slot_card).collect());
     line(p, "The routine is a default: news, requests and emergencies can make them do something else.".into(), MUTED, 12.0);
+}
+
+/// One part of the day as a box: when, where, what; the one going on now is filled in.
+fn slot_card(s: &crate::net::RoutineSlotView) -> PlanCard {
+    PlanCard {
+        tag: s.hours.clone(),
+        state: if s.now { "now" } else { "" }.into(),
+        color: if s.now { DOING } else { MUTED },
+        strong: s.now,
+        who: s.r#where.clone(),
+        text: s.what.clone(),
+        notes: vec![s.notes.clone()],
+    }
+}
+
+/// "22:00-06:00" -> the stretches of the day it covers, in hours: one, or two when it runs past midnight.
+fn slot_spans(hours: &str) -> Vec<(f32, f32)> {
+    let hour = |t: &str| {
+        let (h, m) = t.trim().split_once(':')?;
+        Some(h.parse::<f32>().ok()? + m.parse::<f32>().ok()? / 60.0)
+    };
+    let Some((start, end)) = hours.split_once('-').and_then(|(a, b)| Some((hour(a)?, hour(b)?))) else {
+        return Vec::new();
+    };
+    let spans = if start == end {
+        vec![(0.0, 24.0)] // the server reads this as all day
+    } else if start < end {
+        vec![(start, end)]
+    } else {
+        vec![(start, 24.0), (0.0, end)]
+    };
+    spans.into_iter().filter(|(a, b)| b > a).collect()
+}
+
+/// Which row of the timeline each slot goes in: the first where it covers nothing already there.
+fn slot_lanes(slots: &[Vec<(f32, f32)>]) -> Vec<usize> {
+    let mut lanes: Vec<Vec<(f32, f32)>> = Vec::new();
+    slots
+        .iter()
+        .map(|spans| {
+            let free = |lane: &Vec<(f32, f32)>| spans.iter().all(|(a, b)| lane.iter().all(|(c, d)| b <= c || d <= a));
+            let at = lanes.iter().position(free).unwrap_or(lanes.len());
+            if at == lanes.len() {
+                lanes.push(Vec::new());
+            }
+            lanes[at].extend(spans);
+            at
+        })
+        .collect()
+}
+
+/// The day from 0 to 24 as a bar: each part where it falls (a click shows its card large), and a line at the time it is now.
+fn day_timeline(p: &mut ChildSpawnerCommands, slots: &[crate::net::RoutineSlotView], hour: Option<f32>) {
+    const LANE: f32 = 28.0;
+    const TOP: f32 = 18.0; // the time now is written above the bar
+    let spans: Vec<_> = slots.iter().map(|s| slot_spans(&s.hours)).collect();
+    let lanes = slot_lanes(&spans);
+    let bar = (lanes.iter().max().map_or(0, |n| n + 1)) as f32 * LANE;
+    let at = |h: f32| percent(h / 24.0 * 100.0);
+    let mark = |h: f32, top: f32, height: f32, width: f32| Node {
+        position_type: PositionType::Absolute,
+        left: at(h),
+        top: px(top),
+        width: px(width),
+        height: px(height),
+        margin: UiRect::left(px(-width / 2.0)),
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
+    // Room at both ends for the labels centred on 0 and 24.
+    p.spawn(Node { width: percent(100), padding: UiRect::horizontal(px(24)), margin: UiRect::vertical(px(4)), ..default() }).with_children(|p| {
+        p.spawn(Node { flex_grow: 1.0, height: px(TOP + bar + 22.0), ..default() }).with_children(|p| {
+            p.spawn((
+                Node { position_type: PositionType::Absolute, top: px(TOP), width: percent(100), height: px(bar), ..default() },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.28)),
+            ));
+            for h in (0..=24).step_by(3) {
+                p.spawn((mark(h as f32, TOP, bar + 4.0, 1.0), BackgroundColor(FAINT)));
+                p.spawn(mark(h as f32, TOP + bar + 5.0, 16.0, 48.0)).with_children(|p| line(p, format!("{h:02}:00"), MUTED, 11.0));
+            }
+            for ((slot, spans), lane) in slots.iter().zip(&spans).zip(&lanes) {
+                let card = slot_card(slot);
+                let base = card.color.with_alpha(if card.strong { 0.45 } else { 0.22 });
+                for (start, end) in spans {
+                    p.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: at(*start),
+                            top: px(TOP + *lane as f32 * LANE + 2.0),
+                            width: at(end - start),
+                            height: px(LANE - 4.0),
+                            padding: UiRect::horizontal(px(6)),
+                            border: UiRect::all(px(1)),
+                            border_radius: BorderRadius::all(px(4)),
+                            align_items: AlignItems::Center,
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BorderColor::all(card.color),
+                        BackgroundColor(base),
+                        Button,
+                        ButtonColors { base, hover: card.color.with_alpha(0.60) },
+                        UiButton(UiAction::ZoomCard(Some(card.clone()))),
+                    ))
+                    .with_children(|b| {
+                        b.spawn((
+                            Text::new(slot.what.clone()),
+                            TextFont { font_size: 12.0, ..default() },
+                            TextColor(TEXT),
+                            TextLayout::new_with_no_wrap(),
+                            Node { flex_shrink: 0.0, ..default() },
+                        ));
+                    });
+                }
+            }
+            if let Some(h) = hour {
+                p.spawn((mark(h, TOP - 2.0, bar + 6.0, 2.0), BackgroundColor(SAID)));
+                let minutes = (h * 60.0).round() as u32;
+                p.spawn(mark(h, 0.0, 16.0, 48.0)).with_children(|p| line(p, format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60), SAID, 12.0));
+            }
+        });
+    });
 }
 
 /// Pixels one wheel notch moves a page of the People panel.
@@ -3917,7 +4039,7 @@ const DOING: Color = Color::srgb(0.45, 0.76, 1.0);
 const CAN_DO: Color = Color::srgb(0.56, 0.82, 0.52);
 const FAINT: Color = Color::srgba(0.66, 0.72, 0.74, 0.45);
 
-/// What a box of the Plan, To-do or Contracts tab says, in full.
+/// What a box of the Plan, Schedule, To-do or Contracts tab says, in full.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct PlanCard {
     tag: String,
@@ -3925,7 +4047,7 @@ pub struct PlanCard {
     color: Color,
     /// Filled in: being done now, or the one chosen.
     strong: bool,
-    /// Whose it is ("" = their own).
+    /// Whose it is ("" = their own); for a part of the day, where it is spent.
     who: String,
     text: String,
     notes: Vec<String>,
@@ -3945,7 +4067,7 @@ fn card_line(text: &str) -> String {
     trim_line(&crate::i18n::tr(text), CARD_CHARS)
 }
 
-/// A box of the Plan, To-do or Contracts tab; a click shows it large.
+/// A box of the Plan, Schedule, To-do or Contracts tab; a click shows it large.
 fn small_card(p: &mut ChildSpawnerCommands, card: PlanCard, width: Val, font: f32, progress: Option<f32>) {
     let base = card_fill(card.color, card.strong);
     p.spawn((
@@ -4307,6 +4429,34 @@ mod menu_tests {
         assert!(!open && card.color == STUCK);
         assert_eq!((card.tag.as_str(), card.text.as_str()), ("On the board", "You asked for shovel, pays 4"));
         assert_eq!(owed_card("something else").1.text, "Something else");
+    }
+
+    #[test]
+    fn a_part_of_the_day_becomes_a_box() {
+        let slot = |now| crate::net::RoutineSlotView {
+            hours: "08:00-12:00".into(),
+            r#where: "Diner".into(),
+            what: "cook".into(),
+            notes: "chats with people around".into(),
+            now,
+        };
+        let card = slot_card(&slot(true));
+        assert_eq!((card.tag.as_str(), card.who.as_str(), card.text.as_str()), ("08:00-12:00", "Diner", "cook"));
+        assert_eq!((card.state.as_str(), card.strong, card.color), ("now", true, DOING));
+        assert_eq!(card.notes, ["chats with people around"]);
+        let later = slot_card(&slot(false));
+        assert!(later.state.is_empty() && !later.strong && later.text_color() == TEXT);
+    }
+
+    #[test]
+    fn the_day_is_laid_out_from_0_to_24() {
+        assert_eq!(slot_spans("08:30-12:00"), [(8.5, 12.0)]);
+        assert_eq!(slot_spans("22:00-06:00"), [(22.0, 24.0), (0.0, 6.0)], "past midnight: both ends of the bar");
+        assert_eq!(slot_spans("20:00-00:00"), [(20.0, 24.0)]);
+        assert_eq!(slot_spans("00:00-00:00"), [(0.0, 24.0)]);
+        assert!(slot_spans("sometime").is_empty());
+        let slots = ["07:00-21:00", "12:00-13:00", "21:00-06:00", "13:00-14:00"].map(slot_spans);
+        assert_eq!(slot_lanes(&slots), [0, 1, 0, 1], "only what overlaps goes a row down");
     }
 
     #[test]
