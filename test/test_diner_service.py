@@ -34,8 +34,18 @@ def cafe(*, oskar_at="Diner", satiety=30, cash=5, owner_in=True, ordered=False):
              + person("Oskar", satiety=satiety) + at("Oskar", oskar_at)
              + node("Item", "Cash1", item_kind="cash", count=cash) + rel("HAS_ITEM", "Oskar", "Cash1"))
     if ordered:
-        facts += node("Contract", "deal|Oskar|Marta|90", **{"from": "Oskar"}, to="Marta", kind="deal", status="open")
+        facts += owes("Oskar", "bowl_of_stew")
     return facts
+
+
+def owes(client, kind, state="open"):
+    """Marta 跟 client 一笔开着的约定：她让他手上有一件 kind。"""
+    import json
+
+    data = {"terms": [{"kind": "goal", "by": "Marta", "for": client, "state": state,
+                       "conditions": [{"op": "has_item", "person": client, "item": f"kind:{kind}", "count": 1}]}]}
+    return node("Contract", f"deal|{client}|Marta|90", **{"from": client}, to="Marta", kind="deal", status="open",
+                data=json.dumps(data))
 
 
 # 计划里的一单：deal 动作，按规则说的那一笔成交（她净付 4）
@@ -64,6 +74,22 @@ def test_why_she_cannot_order(diner):
     assert why("Marta") in ("You can't make a deal with yourself",
                             "You run the diner yourself: there is nobody to order from")
     assert why(goal="[_{op: has_item, person: 'Oskar', item: 'kind:pie'}]") == "pie is not on the menu (menu: bowl_of_stew)"
+
+
+def test_only_a_dish_is_an_order(diner):
+    """跑出来的：Marta 答应给 Ren 钱和菜料，那笔一直没了结，Ren 整天"等上菜"，Marta 也不去招呼客人。"""
+    def yes(goal, facts):
+        return bool(ask(facts, "1", f"once({goal})"))
+
+    for kind in ("cash", "produce"):
+        facts = cafe() + owes("Ren", kind)
+        assert not yes("ordered('Ren')", facts) and not yes("serving('Marta')", facts), kind
+        assert "Oskar" in ask(facts, "C", "react('Marta', E), get_dict(target, E, C)"), kind
+    facts = cafe(ordered=True)
+    assert yes("ordered('Oskar')", facts) and yes("serving('Marta')", facts)
+    assert not yes("ordered('Ren')", facts), "someone else's order"
+    assert not ask(facts, "C", "react('Marta', E), get_dict(goal, E, 'Take order'), get_dict(target, E, C)")
+    assert not yes("ordered('Ren')", cafe() + owes("Ren", "bowl_of_stew", state="done")), "served"
 
 
 # ---------------------------------------------------------------------
@@ -196,6 +222,58 @@ def test_the_customer_plans_to_walk_in_and_order(kitchen, monkeypatch):
     res = goal_planner._plan_compiled(Here(), "Oskar", goal, {})
     assert res.success, res.error
     assert res.plan == [("move", ["Oskar", "Square", "Diner"]), ORDER_STEP, WAIT_STEP], "the order is a deal the rules spell out"
+
+
+def test_nobody_orders_at_a_place_they_dont_know(kitchen, monkeypatch):
+    """跑出来的：Lin 没去过餐馆，计划里少了"走过去"，站在菜园里连着成交了 9 次都没成。"""
+    import goal_planner
+
+    _rules_see(monkeypatch, cafe(oskar_at="Square"))
+    _customer_kitchen(kitchen, coin_weight=0.1)
+    kitchen.edges["CONTAINS"] = set()
+    kitchen.objects["Square"] = ("Location", {})
+    kitchen.location["Oskar"] = "Square"
+    del kitchen.objects["Diner"]
+    res = goal_planner._plan_compiled(Here(), "Oskar", [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew"}], {})
+    assert not res.success, res.plan
+
+
+@pytest.mark.parametrize("had, wants, gives", [(4, 5, 1), (4, 7, 3), (0, 2, 2)])
+def test_money_is_handed_over_note_by_note(kitchen, monkeypatch, had, wants, gives):
+    """跑出来的：Marta 有 20 块，"让 Ren 有 5 块"（他有 4 块）却排不出来，到处去问哪里有钱。"""
+    import goal_planner
+
+    _rules_see(monkeypatch, cafe())
+    note = {"item_kind": "cash", "archetype": "cash", "portable": True}
+    kitchen.objects["Cash_2"] = ("Item", dict(note, count=20))
+    kitchen.holder["Cash_2"] = "Oskar"
+    if had:
+        kitchen.objects["Cash_3"] = ("Item", dict(note, count=had))
+        kitchen.holder["Cash_3"] = "Ren"
+    goal = [{"op": "has_item", "person": "Ren", "item": "kind:cash", "count": wants}]
+    give = ("give", ["Oskar", "Cash_2", "Ren", "Diner"])
+    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {})
+    assert res.success and res.plan == [give] * gives, res.error
+    kitchen.objects["Square"] = ("Location", {})
+    kitchen.location["Oskar"] = "Square"
+    kitchen.edges.setdefault("ADJACENT_TO", set()).update({("Square", "Diner"), ("Diner", "Square")})
+    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {})
+    assert res.success and res.plan == [("move", ["Oskar", "Square", "Diner"])] + [give] * gives, "walks over first"
+    kitchen.objects["Cash_2"] = ("Item", dict(note, count=gives - 1 or 1))
+    if gives > 1:
+        res = goal_planner._plan_compiled(Here(), "Oskar", goal, {})
+        assert not res.success and res.gaps == [{"kind": "money", "what": 1.0}]
+
+
+def test_insisting_on_buying_is_a_deal(kitchen, monkeypatch):
+    """跑出来的：点名 "method": "buy"，规划器说 "buy can't be done here"，Marta 整天没进到菜。"""
+    import goal_planner
+
+    _rules_see(monkeypatch, cafe())
+    _customer_kitchen(kitchen)  # 自己做更省，可她就是要买
+    goal = [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew"}]
+    res = goal_planner._plan_compiled(Here(), "Oskar", goal, {}, {"method": "buy"})
+    assert res.success and res.plan == [ORDER_STEP, WAIT_STEP], res.error
 
 
 def _customer_kitchen(kitchen, who="Oskar", cash=5, coin_weight=1.0):

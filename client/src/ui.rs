@@ -780,6 +780,11 @@ enum Command {
         title: String,
         text: String,
     },
+    /// Examine a thing in the world: what it looks like, with its id in small print.
+    Inspect {
+        name: String,
+        text: String,
+    },
     // History / Trade: the person menu no longer offers them (it is Talk / Items /
     // Attack only); kept wired so another entry point can bring them back.
     #[allow(dead_code)]
@@ -1024,8 +1029,8 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
             };
             menu.add(
                 "Examine",
-                Command::Examine {
-                    title: name.to_string(),
+                Command::Inspect {
+                    name: name.to_string(),
                     text,
                 },
             );
@@ -1724,6 +1729,11 @@ fn choose_menu_option(index: usize, world: &WorldSnapshot, ui: &mut UiState, net
             ui.menu = None;
             ui.dialogue = Some(DialogueView::shown(title, vec![(String::new(), text)]));
         }
+        Command::Inspect { name, text } => {
+            ui.menu = None;
+            let id = (FINE_PRINT.to_string(), format!("id: {name}"));
+            ui.dialogue = Some(DialogueView::shown(name, vec![(String::new(), text), id]));
+        }
         Command::History { person } => {
             ui.menu = None;
             ui.history = Some(HistoryView::new(person));
@@ -2202,6 +2212,8 @@ pub fn update_toast(ui: Res<UiState>, mut query: Query<(&mut Text, &mut Visibili
 /// Speaker tag for an aside: what the NPC looked up or handed over before replying
 /// (server `dialogue.aside`, from agent/npc_tools.py). Shown small and grey, not as speech.
 pub const ASIDE: &str = "\u{1}aside";
+/// The "speaker" of a line in small print, shown as it is (a thing's id).
+pub const FINE_PRINT: &str = "\u{1}fine";
 
 pub fn update_debug_hud(
     world: Res<WorldSnapshot>,

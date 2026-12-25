@@ -290,15 +290,16 @@ pub fn item_info(items: &[ItemInfo], me: &str, side: Side) -> String {
         lines.push("It says:".into());
         lines.push(item.writing.clone());
     }
-    if items.len() > 1 {
-        let mut names: Vec<&str> = items.iter().take(4).map(|i| i.name.as_str()).collect();
-        if items.len() > 4 {
-            names.push("...");
-        }
-        lines.push(String::new());
-        lines.push(format!("In this slot: {}", names.join(", ")));
-    }
     lines.join("\n")
+}
+
+/// The ids of the things in a slot, for the small print of the info card.
+fn ids_line(items: &[ItemInfo]) -> String {
+    let mut names: Vec<&str> = items.iter().take(4).map(|i| i.name.as_str()).collect();
+    if items.len() > 4 {
+        names.push("...");
+    }
+    format!("id: {}", names.join(", "))
 }
 
 /// The items in the chest / person window.
@@ -474,6 +475,7 @@ pub struct InfoCard {
     label: String,
     item: ItemInfo,
     text: String,
+    ids: String,
     at: Vec2,
 }
 
@@ -943,6 +945,7 @@ fn info_card(menu: &SlotMenu, me: &str) -> InfoCard {
         label: menu.label.clone(),
         item: menu.items[0].clone(),
         text: item_info(&menu.items, me, menu.side),
+        ids: ids_line(&menu.items),
         at: menu.at,
     }
 }
@@ -968,12 +971,12 @@ pub fn update_info_card(
     };
     let screen = windows.single().map(|w| Vec2::new(w.width(), w.height())).unwrap_or(Vec2::new(1280.0, 760.0));
     let lines: usize = card.text.lines().map(|l| 1 + l.len() / 38).sum();
-    let height = 70.0 + 18.0 * lines as f32;
+    let height = 90.0 + 18.0 * lines as f32;
     // To the left of where the right-click was (the bag sits on the right), kept on screen.
     node.left = px((card.at.x - 320.0).clamp(4.0, (screen.x - 310.0).max(4.0)));
     node.top = px((card.at.y - 20.0).min(screen.y - height - 8.0).max(4.0));
     vis.set_if_neq(Visibility::Inherited);
-    let sig = format!("{}|{}|{:?}", card.label, card.text, card.at);
+    let sig = format!("{}|{}|{}|{:?}", card.label, card.text, card.ids, card.at);
     if *shown != sig {
         *shown = sig;
         commands.entity(entity).despawn_related::<Children>();
@@ -995,6 +998,13 @@ pub fn update_info_card(
                     });
                 });
             p.spawn((Text::new(card.text.clone()), TextFont { font_size: 13.0, ..default() }, TextColor(TEXT)));
+            p.spawn((
+                Text::new(card.ids.clone()),
+                TextFont { font_size: 10.0, ..default() },
+                TextColor(crate::skin::MUTED),
+                Node { margin: UiRect::top(px(6)), ..default() },
+                crate::i18n::Verbatim,
+            ));
         });
         return;
     }
@@ -1512,9 +1522,11 @@ mod tests {
             .map(|n| ItemInfo { item_kind: "cash".into(), value: 1, description: "A banknote.".into(), ..item(&format!("Cash{n}"), "Hero") })
             .collect();
         let text = item_info(&cash, "Hero", Side::Bag);
-        for want in ["Kind: cash", "Count: 3", "Worth 1 each (3 in all)", "Yours", "isn't used up", "A banknote.", "Cash1, Cash2, Cash3"] {
+        for want in ["Kind: cash", "Count: 3", "Worth 1 each (3 in all)", "Yours", "isn't used up", "A banknote."] {
             assert!(text.contains(want), "{want:?} missing from {text:?}");
         }
+        assert!(!text.contains("Cash1"), "ids are small print: {text:?}");
+        assert_eq!(ids_line(&cash), "id: Cash1, Cash2, Cash3");
         let bread = vec![ItemInfo { satiety: Some(30.0), ..item("Bread1", "Tom") }];
         let text = item_info(&bread, "Hero", Side::Bag);
         assert!(text.contains("Eat: Food +30") && text.contains("Tom's"), "{text}");
@@ -1541,7 +1553,7 @@ mod tests {
         // One node with a count: drop one or all twelve, but no splitting (only separate things regroup).
         assert_eq!(labels, ["Drop one", "Drop all 12", "View info", "Cancel"]);
         let text = item_info(&wallet, "Hero", Side::Bag);
-        assert!(text.contains("Count: 12") && text.contains("(12 in all)") && !text.contains("In this slot"), "{text}");
+        assert!(text.contains("Count: 12") && text.contains("(12 in all)"), "{text}");
         // Each of the twelve moves asks the server for one note off the same stack.
         let names: Vec<&str> = each_unit(&wallet).take(3).map(|i| i.name.as_str()).collect();
         assert_eq!(names, ["Cash", "Cash", "Cash"]);

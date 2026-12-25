@@ -24,7 +24,17 @@ const BUILT_IN: &[(&str, &str)] = &[("zh", include_str!("../lang/zh.json"))];
 /// Languages the player can pick, in the order Settings lists them.
 pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("zh", "中文")];
 
-/// Text that is shown as it is, never translated (speech, chat).
+/// The running number that tells several of one thing apart ("Cash_2", "Bowl1"): an id, not a
+/// name. A capital letter starts it, so "F5", "x3" and "Day 1" are not taken for one.
+static NUMBERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Z][A-Za-z_]*[a-z])_?\d+\b").unwrap());
+
+/// `text` with the things in it called by name only: "Give Cash_2 to Bo" -> "Give Cash to Bo".
+/// The whole id is in small print in a thing's details (shown as [`Verbatim`]).
+pub fn without_ids(text: &str) -> std::borrow::Cow<'_, str> {
+    NUMBERED.replace_all(text, "$1")
+}
+
+/// Text that is shown as it is, never translated (speech, chat, ids).
 #[derive(Component, Default)]
 pub struct Verbatim;
 
@@ -95,6 +105,7 @@ impl State {
     }
 
     fn translate(&mut self, text: &str) -> String {
+        let text = &*without_ids(text);
         if self.lang == "en" || text.trim().is_empty() {
             return text.to_string();
         }
@@ -375,7 +386,7 @@ mod tests {
         let mut s = state(&[("Marta", "玛尔塔"), ("Stew", "炖菜")]);
         assert_eq!(s.translate("Close"), "关闭");
         assert_eq!(s.translate("Trade with Marta"), "和玛尔塔交易");
-        assert_eq!(s.translate("Use Stew3 on Marta"), "把炖菜3用在玛尔塔上");
+        assert_eq!(s.translate("Use Stew3 on Marta"), "把炖菜用在玛尔塔上");
         assert_eq!(s.translate("Something nobody listed"), "Something nobody listed");
     }
 
@@ -424,6 +435,21 @@ mod tests {
         assert_eq!(s.translate("Ada will tell Bo about the ruin"), "艾达去告诉波关于the ruin的事");
         assert_eq!(s.translate("Bo pays Ada 3 cash"), "波付给艾达 3 块钱");
         assert_eq!(s.translate("Ada will see that Bo has 2 bean"), "艾达会让波拿到 2 个bean");
+    }
+
+    #[test]
+    fn running_numbers_are_not_shown() {
+        for (text, shown) in [
+            ("Cash_2", "Cash"),
+            ("Bowl1", "Bowl"),
+            ("BowlOfStew_2 (food)", "BowlOfStew (food)"),
+            ("Bo gives Produce_12 to Oskar.", "Bo gives Produce to Oskar."),
+            ("Day 1 06:00  x3  F5  HP 100  Bowl x4", "Day 1 06:00  x3  F5  HP 100  Bowl x4"),
+        ] {
+            assert_eq!(without_ids(text), shown);
+        }
+        let mut s = state(&[("Cash", "现金")]);
+        assert_eq!(s.translate("Cash_2"), "现金");
     }
 
     #[test]

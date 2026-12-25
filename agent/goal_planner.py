@@ -1062,7 +1062,12 @@ def _named_params(name: str) -> List[Dict[str, Any]]:
 
 
 def _spare_args(character: str, name: str, args: List[str]) -> List[str]:
-    """写多了的参数：同一样东西写了两遍、把自己也写进去了（sell [SilverKey, Hanna, Milo]），去掉。没写多就不动。"""
+    """写多了的参数：同一样东西写了两遍、把自己也写进去了（sell [SilverKey, Hanna, Milo]），去掉。没写多就不动。
+    动作除了自己什么都不带（work）：写了什么都不算（work [cook]）。"""
+    from content import get_content
+
+    if len((get_content().actions.get(name) or {}).get("params") or []) == 1:
+        return []
     if len(args) <= len(_named_params(name)):
         return args
     out: List[str] = []
@@ -1462,10 +1467,13 @@ def _method_action(goal_data: Optional[Dict[str, Any]]) -> str:
         content = get_content()
     except Exception:  # noqa: BLE001
         return ""
-    if raw in content.actions:
-        return raw
-    name = content.action_for(raw)
-    return name if name in content.actions else ""
+    name = raw if raw in content.actions else content.action_for(raw)
+    if name not in content.actions:
+        return ""
+    import contract_types
+
+    # 买、卖都是成交（效果是 contract 的动作不进规划）：点名 buy 就是要计划里有一笔 deal
+    return contract_types.DEAL if contract_types.contract_ops(content.actions[name]) else name
 
 
 LOOK = ":look"  # 计划的 engine 以它结尾：只排到走到远处那个地方，到了看清楚再接着规划
@@ -1487,6 +1495,28 @@ def _ready_to_hand(snap: Any, character: str, conditions: List[Dict[str, Any]]) 
         mine.append(dict({k: v for k, v in c.items() if k != "base"}, person=character, count=need))
         away = away or _count_held(snap, character, kind) < need
     return mine if away else conditions
+
+
+def _pay_by_hand(snap: Any, character: str, conditions: List[Dict[str, Any]]) -> Optional[Tuple[str, str, int, int]]:
+    """目标是"某人手上至少有几张钞票"：(给谁, 自己的哪一叠, 还差几张, 自己有几张)；不是这种目标就 None。
+    钱不进主规划（agent/money.py），一叠在规划器眼里又只是一件，几张几张地给它排不出来。"""
+    from money import KIND
+    from stacks import count_of
+
+    if len(conditions or []) != 1:
+        return None
+    c = conditions[0]
+    to = str(c.get("person") or "")
+    if c.get("op") != "has_item" or str(c.get("item") or "").lower() != f"kind:{KIND}" \
+            or to in ("", "@self", character) or not snap.location.get(to):
+        return None
+    due = int(c.get("count") or 1) - _count_held(snap, to, KIND)
+    if due <= 0:
+        return None
+    mine = {n: count_of((snap.objects.get(n) or ("", {}))[1]) for n, h in sorted(snap.holder.items())
+            if h == character and ((snap.objects.get(n) or ("", {}))[1] or {}).get("item_kind") == KIND}
+    stack = max(mine, key=lambda n: mine[n], default="")
+    return to, stack, due, mine.get(stack, 0)
 
 
 def _count_held(snap: Any, who: str, kind: str) -> int:
@@ -1529,6 +1559,18 @@ def _plan_compiled_once(
     raw = load_known_snapshot(world, character, know)
     snap = filter_snapshot(money.with_cash_counts(raw), character, know)
     conditions = _ready_to_hand(snap, character, conditions)
+    pay = None if require else _pay_by_hand(snap, character, conditions)
+    if pay is not None:
+        to, stack, due, have = pay
+        if have < due:
+            return PlanResult(success=False, error=f"{due - have} cash short", gaps=[{"kind": "money", "what": float(due - have)}])
+        where, res = snap.location[to], PlanResult(success=True, plan=[], engine="compiled")
+        if snap.location.get(character) != where:
+            res = _plan_compiled_once(world, character, [{"op": "person_at", "person": character, "location": where}],
+                                      buf, wide=wide)
+        if res.success and not str(res.engine or "").endswith(LOOK):
+            res.plan = list(res.plan or []) + [("give", [character, stack, to, where])] * due  # 给一次是一张
+        return res
     # 问规则（能做哪几笔交易）也只看这个范围：范围外的人在她不知道的地方，在那里成交本来就排不进计划
     scope = None if know.omniscient else rule_scope(world, raw)
     props = (snap.objects.get(character) or ("", {}))[1]
@@ -1561,6 +1603,9 @@ def _plan_compiled_once(
                 todo_key=str(gd.get("todo_key") or ""))
     except Exception:  # noqa: BLE001
         offered, offer_costs = [], {}
+    # 成交的地方她不知道在哪：去不了，这一笔不算（规划器不认得的地点会被当成没有这个前提，变成隔空成交）
+    far = {a["name"] for a in offered if (a.get("deal") or {}).get("at") and a["deal"]["at"] not in snap.objects}
+    offered = [a for a in offered if a["name"] not in far and a["name"].removeprefix("await--") not in far]
     if offered:
         extra.update(offer_costs)
         for a in offered:  # 计划里写的是还原后的动作名（post_request）：代价也记在它名下（交易按那一步另算）

@@ -141,8 +141,9 @@ def place(world: Any, client: str, contractor: str, goal: Any, *, now: float, me
     if got is None:
         return None, why_not(world, client, contractor, goal, at=now)
     where = str(got.get("at") or "")
-    if where and not _at(world, client, where):  # 说话的工夫他走开了：不成交，也不收钱
-        return None, f"{contractor} isn't here any more"
+    if where and not _at(world, client, where):  # 说话的工夫他走开了，或者她自己不在成交的地方：不成交，也不收钱
+        return None, f"{contractor} isn't here any more" if _at(world, contractor, where) else \
+            f"That deal is made at {where}, and you aren't there"
     terms = [deals.goal(contractor, client, absolute(world, goal))] + plan_rights(world, client, contractor, goal)
     if got["price"] > 0:
         terms.insert(0, deals.term("pay", client, contractor, cash=got["price"]))

@@ -9,7 +9,7 @@ use bevy::ui::FocusPolicy;
 
 use crate::net::WorldSnapshot;
 use crate::skin;
-use crate::ui::{UiAction, UiButton, UiState, ASIDE};
+use crate::ui::{UiAction, UiButton, UiState, ASIDE, FINE_PRINT};
 
 const DEFAULT_SIZE: Vec2 = Vec2::new(720.0, 360.0);
 const MIN_SIZE: Vec2 = Vec2::new(380.0, 220.0);
@@ -365,7 +365,9 @@ pub fn update_chat_log(
     commands.entity(log).with_children(|p| {
         let mut last_speaker = "";
         for (speaker, line) in &lines {
-            if speaker == ASIDE {
+            if speaker == FINE_PRINT {
+                p.spawn((Text::new(line.to_string()), font(10.0), TextColor(NOTE), crate::i18n::Verbatim));
+            } else if speaker == ASIDE {
                 if line == "now" {
                     divider(p, "now");
                 } else {

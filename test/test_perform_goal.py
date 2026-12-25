@@ -205,3 +205,11 @@ def test_asked_for_beans_is_done_once_they_hold_a_tin(diner, monkeypatch):
     _no_requests(monkeypatch)
     monkeypatch.setattr(goal_feasibility, "_holds_kind", lambda w, p, k: (p, k) == ("Keeper", "canned"))
     assert goal_feasibility.is_goal_satisfied(Survival(), "Ada", "Fulfil request", "Keeper", args=["beans"])
+
+
+def test_words_after_an_action_that_takes_none_are_dropped(diner):
+    """跑出来的：Ren 选了 work [cook]，"work needs args [], got [cook]"，一天里卡了好几次。"""
+    from goal_planner import _spare_args
+
+    assert _spare_args("Ren", "work", ["cook"]) == []
+    assert _spare_args("Ren", "ring_bell", ["Counter1"]) == ["Counter1"]

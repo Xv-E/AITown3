@@ -38,9 +38,14 @@ cash(P, N) :- aggregate_all(sum(K), ( rel('HAS_ITEM', P, I), prop(I, item_kind, 
 diner_place(L) :- node('Item', I), prop(I, item_kind, diner_counter), once(rel('LOCATED_AT', I, L)).
 open_diner(L) :- diner_place(L), owner(O), location(O, L), !.
 
-% 他在店里还有一单没了结（他是委托人、店主接的约定，还开着）
-ordered(C) :-
-    owner(O), node('Contract', R), prop(R, kind, deal), prop(R, status, open), prop(R, from, C), prop(R, to, O), !.
+% 他在店里还有一单没了结（他是委托人、店主接的约定，还开着，说好给他的是菜单上的东西）。
+% 店主答应的别的事（给他钱、给他菜料）不是点菜：他不用等，店主也不是在上菜
+ordered(C) :- owner(O), dish_order(C, O), !.
+dish_order(C, O) :-
+    node('Contract', R), prop(R, kind, deal), prop(R, status, open), prop(R, to, O), prop(R, from, C),
+    prop(R, data, Raw), atom(Raw), catch(atom_json_dict(Raw, D, []), _, fail), get_dict(terms, D, Ts),
+    member(T, Ts), get_dict(state, T, S0), atom_string(S, S0), S == open, get_dict(conditions, T, Gs), get_dict(for, T, C0), atom_string(C, C0),
+    member(G, Gs), get_dict(item, G, I0), atom_string(I, I0), dish(Dish, _), atom_concat('kind:', Dish, I).
 
 dish_goal(C, Dish, [_{op: has_item, person: C, item: KI}]) :- atom_concat('kind:', Dish, KI).
 
@@ -67,7 +72,7 @@ hungry_guest(C, L) :-
     node('Person', C), \+ player(C), living(C), \+ owner(C), location(C, L), peckish(C), \+ holds_food(C).
 
 % 店主手上还有没上的菜（接了、还开着的单）：先上菜，再去问下一位
-serving(W) :- node('Contract', R), prop(R, kind, deal), prop(R, status, open), prop(R, to, W), !.
+serving(W) :- dish_order(_, W), !.
 
 react(W, _{goal: 'Take order', target: C, why: "a customer is waiting to order", text: Text, source: work,
            plan: [[converse, [W, C, L]]]}) :-

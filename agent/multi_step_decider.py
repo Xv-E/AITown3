@@ -196,7 +196,7 @@ class MultiStepDecider:
             print(f"⚠️ 决策失败: {e}")
             import traceback
             traceback.print_exc()
-            return self._default_decision()
+            return self._default_decision(f"the model's answer couldn't be used: {type(e).__name__}: {str(e)[:200]}")
 
     def _decide_single_shot(
         self,
@@ -1660,13 +1660,13 @@ Respond with a JSON array of {num_candidates} objects:
             "decision_process": decision_process.to_dict(),
         }
 
-    def _default_decision(self) -> Dict[str, Any]:
-        """返回默认决策"""
+    def _default_decision(self, why: str = "LLM not initialized") -> Dict[str, Any]:
+        """返回默认决策。why：为什么没有真的决定（记进理由，日志里看得到）。"""
         default_values = ValuesAssessment(
             relevant_values=[],
             value_conflicts=[],
             value_alignment=0.5,
-            reasoning="Default value (LLM not initialized)",
+            reasoning=f"Default value ({why})",
             recommended_actions=[]
         )
         
@@ -1697,7 +1697,7 @@ Respond with a JSON array of {num_candidates} objects:
         default_synthesis = SynthesisResult(
             final_goal="Gain information",
             target_entity=None,
-            reasoning="Default decision (LLM not initialized)",
+            reasoning=f"Default decision ({why})",
             confidence=0.5,
             contributing_factors={}
         )
@@ -1714,7 +1714,7 @@ Respond with a JSON array of {num_candidates} objects:
             "goal_data": {
                 "goal": "Gain information",
                 "target_entity": None,
-                "reason": "Default decision (LLM not initialized)"
+                "reason": f"Default decision ({why})"
             },
             "decision_process": decision_process.to_dict()
         }

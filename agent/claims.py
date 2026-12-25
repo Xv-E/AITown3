@@ -72,19 +72,23 @@ def real(world: Any, said: Any, place: bool = False) -> bool:
     from todos import _name_words
     import refer
 
-    said = _in_english(str(said or "").strip())
+    said = re.sub(r"^\d+\s+", "", _in_english(str(said or "").strip()))  # "13 cash"：有没有这种东西，跟几件无关
     if said.lower() in _ANY:
         return True
     if _is_kind(world, refer.plain(said)):
         return True
     words = _name_words(re.split(r"\b(?:at|of|in|on|from|with|to|that|which|who|by|under|near)\b", said.removeprefix("kind:"))[0])
-    names = [str(n) for label in ("Person", "Location", "Item") for n in world.list_entities(label) or []]
+    names = [str(n) for label in ("Person", "Location", "Item", "Fact") for n in world.list_entities(label) or []]
     if any(refer.plain(n) == refer.plain(said) for n in names):
         return True
     if not words:
         return False
+    # 那一件叫 Bowl1，种类是 bowl_of_stew：说 "Stew" 也是说它
+    names += [str(r["a"]) for r in world.run_query(
+        "MATCH (i:Item) WHERE i.archetype IS NOT NULL RETURN DISTINCT i.archetype AS a") or [] if r.get("a")]
     for n in names:
-        have = _name_words(n)
+        # 名字尾上的编号只是用来分开几件一样的（Bowl1、Bowl2）：说 "Bowl" 就算；她说了编号的（Produce5）还得真有那一件
+        have = _name_words(re.sub(r"(?<=[A-Za-z])_?\d+$", "", n))
         if have and all(_word_forms(w) & set(have) for w in words) and (place or _word_forms(words[-1]) & {have[-1]}):
             return True
     return False

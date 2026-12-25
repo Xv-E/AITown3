@@ -65,6 +65,18 @@ def test_what_is_real(town, said, there):  # noqa: F811
     assert claims.real(town, said) is there
 
 
+def test_amounts_facts_and_numbered_things_are_real(town):  # noqa: F811
+    """跑出来的（diner）：真有的东西说成 "13 cash" / "Bowl" / "StewRecipe" 被当成编的，那件事就不办了。"""
+    import claims
+
+    town.run_query("CREATE (:Item {name: 'Bowl1', item_kind: 'food', archetype: 'bowl_of_stew'}), (:Item {name: 'Pie_2', item_kind: 'food'}), "
+                   "(:Fact {name: 'StewRecipe'})")
+    for said in ("13 cash", "5 cash", "2 bread", "Bowl", "Pie", "Bowl1", "Stew", "StewRecipe"):
+        assert claims.real(town, said), said
+    for said in ("Bowl5", "3 lamps", "PieRecipe"):  # 那一件没有 / 根本没有
+        assert not claims.real(town, said), said
+
+
 def test_translated_names_are_real(town):  # noqa: F811
     import claims
     import game_lang
