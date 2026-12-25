@@ -153,6 +153,9 @@ def place(world: Any, client: str, contractor: str, goal: Any, *, now: float, me
         return None, said
     notes = hand_now(world, deal, now=now)
     deal = deals.load(world, deal["id"]) or deal
+    both = deals.both_sides(world, deal, where, now=now)
+    if both:
+        notes.append(both)
     _just_made[client] = str(deal["id"])
     return deal, "; ".join([said] + notes)
 
@@ -206,7 +209,7 @@ def hand_now(world: Any, deal: Dict[str, Any], *, now: float = 0.0) -> List[str]
 
     moved = []
     for t in deal.get("terms") or []:
-        if t.get("kind") != "goal" or t.get("state") != "open":
+        if t.get("kind") != "goal" or t.get("state") != "open" or t.get("prep"):
             continue
         by = str(t["by"])
         for c in t.get("conditions") or []:
@@ -384,7 +387,8 @@ def awaiting(world: Any, who: str) -> List[Tuple[Dict[str, Any], List[Dict[str, 
     out = []
     for deal in deals.open_deals(world):
         for t in deal.get("terms") or []:
-            if t.get("kind") != "goal" or t.get("state") != deals.OPEN or t.get("task") or t.get("by") == who:
+            if t.get("kind") != "goal" or t.get("state") != deals.OPEN or t.get("task") or t.get("by") == who \
+                    or t.get("prep"):
                 continue
             if t.get("for") != who and (deal.get("parties") or [""])[0] != who:
                 continue

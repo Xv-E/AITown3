@@ -31,3 +31,23 @@ context(P, T) :-
 
 context(P, C, T) :-
     promised(P, C, K), format(atom(T), "You already promised ~w a ~w and haven't delivered yet.", [C, K]).
+
+% ---------------------------------------------------------------------
+% 约定（deal）里别人答应让 C 手上有的东西。点的菜、答应的钱、菜料都一样，不另分"点菜"
+% ---------------------------------------------------------------------
+
+% JSON 里的字读出来是字符串，换成原子才对得上图里的名字
+said(D, K, A) :- get_dict(K, D, V), ( string(V) -> atom_string(A, V) ; A = V ).
+
+% By 答应让 C 手上有 What（kind(K) 或 item(I)）：约定还开着、这一条没办完
+promised_thing(C, By, What) :-
+    node('Contract', R), prop(R, kind, deal), prop(R, status, open), prop(R, data, Raw), atom(Raw),
+    catch(atom_json_dict(Raw, D, []), _, fail), get_dict(terms, D, Ts), member(T, Ts),
+    said(T, state, open), said(T, for, C), said(T, by, By), By \== C,
+    get_dict(conditions, T, Cs), member(G, Cs), said(G, op, has_item), said(G, item, I), said(G, person, P),
+    want_of(_{op: has_item, person: P, item: I}, C, What, _).
+
+context(C, T) :-
+    findall(X, ( promised_thing(C, By, W), ( W = kind(K) ; W = item(K) ), format(atom(X), "~w from ~w", [K, By]) ), Xs0),
+    sort(Xs0, Xs), Xs \== [], atomic_list_concat(Xs, ', ', S),
+    format(atom(T), "Already on its way to you: ~w. No need to get it again or to stand and wait for it.", [S]).

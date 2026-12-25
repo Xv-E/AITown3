@@ -8,6 +8,8 @@
            for 办成了 by 要的那些目标时放给他（按办成的比例），没办成的退回给 by。
     right  使用权：for 可以为这笔约定用 by 的东西（item 那一件，或 what 那一类最多 count 件）。
            图里是 (:Item)-[:ENTRUSTED {deal}]->(:Person)：拿着、用着不算偷，交过去也还是主人的（social.pl / ownership.pl）。
+  双方各做一点（both_sides）：当场交不了的，接活的人先备好（prep），备好了对方来成交的地方取（prep + come），
+    人到了当场交；提前在别处碰上交掉了，前两步就不用了。
   step：一个目标要等更早一步的目标都了结了才进待办（"先把信给他、他再送去"）。
 
   对话、规则里说的老写法成交时换成这几种（agreements.py / dialogue_service.py 照旧用 term()）：
@@ -115,6 +117,8 @@ def describe(t: Dict[str, Any]) -> str:
     """一条条款的大白话（英文，进提示词和客户端灰字）。"""
     by, to = t["by"], t["for"]
     k = t["kind"]
+    if t.get("text"):
+        return str(t["text"])
     if k == "pay":
         return f"{by} pays {to} {t['cash']} cash"
     if k == "right":
@@ -140,7 +144,9 @@ def _conds_text(conds: List[Dict[str, Any]]) -> str:
         if op == "has_item":
             item = str(c.get("item") or "")
             if item.lower().startswith("kind:"):
-                out.append(f"{c.get('person')} has {c.get('count') or 1} {item[5:].replace('_', ' ')}")
+                n, base = int(c.get("count") or 1), int(c.get("base") or 0)  # "至少几件"说成"再多几件"
+                out.append(f"{c.get('person')} has {n - base} more {item[5:].replace('_', ' ')}" if 0 < base < n
+                           else f"{c.get('person')} has {n} {item[5:].replace('_', ' ')}")
             else:
                 out.append(f"{c.get('person')} has {item}")
         elif op in ("item_at", "person_at"):
@@ -184,7 +190,7 @@ def waiting_for(deal: Dict[str, Any], who: str) -> List[Dict[str, str]]:
     """这笔里别人还没替 who 办成的：[{kind: 那类东西或那件事, by}]。"""
     out = []
     for t in _goals(deal):
-        if t.get("for") == who and t.get("by") != who and t.get("state") == OPEN:
+        if t.get("for") == who and t.get("by") != who and t.get("state") == OPEN and not t.get("prep"):
             out.append({"kind": _thing(t) or describe(t), "by": str(t.get("by") or "")})
     return out
 
@@ -442,6 +448,80 @@ def make(world: Any, parties: Sequence[str], terms: List[Dict[str, Any]], *, now
     return deal, "; ".join([text] + notes)
 
 
+def both_sides(world: Any, deal: Dict[str, Any], where: str, *, now: float = 0.0) -> str:
+    """当场没交成的一样东西，两边都记上要做的事：by 在 where 备好 → for 到 where 来取 → 交给他。
+    玩家自己定去不去，不给他派事；有好几件要办的、不是东西的，照旧。返回给人看的一句（没加就是 ""）。"""
+    from inner_life import is_player_name
+
+    todo = [t for t in _goals(deal) if t.get("state") == OPEN]
+    if deal.get("status") != OPEN or not where or len(todo) != 1 or len(todo[0].get("conditions") or []) != 1:
+        return ""
+    t = todo[0]
+    by, to, c = str(t["by"]), str(t["for"]), dict(t["conditions"][0])
+    if t.get("task") or t.get("prep") or c.get("op") != "has_item" or c.get("person") != to \
+            or t.get("at_t") is not None or t.get("at_said") or is_player_name(world, by) or is_player_name(world, to):
+        return ""
+    item = str(c.get("item") or "")
+    ready = {"op": "has_item", "person": by, "item": item}
+    thing = item
+    if item.lower().startswith("kind:"):
+        n = max(1, int(c.get("count") or 1) - int(c.get("base") or 0))
+        # 别人的、已经备好还没取走的那几份不算
+        kept = sum(int(x.get("units") or 0) for d in open_deals(world) if d["id"] != deal["id"]
+                   for x in _goals(d) if x.get("units") and x["by"] == by and x.get("item") == item)
+        ready["count"] = n + kept
+        thing = f"{n} {item[5:].replace('_', ' ')}"
+    first = goal(by, to, [ready, {"op": "person_at", "person": by, "location": where}], step=1)
+    first.update(prep=True, item=item, units=n if item.lower().startswith("kind:") else 0,
+                 text=f"{by} will have {thing} ready at {where}")
+    come = goal(to, by, [{"op": "person_at", "person": to, "location": where}], step=2)
+    come.update(prep=True, come=True, text=f"{to} will come to {where} for it")
+    t["step"] = 3
+    for x in (first, come):
+        x.update(n=len(deal["terms"]), state=OPEN)
+        deal["terms"].append(x)
+    _advance(world, deal, now=now)
+    save(world, deal)
+    return f"{first['text']}, then {come['text']}"
+
+
+def _no_need(world: Any, deal: Dict[str, Any], t: Dict[str, Any]) -> None:
+    """东西已经交到了：备好、来取那两步不用做了。"""
+    import todos
+
+    if t.get("prep"):
+        return
+    for x in _goals(deal):
+        if x.get("prep") and x.get("state") == OPEN:
+            x.update(state=MOOT, why="handed over already")
+            if x.get("todo"):
+                todos.close(world, x["by"], x["todo"], status="cancelled")
+
+
+def in_return(world: Any, deal_id: str, by: str, to: str) -> str:
+    """这笔里 to 拿什么换 by 办的事（付钱、替他办的事）；白帮忙的是 ""。"""
+    deal = load(world, deal_id) or {}
+    return "; ".join(describe(t) for t in deal.get("terms") or []
+                     if t["kind"] in ("pay", "goal") and not t.get("prep") and t["by"] == to and t["for"] == by)
+
+
+def how_got(world: Any, who: str, item: str) -> str:
+    """这一件是哪笔约定换来的：照约定写清楚；不是约定来的（捡的、送的）是 ""。"""
+    rows = world.run_query("MATCH (c:Contract {kind: $k}) WHERE c.data CONTAINS $piece RETURN c.data AS d "
+                           "ORDER BY c.since DESC LIMIT 5", k=KIND, piece=json.dumps(str(item), ensure_ascii=False)) or []
+    for r in rows:
+        try:
+            deal = json.loads(r["d"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if any(item in (t.get("moved") or []) and t.get("for") == who for t in _goals(deal)):
+            others = " and ".join(p for p in deal.get("parties") or [] if p != who)
+            terms = "; ".join(describe(t) for t in deal["terms"] if t["kind"] in ("pay", "goal") and not t.get("prep"))
+            state = "Everyone has done their part: that deal is finished" if deal.get("status") == DONE else "The deal is still open"
+            return f"it is what you agreed with {others} ({terms}). {state}."
+    return ""
+
+
 # ---------- 使用权 ----------
 
 def _grant(world: Any, deal: Dict[str, Any]) -> None:
@@ -555,6 +635,8 @@ def _shares(deal: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
     """付钱的人 → {办的人: 办成了几个替他办的目标}，加 "" = 不用办了的几个。"""
     out: Dict[str, Dict[str, int]] = {}
     for t in _goals(deal):
+        if t.get("prep"):
+            continue  # 备好、来取不另算钱：钱是交到了才给的
         row = out.setdefault(t["for"], {})
         if t.get("state") == DONE:
             row[t["by"]] = row.get(t["by"], 0) + 1
@@ -652,7 +734,9 @@ def check(world: Any, actor: str = "", *, now: float = 0.0) -> List[str]:
     hits = []  # (约定, 条款) 此刻成立了的
     for deal in open_deals(world):
         for t in _goals(deal):
-            if t.get("state") == OPEN and not t.get("task") and t.get("todo") and _ready(deal, t) and _holds(world, t):
+            early = not t.get("prep") and any(x.get("prep") for x in _goals(deal))  # 在别处碰上先交了也算
+            if t.get("state") == OPEN and not t.get("task") and t.get("todo") and (early or _ready(deal, t)) \
+                    and _holds(world, t):
                 hits.append((deal, t))
     # 算谁办成的：做这个动作的人；他准对方自取、对方自己拿了的；
     # 转包：替别人办成的，那个人欠的、此刻也成立了的也算那个人办成的
@@ -671,7 +755,9 @@ def check(world: Any, actor: str = "", *, now: float = 0.0) -> List[str]:
         ft = fresh["terms"][t["n"]]
         if ft.get("state") != OPEN:
             continue
-        if ft["by"] in credited or _self_served(fresh, ft, credited):
+        if ft.get("prep"):  # 谁帮着备好的都行，人到了就是到了
+            notes += _prep_done(world, fresh, ft, now=now)
+        elif ft["by"] in credited or _self_served(fresh, ft, credited):
             notes += _credit(world, fresh, ft)
         elif countable(ft["conditions"]):
             _rebase(world, fresh, ft)
@@ -681,6 +767,22 @@ def check(world: Any, actor: str = "", *, now: float = 0.0) -> List[str]:
             if fresh.get("status") == OPEN:
                 save(world, fresh)
         _use_up(world, fresh)
+    return notes
+
+
+def _prep_done(world: Any, deal: Dict[str, Any], t: Dict[str, Any], *, now: float = 0.0) -> List[str]:
+    """备好了 / 来了：往下一步走（不是正事办成，不付钱、不记人情）。人来了东西也在，当场交。"""
+    import contract_types
+    import todos
+
+    if t.get("todo"):
+        todos.close(world, t["by"], t["todo"], status="done")
+    t.update(state=DONE, done_by=t["by"])
+    notes = _advance(world, deal, now=now)
+    save(world, deal)
+    if t.get("come"):
+        notes += contract_types.hand_now(world, deal, now=now)
+        deal.update(load(world, deal["id"]) or deal)
     return notes
 
 
@@ -696,7 +798,10 @@ def _credit(world: Any, deal: Dict[str, Any], t: Dict[str, Any]) -> List[str]:
 
     hit = todos.close(world, t["by"], t["todo"], status="done")
     t.update(state=DONE, done_by=t["by"])
+    _no_need(world, deal, t)
     sold = _transfer(world, t)
+    if sold:
+        t["moved"] = list(sold)
     paid = sum(int(x.get("cash") or 0) for x in deal["terms"]
                if x.get("kind") == "pay" and x.get("by") == t["for"] and x.get("for") == t["by"])
     if sold and paid > 0:
@@ -777,7 +882,15 @@ def on_settled(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List
     if not 0 <= n < len(deal["terms"]) or deal["terms"][n].get("kind") != "goal":
         return []
     t = deal["terms"][n]
+    if t.get("prep") and outcome == "kept":
+        return _prep_done(world, deal, t)
+    if t.get("come"):  # 不来取了：不算违约，东西给他送过去
+        t.update(state=MOOT, why=f"{who} isn't coming for it")
+        notes = _advance(world, deal)
+        save(world, deal)
+        return notes
     if outcome == "kept":
+        _no_need(world, deal, t)
         t.update(state=DONE, done_by=t.get("done_by") or who)
         notes = _advance(world, deal)
         if deal.get("status") == OPEN:

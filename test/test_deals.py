@@ -19,6 +19,7 @@ class _Store:
         self.deals, self.todos, self.closed, self.rights = {}, {}, [], []
         self.cash = dict(cash or {"Traveller": 10, "Ren": 0})
         self.held = dict(held or {})  # (人, 类) → 几件
+        self.at = {}  # 人 → 地方
         self.holder = {}  # 点名的东西 → 谁拿着
         self.owner = {}
         self.shop = {}  # (店主, 类) → 柜台里的那几件
@@ -50,6 +51,10 @@ class _Store:
 
     def _holds(self, world, t):
         for c in t.get("conditions") or []:
+            if c["op"] == "person_at":
+                if self.at.get(c["person"]) != c["location"]:
+                    return False
+                continue
             item = str(c["item"])
             if item.startswith("kind:"):
                 if self.held.get((c["person"], item[5:]), 0) < int(c.get("count") or 1):
@@ -254,3 +259,105 @@ def test_a_hand_over_set_for_a_time_is_booked_and_counts_if_brought_early(store,
     assert stamp(store.todo("Ren", 1)["at_t"]) == "Day 2 09:00"
     store.give("Traveller", "bowl_of_stew")  # 他早早端来了：东西到了对方手上，就算办成
     assert "Traveller paid Ren 3 cash" in deals.check(None, "Ren") and store.deal()["status"] == "done"
+
+
+# ---------------------------------------------------------------------
+# 双方各做一点：当场交不了的，备好 → 来取 → 交
+# ---------------------------------------------------------------------
+
+@pytest.fixture
+def order(store, monkeypatch):
+    """Traveller 跟 Ren 要一碗，没有现成的；来取的时候 Ren 手上有就当场交。"""
+    import contract_types
+    import inner_life
+
+    store.players = set()
+    monkeypatch.setattr(inner_life, "is_player_name", lambda world, n: n in store.players)
+
+    def hand(world, deal, now=0.0):
+        if store.held.get(("Ren", "bowl_of_stew"), 0) and store.at.get("Ren") == store.at.get("Traveller"):
+            store.give("Ren", "bowl_of_stew", -1)
+            store.give("Traveller", "bowl_of_stew")
+            return deals.check(None, "Ren", now=now)
+        return []
+
+    monkeypatch.setattr(contract_types, "hand_now", hand)
+    store.at.update(Ren="Diner", Traveller="Diner")
+
+    def go():
+        _make([T("pay", "Traveller", "Ren", cash=3), T("give", "Ren", "Traveller", what="bowl_of_stew")])
+        return deals.both_sides(None, store.deal(), "Diner", now=5.0)
+    return go
+
+
+def _waits(store):
+    return {n: bool(store.todo(w, n).get("waiting")) for w, n in (("Ren", 2), ("Traveller", 3), ("Ren", 1))}
+
+
+def test_both_sides_have_something_to_do(store, order):
+    assert order() == "Ren will have 1 bowl of stew ready at Diner, then Traveller will come to Diner for it"
+    assert _waits(store) == {2: False, 3: True, 1: True}, "nobody comes before it's ready"
+    store.at["Traveller"] = "Garden"
+    store.give("Ren", "bowl_of_stew")
+    deals.check(None, "")
+    assert store.todo("Traveller", 3).get("waiting") == "" and store.cash["Ren"] == 0, "ready: come and get it"
+    store.at["Traveller"] = "Diner"
+    notes = deals.check(None, "Traveller")
+    assert store.held[("Traveller", "bowl_of_stew")] == 1 and store.deal()["status"] == "done"
+    assert "Traveller paid Ren 3 cash" in notes and store.cash["Ren"] == 3, "the whole price, paid once"
+    assert store.todos == {}
+
+
+def test_handed_over_somewhere_else_first_is_fine_too(store, order):
+    order()
+    store.give("Traveller", "bowl_of_stew")
+    deals.check(None, "Ren")
+    assert store.deal()["status"] == "done" and store.cash["Ren"] == 3 and store.todos == {}
+
+
+def test_not_coming_for_it_breaks_nothing(store, order):
+    order()
+    store.at["Traveller"] = "Garden"
+    store.give("Ren", "bowl_of_stew")
+    deals.check(None, "")
+    deals.on_settled(None, "Traveller", store.todo("Traveller", 3), "dropped")
+    assert store.deal()["status"] == "open" and store.todo("Ren", 1).get("waiting") == "", "then he brings it over"
+    assert store.cash == {"Traveller": 7, "Ren": 0}
+
+
+def test_giving_up_on_making_it_still_calls_it_off(store, order):
+    order()
+    deals.on_settled(None, "Ren", store.todo("Ren", 2), "dropped")
+    assert store.deal()["status"] == "broken" and store.cash["Traveller"] == 10
+
+
+def test_what_was_given_in_return(store, order):
+    order()
+    d = store.deal()["id"]
+    assert deals.in_return(None, d, "Ren", "Traveller") == "Traveller pays Ren 3 cash"
+    assert deals.in_return(None, d, "Traveller", "Ren").startswith("Ren will see that Traveller has 1")
+    assert "ready at" not in deals.in_return(None, d, "Traveller", "Ren")
+
+
+def test_a_player_is_not_told_to_come(store, order):
+    store.players = {"Traveller"}
+    assert order() == "" and len(store.deal()["terms"]) == 2
+
+
+def test_what_you_received_says_which_deal_it_came_from():
+    import json
+
+    deal = {"parties": ["Traveller", "Ren"], "status": "done", "terms": [
+        {"kind": "pay", "by": "Traveller", "for": "Ren", "cash": 3},
+        {"kind": "goal", "by": "Ren", "for": "Traveller", "moved": ["Bowl7"], "conditions": [
+            {"op": "has_item", "person": "Traveller", "item": "kind:bowl_of_stew", "count": 5, "base": 4}]}]}
+
+    class World:
+        def run_query(self, q, **kw):
+            d = json.dumps(deal)
+            return [{"d": d}] if kw["piece"] in d else []
+
+    assert deals.how_got(World(), "Traveller", "Bowl7") == (
+        "it is what you agreed with Ren (Traveller pays Ren 3 cash; Ren will see that Traveller has 1 more bowl of stew). "
+        "Everyone has done their part: that deal is finished.")
+    assert deals.how_got(World(), "Traveller", "Bowl8") == "" and deals.how_got(World(), "Ren", "Bowl7") == ""

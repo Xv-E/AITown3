@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
@@ -110,7 +110,9 @@ def diff_triggers(
     slot: Any,
     clock: str,
     sim_time: float,
+    got: Optional[Callable[[str], str]] = None,
 ) -> List[Trigger]:
+    """got：手上多出来的这一件是怎么来的（deals.how_got：哪笔约定换来的），没说头就是 ""。"""
     if prev is None:
         return [Trigger("event", "start", f"{clock}: the day is underway; decide what to do.",
                         0.6, sim_time)]
@@ -135,7 +137,8 @@ def diff_triggers(
             out.append(Trigger("event", "person_arrived", f"{name} came over to you at {cur.location}.",
                                0.5, sim_time, {"person": name}))
     for item in sorted(cur.inventory - prev.inventory):
-        out.append(Trigger("event", "received_item", f"You received {item}.",
+        how = got(item) if got is not None else ""
+        out.append(Trigger("event", "received_item", f"You received {item}: {how}" if how else f"You received {item}.",
                            0.7, sim_time, {"item": item}))
     from survival import signal_text
 

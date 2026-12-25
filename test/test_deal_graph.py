@@ -68,14 +68,48 @@ def test_an_order_waits_with_the_money_held_until_the_owner_hands_it_over(diner)
     assert deal is not None and deal["status"] == "open", said
     assert deal["deadline"] == 35.0, "the diner's patience"
     assert (_cash(diner, "Oskar"), _cash(diner, "Marta")) == (5, 0), "4 held"
-    assert [t["goal"]["goal"] for t in todos.load(diner, "Marta")] == ["Achieve"]
+    assert sorted(bool(t.get("waiting")) for t in todos.load(diner, "Marta")) == [False, True], "get it ready, then hand it over"
+    assert [bool(t.get("waiting")) for t in todos.load(diner, "Oskar")] == [True], "come for it, once it's ready"
     diner.run_query("""MATCH (m:Person {name: 'Marta'}), (o:Person {name: 'Oskar'})
                        CREATE (m)-[:OWNS]->(:Item {name: 'Bowl2', archetype: 'bowl_of_stew', item_kind: 'food'})<-[:HAS_ITEM]-(o)""")
     deals.check(diner, "Marta", now=20.0)
     assert deals.load(diner, deal["id"])["status"] == "done"
     assert (_cash(diner, "Oskar"), _cash(diner, "Marta")) == (5, 4)
     assert _owner(diner, "Bowl2") == ["Oskar"]
-    assert todos.load(diner, "Marta") == []
+    assert todos.load(diner, "Marta") == [] and todos.load(diner, "Oskar") == [], "met elsewhere: nobody needs to come"
+
+
+def test_the_customer_comes_back_for_it_once_it_is_ready(diner):
+    """点完就走开了：做好了他的待办才轮到，回到店里当场交到手上，钱也付了。"""
+    import contract_types
+    import deals
+    import todos
+
+    def goes(who, where):
+        diner.run_query("MATCH (:Person {name: $w})-[r:LOCATED_AT]->() DELETE r", w=who)
+        diner.run_query("MATCH (p:Person {name: $w}), (l:Location {name: $l}) CREATE (p)-[:LOCATED_AT]->(l)", w=who, l=where)
+
+    diner.run_query("MATCH (:Item {name: 'Counter'})-[r:CONTAINS]->(:Item {name: 'Bowl1'}) DELETE r")
+    deal, _ = contract_types.place(diner, "Oskar", "Marta", contract_types.thing_goal("Oskar", "bowl_of_stew"), now=10.0)
+    goes("Oskar", "Square")
+    deals.check(diner, "Oskar", now=12.0)
+    assert todos.load(diner, "Oskar")[0].get("waiting")
+    diner.run_query("""MATCH (m:Person {name: 'Marta'})
+                       CREATE (m)-[:OWNS]->(:Item {name: 'Bowl2', archetype: 'bowl_of_stew', item_kind: 'food'})<-[:HAS_ITEM]-(m)""")
+    deals.check(diner, "Marta", now=20.0)
+    [come] = todos.load(diner, "Oskar")
+    assert not come.get("waiting") and come["goal"]["conditions"] == [
+        {"op": "person_at", "person": "Oskar", "location": "Diner"}]
+    assert (_cash(diner, "Oskar"), _cash(diner, "Marta")) == (5, 0)
+    goes("Oskar", "Diner")
+    notes = deals.check(diner, "Oskar", now=25.0)
+    assert any("Marta did what they promised" in n and "in return Oskar pays Marta 4 cash" in n for n in notes), notes
+    assert deals.load(diner, deal["id"])["status"] == "done"
+    assert (_cash(diner, "Oskar"), _cash(diner, "Marta")) == (5, 4) and _owner(diner, "Bowl2") == ["Oskar"]
+    assert todos.load(diner, "Marta") == [] and todos.load(diner, "Oskar") == []
+    assert deals.how_got(diner, "Oskar", "Bowl2") == (
+        "it is what you agreed with Marta (Oskar pays Marta 4 cash; Marta will see that Oskar has 1 bowl of stew). "
+        "Everyone has done their part: that deal is finished.")
 
 
 def test_called_off_the_held_money_goes_back(diner):

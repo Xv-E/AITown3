@@ -3144,6 +3144,17 @@ class GameLoop:
                 print(f"[TRIGGER] [{state.agent.name}] ({t.source}/{t.kind}) {t.text}")
         state.pending_triggers = sorted(queue.values(), key=lambda t: (-t.priority, -t.at))[:MAX_QUEUE]
 
+    def _how_got(self, name: str, item: str) -> str:
+        """手上多出来的这一件是哪笔约定换来的（deals.how_got）。"""
+        import deals
+
+        try:
+            return deals.how_got(self.world, name, item)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] how got {item}: {e}")
+            return ""
+
     def _scan_triggers(self, state: AgentState, alerts: List[Dict[str, Any]]) -> None:
         from routine import DAY_LENGTH_SECONDS, format_clock
         from triggers import SCAN_INTERVAL, Trigger, diff_triggers, observe
@@ -3165,7 +3176,8 @@ class GameLoop:
             alerts=alerts,
         )
         new = diff_triggers(
-            state.observation, obs, alerts=mine, slot=slot, clock=clock, sim_time=self.sim_time
+            state.observation, obs, alerts=mine, slot=slot, clock=clock, sim_time=self.sim_time,
+            got=lambda item: self._how_got(agent.name, item),
         )
         if not self._rule_based(state) and not self._is_player(state):
             # 快开工的班记进清单，叫她想一想（去不去、什么时候动身由她定）

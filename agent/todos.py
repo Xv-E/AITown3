@@ -1421,6 +1421,9 @@ def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str
     if todo.get("deal"):  # 约定里的一条：付该付的、轮到下一条，或者整笔作废（deals.py）
         import deals
 
+        if outcome == "kept":  # 说清是拿什么换的：花钱买来的不是人情
+            back = deals.in_return(world, str(todo["deal"]), who, str(todo["for"]))
+            what += f"; in return {back}" if back else ""
         notes += deals.on_settled(world, who, todo, outcome)
     from rulebook import happen
 

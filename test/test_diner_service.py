@@ -76,20 +76,37 @@ def test_why_she_cannot_order(diner):
     assert why(goal="[_{op: has_item, person: 'Oskar', item: 'kind:pie'}]") == "pie is not on the menu (menu: bowl_of_stew)"
 
 
-def test_only_a_dish_is_an_order(diner):
-    """跑出来的：Marta 答应给 Ren 钱和菜料，那笔一直没了结，Ren 整天"等上菜"，Marta 也不去招呼客人。"""
-    def yes(goal, facts):
-        return bool(ask(facts, "1", f"once({goal})"))
+def test_hungry_with_food_in_hand_he_eats_it(diner):
+    """跑出来的：Oskar 买了 8 碗炖菜，一碗没吃。答应给别人的那份不吃。"""
+    def first(who, facts):
+        got = ask(facts, "[A, T]", f"want('{who}', G), get_dict(source, G, diner), get_dict(goal, G, A), get_dict(target, G, T)")
+        return got
 
-    for kind in ("cash", "produce"):
-        facts = cafe() + owes("Ren", kind)
-        assert not yes("ordered('Ren')", facts) and not yes("serving('Marta')", facts), kind
-        assert "Oskar" in ask(facts, "C", "react('Marta', E), get_dict(target, E, C)"), kind
+    def bowl(who):
+        return node("Item", "Bowl1", item_kind="food", archetype="bowl_of_stew") + rel("HAS_ITEM", who, "Bowl1")
+
+    assert first("Oskar", cafe() + bowl("Oskar")) == [["Use item", "Bowl1"]], "eats, doesn't buy another"
+    assert first("Oskar", cafe(satiety=80) + bowl("Oskar")) == [], "not hungry"
+    hungry = [f for f in cafe(ordered=True) + bowl("Marta")] + node("Person", "Marta", satiety=20)
+    assert first("Marta", hungry) == [], "that one is Oskar's"
+
+
+def test_an_order_is_a_promise_like_any_other(diner):
+    """点了菜、别人许了菜：不再要一份，也不守着；欠着别的（钱、菜料）不耽误他饿了去吃，也不耽误店主招呼客人。"""
+    def wants(who, facts):
+        return [g.get("source") for g in ask(facts, "G", f"want('{who}', G)")]
+
+    def asked(facts):
+        return ask(facts, "C", "react('Marta', E), get_dict(goal, E, 'Take order'), get_dict(target, E, C)")
+
+    assert "diner" in wants("Oskar", cafe()) and asked(cafe()) == ["Oskar"]
     facts = cafe(ordered=True)
-    assert yes("ordered('Oskar')", facts) and yes("serving('Marta')", facts)
-    assert not yes("ordered('Ren')", facts), "someone else's order"
-    assert not ask(facts, "C", "react('Marta', E), get_dict(goal, E, 'Take order'), get_dict(target, E, C)")
-    assert not yes("ordered('Ren')", cafe() + owes("Ren", "bowl_of_stew", state="done")), "served"
+    assert wants("Oskar", facts) == [] and asked(facts) == [], "it's coming: neither asks again nor stands and waits"
+    for kind in ("cash", "produce"):
+        facts = cafe() + owes("Oskar", kind)
+        assert "diner" in wants("Oskar", facts) and asked(facts) == ["Oskar"], kind
+    assert asked(cafe() + owes("Ren", "bowl_of_stew")) == ["Oskar"], "someone else's order doesn't hold her up"
+    assert "diner" in wants("Oskar", cafe() + owes("Oskar", "bowl_of_stew", state="done")), "that one was served"
 
 
 # ---------------------------------------------------------------------
@@ -115,7 +132,8 @@ def test_the_order_goes_through_and_the_owner_is_paid(store):
     import deals
 
     deal, said = contract_types.order(None, "Oskar", "bowl_of_stew", now=100.0)
-    assert said == "Deal: Oskar pays Marta 4 cash; Marta will see that Oskar has 1 bowl of stew"
+    assert said == "Deal: Oskar pays Marta 4 cash; Marta will see that Oskar has 1 bowl of stew; " \
+                   "Marta will have 1 bowl of stew ready at Diner, then Oskar will come to Diner for it"
     assert deal["deadline"] == 125.0, "the diner's patience"
     assert store.cash == {"Oskar": 1, "Marta": 0, "Ren": 0}, "the money is held"
     assert contract_types.just_made("Oskar") == deal["id"]

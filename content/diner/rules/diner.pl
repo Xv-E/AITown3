@@ -10,9 +10,9 @@
 %   客人自己     饿了想要手上有一碗（want：Achieve）；规划器里点菜是成交 + "等它办成"两步（plan_contract），
 %                用到菜的步骤排在等的后面
 %   大模型客人   处境里看得到菜单，自己选目标 Order（args=[菜名]）
-%   店主问       店里有饿着、还没点的客人，店主手上没事就过去问（react：talk）；
+%   店主问       店里有饿着、还没人答应给他菜的客人，店主手上没事就过去问（react：talk）；
 %                问完客人照自己的口味选一样（pick_dish：买得起的里最便宜的），成交（after(converse(...))）
-% 客人：饿了、店开着就想要一碗；单子没了结就在店里待着等，拿到吃的饿了自然会吃。
+% 客人：饿了、店开着就想要一碗；点完不用守着，照常办自己的事；菜做好了回店里来取（双方各有一条待办，deals.both_sides）。拿到吃的饿了自然会吃。
 %   等太久（deal_patience：店主接的单两个游戏小时）菜还没上，客人就不等了：撤单（contracts.pl 的 tick），钱退回。
 % =====================================================================
 
@@ -38,14 +38,8 @@ cash(P, N) :- aggregate_all(sum(K), ( rel('HAS_ITEM', P, I), prop(I, item_kind, 
 diner_place(L) :- node('Item', I), prop(I, item_kind, diner_counter), once(rel('LOCATED_AT', I, L)).
 open_diner(L) :- diner_place(L), owner(O), location(O, L), !.
 
-% 他在店里还有一单没了结（他是委托人、店主接的约定，还开着，说好给他的是菜单上的东西）。
-% 店主答应的别的事（给他钱、给他菜料）不是点菜：他不用等，店主也不是在上菜
-ordered(C) :- owner(O), dish_order(C, O), !.
-dish_order(C, O) :-
-    node('Contract', R), prop(R, kind, deal), prop(R, status, open), prop(R, to, O), prop(R, from, C),
-    prop(R, data, Raw), atom(Raw), catch(atom_json_dict(Raw, D, []), _, fail), get_dict(terms, D, Ts),
-    member(T, Ts), get_dict(state, T, S0), atom_string(S, S0), S == open, get_dict(conditions, T, Gs), get_dict(for, T, C0), atom_string(C, C0),
-    member(G, Gs), get_dict(item, G, I0), atom_string(I, I0), dish(Dish, _), atom_concat('kind:', Dish, I).
+% 有人答应给他一道菜了（点的、别人许的都一样，base 的 promises.pl）：不用再要一份
+fed_soon(C) :- promised_thing(C, _, kind(K)), dish(K, _), !.
 
 dish_goal(C, Dish, [_{op: has_item, person: C, item: KI}]) :- atom_concat('kind:', Dish, KI).
 
@@ -58,7 +52,7 @@ cannot_contract(C, O, G, Why) :-
     owner(O), one_want(G, C, kind(Dish), _), \+ dish(Dish, _),
     findall(D, dish(D, _), Ds), atomic_list_concat(Ds, ', ', M),
     format(atom(Why), "~w is not on the menu (menu: ~w)", [Dish, M]).
-plan_contract(C, C, O, G) :- owner(O), C \== O, \+ ordered(C), dish(Dish, _), dish_goal(C, Dish, G).
+plan_contract(C, C, O, G) :- owner(O), C \== O, \+ fed_soon(C), dish(Dish, _), dish_goal(C, Dish, G).
 
 % 客人自己的口味：买得起的里最便宜的
 pick_dish(C, Dish) :-
@@ -71,17 +65,14 @@ pick_dish(C, Dish) :-
 hungry_guest(C, L) :-
     node('Person', C), \+ player(C), living(C), \+ owner(C), location(C, L), peckish(C), \+ holds_food(C).
 
-% 店主手上还有没上的菜（接了、还开着的单）：先上菜，再去问下一位
-serving(W) :- dish_order(_, W), !.
-
 react(W, _{goal: 'Take order', target: C, why: "a customer is waiting to order", text: Text, source: work,
            plan: [[converse, [W, C, L]]]}) :-
-    owner(W), \+ busy_since(W, _), \+ player(W), \+ serving(W), location(W, L), diner_place(L),
-    findall(S-C0, ( hungry_guest(C0, L), \+ ordered(C0), prop(C0, satiety, S) ), Gs), msort(Gs, [_-C|_]), !,  % 最饿的先问
+    owner(W), \+ busy_since(W, _), \+ player(W), location(W, L), diner_place(L),
+    findall(S-C0, ( hungry_guest(C0, L), \+ fed_soon(C0), prop(C0, satiety, S) ), Gs), msort(Gs, [_-C|_]), !,  % 最饿的先问
     format(atom(Text), "Goes over to take ~w's order", [C]).
 
 after(converse(W, C, L), _{op: extend, name: make_deal, client: C, contractor: W, goal: G, at: T}) :-
-    owner(W), hungry_guest(C, L), \+ ordered(C),
+    owner(W), hungry_guest(C, L), \+ fed_soon(C),
     pick_dish(C, Dish), dish_goal(C, Dish, G), now(T).
 
 % ---------------------------------------------------------------------
@@ -91,17 +82,19 @@ after(converse(W, C, L), _{op: extend, name: make_deal, client: C, contractor: W
 % 饿了、店开着：想要手上有一碗（买得起的里挑一样）。怎么得到由规划器找：柜台有现成的当场买，
 % 没有就走过去点（成交 → 等菜上来），自己做得了又不想花钱也可以自己做
 want(C, _{goal: 'Achieve', conditions: G, target: '', reason: R, priority: 0.65, source: diner}) :-
-    node('Person', C), \+ player(C), living(C), \+ owner(C), \+ ordered(C), peckish(C), \+ holds_food(C),
+    node('Person', C), \+ player(C), living(C), \+ owner(C), \+ fed_soon(C), peckish(C), \+ holds_food(C),
     open_diner(L), pick_dish(C, Dish), dish_goal(C, Dish, G),
     format(atom(R), "hungry: get a ~w at ~w", [Dish, L]).
-want(C, _{goal: 'Perform action', target: wait, at_location: L, reason: "waiting for my order", priority: 0.8,
-          source: diner}) :-
-    node('Person', C), \+ player(C), ordered(C), location(C, L), open_diner(L).
+% 饿了、手上就有自己吃的：先吃手上的（答应给别人的那份不动）
+want(C, _{goal: 'Use item', target: I, reason: R, priority: 0.66, source: diner}) :-
+    node('Person', C), \+ player(C), living(C), peckish(C),
+    once(( rel('HAS_ITEM', C, I), prop(I, item_kind, food), his(C, I), \+ ( promised_thing(_, C, kind(K)), trade_kind(I, K) ) )),
+    format(atom(R), "hungry: eat the ~w in hand", [I]).
 
 context(C, T) :-
     \+ owner(C), open_diner(L), ( location(C, L) ; peckish(C) ), !,
     findall(X, ( dish(D, P), format(atom(X), "~w (~w cash)", [D, P]) ), Xs), atomic_list_concat(Xs, ', ', M),
-    (   ordered(C) -> format(atom(T), "You have an order on the way at ~w.", [L])
+    (   fed_soon(C) -> format(atom(T), "The menu at ~w: ~w. You already have a meal coming.", [L, M])
     ;   format(atom(T), "Menu at ~w: ~w. To order there, choose goal Order with args [dish]; you pay up front and get the money back if it never comes.",
                [L, M])
     ).

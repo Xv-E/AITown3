@@ -442,6 +442,8 @@ def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
                             deadline=now + contract_types.patience(world, helper))
     if deal:
         contract_types.hand_now(world, deal, now=now)
+        here = world.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l", n=client) or []
+        deals.both_sides(world, deals.load(world, deal["id"]) or deal, str(here[0].get("l") or "") if here else "", now=now)
     return "" if deal else said
 
 
