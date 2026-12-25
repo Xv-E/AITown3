@@ -1164,6 +1164,23 @@ def facts_of(world: Any, me: str, *, kind: Optional[str] = None, names: Optional
     return [dict(r) for r in rows if r.get("name")]
 
 
+def known_about(world: Any, me: str, name: str) -> List[str]:
+    """me 知道的、跟 name（人、东西、地方）有关的事、做法、配方，还有它在哪（"@place"）。"""
+    import leads
+
+    rows = world.run_query(
+        """
+        MATCH (:Person {name: $me})-[:KNOWS]->(k) WHERE (k:Fact AND (any(m IN coalesce(k.mentions, []) WHERE m ENDS WITH ':' + $x)
+            OR EXISTS { MATCH (k)-[:TELLS]->(:Method)-[:CHANGES|REQUIRES]->({name: $x}) }))
+            OR (k:Method AND EXISTS { MATCH (k)-[:CHANGES|REQUIRES]->({name: $x}) })
+            OR (k:Recipe AND EXISTS { MATCH (i:Item {name: $x}) WHERE toLower(k.makes) IN
+                [toLower(coalesce(i.archetype, '')), toLower(coalesce(i.item_kind, ''))] })
+        RETURN DISTINCT k.name AS n ORDER BY n
+        """, me=me, x=name) or []
+    at = leads.place_of(world, me, name) or {}
+    return [str(r["n"]) for r in rows] + (["@place"] if at.get("known") and (at.get("loc") or at.get("holder")) else [])
+
+
 def knows_fact(world: Any, me: str, fact: str) -> bool:
     if not me or not fact:
         return False

@@ -21,6 +21,7 @@ to_internal 把它换成规划器、待办、规则认的老写法（Go to locat
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -229,6 +230,20 @@ def said_as(term: Any) -> str:
     return SAID_AS.get(str(term or ""), str(term or ""))
 
 
+def _condition_text(c: Dict[str, Any]) -> str:
+    op, thing = c.get("op"), str(c.get("item") or "").removeprefix("kind:")
+    if op == "has_item":
+        n, to = int(c.get("count") or 1), str(c.get("person") or "")
+        return f"Get {f'{n} ' if n > 1 else ''}{thing}" + (f" for {to}" if to not in ("", "@self") else "")
+    if op == "knows_about":
+        return f"Find out about {c.get('about')}"
+    if op == "item_at":
+        return f"Bring {thing} to {c.get('location')}"
+    if op == "prop_eq":
+        return f"Make {c.get('entity')} {c.get('prop')} = {json.dumps(c.get('value'), ensure_ascii=False)}"
+    return "Get"
+
+
 def phrase(goal: Dict[str, Any]) -> str:
     """一个老写法的目标，用决策目标的词说出来（Fulfil request Keeper [stew] → Get stew for Keeper）。"""
     term = str(goal.get("goal") or goal.get("final_goal") or "?")
@@ -242,6 +257,8 @@ def phrase(goal: Dict[str, Any]) -> str:
         import asking
 
         return f"ask {goal['ask_from']} for help with {asking.subject(goal['conditions'][0])}"
+    if term == ACHIEVE and not target and goal.get("conditions"):
+        return "; ".join(_condition_text(c) for c in goal["conditions"])
     if term == "Interact with" and goal.get("interact_action"):
         return f"Do {goal['interact_action']} {target}"
     out = said_as(term) + (f" {target}" if target else "")

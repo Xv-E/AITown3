@@ -521,6 +521,21 @@ def _node_leads(world: "Neo4jWorld", character: str, name: str) -> List[Dict[str
         return []
 
 
+def _plan_to_know(world: "Neo4jWorld", character: str, cond: Dict[str, Any], *, engines: Any, buf: Dict[str, str]) -> PlanResult:
+    """想多知道一点 cond["about"]：写着字的就去读；别的排不出步骤，缺口里给去问谁、去哪看、有什么没读。"""
+    from graph_ops import check_condition
+    from knowledge import writings
+
+    about = str(cond["about"])
+    if check_condition(world, dict(cond, person=character), {})[0]:
+        return PlanResult(success=True, plan=[], engine="satisfied")
+    if (writings(world, character, [about]).get(about) or {}).get("unread"):
+        return _plan_for_goal_impl(world, character, {"goal": "Perform action", "target_entity": "read", "args": [about]},
+                                   engines=engines, pddl_buf=buf)
+    return PlanResult(success=False, error=f"nothing new about {about} yet",
+                      gaps=_with_unread(world, character, _node_leads(world, character, about)))
+
+
 def _never_heard_of(world: "Neo4jWorld", character: str, place: str) -> bool:
     try:
         import leads
@@ -1891,6 +1906,8 @@ def _plan_for_goal_impl(
         conditions = goal_data.get("conditions") or []
         if not conditions:
             return PlanResult(success=False, error="Achieve requires conditions")
+        if conditions[0].get("op") == "knows_about":
+            return _plan_to_know(world, character, conditions[0], engines=engines, buf=buf)
         if goal_data.get("ask_from"):
             import asking
 

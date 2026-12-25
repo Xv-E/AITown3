@@ -320,6 +320,16 @@ def _check_condition(world, cond: Dict[str, Any], ctx: Dict[str, str]) -> Tuple[
                 return True, "ok"
             return False, f"{person} hasn't learned how to do that yet"
 
+        if op == "knows_about":
+            # 弄清楚一样东西：上面写着字的读过了；别的，比 had（定下目标时知道的几件）多知道一点
+            from knowledge import known_about, writings
+
+            person, about = str(resolve_token(cond["person"], ctx)), str(resolve_token(cond["about"], ctx))
+            text = writings(world, person, [about]).get(about)
+            if not text["unread"] if text else len(known_about(world, person, about)) > int(cond.get("had") or 0):
+                return True, "ok"
+            return False, f"{person} has learnt nothing new about {about}"
+
         if op == "teaches":
             # 这件东西带着知识（书、信、地图……）；给了 person 就要有这人还没学到的
             from knowledge import facts_of, news_for, teaches

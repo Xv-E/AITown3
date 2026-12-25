@@ -365,6 +365,8 @@ class GameLoop:
         # 预生成的对话：发起人 -> {"key": converse 参数, "future", "t0": 提交时刻, "timed_out"}
         # （不挂在 PendingAction 上：存档会 asdict 它，Future 拷不了）
         self._talk_pool: Optional[ThreadPoolExecutor] = None
+        self._ambition_pool: Optional[ThreadPoolExecutor] = None  # 大模型在想大目标的（ambition.py）
+        self._ambitions: Dict[str, Future] = {}
         self._talk_prefetch: Dict[str, Dict[str, Any]] = {}
         # 每拍回调（例如任务线进度）：对象实现 on_tick(loop)；出错只记日志，不影响模拟
         self.hooks: List[Any] = []
@@ -588,6 +590,41 @@ class GameLoop:
         if getattr(res, "goal_data", None) is not None:
             res.goal_data = dict(res.goal_data, todo_key=it["key"])  # 替清单上那条办（托人、补的一步都挂在它下面）
         return res
+
+    def _big_goal(self, state: AgentState, triggers: List[Any]) -> None:
+        """规则 + 大模型说话那档：大目标和阶段由大模型想（ambition.py，在后台），想好了放上清单，照样由规则去办。"""
+        import ambition
+
+        name = state.agent.name
+        if not ambition.enabled(name):
+            return
+        try:
+            said = ambition.advance(self.world, name, now=self.sim_time)
+            if said:
+                self._log(state, "intent", said)
+            future = self._ambitions.get(name)
+            if future is None:
+                why = ambition.due(self.world, name, now=self.sim_time,
+                                   events=[t.text for t in triggers if t.kind in ambition.EVENTS])
+                if not why:
+                    return
+                from llm_router import primary_available
+
+                if not primary_available():
+                    return
+                if self._ambition_pool is None:
+                    self._ambition_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="npc-ambition")
+                self._ambitions[name] = self._ambition_pool.submit(
+                    ambition.think, self.world, name, why, engines=self.plan_engines)
+            elif future.done():
+                del self._ambitions[name]
+                got = future.result()
+                if ambition.adopt(self.world, name, got, now=self.sim_time):
+                    self._log(state, "intent", f"New goal: {got['want']}", reason=got["why"],
+                              stages=[ambition.text(s) for s in got["stages"]])
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] ambition {name}: {e}")
 
     def _remind_aside(self, state: AgentState) -> None:
         """先放下的事有了相关的由头（人到了那里、知道了哪里有它缺的东西）：提醒一句，捡不捡由她定。"""
@@ -2186,6 +2223,10 @@ class GameLoop:
         if self._talk_pool is not None:
             self._talk_pool.shutdown(wait=False)
             self._talk_pool = None
+        if self._ambition_pool is not None:
+            self._ambition_pool.shutdown(wait=False, cancel_futures=True)
+            self._ambition_pool = None
+            self._ambitions.clear()
 
     def run(self, max_turns: Optional[int] = None) -> Dict[str, Any]:
         limit = max_turns if max_turns is not None else self.max_turns
@@ -4360,6 +4401,8 @@ class GameLoop:
         has_routine = self._has_routine(state)
         # 先前卡住的打算：线索找到了（现在规划得出来）就接着做，这一拍不用再问大模型
         resumed = None
+        if self.mode == "voice" and not routine_only and not self._is_player(state):
+            self._big_goal(state, triggers)
         if not routine_only and not in_plan and not self._is_player(state):
             resumed = self._resume_intent(state)
         # 不用大模型的：自己清单上有卡着的事，先顺着线索想办法；一条路都走不了才随便找事做
