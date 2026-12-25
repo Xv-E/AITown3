@@ -163,6 +163,10 @@ def text_of(m: Dict[str, Any], now: float) -> str:
         cells = [_w("refuse"), _why(m["why"])]
     elif act == "say":
         cells = [_w("say"), _t(m["topic"])]
+    elif act == "offer":
+        cells = [_w("offer"), about, _pair("price", str(m["price"]))]
+    elif act in ("noted", "thanks"):
+        cells = [_w(act)]
     elif act == "unclear":
         cells = [_w("unclear")]
     else:

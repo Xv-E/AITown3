@@ -9,6 +9,7 @@
                           加起来就是这个人还有多挂在心上（on_mind），提示词按它挑人，淡了的就不提了
       t__<kind>__<role>   最后一次的模拟时间
       label               总结时给的称呼（没总结过是 ""，读的时候按来往种类挑一个，见 plain_label/3）
+      called              规则拿主意、大模型只管写的时候它给的称呼：只给人看，规则判断（秘密说不说）看 label
       first_at / last_at  第一次 / 最近一次来往
   (:Dossier {id, owner, about, summary, key_events, recent, updated_at})   提示词读的文字
       summary      一小段：他对我来说是谁、我现在怎么看他
@@ -21,7 +22,7 @@ role：to_me（他对我做的）| by_me（我对他做的）| seen（我看见�
 记：规则的 interact 效果（graph_ops）或代码直接 record()。玩家不记（玩家的看法由玩家自己定）。
 遗忘：流水攒到 SUMMARY_EVERY 条、一段对话结束（flush）、或关键的事（key：偷、打、失约……）时总结一次：
 大模型读旧总结 + 关键事件 + 统计 + 流水，重写总结、挑出还算关键的事、给称呼，流水清空。
-没挑进去的小事就忘了，只在统计里留个数。没有大模型（规则模式 / 没配置）时用模板拼，不调模型。
+没挑进去的小事就忘了，只在统计里留个数。没有大模型（规则档 / 没配置）时用模板拼，不调模型。
 """
 
 from __future__ import annotations
@@ -42,14 +43,16 @@ SUMMARY_WORDS = 70
 LABEL_CHARS = 60       # 称呼最长这么多字符
 LLM_TIMEOUT = 20.0
 
-_settings = {"use_llm": os.environ.get("AITOWN3_DOSSIER_LLM", "1") != "0"}
+_settings = {"use_llm": os.environ.get("AITOWN3_DOSSIER_LLM", "1") != "0", "names": True}
 _pool: Optional[ThreadPoolExecutor] = None
 _pending: set = set()
 _lock = threading.Lock()
 
 
-def configure(*, use_llm: Optional[bool] = None) -> None:
-    """游戏循环按规则模式开关大模型总结（force_mock 时不调模型）。"""
+def configure(*, use_llm: Optional[bool] = None, names: bool = True) -> None:
+    """游戏循环按决策模式开关大模型总结（规则档不调模型）。
+    names=False（规则 + 大模型说话）：大模型给的称呼只写进 called 给人看，规则不拿它判断。"""
+    _settings["names"] = bool(names)
     if use_llm is not None:
         _settings["use_llm"] = bool(use_llm) and os.environ.get("AITOWN3_DOSSIER_LLM", "1") != "0"
 
@@ -254,12 +257,13 @@ def seed(world, owner: str, about: str, *, summary: str = "", amount: float = 0.
         set_label(world, owner, about, label)
 
 
-def set_label(world, owner: str, about: str, label: str) -> None:
-    """写下 owner 怎么称呼 about（档案已经有了才写）。"""
+def set_label(world, owner: str, about: str, label: str, *, shown_only: bool = False) -> None:
+    """写下 owner 怎么称呼 about（档案已经有了才写）。shown_only：只给人看的那个（called）。"""
     label = clean_label(label)
     if label:
         world.run_query(
-            "MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) SET r.label = $w", a=owner, b=about, w=label,
+            "MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) "
+            + ("SET r.called = $w" if shown_only else "SET r.label = $w REMOVE r.called"), a=owner, b=about, w=label,
         )
 
 
@@ -301,7 +305,8 @@ def read(world, owner: str, about: str) -> Dict[str, Any]:
         "summary": str(d.get("summary") or ""),
         "key_events": _loads(d.get("key_events")),
         "recent": _loads(d.get("recent")),
-        "label": clean_label(r.get("label")) or plain_label(counts_of(r)),
+        "label": clean_label(r.get("called")) or clean_label(r.get("label")) or plain_label(counts_of(r)),
+        "bond": clean_label(r.get("label")) or plain_label(counts_of(r)),  # 规则判断用的
         "counts": [{"kind": k, "role": ro, "n": n, "text": _phrase(k, ro)} for k, ro, n in counts_of(r)
                    if _phrase(k, ro)],
         "on_mind": on_mind(r, _now(world)),
@@ -464,7 +469,9 @@ def _run(world, owner: str, about: str, lines: Optional[List[Dict[str, str]]]) -
         d = read(world, owner, about)
         if not d:
             return
+        shown_only = not _settings["names"]
         result = _llm_result(world, owner, about, d, lines) or _template_result(world, owner, about, d)
+        result["shown_only"] = shown_only
         _apply(world, owner, about, result, upto=len(d["recent"]))
     except Exception as e:  # noqa: BLE001
         logger.warning("dossier summary %s -> %s failed: %s", owner, about, e)
@@ -490,7 +497,7 @@ def _apply(world, owner: str, about: str, result: Dict[str, Any], *, upto: Optio
         k=_dumps(keys), r=_dumps(left), now=_now(world),
     )
     if result.get("label"):
-        set_label(world, owner, about, str(result["label"]))
+        set_label(world, owner, about, str(result["label"]), shown_only=bool(result.get("shown_only")))
 
 
 def _template_summary(about: str, d: Dict[str, Any]) -> str:

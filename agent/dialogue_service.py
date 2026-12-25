@@ -2135,7 +2135,8 @@ def generate_talk_dialogue(
             return None
         try:
             out = talk_tags.dialogue(world, speaker_a, speaker_b, location, loop=loop, listener_speaks=listener_speaks,
-                                     player_message=msg, use_llm=use_llm, raw=talk == decision_mode.TAGS)
+                                     player_message=msg, use_llm=use_llm, raw=talk == decision_mode.TAGS,
+                                     history=history)
         except Exception:  # noqa: BLE001
             logger.warning("tagged talk failed", exc_info=True)
             return None
@@ -2170,8 +2171,8 @@ def generate_talk_dialogue(
     except Exception:
         available = True
 
-    # 标签定内容的：大模型只换说法。跟玩家聊总是大模型自由说；没有模型就用标签答
-    if not available or (not msg and listener_speaks and talk != decision_mode.FREE):
+    # 标签定内容的：大模型只换说法，跟玩家聊还负责听懂他打的字（player_talk.py）。没有模型就用标签答
+    if not available or talk == decision_mode.REWORDED or (not msg and listener_speaks and talk != decision_mode.FREE):
         tagged = by_tags(available and talk == decision_mode.REWORDED)
         if tagged is not None:
             return tagged

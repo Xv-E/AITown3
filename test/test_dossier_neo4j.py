@@ -77,3 +77,39 @@ def test_a_summary_that_forgets_the_key_events_keeps_them(town, monkeypatch):
     d = dossier.read(town, "Ada", "Bo")
     assert d["label"] == "a thief" and d["summary"] == "Bo robbed you."
     assert [e["text"] for e in d["key_events"]] == ["took my knife"]
+
+
+def test_when_rules_decide_what_the_model_calls_someone_is_only_for_show(town, monkeypatch):
+    import llm_router
+    import talk_tags
+
+    monkeypatch.setattr(dossier, "_llm_on", lambda: True)
+    monkeypatch.setattr(llm_router, "invoke_primary", lambda *a, **k:
+                        '{"label": "an old friend", "summary": "Bo is good company.", "key_events": []}')
+    secret = {"about": "Hideout", "text": "It is in the cellar.", "level": 1, "faction": ""}
+    dossier.configure(use_llm=True, names=False)
+    dossier.record(town, "Ada", "Bo", "talk", "with")
+    dossier.wait_idle()
+    dossier.summarize(town, "Ada", "Bo", sync=True)
+    d = dossier.read(town, "Ada", "Bo")
+    assert (d["label"], d["summary"]) == ("an old friend", "Bo is good company.")
+    assert "friend" not in d["bond"] and not talk_tags.confides(town, "Ada", "Bo", secret)
+    dossier.configure(use_llm=True)  # 大模型拿主意的那档：它说是朋友就是朋友
+    dossier.summarize(town, "Ada", "Bo", sync=True)
+    assert dossier.read(town, "Ada", "Bo")["bond"] == "an old friend"
+    assert talk_tags.confides(town, "Ada", "Bo", secret)
+
+
+@pytest.mark.parametrize("mode, want", [("rules", (False, True)), ("voice", (True, False)), ("llm", (True, True))])
+def test_who_writes_the_notes_in_each_mode(monkeypatch, mode, want):
+    from game_loop import GameLoop
+
+    seen = []
+    monkeypatch.setattr(dossier, "configure", lambda *, use_llm, names: seen.append((use_llm, names or not use_llm)))
+    loop = GameLoop.__new__(GameLoop)
+    loop.mode = mode
+    try:
+        loop._tick(1.0, auto_plan=False, characters=None, instant=False, include_player=False, max_decisions_per_tick=None)
+    except Exception:  # noqa: BLE001  （没有世界：只看它一开头怎么设）
+        pass
+    assert seen == [want]

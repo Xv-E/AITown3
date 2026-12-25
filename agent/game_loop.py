@@ -1974,10 +1974,10 @@ class GameLoop:
         include_player: bool,
         max_decisions_per_tick: Optional[int],
     ) -> Dict[str, Any]:
-        try:  # 关系档案的总结：规则模式不调大模型
+        try:  # 关系档案的总结：规则档不调大模型；规则 + 大模型说话那档由它写，但规则不看它给的称呼
             import dossier
 
-            dossier.configure(use_llm=not self.force_mock)
+            dossier.configure(use_llm=self.mode != "rules", names=self.mode == "llm")
         except Exception:  # noqa: BLE001
             pass
         # 时间停住：玩家正在和人聊天，或钩子要停（比如一局里的对决：等玩家做选择）

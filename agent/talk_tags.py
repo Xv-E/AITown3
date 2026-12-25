@@ -11,6 +11,7 @@
   plan     正要去 node 弄 about（n 件）            yield   那点不够两个人分：让给你
   request  托你弄（goal）；要的是你自己的东西就是买（buy），当场付钱交货                          agree / refuse（why）
   greet    没有要紧的话
+  offer    报价：要这么多钱，玩家说好才成交    decline / noted / thanks   不要 / 记下了 / 多谢（player_talk.py，只跟玩家说话时有）
 
 compose() 只读：从两人的记忆、手上的计划、来说的话题里挑；render() 写成台词：规则模式直接摆标签
 （talk_raw.py，不造句），要给大模型换说法的写成固定句式（line_of）；
@@ -252,7 +253,7 @@ def confides(world: Any, by: str, to: str, fact: Msg) -> bool:
     if can_reveal_clue(Clue("fact", fact["about"], fact["text"], fact["level"]),
                        secret_policy=str(rows[0]["s"] if rows else "") or "share_gossip"):
         return True
-    label = str((dossier.read(world, by, to) or {}).get("label") or "")
+    label = str((dossier.read(world, by, to) or {}).get("bond") or "")
     return bool((CLOSE if fact["level"] <= 1 else KIN).search(label))
 
 
@@ -677,6 +678,12 @@ def line_of(m: Msg, now: float) -> str:
         return f"I can't help with that: {m['why']}."
     if act == "say":
         return f"I came to talk to you about this: {m['topic']}"
+    if act == "offer":
+        return f"{about[:1].upper()}{about[1:]} will cost you {m['price']} cash. Do you want it?"
+    if act == "noted":
+        return "All right, I'll keep that in mind."
+    if act == "thanks":
+        return "Thank you."
     if act == "unclear":
         return "I'm not sure what you are asking about. Name a thing, a person or a place."
     return f"Hello to you too, {m['to']}." if m.get("back") else f"Hello, {m['to']}."
@@ -743,24 +750,38 @@ def translate(world: Any, lines: List[Dict[str, str]]) -> List[Dict[str, str]]:
 # ---------- 整段对话 ----------
 
 def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, listener_speaks: bool = True,
-             player_message: str = "", use_llm: bool = False, raw: bool = False) -> Dict[str, Any]:
+             player_message: str = "", use_llm: bool = False, raw: bool = False,
+             history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
     """同 dialogue_service.generate_talk_dialogue 的返回：只生成，不写世界。"""
     from combat import now as world_now
 
     now = float(loop.sim_time) if loop is not None else world_now(world)
-    if player_message:
+    if player_message and use_llm:
+        import player_talk
+
+        msgs = player_talk.reply(world, a, b, player_message, history, now=now)
+    elif player_message:
         msgs = answer_player(world, a, b, player_message)
     else:
         plans = {n: got for n in (a, b) if loop is not None and (got := loop.talk_plan(n)) is not None}
         msgs = compose(world, a, b, location, now=now, plans=plans, listener_speaks=listener_speaks)
-    lines = render(msgs, now, raw=raw)
+    spoken = [m for m in msgs if not player_message or m["by"] != a]  # 玩家的话是他自己打的，不用替他说
+    lines = render(spoken, now, raw=raw)
     if use_llm:
-        lines = translate(world, lines)
+        import game_lang
+
+        plain, lines = lines, translate(world, lines)
+        if game_lang.current() != "en":  # 没换成的那句：固定句式只有英文，摆标签（有译文）
+            raw = True
+            lines = [r if ln == p else ln for ln, p, r in zip(lines, plain, render(spoken, now, raw=True))]
     if player_message:
         lines = [{"speaker": a, "text": player_message}] + lines
     return {"summary": f"{a} and {b} talked at {location}", "lines": lines, "source": SOURCE, "tags": msgs,
             "tags_t": now, "raw": raw, "player_message": player_message or next((x["text"] for x in lines if x["speaker"] == a), ""),
-            "utterance_source": "provided" if player_message else SOURCE}
+            "utterance_source": "provided" if player_message else SOURCE,
+            # 有大模型听得懂回话时，跟玩家说的话才有下文
+            **({"player": a if player_message else b} if use_llm and (player_message or not listener_speaks) else {}),
+            **({"awaiting_reply": bool(lines)} if use_llm and not listener_speaks else {})}
 
 
 def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
@@ -782,12 +803,18 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
             why = _strike(world, m, now=now, memory=memory)
             if why:  # 说了答应、当场却没成（钱不够、东西刚没了）：改口，谁都不会干等
                 dlg["no_deal"] = why
+                if m["by"] == dlg.get("player"):  # 不替玩家说话：由对方说没成
+                    m = {**m, "by": m["to"], "to": m["by"]}
                 dlg["lines"] = list(dlg.get("lines") or []) + \
                     render([{**m, "act": "refuse", "why": why}], now, raw=bool(dlg.get("raw")))
         if notes:
             learned.setdefault(to, []).extend(notes)
     if learned:
         dlg["knowledge_gained"] = learned
+    if dlg.get("player"):
+        import player_talk
+
+        player_talk.settle(world, dlg.get("tags") or [], dlg["player"], now=now)
 
 
 def bare_ahead(world: Any, who: str, steps: Iterable[Any], here: str) -> Tuple[str, str]:

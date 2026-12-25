@@ -813,12 +813,17 @@ async def api_execute(req: ExecuteActionRequest):
                 msg = (req.message or "").strip()
                 # 玩家在聊：对方站着等，别聊到一半走掉
                 get_world_simulator().chat(b, a)
+                import decision_mode as dm
+
+                # 规则 + 大模型说话：听懂、说话归大模型，怎么答归规则。别的档照旧（有模型就自由聊）
+                talk = dm.talk_style(dm.VOICE) if _sim_mode() == dm.VOICE else ""
 
                 def _talk():
                     return handle_talk_dialogue(
                         world, a, b, loc,
                         memory=mem,
                         force_mock=False,
+                        talk=talk,
                         player_message=msg,
                         history=list(req.history or []),
                         # 开了工具的 NPC（npc_tools）能查自己的日志、把东西递给你

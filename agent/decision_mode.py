@@ -1,7 +1,9 @@
 """谁替 NPC 拿主意：一个开关，三档。
 
   rules  规则拿主意，说话用固定句式；一个模型都不调
-  voice  规则拿主意，大模型只把说好的话换成各人的口吻（talk_tags.translate），改不了事实
+  voice  规则拿主意，大模型只把说好的话换成各人的口吻（talk_tags.translate），改不了事实；
+         跟玩家聊也一样，先由它把玩家打的字翻成标签（player_talk.py），不闲聊；
+         关系档案的总结也由它写，规则不看它给的称呼（dossier.py）
   llm    大模型拿主意：办哪件事、卡住了走哪条路、说什么、答不答应
 
 GameLoop.mode 就是这一档，模拟跑着也能换。换的只是主意，下面这些只在 rules / voice 里替 NPC 定：
