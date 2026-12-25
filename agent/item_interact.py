@@ -247,6 +247,8 @@ def ephemeral_action_goal_candidates(
             label = getattr(a, "label", None) or (a.get("label") if isinstance(a, dict) else "") or aid
             if not aid:
                 continue
+            if any(e.get("op") == "set_prop" and e.get("prop") == "locked" for e in getattr(a, "effects", None) or []):
+                continue  # 开锁、上锁的机关：要过那扇门的人才去动，不当随手的事做
             pri, tags = _score_ephemeral_action(
                 aid=str(aid),
                 label=str(label),

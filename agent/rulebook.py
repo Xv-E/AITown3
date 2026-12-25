@@ -192,16 +192,20 @@ _parts_memo: Dict[Any, Tuple[Any, List[str]]] = {}
 # 只碰到范围外一头的边照读（谁拥有她看得到的东西）；别的标签（约定、阵营……）照旧整个读
 SCOPED_LABELS = ("Person", "Item", "Location")
 _scope: "contextvars.ContextVar[Optional[frozenset]]" = contextvars.ContextVar("rule_scope", default=None)
+_placed: "contextvars.ContextVar[Dict[str, Optional[str]]]" = contextvars.ContextVar("rule_placed", default={})
 
 
 @contextlib.contextmanager
-def scoped(names: Optional[Iterable[str]]):
-    """这段里的 ask 只看 names 这些人、东西、地点（None：照旧整个世界）。"""
+def scoped(names: Optional[Iterable[str]], at: Optional[Dict[str, Optional[str]]] = None):
+    """这段里的 ask 只看 names 这些人、东西、地点（None：照旧整个世界）。
+    at：这些人当他在哪（规划的人以为的；None = 不知道他在哪），不看实际的地方。"""
     token = _scope.set(frozenset(names) if names is not None else None)
+    placed = _placed.set(dict(at or {}))
     try:
         yield
     finally:
         _scope.reset(token)
+        _placed.reset(placed)
 
 
 def world_facts(world, files: Tuple[str, ...], *, at: Optional[float] = None,
@@ -301,6 +305,11 @@ def _scoped_facts(world, labels: List[str], partial: Dict[str, List[str]], rels,
         facts += _label_facts(world, lab, labels, names if lab in SCOPED_LABELS else None)
     for t, to in rels:
         facts += _rel_facts(world, t, to, names)
+    placed = _placed.get()
+    if placed and any(t == "LOCATED_AT" for t, _ in rels):
+        moved = tuple(f"g_rel({atom('LOCATED_AT')}, {atom(p)}, " for p in placed)
+        facts = [f for f in facts if not f.startswith(moved)]
+        facts += [f"g_rel({atom('LOCATED_AT')}, {atom(p)}, {atom(loc)}, [])" for p, loc in placed.items() if loc]
     return facts
 
 

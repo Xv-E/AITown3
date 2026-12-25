@@ -262,6 +262,18 @@ def _camp() -> Snapshot:
     return snap
 
 
+def test_eating_never_counts_as_a_step_towards_picking_something_up():
+    # 吃掉面包，面包就"没被拿着"了，可也没处捡了。以前这样就算"有用"，把饥饿带进题里，得交给慢得多的数值求解器
+    snap = _camp()
+    snap.objects["Kai"] = ("Person", {"hp": 100, "hunger": 40})
+    snap.objects["Bread"] = ("Item", {"item_kind": "food", "value": 5, "portable": True})
+    snap.edges["HAS_ITEM"] = {("Kai", "Bread")}
+    goal = [{"op": "has_item", "person": "@self", "item": "Stick"}]
+    c = compile_pddl(snap, "Kai", goal)
+    assert "use_item" not in c.domain and ":numeric-fluents" not in c.domain
+    assert "pick_up" in [a for a, _ in _solve(c)[1]]
+
+
 def test_a_log_needs_an_axe_first():
     c = compile_pddl(_camp(), "Kai", [{"op": "has_item", "person": "@self", "item": "kind:log"}],
                      config=PlanningConfig())

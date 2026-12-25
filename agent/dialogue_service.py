@@ -2084,6 +2084,7 @@ def generate_talk_dialogue(
     apply_trust: bool = True,
     loop=None,
     tool_actions: bool = True,
+    talk: str = "",
 ) -> Dict[str, Any]:
     """
     返回:
@@ -2098,7 +2099,28 @@ def generate_talk_dialogue(
     utterance_source = "provided" if msg else "empty"
     utterance_meta: Dict[str, Any] = {}
 
+    import decision_mode
+    import talk_tags
+
+    # NPC 之间怎么说话（decision_mode.talk_style）；没给就照 force_mock 是规则还是大模型
+    talk = talk or decision_mode.talk_style(decision_mode.RULES if force_mock else decision_mode.LLM)
+
+    def by_tags(use_llm: bool) -> Optional[Dict[str, Any]]:
+        if world is None:
+            return None
+        try:
+            out = talk_tags.dialogue(world, speaker_a, speaker_b, location, loop=loop, listener_speaks=listener_speaks,
+                                     player_message=msg, use_llm=use_llm, raw=talk == decision_mode.TAGS)
+        except Exception:  # noqa: BLE001
+            logger.warning("tagged talk failed", exc_info=True)
+            return None
+        out["trust_base"] = 0
+        return out if not apply_trust else _settle_trust(world, speaker_a, speaker_b, out, 0)
+
     if force_mock:
+        tagged = None if talk == decision_mode.FREE else by_tags(False)
+        if tagged is not None:
+            return tagged
         result = _llm_unavailable_result(
             speaker_a,
             speaker_b,
@@ -2123,6 +2145,11 @@ def generate_talk_dialogue(
     except Exception:
         available = True
 
+    # 标签定内容的：大模型只换说法。跟玩家聊总是大模型自由说；没有模型就用标签答
+    if not available or (not msg and listener_speaks and talk != decision_mode.FREE):
+        tagged = by_tags(available and talk == decision_mode.REWORDED)
+        if tagged is not None:
+            return tagged
     if not available:
         result = _llm_unavailable_result(
             speaker_a,
@@ -2779,6 +2806,7 @@ def handle_talk_dialogue(
     history: Optional[List[Dict[str, str]]] = None,
     listener_speaks: bool = True,
     loop=None,
+    talk: str = "",
 ) -> Dict[str, Any]:
     """生成对话、更新信任、写入记忆，并转移可分享事实。"""
     dialogue = generate_talk_dialogue(
@@ -2793,6 +2821,7 @@ def handle_talk_dialogue(
         listener_speaks=listener_speaks,
         apply_trust=False,
         loop=loop,
+        talk=talk,
     )
     if history:
         dialogue["_history"] = list(history)[-6:]  # 约定可能是前几句谈下来的（_keep_agreements 用完就拿掉）
@@ -2814,6 +2843,12 @@ def apply_talk_dialogue(
     """对话真的发生了：记关系档案、写记忆、转移事实（generate_talk_dialogue 只生成不写）。"""
     if "trust_base" in dialogue:
         _settle_trust(world, speaker_a, speaker_b, dialogue, int(dialogue.pop("trust_base") or 0))
+    tagged = dialogue.get("source") == "tags"
+    if tagged:  # 只看标签，不从台词里认信息
+        import talk_tags
+
+        dialogue.pop("_history", None)
+        talk_tags.apply(world, dialogue, memory=memory)
     lines = dialogue.get("lines") or []
     resolved_msg = (dialogue.get("player_message") or player_message or "").strip()
     if not resolved_msg:
@@ -2830,6 +2865,11 @@ def apply_talk_dialogue(
             speaker_b=speaker_b,
             player_message=resolved_msg,
         )
+    if tagged:
+        if memory is not None:
+            for listener, notes in (dialogue.get("knowledge_gained") or {}).items():
+                memory.add(listener, f"Heard at {location}: {'; '.join(notes)}", type="fact", location=location)
+        return dialogue
     # 按真实台词学 Fact：只有 NPC 说出的内容匹配到某条 Fact 才写入图
     try:
         from npc_knowledge import transfer_facts_from_dialogue

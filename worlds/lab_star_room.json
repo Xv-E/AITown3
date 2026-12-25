@@ -540,6 +540,7 @@
       "personality": "stubborn, curious, reads everything twice",
       "background": "Came over on the morning ferry with one unopened letter from her late aunt Vera, the astronomer. Has never been here before and knows nobody.",
       "goal": "Reach the StarRoom and see what Aunt Vera left there",
+      "aims": [{"goal": "Go to location", "target_entity": "StarRoom", "reason": "Aunt Vera left something for me in the StarRoom"}],
       "speech_style": "quick, asks direct questions",
       "mood": "determined",
       "coins": 20,
@@ -621,7 +622,10 @@
         ]
       },
       "props": {
-        "work": "farmer"
+        "work": "farmer",
+        "known_actions": [
+          "craft_star_lantern"
+        ]
       }
     },
     {

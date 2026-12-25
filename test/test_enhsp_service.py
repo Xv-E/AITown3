@@ -70,3 +70,29 @@ def test_different_problems_in_a_row_dont_leak_into_each_other():
         solver._UP_CACHE.clear()
         res = solver.solve_pddl(c.domain, c.problem, engines=["unified_planning"])
         assert res["success"], (make.__name__, res.get("error"))
+
+
+def test_killing_the_launcher_also_ends_the_program_it_started(tmp_path):
+    # Windows 上 java 是个启动壳，真正的 JVM 是它的子进程：超时只杀壳，JVM 会一直占着 CPU
+    import os
+    import subprocess
+    import sys
+    import time
+
+    import solver
+
+    if os.name != "nt":
+        pytest.skip("only the Windows java launcher starts the JVM as a child")
+    beat = tmp_path / "beat"
+    child = f"import time\nwhile True:\n    open({str(beat)!r}, 'a').write('x'); time.sleep(0.05)"
+    parent = subprocess.Popen([sys.executable, "-c",
+                               f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"])
+    until = time.time() + 20
+    while not beat.exists() and time.time() < until:
+        time.sleep(0.05)
+    assert beat.exists()
+    solver._kill_tree(parent)
+    time.sleep(0.3)
+    size = beat.stat().st_size
+    time.sleep(0.5)
+    assert beat.stat().st_size == size

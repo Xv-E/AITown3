@@ -30,6 +30,8 @@ class FakeWorld:
         self.links = []
 
     def run_query(self, cypher, **p):
+        if "f.places" in cypher:  # 这条知识对上了图里哪些关系（methods.py）：没有
+            return []
         if "MATCH (p:Person {name: $n}) RETURN coalesce(p.mood" in cypher:
             return [{"mood": "furious", "hp": 90, "personality": "gruff", "goal": "chop wood"}]
         if "MATCH (q:Quest) WHERE q.questline" in cypher:

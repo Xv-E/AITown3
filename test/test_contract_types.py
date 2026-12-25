@@ -103,6 +103,7 @@ def store(monkeypatch):
     monkeypatch.setattr(contract_types, "absolute", lambda world, goal: goal)
     monkeypatch.setattr(contract_types, "patience", lambda world, x="": 100.0)
     monkeypatch.setattr(contract_types, "plan_rights", lambda world, c, x, g: [])
+    monkeypatch.setattr(contract_types, "_at", lambda world, who, where: True)
     return st
 
 

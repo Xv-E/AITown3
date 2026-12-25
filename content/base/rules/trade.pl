@@ -94,7 +94,9 @@ deal_ok(C, H, G, P, L) :-
     H \== C, living(H), \+ unwilling(H, C, _), location(H, L), \+ others_thing(C, H, G),
     \+ one_want(G, C, kind(_), _),          % 要东西：找卖的人（上面），不白找人帮
     length(G, N), N >= 1,
-    (   var(P) -> const(help_rate, R), P is R * N ; true ).
+    (   nonvar(P) -> true
+    ;   one_want(G, C, item(I), _), owner(I, H), rel('HAS_ITEM', H, I), trade_price(I, P0), P0 >= 1 -> P = P0   % 买他自己的东西
+    ;   const(help_rate, R), P is R * N ).
 
 cannot_contract(C, C, _, "You can't make a deal with yourself").
 cannot_contract(C, H, G, Why) :-

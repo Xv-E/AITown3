@@ -19,6 +19,8 @@ key 同主模型（DASHSCOPE_API_KEY / OPENAI_API_KEY）。
 from __future__ import annotations
 
 import json
+import contextlib
+import contextvars
 import logging
 import os
 import threading
@@ -46,7 +48,22 @@ def endpoint() -> str:
     return f"https://{ws}.{region}.maas.aliyuncs.com/compatible-mode/v1/systemone"
 
 
+_off: "contextvars.ContextVar[bool]" = contextvars.ContextVar("decision_model_off", default=False)
+
+
+@contextlib.contextmanager
+def switched_off(off: bool = True):
+    """这段里不问它（规则模式：agent/game_loop.py）。"""
+    token = _off.set(off or _off.get())
+    try:
+        yield
+    finally:
+        _off.reset(token)
+
+
 def available() -> bool:
+    if _off.get():
+        return False
     if os.getenv("DECISION_MODEL", "1").strip().lower() in ("0", "false", "no", "off"):
         return False
     from model_instances import get_dashscope_api_key

@@ -1,0 +1,826 @@
+"""NPC 之间的交流：说什么、对方因此知道什么，都是标签，由规则定；台词只是把标签写成人话。
+
+一条信息是一个 dict：{"act", "by", "to", "about", ...}。about 引用图里的一个实体，哪一种都行：人、东西、地方、
+知识（Fact）、势力、约定……（或者一类东西，如 "fish"）；编不出来，因为得真有这个节点。
+  ask      打听 about 在哪弄；want：想学会的配方；for：为了清单上哪件事（_purpose）      answer  指点（tips：谁 / 哪里；空的 = 不知道）
+  tell     引用一个实体（label），带上我知道它什么（refer）：人 → 上次在哪；东西 → 在哪 / 谁拿着；固定设施 → 是什么样
+           （state）；地方 → 怎么去；知识 → 就是它；配方 → 教会他；别的 → 有这么个。t：什么时候的事，src：听谁说的。
+           听的人连到同一个节点（hear），所以能原样再转告别人
+           做法（Method，agent/methods.py）→ 靠什么、结果是什么；知识说到做法、位置的，摆的就是那些关系
+  withhold 知道，但是秘密，不肯说（confides）
+  plan     正要去 node 弄 about（n 件）            yield   那点不够两个人分：让给你
+  request  托你弄（goal）；要的是你自己的东西就是买（buy），当场付钱交货                          agree / refuse（why）
+  greet    没有要紧的话
+
+compose() 只读：从两人的记忆、手上的计划、来说的话题里挑；render() 写成台词：规则模式直接摆标签
+（talk_raw.py，不造句），要给大模型换说法的写成固定句式（line_of）；
+translate() 可选：有大模型时换成各人的口吻，说漏或多出了名字、数目的那句照用固定句式；
+apply() 才写进世界（听的人的记忆、约定），只看标签，不看台词——话说得再歪，事实也不会错。
+
+什么时候用标签、什么时候大模型自由说：decision_mode.py。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from collections import Counter
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "tags"
+MAX_NEWS = 2          # 一次最多告诉对方几条见闻
+MAX_PROMISES = 2      # 手上已经答应了这么多件，就不再答应别人
+MAX_HELP_STEPS = 8    # 比这还费事的忙不帮
+
+Msg = Dict[str, Any]
+
+
+def _word(x: Any) -> str:
+    return str(x or "").replace("_", " ")
+
+
+# ---------- 读 ----------
+
+def _gather_spec(action: str) -> Dict[str, Any]:
+    from content import get_content
+
+    rpg = (get_content().actions.get(action) or {}).get("rpg") or {}
+    return rpg if rpg.get("system") == "gather" and rpg.get("stock") else {}
+
+
+def _node_specs() -> Dict[str, Dict[str, Any]]:
+    """采集点种类 → {stock, kind（出什么）}。"""
+    from content import get_content
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for spec in get_content().actions.values():
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") == "gather" and rpg.get("stock") and rpg.get("node"):
+            y = rpg.get("yield") or {}
+            out.setdefault(str(rpg["node"]).lower(), {"stock": str(rpg["stock"]),
+                                                      "kind": str(y.get("archetype") or y.get("item_kind") or "")})
+    return out
+
+
+def _fixtures(world: Any, names: Iterable[str]) -> Dict[str, Dict[str, Any]]:
+    """这几件固定设施：{名字: {props, loc, stock（采集点还剩几件的属性）, kind（出什么）}}。"""
+    names = sorted(set(names))
+    if not names:
+        return {}
+    specs, out = _node_specs(), {}
+    for r in world.run_query(
+        "MATCH (i:Item)-[:LOCATED_AT]->(l:Location) WHERE i.name IN $names AND i.portable = false "
+        "RETURN i.name AS n, l.name AS loc, properties(i) AS props", names=names) or []:
+        props = dict(r.get("props") or {})
+        spec = specs.get(str(props.get("item_kind") or "").lower()) or specs.get(str(props.get("archetype") or "").lower())
+        out[r["n"]] = {"props": props, "loc": r["loc"], **(spec or {"stock": "", "kind": ""})}
+    return out
+
+
+def _headed(world: Any, steps: Iterable[Any], goal: Optional[Dict[str, Any]] = None) -> Optional[Msg]:
+    """剩下的步骤里第一处要去采集的：{node, about, n}；没有是 None。"""
+    hits: Dict[str, List[Any]] = {}
+    for action, args in steps or []:
+        if _gather_spec(action):
+            hits.setdefault(action, []).append(list(args or []))
+    if not hits:
+        return None
+    fix = _fixtures(world, [str(a) for rows in hits.values() for args in rows for a in args])
+    for action, rows in hits.items():
+        for args in rows:
+            node = next((str(a) for a in args if str(a) in fix and fix[str(a)]["stock"]), None)
+            if node:
+                n = sum(node in map(str, r) for r in rows)
+                target = str((goal or {}).get("target_entity") or "")
+                return {"node": node, "about": fix[node]["kind"] or node, "n": n, "loc": fix[node]["loc"],
+                        "for": target if target and target != node else ""}
+    return None
+
+
+def _guess(name: str, fix: Dict[str, Any], k: Any) -> Dict[str, Any]:
+    """k 的主人以为这件设施现在是什么样（只要会变的那几样）。"""
+    from knowledge import believed_props, state_keys
+
+    props = believed_props(name, fix["props"], k)
+    return {p: props.get(p) for p in state_keys(fix["props"])}
+
+
+def _num(v: Any) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _differs(fix: Dict[str, Any], old: Dict[str, Any], new: Dict[str, Any]) -> bool:
+    """听了会改变打算的差别：采集点有没有得采、火灭没灭、工地还缺不缺。慢慢涨落的数目不算。"""
+    if fix["stock"]:
+        return (_num(old.get(fix["stock"])) >= 1) != (_num(new.get(fix["stock"])) >= 1)
+    return any((isinstance(new[p], bool) or p.startswith("need_")) and _num(old.get(p)) != _num(new[p]) for p in new)
+
+
+def _news(world: Any, by: str, to: str, kb: Any, kt: Any, here: str, focus: str) -> List[Msg]:
+    """by 比 to 看得晚、而且 to 知道了会改变打算的那几件设施；to 正要去的（focus）在前。"""
+    if kb.omniscient or kt.omniscient:
+        return []
+    newer = [n for n, (_, t) in kb.states.items() if n not in kt.states or t > kt.states[n][1]]
+    out = []
+    for name, fix in _fixtures(world, newer).items():
+        if fix["loc"] == here:
+            continue  # 两个人都看得见
+        new = _guess(name, fix, kb)
+        if _differs(fix, _guess(name, fix, kt), new):
+            out.append({"act": "tell", "by": by, "to": to, **_state_of(name, fix, kb)})
+    out.sort(key=lambda m: (m["about"] != focus, -m["t"], m["about"]))
+    return out[:MAX_NEWS]
+
+
+# ---------- 引用一个实体 ----------
+
+def refer(world: Any, by: str, name: str) -> Optional[Msg]:
+    """by 对这个实体知道什么：{about, label, ...}；不知道、或者图里没有是 None。内部记账的节点（leads.PRIVATE）不算，
+    约定只有当事人说得出。"""
+    import deals
+    import leads
+    from knowledge import load_knowledge
+
+    x = leads.place_of(world, by, name)
+    if x is None:
+        deal = deals.load(world, name)
+        if not deal or by not in (deal.get("parties") or []):
+            return None
+        return {"about": str(deal["id"]), "label": "Contract", "text": deals.summary(deal)}
+    out: Msg = {"about": x["name"], "label": x["label"]}
+    if x["label"] == "Fact":
+        got = _facts(world, by, "f.name = $x", x["name"])
+        return got[0] if got else None
+    if x["label"] == "Person":
+        rows = world.run_query("MATCH (:Person {name: $me})-[s:LAST_SAW]->(:Person {name: $p}) RETURN s.t AS t",
+                               me=by, p=x["name"]) or []
+        return {**out, "loc": x["loc"], "t": float((rows[0].get("t") if rows else 0) or 0.0)} if x["loc"] else None
+    if x["label"] == "Location":
+        return {**out, "loc": x["loc"]} if x["known"] else None
+    if x["label"] == "Item":
+        k = load_knowledge(world, by)
+        if x["name"] in k.states:
+            fix = _fixtures(world, [x["name"]]).get(x["name"])
+            if fix:
+                return _state_of(x["name"], fix, k)
+        if not x["known"] or not (x["loc"] or x["holder"]):
+            return None
+        return {**out, "loc": x["loc"], "holder": x["holder"], "t": k.times.get(x["name"], k.now)}
+    if x["label"] == "Recipe":
+        from knowledge import recipes_for
+
+        got = recipes_for(world, by, x["name"])
+        return {**out, **_recipe(got[0])} if got else None
+    if x["label"] == "Method":
+        return _method(world, by, x["name"])
+    rows = world.run_query(
+        "MATCH (x {name: $x}) WHERE $l IN labels(x) RETURN coalesce(x.description, x.text, '') AS text, "
+        "exists { (:Person {name: $me})--(x) } AS known LIMIT 1", x=x["name"], l=x["label"], me=by) or []
+    return {**out, "text": str(rows[0]["text"])} if rows and rows[0].get("known") else None
+
+
+def _state_of(name: str, fix: Dict[str, Any], k: Any) -> Msg:
+    seen, t = k.states[name]
+    return {"about": name, "label": "Item", "loc": fix["loc"], "state": seen, "t": t, "stock": fix["stock"],
+            "kind": fix["kind"], "now": _guess(name, fix, k), "src": k.sources.get(name, "")}
+
+
+def _recipe(r: Dict[str, Any]) -> Msg:
+    return {k: r.get(k) or ("" if k != "needs" else []) for k in ("makes", "needs", "station")}
+
+
+def _method(world: Any, by: str, name: str) -> Optional[Msg]:
+    """by 做过、学过的一个做法，连同他以为要用的东西在哪。"""
+    import methods
+
+    if not world.run_query("MATCH (:Person {name: $p})-[:KNOWS]->(m:Method {name: $m}) RETURN 1 AS ok", p=by, m=name):
+        return None
+    m = methods._load(world, [name])[0]  # noqa: SLF001
+    at = methods.where(world, by, m)
+    return {"about": name, "label": "Method", "ways": [m], "places": [at] if at else []}
+
+
+def _person(world: Any, name: str) -> Dict[str, Any]:
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN properties(p) AS p", n=name) or []
+    return dict(rows[0]["p"]) if rows else {}
+
+
+def _facts(world: Any, by: str, where: str, x: str) -> List[Msg]:
+    rows = world.run_query(
+        f"MATCH (:Person {{name: $me}})-[:KNOWS]->(f:Fact) WHERE {where} "
+        "RETURN f.name AS n, coalesce(f.text, f.name) AS text, coalesce(f.secret_level, 0) AS level, "
+        "coalesce(f.faction, '') AS faction, coalesce(f.rumor, false) AS rumor, coalesce(f.kinds, []) AS kinds, coalesce(f.mentions, []) AS m ORDER BY level, n", me=by, x=x) or []
+    import methods
+
+    says = methods.of_facts(world, [r["n"] for r in rows])
+    return [{**says.get(r["n"], {}), "about": r["n"], "label": "Fact", "text": str(r["text"]), "level": int(r["level"] or 0),
+             "faction": str(r["faction"] or ""), "rumor": bool(r["rumor"]), "kinds": list(r["kinds"]), "mentions": list(r["m"])} for r in rows]
+
+
+def facts_about(world: Any, by: str, subject: str) -> List[Msg]:
+    """by 知道的、说到 subject（一个实体或一类东西）的那几件事。"""
+    import leads
+
+    if leads.is_node(subject):
+        return _facts(world, by, "f.name = $x OR any(m IN coalesce(f.mentions, []) WHERE split(m, ':')[1] = $x)",
+                      leads.said(subject))
+    return _facts(world, by, "$x IN coalesce(f.kinds, [])", leads.canon(subject))
+
+
+CLOSE = re.compile(r"\b(friend|family|wife|husband|partner|brother|sister|mother|father|son|daughter)s?\b", re.I)
+KIN = re.compile(r"\b(family|wife|husband|brother|sister|mother|father|son|daughter)\b", re.I)
+
+
+def confides(world: Any, by: str, to: str, fact: Msg) -> bool:
+    """这件事 by 肯不肯告诉 to：不是秘密的都肯；势力的事只告诉自己人；秘密看交情——1 级要是朋友，再高要是家人；
+    什么都直说的人（secret_policy: open 一类）不看。"""
+    import dossier
+    from npc_knowledge import Clue, can_reveal_clue
+
+    if fact.get("faction") and not world.run_query(
+            "MATCH (:Person {name: $p})-[:MEMBER_OF]->(:Faction {name: $f}) RETURN 1 AS ok LIMIT 1",
+            p=to, f=fact["faction"]):
+        return False
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN coalesce(p.secret_policy, '') AS s", n=by) or []
+    if can_reveal_clue(Clue("fact", fact["about"], fact["text"], fact["level"]),
+                       secret_policy=str(rows[0]["s"] if rows else "") or "share_gossip"):
+        return True
+    label = str((dossier.read(world, by, to) or {}).get("label") or "")
+    return bool((CLOSE if fact["level"] <= 1 else KIN).search(label))
+
+
+def _secret_way(world: Any, by: str, to: str, facts: List[Msg], way: str) -> bool:
+    """这个做法是他不肯说的那条秘密里的：也不能换个说法漏出去。"""
+    return any(w["name"] == way for f in facts if not confides(world, by, to, f) for w in f.get("ways") or [])
+
+
+def answers(world: Any, by: str, to: str, subject: str) -> List[Msg]:
+    """to 问起 subject，by 怎么答：它本身，再是说到它的知识；都没有才指点去问谁、去哪看看。秘密不说，也不拐弯说。"""
+    import leads
+    from knowledge import knows_action, knows_fact, recipes_for
+
+    say, out = {"by": by, "to": to}, []
+    if leads.is_node(subject):
+        got = refer(world, by, leads.said(subject))
+        # 门在哪不用说：来问的是怎么过去
+        if got and got["label"] != "Fact" and (got.get("state") or got["label"] not in ("Person", "Item", "Location")
+                                               or leads._firsthand(world, by, subject)):  # noqa: SLF001
+            out.append({**say, "act": "tell", **got})
+    facts = facts_about(world, by, subject)
+    if leads.is_node(subject):  # 说得出怎么改变它的（开门的那句）先说
+        facts.sort(key=lambda f: not any(c["x"] == leads.said(subject) for w in f.get("ways") or [] for c in w["changes"]))
+    # 会做的当面教：就是问的这样，或者他知道的、说到这样的事里提到的（星门要用星灯开，他会做星灯）；对方早会了就不用说
+    kinds = [leads.said(subject) if leads.is_node(subject) else leads.canon(subject)]
+    kinds += [k for f in facts if confides(world, by, to, f) for k in f["kinds"]]
+    learner = _person(world, to)
+    out = [m for m in out if m["label"] != "Recipe"]
+    for r in {r["name"]: r for k in kinds for r in recipes_for(world, by, k)}.values():
+        if not knows_action(learner, r["name"]):
+            out.append({**say, "act": "tell", "about": r["name"], "label": "Recipe", **_recipe(r)})
+    # 自己做过、别人教过的做法：对方不知道就说
+    if leads.is_node(subject):
+        import methods
+
+        told = {m["name"] for m in methods.known(world, to, leads.said(subject))}
+        out += [{**say, "act": "tell", **_method(world, by, m["name"])}
+                for m in methods.known(world, by, leads.said(subject), own=True) if m["name"] not in told
+                and not _secret_way(world, by, to, facts, m["name"])]
+    kept = False
+    for f in facts:
+        if knows_fact(world, to, f["about"]):
+            continue
+        if not confides(world, by, to, f):
+            kept = True
+        elif sum(m.get("label") == "Fact" for m in out) < MAX_NEWS:
+            out.append({**say, "act": "tell", **f})
+    if out:
+        return out
+    if kept:
+        return [{**say, "act": "withhold", "about": subject}]
+    return [{**say, "act": "answer", "about": subject, "tips": _tips(world, by, to, subject)}]
+
+
+def hear(world: Any, to: str, m: Msg, *, now: float) -> bool:
+    """to 听 by 说起这个实体：连上同一个节点，带上说的那些。知道得更新的不改。返回有没有听到新东西。"""
+    import leads
+    from knowledge import hear_state, know_places, learn, learn_actions, learn_facts, load_knowledge
+
+    name, src, label = m["about"], f"told:{m['by']}", m.get("label") or "Item"
+    if m.get("state"):
+        return hear_state(world, to, name, m["loc"], m["state"], t=m["t"], source=src)
+    if label == "Fact":
+        new = bool(learn_facts(world, to, [name], source=src))
+        # 话里引用的地方，说的人认得就连路一起告诉：不然她知道钥匙在井里，却不知道井在哪
+        for r in world.run_query("MATCH (f:Fact {name: $f}) UNWIND coalesce(f.mentions, []) AS m WITH m "
+                                 "WHERE m STARTS WITH 'Location:' RETURN split(m, ':')[1] AS l", f=name) or []:
+            x = leads.place_of(world, m["by"], r["l"])
+            if x and x["known"]:
+                leads._pass_place(world, m["by"], to, x, t=now)  # noqa: SLF001
+        return new
+    if label == "Recipe":
+        return bool(learn_actions(world, to, [name], source=src))
+    if label == "Method":
+        import methods
+
+        new = methods.learn(world, to, [name], source=src)
+        have = load_knowledge(world, to).items
+        for item, loc, holder in m.get("places") or []:
+            if item not in have and holder != to:
+                learn(world, to, {item: (loc or None, holder or None)}, t=now, source=src)
+                new = True
+                x = leads.place_of(world, m["by"], loc) if loc else None
+                if x and x["known"]:
+                    leads._pass_place(world, m["by"], to, x, t=now)  # noqa: SLF001
+        return new
+    if label == "Person":
+        know_places(world, to, [m["loc"]])
+        return bool(world.run_query(
+            "MATCH (me:Person {name: $me}) MATCH (p:Person {name: $p}) WHERE me <> p MERGE (me)-[s:LAST_SAW]->(p) "
+            "WITH s WHERE s.loc IS NULL OR s.t IS NULL OR s.t < $t OR (s.loc = '' AND s.t <= $t) "
+            "SET s.loc = $loc, s.t = $t RETURN 1 AS ok", me=to, p=name, loc=m["loc"], t=float(m["t"])))
+    if label == "Item":
+        k = load_knowledge(world, to)
+        if name in k.items and k.times.get(name, 0.0) >= m["t"]:
+            return False
+        learn(world, to, {name: (m.get("loc"), m.get("holder"))}, t=m["t"], source=src)
+        return True
+    if label == "Location":
+        x = leads.place_of(world, m["by"], name)
+        if x:
+            leads._pass_place(world, m["by"], to, x, t=now)  # noqa: SLF001  （连同去那里的路）
+        return bool(x)
+    return bool(world.run_query(
+        "MATCH (p:Person {name: $me}) MATCH (x {name: $x}) WHERE $l IN labels(x) "
+        "OPTIONAL MATCH (p)-[old]-(x) WITH p, x, count(old) AS n WHERE n = 0 "
+        "CREATE (p)-[:KNOWS {source: $s, t: $t}]->(x) RETURN 1 AS ok", me=to, x=name, l=label, s=src, t=float(now)))
+
+
+# ---------- 托人办 ----------
+
+def _promises(world: Any, who: str) -> int:
+    import deals
+
+    return sum(1 for d in deals.open_deals(world) for t in d.get("terms") or []
+               if t.get("kind") == "goal" and t.get("by") == who and t.get("state") == deals.OPEN)
+
+
+def _needs(world: Any, who: str, item: str) -> bool:
+    """who 自己正要用 item 办清单上卡着的事（开挡着他的那扇门……）：不卖。"""
+    import deps
+    import purpose
+    import refer
+    import todos
+    from world_interactions import list_interactions
+
+    for t in todos.load(world, who):
+        for g in (deps.clue(t) or {}).get("gaps") or []:
+            if any(c.get("op") == "has_item" and refer.same(world, str(c.get("item") or ""), item)
+                   for chain in g.get("for") or [] for c in chain):
+                return True
+            if g.get("kind") == "locked":
+                cond = {"op": "prop_eq", "entity": str(g.get("what") or "").split(" (")[0], "label": "Item",
+                        "prop": "locked", "value": False}
+                if any(i.tool == item and purpose.brings(world, dict(o, entity=i.target) if o.get("entity") == "@target"
+                                                         else o, cond)
+                       for i in list_interactions() for o in i.planned_ops if isinstance(o, dict)):
+                    return True
+    return False
+
+
+def _own_item(world: Any, goal: List[Dict[str, Any]], client: str, helper: str) -> str:
+    """client 要的正是 helper 自己的、带在身上的某一件（点了名的）：那是来买的。"""
+    if len(goal) != 1 or goal[0].get("op") != "has_item" or goal[0].get("person") != client:
+        return ""
+    rows = world.run_query("MATCH (p:Person {name: $h})-[:OWNS]->(i:Item {name: $i})<-[:HAS_ITEM]-(p) RETURN i.name AS n",
+                           h=helper, i=str(goal[0].get("item") or "")) or []
+    return str(rows[0]["n"]) if rows else ""
+
+
+def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float) -> Msg:
+    """client 当面托 helper 办一件事，helper 答不答应：规则成交的照规则；要东西又没有卖的，看他办不办得到、忙不忙。
+    只读，不成交。"""
+    import contract_types
+    from goal_feasibility import assess_goal
+    from prolog_engine import atom
+    from rulebook import ask
+
+    say = {"by": helper, "to": client, "goal": goal_json}
+    goal = contract_types.parse_goal(goal_json)
+    if not goal:
+        return {**say, "act": "refuse", "why": "I don't know what you mean"}
+    item = _own_item(world, goal, client, helper)
+    if item and _needs(world, helper, item):
+        return {**say, "act": "refuse", "why": "I need it myself"}
+    got = contract_types._terms(world, client, helper, goal, at=now)  # noqa: SLF001
+    if got is not None:
+        import money
+
+        price = int(got["price"])
+        if money.have(world, client) < price:
+            return {**say, "act": "refuse", "why": f"{client} can't pay the {price} cash"}
+        return {**say, "act": "agree", "price": price, "deal": True}
+    why = ask(world, "W", f"once(unwilling({atom(helper)}, {atom(client)}, W))", at=now)
+    if why:
+        return {**say, "act": "refuse", "why": str(why[0])}
+    if any(c.get("op") != "has_item" for c in goal):
+        return {**say, "act": "refuse", "why": contract_types.why_not(world, client, helper, goal, at=now)}
+    import decision_model
+    from survival import survival_goal_candidates
+
+    with decision_model.switched_off():
+        needy = survival_goal_candidates(world, helper)
+    if needy:
+        return {**say, "act": "refuse", "why": "I have to look after myself first"}
+    if _promises(world, helper) >= MAX_PROMISES:
+        return {**say, "act": "refuse", "why": "I have promised enough already"}
+    plan = assess_goal(world, helper, {"goal": "Achieve", "conditions": contract_types.absolute(world, goal)})
+    if not plan.ok or len(plan.plan or []) > MAX_HELP_STEPS or any(a in ("deal", "ask_help", "post_request")
+                                                                 for a, _ in plan.plan or []):
+        return {**say, "act": "refuse", "why": "I can't get that myself"}
+    return {**say, "act": "agree", "price": 0, "deal": False}
+
+
+def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
+    """答应了的真的成交；没成返回为什么。"""
+    import contract_types
+    import deals
+
+    client, helper = m["to"], m["by"]
+    if m.get("deal"):
+        deal, said = contract_types.place(world, client, helper, m["goal"], now=now, memory=memory)
+        return "" if deal else said
+    goal = contract_types.absolute(world, contract_types.parse_goal(m["goal"]))
+    deal, said = deals.make(world, [client, helper], [deals.goal(helper, client, goal)], now=now, memory=memory,
+                            deadline=now + contract_types.patience(world, helper))
+    if deal:
+        contract_types.hand_now(world, deal, now=now)
+    return "" if deal else said
+
+
+# ---------- 挑要说的 ----------
+
+def _tips(world: Any, by: str, to: str, subject: str) -> List[Dict[str, Any]]:
+    import leads
+
+    out = []
+    for x in leads.answers(world, by, [subject], asker=to):
+        spot = {"who": x["who"]} if "who" in x else {"where": x["where"]}
+        at = leads.whereabouts(world, by, x["who"])[1] if x.get("who") and x["who"] != by else ""
+        out.append({"about": leads.tip_about(x, subject), **spot, "rel": x.get("rel") or "", "at": at or ""})
+    return out
+
+
+def _purpose(world: Any, who: str, about: str) -> Msg:
+    """who 打听 about 是为了清单上哪件事：{for: 引用的那个实体, going: 是不是要去那里}；看不出来是 {}。"""
+    import deps
+    import leads
+    import todos
+
+    for t in todos.load(world, who):
+        goal = t.get("goal") or {}
+        target = str(goal.get("target_entity") or "")
+        if target and target != leads.said(about) and any(
+                g.get("kind") == "ask" and leads.canon(str(g.get("about") or "")) == leads.canon(about)
+                for g in (deps.clue(t) or {}).get("gaps") or []):
+            return {"for": target, "going": goal.get("goal") == "Go to location"}
+    return {}
+
+
+def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Optional[Dict[str, Any]] = None,
+            listener_speaks: bool = True) -> List[Msg]:
+    """a 找 b 说话，两个人各说哪几条。plans：{谁: (剩下的步骤, 目标)}。不写世界。"""
+    import asking
+    import leads
+    from knowledge import load_knowledge, recipe_wanted
+
+    plans, out = plans or {}, []
+    topic = asking.topic_of(world, a) or {}
+    if topic.get("to") == b:
+        if topic.get("ask"):
+            import contract_types
+
+            item = _own_item(world, contract_types.parse_goal(topic["ask"]) or [], a, b)
+            out.append({"act": "request", "by": a, "to": b, "about": str(topic.get("kind") or ""), "goal": topic["ask"],
+                        **({"buy": item} if item else {})})
+            if listener_speaks:
+                out.append({**decide(world, a, b, topic["ask"], now=now), "about": str(topic.get("kind") or "")})
+        elif topic.get("about"):
+            q = {"act": "ask", "by": a, "to": b, "about": str(topic["about"]), "topic": str(topic["topic"]),
+                 "want": recipe_wanted(world, a, str(topic["about"])), **_purpose(world, a, str(topic["about"]))}
+            out.append(q)
+            if listener_speaks:
+                got = answers(world, b, a, q["about"])
+                if q.get("for") and all(m["act"] == "answer" and not m["tips"] for m in got):
+                    # 问的这样他不知道，可知道她要办的那件事的什么：说那个
+                    got = [m for m in answers(world, b, a, leads.node(q["for"])) if m["act"] == "tell"] or got
+                out += got
+        else:
+            out.append({"act": "say", "by": a, "to": b, "about": "", "topic": str(topic["topic"])})
+    if listener_speaks:
+        ka, kb = load_knowledge(world, a), load_knowledge(world, b)
+        mine, theirs = (_headed(world, *plans[w]) if w in plans else None for w in (a, b))
+        told = {m["about"] for m in out if m["act"] == "tell"}
+        to_a = _news(world, b, a, kb, ka, location, (mine or {}).get("node", ""))
+        to_b = _news(world, a, b, ka, kb, location, (theirs or {}).get("node", ""))
+        to_a = [m for m in to_a if m["about"] not in told]
+        bare = {m["about"] for m in to_a + to_b if m["stock"] and _num(m["now"].get(m["stock"])) < 1}
+        if mine:
+            out.append({"act": "plan", "by": a, "to": b, **mine, "off": mine["node"] in bare})
+        out += to_a + to_b
+        if theirs and theirs["node"] not in bare:
+            left = None
+            if mine and mine["node"] == theirs["node"] and theirs["loc"] != location:
+                fix = _fixtures(world, [theirs["node"]])[theirs["node"]]
+                left = _num(_guess(theirs["node"], fix, kb).get(fix["stock"])) - mine["n"]
+            out.append({"act": "plan" if left is None or left >= 1 else "yield", "by": b, "to": a, **theirs, "off": False})
+    if not out:
+        out = [{"act": "greet", "by": a, "to": b, "about": ""}]
+        if listener_speaks:
+            out.append({"act": "greet", "by": b, "to": a, "about": "", "back": True})
+    return out
+
+
+def subjects_in(world: Any, text: str) -> List[str]:
+    """玩家打的字里提到的东西：世界里的名字（写成节点）和类别；游戏语言里的叫法也认。"""
+    import game_lang
+    import leads
+    from knowledge import _mentions
+
+    rows = world.run_query(
+        "MATCH (x) WHERE x.name IS NOT NULL AND NOT any(l IN labels(x) WHERE l IN $p) "
+        "RETURN x.name AS n, coalesce(x.archetype, '') AS a, coalesce(x.item_kind, '') AS k", p=list(leads.PRIVATE)) or []
+    names = {str(r["n"]) for r in rows if r.get("n")}
+    from content import get_content
+
+    kinds = {str(v).lower() for r in rows for v in (r.get("a"), r.get("k")) if v} | set(get_content().archetypes)
+    gloss = {str(k).lower(): str(v) for k, v in {**game_lang.tables("zh"), **game_lang.glossary("zh")}.items()}
+    low, found = str(text or "").lower(), []
+
+    def said(x: str) -> bool:
+        local = gloss.get(x.lower()) or gloss.get(_word(x).lower()) or ""
+        return _mentions(low, x.lower(), True) or _mentions(low, _word(x).lower(), True) or (
+            len(local) >= 1 and re.search(r"[\u4e00-\u9fff]", local) is not None and local in low)
+
+    for x in sorted(names, key=lambda n: (-len(n), n)):
+        if said(x):
+            found.append(leads.node(x))
+    for x in sorted(kinds, key=lambda n: (-len(n), n)):
+        if said(x) and leads.canon(x) not in found:
+            found.append(leads.canon(x))
+    return found
+
+
+def answer_player(world: Any, player: str, npc: str, text: str) -> List[Msg]:
+    """没有大模型时玩家打字问：认出问的是哪几样，照 npc 知道的答。只答，不替他答应事情。"""
+    import leads
+
+    out: List[Msg] = []
+    subjects = [s for s in subjects_in(world, text) if s != leads.node(npc)][:2]
+    for s in subjects:
+        out += [m for m in answers(world, npc, player, s) if m not in out]
+    return out or [{"act": "unclear", "by": npc, "to": player, "about": ""}]
+
+
+# ---------- 写成人话 ----------
+
+def _ago(t: float, now: float) -> str:
+    from routine import until_text
+
+    said = until_text(t, now)
+    return "just now" if said in ("", "in 0 min", "0 min ago") else said
+
+
+def _state_line(m: Msg, now: float) -> str:
+    name, st, seen = m["about"], m["now"], _ago(m["t"], now)
+    if m["stock"]:
+        left = int(_num(st.get(m["stock"])))
+        what = f"There is no {_word(m['kind'])} left at {name}." if left < 1 else \
+            f"There should be about {left} {_word(m['kind'])} at {name}."
+    else:
+        need = [f"{int(_num(v))} {_word(p[5:])}" for p, v in sorted(st.items()) if p.startswith("need_") and _num(v) > 0]
+        if need:
+            what = f"{name} still needs {', '.join(need)}."
+        elif any(p.startswith("need_") for p in st):
+            what = f"{name} needs nothing more."
+        elif "lit" in st:
+            what = f"{name} is burning." if st["lit"] else f"{name} has gone out."
+        else:
+            what = f"{name}: " + ", ".join(f"{_word(p)} {v}" for p, v in sorted(st.items())) + "."
+    src = str(m.get("src") or "")
+    return what + (f" {src[5:]} told me; that was {seen}." if src.startswith("told:") else f" I saw it {seen}.")
+
+
+def _tell_line(m: Msg, now: float) -> str:
+    """说起一个实体的一句。"""
+    if m.get("state"):
+        return _state_line(m, now)
+    name, label = _word(m["about"]), m.get("label")
+    if label == "Fact":
+        return f"They say: {m['text']}" if m.get("rumor") else m["text"]
+    if label == "Contract":
+        return f"This is the deal: {m['text']}."
+    if label == "Recipe":
+        needs = [f"{n} {_word(k).replace('/', ' or ')}" for k, n in Counter(m.get("needs") or []).items()]
+        return f"To make {_word(m['makes'])} you need {' and '.join(needs)}" + \
+            (f", at {_word(m['station'])}." if m.get("station") else ".")
+    if label == "Method":
+        return " ".join(_way_line(w) for w in m["ways"]) + "".join(
+            f" {_word(i)} is with {h}." if h else f" {_word(i)} is at {loc}." for i, loc, h in m.get("places") or [])
+    if label == "Location":
+        return f"I can tell you the way to {name}."
+    if label in ("Person", "Item"):
+        if m.get("holder"):
+            return f"I have {name} myself." if m["holder"] == m["by"] else f"{m['holder']} has {name}. I saw it {_ago(m['t'], now)}."
+        return f"{name} was at {m['loc']}. I saw it {_ago(m['t'], now)}." if label == "Item" else \
+            f"{name} was at {m['loc']} when we last met, {_ago(m['t'], now)}."
+    return f"I know of {name}" + (f": {m['text']}" if m.get("text") else ".")
+
+
+def state_word(prop: str, value: Any) -> str:
+    """一个结果说成一个词：locked=False → unlocked。没有专门说法的照属性写。"""
+    word = {("locked", False): "unlocked", ("locked", True): "locked", ("lit", True): "burning",
+            ("lit", False): "gone out"}.get((prop, value) if isinstance(value, bool) else ("", None))
+    return word or f"{_word(prop)} {str(value).lower() if isinstance(value, bool) else value}"
+
+
+def _way_line(w: Msg) -> str:
+    import methods
+
+    x = methods.means(w)
+    how = f"Use {_word(x[5:] if x.startswith('kind:') else x)}" + (f" on {w['on']}" if w["act"] == "use_on" else "")
+    return f"{how}: then " + ", ".join(f"{c['x']} is {state_word(c['prop'], c['value'])}" for c in w["changes"]) + "."
+
+
+def _tip_line(x: Dict[str, Any], by: str) -> str:
+    import leads
+
+    kind = _word(leads.said(x["about"]))
+    if x.get("where"):
+        return f"You know the way: it is {x['where']}." if x["where"] == kind else f"Try {x['where']} for {kind}."
+    if x["who"] == by:
+        return f"I have {kind} myself."
+    head = f"{x['who']} has {kind}" if x["rel"] == "holds" else f"Ask {x['who']} about {kind}"
+    return head + (f"; I last saw them at {x['at']}." if x.get("at") else ". I don't know where they are.")
+
+
+def line_of(m: Msg, now: float) -> str:
+    import leads
+
+    act, about = m["act"], _word(leads.said(m.get("about") or ""))
+    if act == "ask":
+        said = f"Do you know how to make {about}, or where to get one?" if m.get("want") else f"Do you know {m['topic']}?"
+        if m.get("for"):
+            said += f" I'm trying to get to {m['for']}." if m.get("going") else f" It's for {_word(m['for'])}."
+        return said
+    if act == "answer":
+        return " ".join(_tip_line(x, m["by"]) for x in m["tips"]) or f"I don't know anything about {about}."
+    if act == "tell":
+        return _tell_line(m, now)
+    if act == "withhold":
+        return f"I know something about {about}, but I can't talk about it."
+    if act == "plan":
+        return f"I'm going to {m['node']} for {m['n']} {about}" + (f", for {m['for']}." if m.get("for") else ".")
+    if act == "yield":
+        return f"There isn't enough {about} at {m['node']} for both of us. You take it."
+    if act == "request" and m.get("buy"):
+        return f"Can I buy {about} from you?"
+    if act == "request":
+        return f"Could you help me with {about}?"
+    if act == "agree":
+        return "All right, I will." if not m.get("price") else f"All right, for {m['price']} cash."
+    if act == "refuse":
+        return f"I can't help with that: {m['why']}."
+    if act == "say":
+        return f"I came to talk to you about this: {m['topic']}"
+    if act == "unclear":
+        return "I'm not sure what you are asking about. Name a thing, a person or a place."
+    return f"Hello to you too, {m['to']}." if m.get("back") else f"Hello, {m['to']}."
+
+
+def render(msgs: List[Msg], now: float, *, raw: bool = False) -> List[Dict[str, str]]:
+    """一条信息一句；同一个人接连几条并成一句台词。raw：不造句，直接摆标签（talk_raw.py），一条一行。"""
+    import talk_raw
+
+    out: List[Dict[str, str]] = []
+    for m in msgs:
+        text = talk_raw.text_of(m, now) if raw else line_of(m, now)
+        if out and out[-1]["speaker"] == m["by"]:
+            out[-1]["text"] += ("\n" if raw else " ") + text
+        else:
+            out.append({"speaker": m["by"], "text": text})
+    return out
+
+
+def _same_facts(plain: str, said: str, names: Iterable[str], gloss: Dict[str, str]) -> bool:
+    """换了口吻的一句，提到的名字和数目跟原句一样：没漏、没多。"""
+    def has(name: str, text: str) -> bool:
+        from knowledge import _mentions
+
+        local = gloss.get(name) or ""
+        return _mentions(text.lower(), name.lower()) or bool(local and local in text)
+
+    if sorted(re.findall(r"\d+", plain)) != sorted(re.findall(r"\d+", said)):
+        return False
+    return all(has(n, plain) == has(n, said) for n in names)
+
+
+def translate(world: Any, lines: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """请大模型把每句换成说话人的口吻。只换说法：对不上的句子、出错、超时，照用原句。"""
+    if not lines:
+        return lines
+    try:
+        import game_lang
+        from dossier import _persona
+        from llm_router import invoke_primary
+
+        people = {ln["speaker"]: _persona(world, ln["speaker"]) or "-" for ln in lines}
+        prompt = ("Rewrite each line the way its speaker would say it. Keep the meaning exactly: every name, number, "
+                  "time, yes or no stays; add no fact, promise, name or number. Write numbers as digits.\n"
+                  f"Speakers: {json.dumps(people, ensure_ascii=False)}\n"
+                  f"Lines: {json.dumps([dict(ln, i=i) for i, ln in enumerate(lines)], ensure_ascii=False)}\n"
+                  'Answer with JSON only: {"lines": ["...", ...]}, one string per line, in the same order.')
+        raw = invoke_primary(prompt, system="You only rephrase lines of dialogue. JSON only.",
+                             max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
+                             timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")))
+        said = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])["lines"]
+        if not isinstance(said, list) or len(said) != len(lines):
+            return lines
+        names = [str(r["n"]) for r in world.run_query(
+            "MATCH (x) WHERE x:Person OR x:Location OR (x:Item AND x.portable = false) RETURN x.name AS n") or [] if r.get("n")]
+        gloss = game_lang.glossary()
+        return [dict(ln, text=str(s).strip()) if str(s).strip() and _same_facts(ln["text"], str(s), names, gloss) else ln
+                for ln, s in zip(lines, said)]
+    except Exception:  # noqa: BLE001
+        logger.debug("lines not rephrased", exc_info=True)
+        return lines
+
+
+# ---------- 整段对话 ----------
+
+def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, listener_speaks: bool = True,
+             player_message: str = "", use_llm: bool = False, raw: bool = False) -> Dict[str, Any]:
+    """同 dialogue_service.generate_talk_dialogue 的返回：只生成，不写世界。"""
+    from combat import now as world_now
+
+    now = float(loop.sim_time) if loop is not None else world_now(world)
+    if player_message:
+        msgs = answer_player(world, a, b, player_message)
+    else:
+        plans = {n: got for n in (a, b) if loop is not None and (got := loop.talk_plan(n)) is not None}
+        msgs = compose(world, a, b, location, now=now, plans=plans, listener_speaks=listener_speaks)
+    lines = render(msgs, now, raw=raw)
+    if use_llm:
+        lines = translate(world, lines)
+    if player_message:
+        lines = [{"speaker": a, "text": player_message}] + lines
+    return {"summary": f"{a} and {b} talked at {location}", "lines": lines, "source": SOURCE, "tags": msgs,
+            "tags_t": now, "raw": raw, "player_message": player_message or next((x["text"] for x in lines if x["speaker"] == a), ""),
+            "utterance_source": "provided" if player_message else SOURCE}
+
+
+def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
+    """标签落到世界里：听的人记住，答应的成交。"""
+    import leads
+    from knowledge import hear_plan
+
+    now, learned = float(dlg.get("tags_t") or 0.0), {}
+    for m in dlg.get("tags") or []:
+        by, to, notes = m["by"], m["to"], []
+        if m["act"] == "tell":
+            if hear(world, to, m, now=now):
+                notes = [_tell_line(m, now)]
+        elif m["act"] == "plan" and not m.get("off"):
+            hear_plan(world, to, m["node"], m["loc"], by, m["n"], t=now)
+        elif m["act"] == "answer":
+            notes = leads.pass_on(world, by, to, m["tips"], t=now)
+        elif m["act"] == "agree":
+            why = _strike(world, m, now=now, memory=memory)
+            if why:  # 说了答应、当场却没成（钱不够、东西刚没了）：改口，谁都不会干等
+                dlg["no_deal"] = why
+                dlg["lines"] = list(dlg.get("lines") or []) + \
+                    render([{**m, "act": "refuse", "why": why}], now, raw=bool(dlg.get("raw")))
+        if notes:
+            learned.setdefault(to, []).extend(notes)
+    if learned:
+        dlg["knowledge_gained"] = learned
+
+
+def bare_ahead(world: Any, who: str, steps: Iterable[Any], here: str) -> Tuple[str, str]:
+    """who 剩下的步骤要去采的地方，照她现在知道的已经没得采了：(采集点, 出什么)；还有就是 ("", "")。"""
+    from knowledge import load_knowledge
+
+    head = _headed(world, steps)
+    if not head or head["loc"] == here:
+        return "", ""
+    k = load_knowledge(world, who)
+    if k.omniscient:
+        return "", ""
+    fix = _fixtures(world, [head["node"]])[head["node"]]
+    return (head["node"], head["about"]) if _num(_guess(head["node"], fix, k).get(fix["stock"])) < 1 else ("", "")

@@ -140,6 +140,9 @@ def place(world: Any, client: str, contractor: str, goal: Any, *, now: float, me
     got = _terms(world, client, contractor, goal, price=price, at=now)
     if got is None:
         return None, why_not(world, client, contractor, goal, at=now)
+    where = str(got.get("at") or "")
+    if where and not _at(world, client, where):  # 说话的工夫他走开了：不成交，也不收钱
+        return None, f"{contractor} isn't here any more"
     terms = [deals.goal(contractor, client, absolute(world, goal))] + plan_rights(world, client, contractor, goal)
     if got["price"] > 0:
         terms.insert(0, deals.term("pay", client, contractor, cash=got["price"]))
@@ -233,6 +236,11 @@ def hand_now(world: Any, deal: Dict[str, Any], *, now: float = 0.0) -> List[str]
     if not moved:
         return []
     return deals.check(world, by, now=now)
+
+
+def _at(world: Any, who: str, where: str) -> bool:
+    rows = world.run_query("MATCH (:Person {name: $w})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l", w=who) or []
+    return not rows or str(rows[0].get("l") or "") == where
 
 
 def _near(world: Any, a: str, b: str) -> bool:

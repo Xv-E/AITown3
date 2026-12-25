@@ -230,15 +230,14 @@
   }
 
   async function startSimulation() {
-    const useLlm = !!$("chk-sim-llm")?.checked;
+    const mode = $("sel-sim-mode")?.value || "rules";
     const includePlayer = !!$("chk-sim-player")?.checked;
     const sel = $("sel-sim-character");
     const who = (sel && sel.value) || "";
     const body = {
       interval_seconds: 0.25,
       sim_dt: 0.25,
-      use_llm: useLlm,
-      force_mock: !useLlm,
+      mode,
       include_player: includePlayer,
     };
     if (who) {
@@ -252,13 +251,13 @@
     });
     simRunning = !!res.running;
     simMissionLogged = false;
-    const mode = useLlm ? "LLM" : "Rules";
+    const decides = { rules: "Rules decide", voice: "Rules decide, LLM words the lines", llm: "LLM decides" }[mode];
     const scope = who
       ? `${who} only`
       : includePlayer
         ? "All characters (incl. player)"
         : "All NPCs";
-    logEvent(`Simulation started: ${scope} (${mode} decisions)`, "ok");
+    logEvent(`Simulation started: ${scope} (${decides})`, "ok");
     setSideTab("sim");
     startSimPoll();
     await refreshSimStatus();
@@ -2050,6 +2049,9 @@
     fillWorldList($("gate-worlds"), { confirmLoad: false });
     $("btn-gate-director").addEventListener("click", openDirector);
 
+    $("sel-sim-mode")?.addEventListener("change", () => {
+      if (simRunning) startSimulation().catch((e) => setStatus(e.message, true));
+    });
     $("btn-sim-start")?.addEventListener("click", () =>
       startSimulation().catch((e) => setStatus(e.message, true))
     );

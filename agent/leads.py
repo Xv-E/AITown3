@@ -186,6 +186,7 @@ def _can_make(person: Dict[str, Any], content: Any) -> List[str]:
         rpg = (content.actions.get(a) or {}).get("rpg") or {}
         made = rpg.get("yield") or rpg.get("output") or {}
         out.append(made.get("archetype") or made.get("item_kind"))
+    out += [k for k in person.get("recipes") or [] if k not in out]  # 学过做法的（什么都会做的人没有 acts）
     return [k for k in out if k]
 
 
@@ -320,6 +321,26 @@ def whereabouts(world: Any, me: str, who: str) -> Tuple[bool, str]:
     return r.get("loc") is not None, str(r.get("loc") or "")
 
 
+def believed_places(world: Any, me: str, *, now: float = 0.0) -> Dict[str, str]:
+    """她见过的每个人 → 以为他在哪。去找过、不在的：他常待的地方里最近没白找过的；没有就是 ""（不知道）。"""
+    out: Dict[str, str] = {}
+    lost = []
+    for r in _rows(world, "MATCH (:Person {name: $me})-[s:LAST_SAW]->(p:Person) WHERE s.loc IS NOT NULL "
+                          "RETURN p.name AS who, s.loc AS loc", me=me):
+        out[r["who"]] = str(r["loc"])
+        if not r["loc"]:
+            lost.append(r["who"])
+    if lost:
+        for r in _rows(world, """
+            MATCH (me:Person {name: $me})-[e:EXPECTS {rel: 'works'}]->(p:Person) WHERE p.name IN $lost
+            MATCH (l:Location) WHERE $node + l.name = e.kind
+              AND NOT EXISTS { MATCH (me)-[a:EXPECTS {rel: 'asked', kind: $node + p.name}]->(l) WHERE a.t >= $since }
+            RETURN p.name AS who, min(l.name) AS loc
+            """, me=me, lost=lost, node=NODE, since=now - ASK_AGAIN):
+            out[r["who"]] = str(r["loc"])
+    return out
+
+
 def _omniscient() -> bool:
     from knowledge import knowledge_mode
 
@@ -335,9 +356,14 @@ def after_action(world: Any, who: str, action: str, cap: str, params: Dict[str, 
     if cap == "travel":
         if params.get("from") and params.get("to"):
             saw_move(world, who, params["from"], params["to"], t=t)
+            from knowledge import note_state
+
+            note_state(world, who, params["from"], t=t)  # 离开时那里是什么样
         return
+    import methods
     from knowledge import current_location
 
+    methods.did(world, who, list(params.values()))
     if ((_content().actions.get(action) or {}).get("rpg") or {}).get("system") in ("gather", "craft"):
         saw_doing(world, who, action, current_location(world, who) or "", t=t)
 
@@ -411,7 +437,7 @@ def _people(world: Any, me: str, names: Optional[List[str]]) -> List[Dict[str, A
         MATCH (p:Person) WHERE p.name <> $me AND ($names IS NULL OR p.name IN $names)
         OPTIONAL MATCH (:Person {name: $me})-[s:LAST_SAW]->(p)
         RETURN p.name AS who, s.sig AS sig, p.sells AS sells, p.skills AS skills, p.known_actions AS acts,
-               p.routine AS routine, head([(p)-[:WORKS_AT]->(w:Location) | w.name]) AS works_at,
+               [(p)-[:KNOWS]->(k:Recipe) | k.makes] AS recipes, p.routine AS routine, head([(p)-[:WORKS_AT]->(w:Location) | w.name]) AS works_at,
                [(p)-[:HAS_ITEM]->(i:Item) | coalesce(i.archetype, i.item_kind)] AS held,
                [(p)-[:OWNS]->(i:Item) WHERE $names IS NULL OR (:Person {name: $me})-[:KNOWS]->(i)
                 | coalesce(i.archetype, i.item_kind)] AS owned,
@@ -689,10 +715,13 @@ def _weights(world: Any, me: str, subjects: Iterable[str]) -> Dict[str, float]:
 
 
 def _haunts(world: Any, me: str, who: str) -> List[str]:
-    """她以为 who 常在哪。"""
-    return [said(r["k"]) for r in _rows(
-        world, "MATCH (:Person {name: $me})-[e:EXPECTS {rel: 'works'}]->(:Person {name: $p}) RETURN e.kind AS k",
-        me=me, p=who)]
+    """她以为 who 常在哪：他干活的地方，和她知道的事里跟他一起提到的地方（"Milo 在集市做生意"）。"""
+    return list(dict.fromkeys(said(r["k"]) for r in _rows(world, """
+        MATCH (:Person {name: $me})-[e:EXPECTS {rel: 'works'}]->(:Person {name: $p}) RETURN e.kind AS k
+        UNION ALL
+        MATCH (:Person {name: $p}) MATCH (:Person {name: $me})-[e:EXPECTS {rel: 'fact', kind: $node}]->(l:Location)
+        RETURN l.name AS k
+        """, me=me, p=who, node=node(who))))
 
 
 def links(world: Any, me: str, kinds: Iterable[str]) -> List[Dict[str, Any]]:
@@ -787,7 +816,8 @@ def _anyone(world: Any, me: str, ring: List[str], subjects: List[str], since: fl
         """, me=me, ring=ring, k=subjects, since=since, **{"not": [said(k) for k in subjects]})]
 
 
-def suggest(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0, limit: int = LIMIT) -> List[Dict[str, Any]]:
+def suggest(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0, limit: int = LIMIT,
+            skip: Iterable[str] = ()) -> List[Dict[str, Any]]:
     """眼下最该去看的地方、最该去问的人（联系强弱算上路程），排好序。
     不给：看过了的地方（那里的东西她已经知道、规划过了）、走不到的（只隔着锁着的门的除外）、找不着人的、刚问过的、还不认识的玩家。
     一条线索都没有（或者说不出要什么）才给没去看过的地方，近的在前；找的是具体一个节点时，附近的熟人也可以问问。
@@ -803,7 +833,7 @@ def suggest(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0, limi
     want: Dict[str, List[Dict[str, Any]]] = {}
     for x in links(world, me, kinds):
         if "where" in x:
-            if x["where"] == here or (x["looked"] and not x["told"] and not x["haunt"]) or (
+            if x["where"] == here or x["where"] in skip or (x["looked"] and not x["told"] and not x["haunt"]) or (
                     "asked" in x and now - x["asked"] < ASK_AGAIN):
                 continue
         elif not x["at"] or x["score"] < WEAK or ("asked" in x and now - x["asked"] < ASK_AGAIN) or (
@@ -838,9 +868,12 @@ def suggest(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0, limi
     if shut and not ring:
         behind = {r["n"] for r in _rows(world, "MATCH (l:Location)-[:LOCKED_ADJACENT_TO]-() WHERE l.name IN $p "
                                                "RETURN DISTINCT l.name AS n", p=shut)}
-        out += [dict(x, hops=d, score=round(x["score"] / (1.0 + d / FAR_HOPS), 4))
+        only = not out
+        out += [dict(x, hops=d, score=round(x["score"] / (1.0 + d / FAR_HOPS), 4), behind=True)
                 for p in sorted(behind) for x in want[p] if "where" in x]
         out.sort(key=lambda x: (-x["score"], x["hops"], x.get("who") or x.get("where")))
+        if only and out:  # 只剩锁着的门后面的地方（多半就是她要过的那扇门）：别处也去看看、问问，不然就在这里死等
+            out = out[:1] + suggest(world, me, kinds, now=now, limit=max(1, limit - 1), skip=[*skip, *behind])
     return (out or sorted(fresh, key=lambda x: -x["score"]))[:limit]
 
 
@@ -885,6 +918,7 @@ def gaps(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0) -> List
             out.append({"kind": "ask", "what": x["who"], "about": kinds[0], "why": why(x)})
         else:
             out.append({"kind": "explore", "what": x["where"], **({"why": why(x)} if x.get("rel") else {}),
+                        **({"behind": True} if x.get("behind") else {}),
                         **({"look_for": said(x["kind"])} if x.get("haunt") else {})})
     return out
 

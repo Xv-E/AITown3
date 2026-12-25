@@ -17,6 +17,12 @@
 门锁也是信念：规划时门按她上次看到的算，没见过的门当它开着（filter_snapshot / door_pairs）。
 所以锁着的门要走到跟前才发现；看到了（observe 看两边的门）记下来，再规划时就绕开、或者先去拿钥匙开。
 
+固定设施的状态也是信念（树林还剩几根、火还剩多少、工地还缺几块石头：script 里会变的那几样，state_keys）：
+在场就看得见真的；离开时记下（KNOWS.state / state_t），之后按上次看到的、再按它自己的规律推到现在
+（expected_state：树会长回来、火会烧短）。别人动过的不知道，要到了跟前才发现。没见过的当它是刚开始的样子。
+人在哪同样按上次见到的算（LAST_SAW，leads.py）：去找过、不在的，当他在常待的地方；也不在就是不知道。
+从没留意过的人照实际的地方（跟 asking.askable 一样）。AITOWN3_TRUE_STATE=1 关掉这两样，照旧看真相（对比用）。
+
 planning.json 的 "knowledge": "belief"（默认）| "omniscient"；Person.knows_all = true 的人全知。
 全知只管地点和物品在哪；知道哪些事（Fact）谁都一样，要学。
 
@@ -40,7 +46,21 @@ class Knowledge:
     kinds: Dict[str, str] = field(default_factory=dict)
     times: Dict[str, float] = field(default_factory=dict)
     doors: Dict[str, bool] = field(default_factory=dict)  # 门 -> 上次看到时锁着没有（没见过的不在这里：当它开着）
+    states: Dict[str, Tuple[Dict[str, Any], float]] = field(default_factory=dict)  # 固定设施 -> (上次看到的状态, 什么时候)
+    sources: Dict[str, str] = field(default_factory=dict)  # 固定设施 -> 那个状态听谁说的（"told:Lia"；亲眼看到的没有）
+    claims: Dict[str, List[Tuple[float, float]]] = field(default_factory=dict)  # 采集点 -> 别人说要去采 [(几件, 什么时候说的)]
+    people: Dict[str, str] = field(default_factory=dict)  # 见过的人 -> 以为他在哪（"" = 不知道）
+    now: float = 0.0
     omniscient: bool = False
+
+    def where_is(self, who: str, here: Optional[str], real: Optional[str]) -> Optional[str]:
+        """她以为 who 在哪。就在跟前的看得见；没留意过的照实际的地方。"""
+        if real and real == here:
+            return real
+        if who not in self.people:
+            return real
+        at = self.people[who]
+        return at if at and at != here else None  # 以为就在这儿，可这儿没有：不知道
 
     def thinks_locked(self, door: str) -> bool:
         return bool(self.doors.get(door, False))
@@ -55,7 +75,94 @@ def knowledge_mode() -> str:
         return "belief"
 
 
+def true_state() -> bool:
+    """对比用的开关：设施的状态、人的位置照旧看真相。"""
+    import os
+
+    return os.getenv("AITOWN3_TRUE_STATE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 # ---------- 纯逻辑 ----------
+
+def _script(props: Dict[str, Any]) -> Dict[str, Any]:
+    script = (props or {}).get("script")
+    if isinstance(script, str):
+        try:
+            script = json.loads(script)
+        except ValueError:
+            return {}
+    return script if isinstance(script, dict) else {}
+
+
+def state_keys(props: Dict[str, Any]) -> Set[str]:
+    """这件固定设施会变的那几样属性（script 的 state_props、initial_state、on_tick 里改的）。
+    搬得动的东西、门（锁另算）没有。"""
+    if (props or {}).get("portable") is not False or str(props.get("item_kind") or "").lower() == "door":
+        return set()
+    script = _script(props)
+    keys = {str(p) for p in script.get("state_props") or []} | {str(p) for p in script.get("initial_state") or {}}
+    keys |= {str(r.get("prop")) for r in script.get("on_tick") or []
+             if isinstance(r, dict) and r.get("op") in ("add_prop", "derive_bool") and r.get("prop")}
+    return keys
+
+
+def expected_state(props: Dict[str, Any], state: Dict[str, Any], seconds: float) -> Dict[str, Any]:
+    """上次看到是 state，过了 seconds 该是什么样：只按它自己的规律（on_tick 的 add_prop / derive_bool）推。"""
+    out = dict(state)
+
+    def num(v: Any) -> float:
+        try:
+            return float(v or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    for r in _script(props).get("on_tick") or []:
+        if not isinstance(r, dict) or r.get("prop") not in out and r.get("from_prop") not in out:
+            continue
+        if r.get("op") == "add_prop" and "delta_per_sec" in r:
+            v = num(out.get(r["prop"])) + num(r["delta_per_sec"]) * max(0.0, seconds)
+            if r.get("min") is not None:
+                v = max(num(r["min"]), v)
+            if r.get("max") is not None:
+                v = min(num(r["max"]), v)
+            out[r["prop"]] = int(v) if v.is_integer() else round(v, 6)
+        elif r.get("op") == "derive_bool" and r.get("from_prop") in out:
+            v = num(out[r["from_prop"]])
+            out[r["prop"]] = (v > num(r["gt"]) if r.get("gt") is not None else v >= num(r["gte"])
+                              if r.get("gte") is not None else v < num(r["lt"]) if r.get("lt") is not None else bool(v))
+    return out
+
+
+CLAIM_LASTS = 100.0  # 别人说的"我去采"记多久（仿真秒，8 个游戏小时）
+
+
+def stock_key(props: Dict[str, Any]) -> str:
+    """采集点记着还剩几件的那个属性；不是采集点是 ""。"""
+    from content import get_content
+
+    kinds = {str(props.get("item_kind") or "").lower(), str(props.get("archetype") or "").lower()} - {""}
+    for spec in get_content().actions.values():
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") == "gather" and rpg.get("stock") and str(rpg.get("node") or "").lower() in kinds:
+            return str(rpg["stock"])
+    return ""
+
+
+def believed_props(name: str, props: Dict[str, Any], k: Knowledge) -> Dict[str, Any]:
+    """不在跟前的固定设施，她以为是什么样：上次看到的推到现在；没见过的当它是刚开始的样子。"""
+    keys = state_keys(props)
+    if not keys or true_state():
+        return props
+    seen, t = k.states.get(name, (None, k.now))
+    if seen is None:
+        seen = {p: v for p, v in (_script(props).get("initial_state") or {}).items()}
+    guess = expected_state(props, {p: v for p, v in seen.items() if p in keys}, k.now - t)
+    for n, at in k.claims.get(name, ()):  # 别人说了要去采的，当他采走了；之后又看过的不算
+        stock = stock_key(props)
+        if stock in guess and at >= t and k.now - at <= CLAIM_LASTS:
+            guess[stock] = max(0, float(guess[stock] or 0) - n)
+    return {**props, **guess} if guess else props
+
 
 def diff_sighting(
     loc: str,
@@ -89,10 +196,21 @@ def filter_view(view: Any, me: str, k: Knowledge) -> Any:
         if info.holder == me:
             items[name] = info
         elif not info.portable and info.location in places:
-            items[name] = info  # 固定设施（树、岩壁、锻炉……）：知道这个地方就知道它在那儿
+            # 固定设施（树、岩壁、锻炉……）：知道这个地方就知道它在那儿；还剩多少按她上次看到的
+            items[name] = info if info.location == here else \
+                replace(info, props=believed_props(name, {**info.props, "portable": False}, k))
         elif name in k.items:
             loc, holder = k.items[name]
             items[name] = replace(info, location=None if holder else loc, holder=holder)
+    if k.people and not true_state():
+        find = view.lookup
+
+        def believed(who: str) -> Optional[str]:
+            real = view.person_loc.get(who) or (find(who) if find else None)
+            return real if who == me else k.where_is(who, here, real)
+
+        at = {p: believed(p) for p in view.person_loc}
+        view = replace(view, person_loc={p: loc for p, loc in at.items() if loc}, lookup=believed)
     return replace(
         view,
         adjacency={a: [b for b in nbrs if b in places] for a, nbrs in view.adjacency.items() if a in places},
@@ -267,13 +385,20 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
         places.add(here)
         places |= {b for a, b in snap.edges.get("ADJACENT_TO", ()) if a == here}
     out = type(snap)()
+    at = dict(snap.location)  # 人在哪按她以为的
+    if k.people and not true_state():
+        for name, (label, _) in snap.objects.items():
+            if label == "Person" and name != me:
+                loc = k.where_is(name, here, at.pop(name, None))
+                if loc:
+                    at[name] = loc
     for name, (label, props) in snap.objects.items():
         if label == "Location" and name in places:
             out.objects[name] = (label, props)
-        elif label == "Person" and (name == me or snap.location.get(name) in places):
+        elif label == "Person" and (name == me or at.get(name) in places):
             out.objects[name] = (label, props)
-            if name in snap.location:
-                out.location[name] = snap.location[name]
+            if name in at:
+                out.location[name] = at[name]
     for name, (label, props) in snap.objects.items():
         if label != "Item":
             continue
@@ -282,8 +407,9 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
             out.holder[name] = me
         elif props.get("portable") is False and snap.location.get(name) in places and (
                 name in k.items or not _is_mechanism(props)):
-            # 固定设施（树、岩壁、鱼塘、锻炉……）：知道这个地方就知道它在那儿，不用亲眼见过；机关要见过才知道
-            out.objects[name] = (label, props)
+            # 固定设施（树、岩壁、鱼塘、锻炉……）：知道这个地方就知道它在那儿，不用亲眼见过；机关要见过才知道。
+            # 还剩多少、缺多少按她上次看到的
+            out.objects[name] = (label, props if snap.location[name] == here else believed_props(name, props, k))
             out.location[name] = snap.location[name]
         elif name in k.items:
             loc, holder = k.items[name]
@@ -342,7 +468,8 @@ def load_known_snapshot(world: Any, me: str, k: Knowledge) -> Any:
         RETURN h.name AS here, collect(DISTINCT n.name) AS near
         """, me=me) or [{}])[0]
     places = set(k.places) | {p for p in [row.get("here")] + list(row.get("near") or []) if p}
-    return _read_range(world, me, places, k.items, every_item=False)
+    also = [p for p, loc in k.people.items() if loc in places] if not true_state() else []  # 以为在这些地方的人
+    return _read_range(world, me, places, k.items, every_item=False, also=also)
 
 
 def area_places(world: Any, me: str, hops: int, also: Iterable[str] = (), *, locked: bool = False) -> Set[str]:
@@ -370,7 +497,8 @@ def load_area_snapshot(world: Any, me: str, places: Iterable[str]) -> Any:
     return _read_range(world, me, set(places), {}, every_item=True)
 
 
-def _read_range(world: Any, me: str, places: Set[str], believed: Any, *, every_item: bool) -> Any:
+def _read_range(world: Any, me: str, places: Set[str], believed: Any, *, every_item: bool,
+                also: Iterable[str] = ()) -> Any:
     from compiler import Snapshot
 
     snap = Snapshot()
@@ -380,12 +508,12 @@ def _read_range(world: Any, me: str, places: Set[str], believed: Any, *, every_i
         snap.objects[r["name"]] = ("Location", dict(r["props"] or {}))
     people = world.run_query(
         """
-        MATCH (p:Person) WHERE p.name = $me
+        MATCH (p:Person) WHERE p.name = $me OR p.name IN $also
         RETURN p.name AS name, properties(p) AS props
         UNION
         MATCH (l:Location)<-[:LOCATED_AT]-(p:Person) WHERE l.name IN $places AND coalesce(p.invisible, false) = false
         RETURN p.name AS name, properties(p) AS props
-        """, me=me, places=sorted(places)) or []
+        """, me=me, places=sorted(places), also=sorted(also)) or []
     for r in people:
         if r.get("name"):
             snap.objects[r["name"]] = ("Person", dict(r["props"] or {}))
@@ -570,7 +698,8 @@ def load_knowledge(world: Any, me: str, *, _seed_missing: bool = True) -> Knowle
         OPTIONAL MATCH (p)-[s:KNOWS]->(i:Item)
         RETURN coalesce(p.knows_all, false) AS all, places,
                collect({item: i.name, loc: s.loc, holder: s.holder, t: s.t, kind: i.item_kind,
-                        locked: s.locked}) AS seen
+                        locked: s.locked, state: s.state, state_t: s.state_t,
+                        state_src: s.state_src, claims: s.claims}) AS seen
         """,
         me=me,
     ) or []
@@ -588,6 +717,17 @@ def load_knowledge(world: Any, me: str, *, _seed_missing: bool = True) -> Knowle
         k.times[s["item"]] = float(s.get("t") or 0.0)
         if s.get("locked") is not None:
             k.doors[s["item"]] = bool(s["locked"])
+        if s.get("state"):
+            k.states[s["item"]] = (json.loads(s["state"]), float(s.get("state_t") or 0.0))
+            if s.get("state_src"):
+                k.sources[s["item"]] = str(s["state_src"])
+        if s.get("claims"):
+            k.claims[s["item"]] = [(float(n), float(t)) for n, t in json.loads(s["claims"]).values()]
+    clock = world.run_query("MATCH (m:WorldMeta {name: 'WorldMeta'}) RETURN m.sim_time AS t LIMIT 1") or []
+    k.now = float((clock[0].get("t") if clock else 0) or 0.0)
+    import leads
+
+    k.people = leads.believed_places(world, me, now=k.now)
     if not k.places and _seed_missing:
         seed(world, me)
         return load_knowledge(world, me, _seed_missing=False)
@@ -811,6 +951,56 @@ def see_doors(world: Any, me: str, loc: str, *, t: float = 0.0) -> List[str]:
     return notes
 
 
+def note_state(world: Any, me: str, loc: str, *, t: float = 0.0) -> None:
+    """记下 loc 的固定设施眼下是什么样（离开时、开局时）。在场时规划直接看真的，不用一直记。"""
+    rows = world.run_query(
+        "MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: $loc}) WHERE i.portable = false AND i.script IS NOT NULL "
+        "RETURN i.name AS item, properties(i) AS props", loc=loc) or []
+    seen = []
+    for r in rows:
+        props = dict(r.get("props") or {})
+        state = {p: props[p] for p in sorted(state_keys(props)) if props.get(p) is not None}
+        if state:
+            seen.append({"item": r["item"], "state": json.dumps(state)})
+    if seen:
+        world.run_query(
+            """
+            MATCH (p:Person {name: $me})
+            UNWIND $rows AS r
+            MATCH (i:Item {name: r.item})
+            MERGE (p)-[s:KNOWS]->(i)
+            ON CREATE SET s.loc = $loc, s.holder = '', s.t = $t, s.source = 'seen'
+            SET s.state = r.state, s.state_t = $t, s.state_src = null, s.claims = null
+            """, me=me, rows=seen, loc=loc, t=float(t))
+
+
+def hear_state(world: Any, me: str, item: str, loc: str, state: Dict[str, Any], *, t: float, source: str) -> bool:
+    """别人告诉她那件固定设施是什么样（t：那是什么时候看到的）。她自己知道得更晚的不改。"""
+    know_places(world, me, [loc])
+    return bool(world.run_query(
+        """
+        MATCH (p:Person {name: $me}) MATCH (i:Item {name: $item})
+        MERGE (p)-[s:KNOWS]->(i)
+        ON CREATE SET s.loc = $loc, s.holder = '', s.t = $t, s.source = $src
+        WITH s WHERE s.state_t IS NULL OR s.state_t < $t
+        SET s.state = $state, s.state_t = $t, s.state_src = $src
+        RETURN 1 AS ok
+        """, me=me, item=item, loc=loc, state=json.dumps(state), t=float(t), src=source))
+
+
+def hear_plan(world: Any, me: str, item: str, loc: str, who: str, n: int, *, t: float) -> None:
+    """who 说他要去 item 采 n 件：她当那几件没了（believed_props）。同一个人再说只留最后一次。"""
+    know_places(world, me, [loc])
+    rows = world.run_query(
+        "MATCH (p:Person {name: $me}) MATCH (i:Item {name: $item}) MERGE (p)-[s:KNOWS]->(i) "
+        "ON CREATE SET s.loc = $loc, s.holder = '', s.t = $t, s.source = $src RETURN s.claims AS c",
+        me=me, item=item, loc=loc, t=float(t), src=f"told:{who}") or []
+    claims = json.loads((rows[0].get("c") if rows else None) or "{}")
+    claims[who] = [n, float(t)]
+    world.run_query("MATCH (:Person {name: $me})-[s:KNOWS]->(:Item {name: $item}) SET s.claims = $c",
+                    me=me, item=item, c=json.dumps(claims))
+
+
 def changed_door(world: Any, me: str, door: str, locked: bool) -> None:
     """me 自己动手把 door 打开 / 锁上了，人未必在门边：她以为的也跟着变。原来不知道有这扇门的，还是不知道。"""
     world.run_query("MATCH (:Person {name: $me})-[s:KNOWS]->(:Item {name: $d}) WHERE s.locked IS NOT NULL SET s.locked = $l",
@@ -865,6 +1055,7 @@ def seed(world: Any, me: str, spec: Optional[Dict[str, Any]] = None) -> None:
     looked += [str(p) for p in spec.get("places") or []]
     for loc in dict.fromkeys(looked):
         observe(world, me, loc, places=True)
+        note_state(world, me, loc)
     names = [str(i) for i in spec.get("items") or []]
     if names:
         beliefs: Dict[str, Belief] = {}
@@ -982,8 +1173,10 @@ def learn_facts(world: Any, me: str, facts: Iterable[str], *, source: str = "") 
     ) or []
     if rows:
         import leads
+        import methods
 
         leads.learned(world, me, [r["name"] for r in rows])
+        methods.believe(world, me, [r["name"] for r in rows], source=source)
     return sorted(r["name"] for r in rows if r.get("name"))
 
 
@@ -1018,6 +1211,9 @@ def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: 
             "MATCH (f:Fact {name: $n}), (t:Fact {name: $about}) WHERE f <> t MERGE (f)-[:ABOUT_FACT]->(t)",
             n=name, about=about,
         )
+    import methods
+
+    methods.ground(world, name)
     people = [p for p in known_by if p]
     if people:
         world.run_query(
@@ -1030,6 +1226,84 @@ def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: 
         )
         for who in people:
             leads.learned(world, who, [name])
+            # 建世界时还没人有地点知识：等开局知识种好了，builder 再一起记
+            if world.run_query("MATCH (:Person {name: $n})-[:KNOWS]->(:Location) RETURN 1 AS ok LIMIT 1", n=who):
+                methods.believe(world, who, [name])
+
+
+# ---------- 配方（Recipe） ----------
+#
+# 配方只写在内容包的 recipes/*.json；建世界时每个配方在图里有一个 :Recipe 节点，名字就是那个制作动作
+# {label, text, makes, needs, station}。(:Person)-[:KNOWS]->(:Recipe) = 学过，说得清怎么做，能教别人。
+# 能不能动手做还是看 known_actions（没这个属性的人什么都会做，可没学过的说不出做法）；两样只在 learn_actions 里一起写。
+
+def recipe_nodes(content: Any = None) -> List[Dict[str, Any]]:
+    if content is None:
+        from content import get_content
+
+        content = get_content()
+    out = []
+    for name, spec in sorted((content.actions or {}).items()):
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") != "craft":
+            continue
+        made = rpg.get("output") or {}
+        out.append({"name": name, "label": str(spec.get("label") or name), "text": str(spec.get("description") or ""),
+                    "makes": str(made.get("archetype") or made.get("item_kind") or "").lower(),
+                    "needs": [str(k) for k in rpg.get("inputs") or []], "station": str(rpg.get("station") or "")})
+    return out
+
+
+def add_recipes(world: Any) -> int:
+    """图里补上还没有的配方节点；开局就写明会哪几样的人（known_actions）连上。都有了就只读不写。返回补了几个。"""
+    have = {r["n"] for r in world.run_query("MATCH (r:Recipe) RETURN r.name AS n") or []}
+    new = [r for r in recipe_nodes() if r["name"] not in have]
+    if not new:
+        return 0
+    world.run_query("UNWIND $rows AS row MERGE (r:Recipe {name: row.name}) SET r += row", rows=new)
+    for p in world.run_query("MATCH (p:Person) WHERE p.known_actions IS NOT NULL "
+                             "RETURN p.name AS n, p.known_actions AS acts") or []:
+        learn_actions(world, p["n"], _as_list(p["acts"]))
+    return len(new)
+
+
+def learn_actions(world: Any, me: str, actions: Iterable[str], *, source: str = "") -> List[str]:
+    """她学会了这几样做法：记进 known_actions（没这个属性的人本来就都做得了，不用记），配方的连上那个节点。
+    返回这次新学到的。"""
+    names = sorted({str(a) for a in actions if a})
+    rows = world.run_query("MATCH (p:Person {name: $me}) RETURN properties(p) AS p", me=me) if me and names else []
+    if not rows:
+        return []
+    known = known_actions(rows[0].get("p"))
+    new = {a for a in names if known is not None and a not in known}
+    if new:
+        import json
+
+        # 和建世界时一样存成 JSON 字符串（director/builder.py 把列表属性都这样存）
+        world.run_query("MATCH (p:Person {name: $n}) SET p.known_actions = $v", n=me, v=json.dumps(sorted(known | new)))
+    linked = world.run_query(
+        "MATCH (p:Person {name: $me}) UNWIND $names AS n MATCH (r:Recipe {name: n}) "
+        "WHERE NOT (p)-[:KNOWS]->(r) CREATE (p)-[:KNOWS {source: $source}]->(r) RETURN r.name AS n",
+        me=me, names=names, source=source) or []
+    return sorted(new | {r["n"] for r in linked if r.get("n")})
+
+
+def recipes_for(world: Any, me: str, what: str) -> List[Dict[str, Any]]:
+    """她学过的、做得出 what 这类东西的配方（what 也可以就是配方的名字）。"""
+    rows = world.run_query(
+        "MATCH (:Person {name: $me})-[:KNOWS]->(r:Recipe) WHERE toLower($x) IN [r.makes, toLower(r.name)] "
+        "RETURN properties(r) AS r ORDER BY r.name", me=me, x=str(what or "")) or []
+    return [dict(r["r"]) for r in rows]
+
+
+def recipe_wanted(world: Any, me: str, kind: str) -> str:
+    """她缺 kind 这类东西，它是做得出来的，她却还不会：那个配方的名字；没有是 ""。"""
+    made = [r["name"] for r in recipe_nodes() if r["makes"] == str(kind or "").lower()]
+    if not made:
+        return ""
+    rows = world.run_query("MATCH (p:Person {name: $me}) RETURN properties(p) AS p", me=me) or []
+    hidden = unknown_actions(rows[0].get("p") if rows else {})
+    return next((n for n in made if n in hidden), "")
 
 
 # ---------- 旧世界 / 旧存档 ----------
@@ -1061,6 +1335,10 @@ def migrate(world: Any) -> Dict[str, int]:
         out[rel] = int((rows or [{}])[0].get("n") or 0)
     import leads
 
+    import methods
+
+    add_recipes(world)
+    methods.add_methods(world)
     leads.backfill(world)
     return out
 

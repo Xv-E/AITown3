@@ -95,7 +95,10 @@ def test_every_clue_leads_somewhere_and_every_door_has_a_clue(bp):
 def nora(world, bp):
     from director import build_from_blueprint
 
+    import todos
+
     build_from_blueprint(world, bp, clear=True)
+    todos.save(world, "Nora", [])  # 这里的测试自己给她定目标（蓝图里的 aims 见 test_aims.py）
     return world
 
 
@@ -136,8 +139,9 @@ def test_at_a_shut_gate_the_notice_comes_first_then_what_it_says(nora):
     assert not stuck.success
     assert [g["what"] for g in stuck.gaps if g["kind"] == "unread"][0] == "GateNotice"
     learn_from(nora, "Nora", "GateNotice")
-    told = [g for g in _go(nora).gaps if g["kind"] == "explore" and g.get("why")]
-    assert told[0]["what"] == "Mill", "the notice says where the iron key is"
+    got = _go(nora)
+    assert got.success, "the notice says where the iron key is, and what it opens"
+    assert "Mill" in [x for _, a in got.plan for x in a]
     knowledge.observe(nora, "Nora", "Mill", places=True)
     got = _go(nora)
     assert got.success and got.engine.endswith(LOOK), "only as far as the other side of the gate"
@@ -430,6 +434,46 @@ def test_a_goal_that_never_gets_going_is_dropped_after_a_few_tries(nora, thinkin
         state.agent.generate_candidate_goals = lambda **_: []
         lp._failure_replan(state, reason="it won't work")
     assert _goal_key(goal) in state.tried_goal_keys
+
+
+def test_no_deal_and_no_money_gone_when_the_seller_has_walked_off(nora):
+    """跑出来的：说话的工夫 Milo 走开了，钱照收、银钥匙没交，Nora 等了一天。"""
+    import contract_types
+
+    def put(who, where):
+        nora.run_query("MATCH (p:Person {name: $p})-[r:LOCATED_AT]->() DELETE r", p=who)
+        nora.run_query("MATCH (p:Person {name: $p}), (l:Location {name: $l}) CREATE (p)-[:LOCATED_AT]->(l)", p=who, l=where)
+
+    def cash():
+        return nora.run_query("MATCH (:Person {name: 'Nora'})-[:HAS_ITEM]->(i:Item {item_kind: 'cash'}) "
+                              "RETURN sum(coalesce(i.count, 1)) AS n")[0]["n"]
+
+    goal = contract_types.thing_goal("Nora", "silver_key")
+    put("Milo", "Market")
+    put("Nora", "Lane")
+    had = cash()
+    deal, said = contract_types.place(nora, "Nora", "Milo", goal, now=1.0)
+    assert deal is None and "isn't here" in said and cash() == had
+    put("Nora", "Market")
+    deal, said = contract_types.place(nora, "Nora", "Milo", goal, now=2.0)
+    assert deal, said
+    assert nora.run_query("MATCH (p:Person)-[:HAS_ITEM]->(:Item {name: 'SilverKey'}) RETURN p.name AS p") == [{"p": "Nora"}]
+
+
+def test_when_every_clue_is_behind_the_door_itself_she_looks_elsewhere(nora):
+    """跑出来的：只剩隧道这条线索，隧道就在锁着的栅门后面，她在灯塔死等了一天。"""
+    import leads
+    from goal_feasibility import assess_goal
+    from graph_ops import learn_from
+
+    learn_from(nora, "Nora", "SmugglersMap")
+    for r in nora.run_query("MATCH (l:Location) WHERE l.name IN ['Cave', 'Ruins', 'Crypt'] RETURN l.name AS n"):
+        nora.run_query("MATCH (p:Person {name: 'Nora'}), (l:Location {name: $l}) MERGE (p)-[:VISITED]->(l)", l=r["n"])
+    got = leads.suggest(nora, "Nora", ["node:TunnelGrate"], now=1.0)
+    behind = [x for x in got if x.get("behind")]
+    assert not behind or len(got) > len(behind)
+    res = assess_goal(nora, "Nora", {"goal": "Go to location", "target_entity": "StarRoom"})
+    assert any(g["kind"] in ("ask", "explore") and not g.get("behind") for g in res.gaps)
 
 
 # ---------- 答应之前先核对做不做得到（ability.py） ----------

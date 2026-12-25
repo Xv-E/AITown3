@@ -31,6 +31,11 @@ def _helpers(res):
     return [(g["what"], g["cond"].get("item") or g["cond"].get("entity")) for g in res.gaps if g["kind"] == "helper"]
 
 
+def _stand_with(world, who, other):
+    world.run_query("MATCH (p:Person {name: $p})-[r:LOCATED_AT]->(), (:Person {name: $o})-[:LOCATED_AT]->(l) "
+                    "DELETE r CREATE (p)-[:LOCATED_AT]->(l)", p=who, o=other)
+
+
 KEY = {"goal": "Collect item", "target_entity": "BrassKey"}
 
 
@@ -45,8 +50,12 @@ def test_she_goes_to_whoever_she_saw_with_it(town):
     [step, *_] = leads.goals(res.gaps)
     assert (step["ask_from"], step["method"]) == ("Tess", "ask_help")
     assert not any(g["goal"] == "Gain information" for g in leads.goals(res.gaps)), "no asking around for it"
+    got = goal_planner.plan_for_goal(town, "Nora", step)  # 离得远：先走过去，托的事在大纲里
+    assert got.success and {a for a, _ in got.plan} == {"move"} and got.outline == ["ask_help at Garden", "await_deal"]
+    assert got.plan[-1][1][-1] == "Garden"
+    _stand_with(town, "Nora", "Tess")
     got = goal_planner.plan_for_goal(town, "Nora", step)
-    assert got.success and [a for a, _ in got.plan][-2:] == ["ask_help", "await_deal"] and got.plan[-2][1][1] == "Tess"
+    assert got.success and [a for a, _ in got.plan] == ["ask_help", "await_deal"] and got.plan[0][1][1] == "Tess"
 
 
 def test_who_has_it_is_not_told_if_she_never_saw(town):
@@ -121,6 +130,9 @@ def test_lent_means_go_and_get_it(town):
         {"kind": "lend", "by": "Tess", "for": "Nora", "item": "BrassKey"},
         {"kind": "do", "by": "Nora", "for": "Tess", "do": {"do": "go", "what": "Library"}}], now=5)
     assert asking.lent(town, "Nora", [gap["cond"]])
+    got = goal_planner.plan_for_goal(town, "Nora", asking.step(gap))
+    assert got.success and got.outline == ["ask_for Tess at Garden"] and got.plan[-1][1][-1] == "Garden"
+    _stand_with(town, "Nora", "Tess")
     got = goal_planner.plan_for_goal(town, "Nora", asking.step(gap))
     assert got.success and [a for a, _ in got.plan][-1] == "ask_for"
 

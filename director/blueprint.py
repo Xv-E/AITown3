@@ -97,6 +97,9 @@ class PersonSpec:
     background: str = ""
     parent_goal: str = ""  # 兼容旧字段；不变动机请写 background
     goal: str = ""  # 当前目标（世界里给初值，决策后可改）
+    # 一开局就想办成的事，规则读得懂的写法：[{goal, target_entity, reason}]，target_entity 引用世界里的一个实体；
+    # 建世界时记到这个人自己的清单上（goal 那句话只给大模型和界面看）
+    aims: List[Dict[str, Any]] = field(default_factory=list)
     values: str = ""
     mood: str = "neutral"
     hp: int = 100
@@ -160,6 +163,8 @@ class PersonSpec:
             background=(self.background or "").strip(),
             parent_goal=(self.parent_goal or "").strip(),
             goal=(self.goal or "").strip(),
+            aims=[{**a, "goal": str(a["goal"]).strip(), "target_entity": _clean_name(str(a["target_entity"]))}
+                  for a in (self.aims or []) if isinstance(a, dict) and a.get("goal") and a.get("target_entity")],
             values=(self.values or "").strip(),
             mood=(self.mood or "neutral").strip(),
             hp=int(self.hp or 100),
@@ -841,6 +846,7 @@ class EventBlueprint:
                     background=p.background,
                     parent_goal=p.parent_goal,
                     goal=getattr(p, "goal", "") or "",
+                    aims=[dict(a) for a in p.aims],
                     values=p.values,
                     mood=p.mood,
                     hp=p.hp,
@@ -1037,6 +1043,7 @@ class EventBlueprint:
                 background=str(x.get("background", "")),
                 parent_goal=str(x.get("parent_goal", "")),
                 goal=str(x.get("goal") or x.get("initial_goal") or ""),
+                aims=[dict(a) for a in (x.get("aims") or []) if isinstance(a, dict)],
                 values=str(x.get("values", "")),
                 mood=str(x.get("mood", "neutral")),
                 hp=int(x.get("hp", 100) or 100),

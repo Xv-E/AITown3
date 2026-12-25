@@ -543,10 +543,11 @@ impl UiState {
         let mut menu = Menu::new("Debug", "Inspect and drive the simulation");
         menu.add("People (NPC minds)", Command::Ui(UiAction::History));
         if self.sim_running {
-            menu.add("Pause NPCs  [P]", Command::Ui(UiAction::Sim { llm: false }));
+            menu.add("Pause NPCs  [P]", Command::Ui(UiAction::Sim { mode: "rules" }));
         } else {
-            menu.add("Run NPCs (rules)  [P]", Command::Ui(UiAction::Sim { llm: false }));
-            menu.add("Run NPCs (LLM)  [Shift+P]", Command::Ui(UiAction::Sim { llm: true }));
+            menu.add("Run NPCs (rules)  [P]", Command::Ui(UiAction::Sim { mode: "rules" }));
+            menu.add("Run NPCs (rules, LLM words the lines)  [Ctrl+P]", Command::Ui(UiAction::Sim { mode: "voice" }));
+            menu.add("Run NPCs (LLM)  [Shift+P]", Command::Ui(UiAction::Sim { mode: "llm" }));
         }
         menu.add("+1 hour  [T]", Command::Ui(UiAction::AdvanceTime));
         menu.add("Switch world", Command::Ui(UiAction::Worlds));
@@ -1422,19 +1423,26 @@ fn walk_toward(grid: &WalkGrid, from: Vec2, target: Vec2, reach: f32, ui: &mut U
     }
 }
 
+/// Pause the NPCs, or start them with `mode` deciding for them (see `NetBridge::set_simulation`).
+fn toggle_simulation(ui: &mut UiState, net: &NetBridge, mode: &'static str) {
+    let start = !ui.sim_running;
+    net.set_simulation(start, mode);
+    ui.toast(match (start, mode) {
+        (false, _) => "Pausing NPC simulation...",
+        (true, "llm") => "Starting NPC simulation (LLM decisions)...",
+        (true, "voice") => "Starting NPC simulation (rules decide, the LLM words the lines)...",
+        _ => "Starting NPC simulation (rule-based)...",
+    });
+}
+
 fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridge) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     if keys.just_pressed(KeyCode::KeyR) {
         net.refresh_now();
     }
     if keys.just_pressed(KeyCode::KeyP) {
-        let start = !ui.sim_running;
-        net.set_simulation(start, shift);
-        ui.toast(match (start, shift) {
-            (true, true) => "Starting NPC simulation (LLM decisions)...",
-            (true, false) => "Starting NPC simulation (rule-based)...",
-            _ => "Pausing NPC simulation...",
-        });
+        let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+        toggle_simulation(ui, net, if shift { "llm" } else if ctrl { "voice" } else { "rules" });
     }
     if keys.just_pressed(KeyCode::KeyT) {
         net.advance_time(if shift { 6.0 } else { 1.0 });
@@ -2306,8 +2314,8 @@ pub enum UiAction {
     Build,
     Map,
     History,
-    /// Start (rule / LLM decisions) or pause the NPC simulation.
-    Sim { llm: bool },
+    /// Start (rules / rules worded by the LLM / LLM decisions) or pause the NPC simulation.
+    Sim { mode: &'static str },
     AdvanceTime,
     Refresh,
     ToggleEntry(String),
@@ -2548,14 +2556,8 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 None => ui.toast("No NPCs to inspect."),
             }
         }
-        UiAction::Sim { llm } => {
-            let start = !ui.sim_running;
-            net.set_simulation(start, llm);
-            ui.toast(match (start, llm) {
-                (true, true) => "Starting NPC simulation (LLM decisions)...",
-                (true, false) => "Starting NPC simulation (rule-based)...",
-                _ => "Pausing NPC simulation...",
-            });
+        UiAction::Sim { mode } => {
+            toggle_simulation(ui, net, mode);
         }
         UiAction::AdvanceTime => net.advance_time(1.0),
         UiAction::Refresh => net.refresh_now(),

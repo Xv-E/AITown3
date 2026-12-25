@@ -353,20 +353,12 @@ def _props(world, name: str, label: str) -> Dict[str, Any]:
 def learn_from(world, person: str, item: str) -> Dict[str, List[str]]:
     """把一件东西带的知识学会：动作进 Person.known_actions（原来什么都会的人不用记），
     地点、事实都连 KNOWS（agent/knowledge.py）。返回这次新学到的。"""
-    from knowledge import know_places, known_actions, learn_facts, teaches
+    from knowledge import know_places, learn_actions, learn_facts, teaches
 
     t = teaches(_props(world, item, "Item"))
-    me = _props(world, person, "Person")
     # 读过什么：对话里她才说得出上面写了什么，而不是现编
     world.run_query("MATCH (p:Person {name: $n}), (i:Item {name: $i}) MERGE (p)-[:READ]->(i)", n=person, i=item)
-    known = known_actions(me)
-    new_actions = [a for a in t["actions"] if known is not None and a not in known]
-    if new_actions:
-        import json
-
-        # 和建世界时一样存成 JSON 字符串（director/builder.py 把列表属性都这样存）
-        world.run_query("MATCH (p:Person {name: $n}) SET p.known_actions = $v", n=person,
-                        v=json.dumps(sorted(known | set(new_actions))))
+    new_actions = learn_actions(world, person, t["actions"], source=f"read:{item}")
     know_places(world, person, t["places"])
     learn_facts(world, person, t["facts"], source=f"read:{item}")
     return {"actions": new_actions, "places": t["places"], "facts": t["facts"]}

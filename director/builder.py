@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def _entity_label_for_name(world: "Neo4jWorld", name: str) -> Optional[str]:
-    for label in ("Person", "Location", "Item", "Quest", "Fact", "Faction"):
+    for label in ("Person", "Location", "Item", "Quest", "Fact", "Faction", "Recipe", "Method"):
         try:
             if world.get_entity_by_name(name, label=label):
                 return label
@@ -109,6 +109,16 @@ def _build_factions(world: "Neo4jWorld", factions) -> None:
         happen(world, "world_built")
     except Exception:
         logger.debug("world_built rules skipped", exc_info=True)
+
+
+def _start_aim(world: "Neo4jWorld", who: str, aim: Dict[str, Any]) -> None:
+    """一开局就想办成的事：记到这个人自己的清单上，和自己起的念头一样办（agent/intents.py）。"""
+    import intents  # agent/ 已加进 sys.path
+
+    if not world.run_query("MATCH (x {name: $n}) RETURN 1 AS ok LIMIT 1", n=aim["target_entity"]):
+        logger.warning("%s 的目标引用了世界里没有的 %s", who, aim["target_entity"])
+    elif not intents.ensure(world, who, dict(aim), now=0.0):
+        logger.warning("%s 的目标记不上: %s", who, aim)
 
 
 def _sides_as_groups(world: "Neo4jWorld") -> None:
@@ -358,8 +368,12 @@ def build_from_blueprint(
     _build_factions(world, bp.factions)
 
     # Facts，再是传言（rumor 的 Fact：可以 ABOUT_FACT 它说的那件真事，所以真事先建）。谁知道都连 KNOWS
-    from knowledge import add_fact
+    from knowledge import add_fact, add_recipes
 
+    import methods
+
+    add_recipes(world)
+    methods.add_methods(world)  # 先于 Fact：知识建的时候就跟它说的做法连上
     for fact in bp.facts:
         add_fact(world, fact.name, fact.text, secret_level=fact.secret_level,
                  faction=getattr(fact, "faction", None), known_by=fact.known_by, tags=fact.tags)
@@ -418,8 +432,13 @@ def build_from_blueprint(
 
         for person in bp.persons:
             seed(world, person.name, person.knows)
+            methods.believe(world, person.name, [f.name for f in bp.facts if person.name in (f.known_by or [])])
     except Exception as e:
         logger.warning("开局知识失败: %s", e)
+
+    for person in bp.persons:
+        for aim in getattr(person, "aims", None) or []:
+            _start_aim(world, person.name, aim)
 
     try:
         import money  # agent/ 已在上面加进 sys.path

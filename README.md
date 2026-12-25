@@ -117,6 +117,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 | `lab_commissions` | One person for every kind of commission: buy, sell, a posted request, a favour asked in a talk |
 | `lab_star_room` | A big puzzle map: 38 places, 7 locked doors, clues in letters and in people's heads (see below) |
 | `lab_journey` | Long-term goals: Ada wants a fish, the rod and the pier are further off than one plan reaches (see below) |
+| `riverbend` | Growth without an LLM: five settlers, a plan board (Workshop, Bakery, Village Hall), hunger and thirst on (see *Growth lab*) |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
 (a person, an item, a place…) can instead be a path to a JSON file, relative to the world file:
@@ -131,6 +132,24 @@ python scripts/goal_lab.py              # all six scenes, no LLM: trip, interrup
 python scripts/goal_lab.py free --llm   # nothing arranged: the LLM decides (uses your configured LLM)
 .\scripts\play.ps1 -Lab                 # the same world in the game client, port 8766, saves in saves/lab
 ```
+
+### Growth lab: does the world develop without an LLM?
+
+The rules are the base and the LLM is an extra, so the world has to develop with the LLM off. This runs `worlds/riverbend.json`
+for 30 game days on rules alone and says how far it got. Every model entry point is blocked: a call is an error and fails the run.
+It uses the lab database `aitownlab` (wiped every run; the game's database is not touched).
+
+```bash
+python scripts/growth_lab.py                       # 30 days; takes a long while, one line block per day
+python scripts/growth_lab.py --days 3 --log        # 3 days, every action printed
+python scripts/growth_lab.py --out report.json     # also keep the numbers
+```
+
+Each day also counts wasted trips: plans that failed after the walking was done.
+
+It passes when nobody died, at least 2 buildings were finished and one of them is used, work was done every day, the last
+building is at most 10 days old, no model was called and nothing raised an error. To run several at once give each its own
+database: `NEO4J_LAB_DATABASE=aitownlab1`.
 
 ### Star Room lab: letters, mechanisms and people who know
 
@@ -201,8 +220,9 @@ A world file can start with requests on the board: `"requests": [{"poster": "Tom
 ### NPC lab: debug a character by editing its file
 
 An NPC is just text. Each person in `worlds/diner.json` is a file in `worlds/diner/` (e.g. `marta.json`:
-personality, background, goal, desire, fear, speech style, verbal tic, and rule properties such as `work`, `skills`,
-`hunger`). Edit the file and run:
+personality, background, goal, aims, desire, fear, speech style, verbal tic, and rule properties such as `work`, `skills`,
+`hunger`). `goal` is a sentence for the LLM and the UI; `aims` is what the rules can act on, each pointing at an entity of the
+world: `"aims": [{"goal": "Go to location", "target_entity": "StarRoom", "reason": "..."}]`. Edit the file and run:
 
 ```bash
 python scripts/npc_lab.py                  # 4 game hours from 6:00: every decision (why, the candidates, the plan),
@@ -348,7 +368,7 @@ Some tests skip if Neo4j or `llama_cpp` is unavailable.
 
 > ⚠️ Graph-backed tests **clear and rebuild the Neo4j database** they connect to. Reload a template world in the UI afterwards. Memory tests also need Neo4j (they only touch their own test NPCs' `:Memory` nodes).
 
-`test/test_sim_regression.py` runs the campfire world for 40 ticks (rule mode, serial and parallel planning) and checks invariants: no errors, every NPC acts, the player never auto-acts.
+`test/test_growth.py` runs the first hours of the `riverbend` village on rules alone and checks that nobody errors, everyone works, the building site gets its materials and no model is called. The full 30 days are `scripts/growth_lab.py` (see *Growth lab*).
 
 ## Seamless world
 
@@ -447,6 +467,8 @@ Only `spatial`/`graph_ops`/`compiler` are reused; the engine sees questlines onl
 | `AITOWN3_CHAT_PAUSE_SECONDS` | `60` | While an NPC is talking with the player the world clock stops; it starts again when the chat is closed or the player has said nothing for this many real seconds (`0` = never stop) |
 | `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for new events, questlines and object-action generation |
 | `AITOWN3_FACTIONS` | `0` | `1` lets factions evolve on their own (new ones, territory, tension, recruiting) — see *Factions evolve on their own* |
+| `AITOWN3_TRUE_STATE` | `0` | `1` lets NPCs plan with the true state of far-off fixtures (logs left, stones a site needs) and people's true places. By default they go by what they last saw, moved on by the fixture's own `on_tick` rule (`agent/knowledge.py`) |
+| `AITOWN3_FREE_TALK` | (unset) | How NPCs talk to each other follows the decision mode picked when the simulation starts (`agent/decision_mode.py`): `rules` - rules decide, the tags are shown as they are ("ask · EstateGate · want: unlocked", `agent/talk_raw.py`), no model; `voice` - rules decide, the LLM only rewords the lines; `llm` - the LLM decides what to do, what to say and what to agree to. `1` always lets the LLM write freely, `0` always uses tags. With tags, what NPCs tell each other is a set of tags picked by rules - ask / answer, tell, plan / yield, request / agree / refuse - and only the tags change anyone's memory or make a deal. With an LLM they are first written as fixed sentences, which it only rewords, and a rewording that changes a name or number is dropped A tag can point at any entity in the graph (person, item, place, fact, faction, recipe, a deal of one's own; every recipe file becomes a `:Recipe` node, and whoever learned it, from a drawing or from a person, can teach it on; every special way the world's own item data offers to change something - a key on a door, a winch, a weight in a bowl - is a `:Method` node with what it requires and what it changes, derived when the world is built (`agent/methods.py`), and a fact that speaks of one is linked to it); the listener is linked to that same node. Secret facts go only to friends or family, faction facts only to members. Asking for a thing its owner carries is buying it at its value, paid and handed over on the spot; the owner refuses only if they need it themselves. Money is the only thing anyone trades with; it buys things and services (opening a door for someone) alike. (`agent/talk_tags.py`) |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
 | `AITOWN3_NPC_TOOLS` | `on` | `off` / `talk` / `decide`: LLM NPCs call tools (look things up, hand items over) — see *NPC tool calls* |
 | `AITOWN3_NPC_TOOL_CALLS` | `4` | Max tool calls per decision / reply |

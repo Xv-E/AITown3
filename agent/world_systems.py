@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
@@ -44,15 +44,17 @@ def get_campfire_status(world: "Neo4jWorld") -> Optional[Dict[str, Any]]:
     return _legacy_fuel_snapshot(world)
 
 
-def urgent_alert_goal(
+def urgent_alert_goals(
     world: "Neo4jWorld",
     character: str,
     *,
     sim_time: Optional[float] = None,
-) -> Optional[Dict[str, Any]]:
-    """该角色分内的紧急物品告警 → 目标（由 script.alerts 与 alert.audience 决定）。"""
+) -> List[Dict[str, Any]]:
+    """该角色分内的紧急物品告警 → 目标，急的在前（由 script.alerts 与 alert.audience 决定）。
+    全都给出来：第一件眼下办不到（木头采光了），还可以办下一件（工地也缺石头）。"""
     from item_scripts import active_script_alerts, alert_applies_to, alert_to_goal
 
+    out: List[Dict[str, Any]] = []
     for alert in active_script_alerts(world):
         if alert.get("signal") not in ("critical", "urgent"):
             continue
@@ -60,8 +62,8 @@ def urgent_alert_goal(
             continue
         goal = alert_to_goal(world, character, alert)
         if goal:
-            return goal
-    return None
+            out.append(goal)
+    return out
 
 
 def _legacy_fuel_snapshot(world: "Neo4jWorld") -> Optional[Dict[str, Any]]:

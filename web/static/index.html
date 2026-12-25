@@ -119,7 +119,13 @@
                 <option value="">All NPCs</option>
               </select>
             </label>
-            <label class="sim-llm"><input type="checkbox" id="chk-sim-llm" /> Use LLM decisions (else rules)</label>
+            <label class="sim-llm">Who decides
+              <select id="sel-sim-mode">
+                <option value="rules">Rules</option>
+                <option value="voice">Rules, LLM words the lines</option>
+                <option value="llm">LLM</option>
+              </select>
+            </label>
             <label class="sim-llm"><input type="checkbox" id="chk-sim-player" /> Auto-plan for player too (only when “All”)</label>
             <div class="sim-meta" id="sim-meta">Simulation not running</div>
             <div class="section-label">Activity</div>

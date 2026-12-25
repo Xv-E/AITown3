@@ -34,6 +34,9 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
         "combat": 0,
     }
 
+    # 背景里提到钥匙、门，不等于爱收集、爱开锁：这两样只看性格和看重什么
+    nature = _text_hints(agent.personality, ",".join(agent.values) if agent.values else "", agent.parent_goal)
+
     explore_kw = ("explore", "探索", "visit", "unknown", "mystery", "秘密", "角落")
     social_kw = ("meet", "talk", "social", "friend", "information", "交谈", "结识", "信息")
     collect_kw = ("collect", "item", "gather", "pick", "收集", "物品", "钥匙", "装备", "key")
@@ -47,10 +50,10 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
         if kw in blob:
             scores["social"] += 2
     for kw in collect_kw:
-        if kw in blob:
+        if kw in nature:
             scores["collect"] += 2
     for kw in unlock_kw:
-        if kw in blob:
+        if kw in nature:
             scores["unlock"] += 2
     for kw in combat_kw:
         if kw in blob:
@@ -69,10 +72,8 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
         scores["unlock"] += 2
         scores["collect"] += 1
 
-    ordered = sorted(scores.keys(), key=lambda k: scores[k], reverse=True)
-    if scores[ordered[0]] == 0:
-        return ["unlock", "collect", "explore", "social", "combat"]
-    return ordered
+    # 捡东西、开锁、打架要合性子才会随便去做：不然谁闲着都去捡，别人要用的钥匙就没了
+    return sorted((k for k in scores if scores[k] or k in ("explore", "social")), key=lambda k: scores[k], reverse=True)
 
 
 def _known_only(world: "Neo4jWorld", character: str, items: List[str]) -> List[str]:
@@ -84,7 +85,10 @@ def _known_only(world: "Neo4jWorld", character: str, items: List[str]) -> List[s
 
 
 def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool) -> Optional[Dict[str, Any]]:
-    locations = world.list_entities("Location") or []
+    from knowledge import load_knowledge
+
+    k = load_knowledge(world, character)
+    locations = [loc for loc in world.list_entities("Location") or [] if k.omniscient or loc in k.places]
     rows = world.run_query(
         "MATCH (p:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS loc LIMIT 1",
         n=character,
@@ -96,6 +100,18 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
     )
     visited = {r["loc"] for r in rows2}
     unvisited = [loc for loc in locations if loc not in visited and loc != cur]
+    # 闲逛只走开着的路：不为了逛一眼去找钥匙开门
+    if cur:
+        roads: Dict[str, List[str]] = {}
+        for r in world.run_query("MATCH (a:Location)-[:ADJACENT_TO]-(b:Location) RETURN a.name AS a, b.name AS b") or []:
+            roads.setdefault(r["a"], []).append(r["b"])
+        near, todo = {cur}, [cur]
+        while todo:
+            new = [n for n in roads.get(todo.pop(), []) if n not in near]
+            near.update(new)
+            todo += new
+        locations = [loc for loc in locations if loc in near]
+        unvisited = [loc for loc in unvisited if loc in near]
     pool = unvisited if prefer_unvisited and unvisited else [loc for loc in locations if loc != cur]
     if not pool:
         return None
@@ -109,14 +125,24 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
     }
 
 
+SEEN_LATELY = 75.0  # 仿真秒（6 小时）：这么久没见的熟人才专程去找，不然闲着的人全围着同一个人打招呼
+
+
 def _pick_social(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]]:
-    persons = [p for p in (world.list_entities("Person") or []) if p != character]
-    if not persons:
+    from knowledge import load_knowledge
+
+    rows = world.run_query(
+        "MATCH (:Person {name: $me})-[s:LAST_SAW]->(p:Person) WHERE coalesce(s.loc, '') <> '' AND s.t <= $t "
+        "AND NOT coalesce(p.is_player, false) AND NOT EXISTS { (:Person {name: $me})-[:LOCATED_AT]->(:Location {name: s.loc}) } "
+        "RETURN p.name AS n ORDER BY s.t, n LIMIT 1",
+        me=character, t=load_knowledge(world, character).now - SEEN_LATELY)
+    if not rows:
         return None
+    who = rows[0]["n"]
     return {
         "goal": "Gain information",
-        "target_entity": persons[0],
-        "reason": f"Based on profile: talk to {persons[0]} for information",
+        "target_entity": who,
+        "reason": f"Based on profile: haven't seen {who} for a while",
         "priority": 0.8,
         "confidence": 0.7,
     }
@@ -272,11 +298,12 @@ _PICKERS = {
 
 def profile_aware_pick_goal(world: "Neo4jWorld", agent: "AgentProfile") -> Dict[str, Any]:
     """根据 AgentProfile 设定选择下一个目标。"""
-    # 锁门任务：有钥匙或可捡钥匙时始终优先两阶段链路
-    unlock_first = _pick_unlock(world, agent.name)
+    # 锁着的门：爱开锁的人才会闲着去开、去捡钥匙；别人要过那扇门时自然会去开（自己的打算）
+    kinds = _goal_priorities(agent)
+    unlock_first = _pick_unlock(world, agent.name) if "unlock" in kinds else None
     if unlock_first:
         return unlock_first
-    for kind in _goal_priorities(agent):
+    for kind in kinds:
         if kind == "unlock":
             continue
         picker = _PICKERS.get(kind)
@@ -286,11 +313,10 @@ def profile_aware_pick_goal(world: "Neo4jWorld", agent: "AgentProfile") -> Dict[
         if result:
             return result
 
-    locations = world.list_entities("Location") or []
-    return {
+    return {  # 没有合性子的事：待在原地
         "goal": "Go to location",
-        "target_entity": locations[0] if locations else None,
-        "reason": "Based on profile: default exploration",
+        "target_entity": getattr(agent, "location", None),
+        "reason": "Based on profile: nothing in particular to do",
         "priority": 0.5,
         "confidence": 0.5,
     }

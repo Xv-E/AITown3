@@ -132,13 +132,14 @@ def raised(lines: List[Dict[str, Any]], speaker: str, listener: str, topic: str)
     return p is None or p >= 0.5
 
 
-def after_talk(world: Any, who: str, other: str, lines: List[Dict[str, Any]], *, now: float) -> Dict[str, Any]:
-    """who 找 other 聊完：她的话题说到了没有。返回 {"topic": 话题, "raised": bool, "kept": 还留着没有, "ask": ...}；
+def after_talk(world: Any, who: str, other: str, lines: List[Dict[str, Any]], *, now: float,
+               sure: bool = False) -> Dict[str, Any]:
+    """who 找 other 聊完：她的话题说到了没有（sure：标签里就有，不用看台词）。返回 {"topic": 话题, "raised": bool, "kept": 还留着没有, "ask": ...}；
     没有冲着 other 的话题返回 {}。"""
     about = topic_of(world, who)
     if not about or about.get("to") != other:
         return {}
-    ok = raised(lines, who, other, str(about["topic"]))
+    ok = sure or raised(lines, who, other, str(about["topic"]))
     out = {"topic": about["topic"], "raised": ok, "ask": about.get("ask") or "", "kind": about.get("kind") or "",
            "about": about.get("about") or "", "told": about.get("told") or ""}
     tries = int(about.get("tries") or 0) + 1
@@ -253,6 +254,16 @@ def _tools_for(world: Any, snap: Any, cond: Dict[str, Any]) -> List[str]:
     return out
 
 
+def _is_a(kind: str, wanted: str) -> bool:
+    """他弄得到的那类（kind）就是要的这类：会做星灯的人不等于弄得到做它的星镜（那只是有关，去打听可以，托不着）。"""
+    from content import get_content
+    import leads
+
+    kind, wanted = leads.canon(kind), leads.canon(wanted)
+    arch = get_content().archetypes.get(kind) or {}
+    return wanted == kind or wanted == leads.canon(str(arch.get("item_kind") or ""))
+
+
 def who_can(world: Any, who: str, snap: Any, chains: List[List[Dict[str, Any]]], *,
             now: Optional[float] = None) -> List[Dict[str, Any]]:
     """缺的这几条前提（chains：[缺的, 它是为了让哪条成立, ……]），按她知道的（snap）谁能办到，写成缺口：
@@ -274,7 +285,7 @@ def who_can(world: Any, who: str, snap: Any, chains: List[List[Dict[str, Any]]],
         if not item.lower().startswith("kind:"):
             return [(snap.holder[item], f"has {item}")] if item in snap.holder else []
         return [(x["who"], leads.why(x)) for x in leads.links(world, who, [item[5:]])
-                if "who" in x and x["rel"] in CAN and x["score"] >= leads.WEAK]
+                if "who" in x and x["rel"] in CAN and x["score"] >= leads.WEAK and _is_a(x["kind"], item[5:])]
 
     out: List[Dict[str, Any]] = []
     for chain in chains:

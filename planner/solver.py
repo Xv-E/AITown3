@@ -506,6 +506,18 @@ class EnhspServiceError(RuntimeError):
     """常驻 ENHSP 起不来（没有 Java、没装 up-enhsp、程序没编译……）。"""
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """连子进程一起结束。Windows 上 PATH 里的 java 常是 Oracle 的启动壳（javapath/java.exe），真正的 JVM 是它的
+    子进程：只杀壳，JVM 会接着算那道解不出来的题，每超时一次就多留一个占满 CPU 的。"""
+    if os.name == "nt" and proc.poll() is None:
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if proc.poll() is None:
+        proc.kill()
+
+
 class _EnhspService:
     def __init__(self) -> None:
         self.proc: Optional[subprocess.Popen] = None
@@ -569,7 +581,7 @@ class _EnhspService:
     def _kill(self) -> None:
         if self.proc is not None:
             try:
-                self.proc.kill()
+                _kill_tree(self.proc)
             except Exception:  # noqa: BLE001
                 pass
         self.proc = None

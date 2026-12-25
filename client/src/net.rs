@@ -150,8 +150,9 @@ impl NetBridge {
         self.send(NetRequestKind::ChatEnd { player: player.to_string(), npc: npc.to_string() });
     }
 
-    pub fn set_simulation(&self, running: bool, use_llm: bool) {
-        self.send(NetRequestKind::SetSimulation { running, use_llm });
+    /// `mode`: who decides for the NPCs: "rules", "voice" (rules, the LLM words the lines) or "llm".
+    pub fn set_simulation(&self, running: bool, mode: &'static str) {
+        self.send(NetRequestKind::SetSimulation { running, mode });
     }
 
     pub fn advance_time(&self, hours: f32) {
@@ -307,7 +308,7 @@ enum NetRequestKind {
     },
     SetSimulation {
         running: bool,
-        use_llm: bool,
+        mode: &'static str,
     },
     SimulationStatus,
     ChatStart {
@@ -445,9 +446,9 @@ fn handle_request(request: NetRequest) -> NetResponse {
                 Err(err) => NetResponse::Action(Err(err)),
             }
         }
-        NetRequestKind::SetSimulation { running, use_llm } => {
+        NetRequestKind::SetSimulation { running, mode } => {
             let result = if running {
-                let body = json!({ "interval_seconds": 0.25, "use_llm": use_llm });
+                let body = json!({ "interval_seconds": 0.25, "mode": mode });
                 http_json(server, "POST", "/api/simulation/start", Some(body.to_string()))
             } else {
                 http_json(server, "POST", "/api/simulation/stop", Some("{}".to_string()))

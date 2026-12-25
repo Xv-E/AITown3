@@ -778,15 +778,27 @@ def _way_leads(world: "Neo4jWorld", character: str, shut: List[str], gaps: List[
     不假定它要钥匙，也不说缺的是什么。说得出缘由的在前；一条都没有就问问附近的熟人。换掉 gaps 里没头绪的 ask / explore。"""
     try:
         import leads
+        import methods
         from combat import now as _now
 
+        # 知道靠什么打开、却没有那样东西：打听的就是它，不再问门怎么过
+        for door in shut:
+            for m in methods.known(world, character, door, "locked"):
+                piece = methods.missing_piece(world, character, m)
+                if piece:
+                    found = [dict(g, **{"for": [[_unlocked(door)]]})
+                             for g in leads.gaps(world, character, [piece], now=_now(world))]
+                    if found:
+                        return [g for g in gaps if g.get("kind") not in ("ask", "explore")] + found
         found = [dict(g, **{"for": [[_unlocked(door)]]}, **({"topic": f"how to get past {door}"} if g.get("kind") == "ask" else {}))
                  for door in shut for g in leads.gaps(world, character, leads.subjects_of(world, character, door),
                                                       now=_now(world))]
     except Exception:  # noqa: BLE001
         logger.debug("way leads failed", exc_info=True)
         return gaps
-    found = [g for g in found if g.get("why")] or found
+    good = [g for g in found if g.get("why")]
+    # 有缘由的都在锁着的门后面：等于没有，别的地方、附近的熟人也列上
+    found = good if any(not g.get("behind") for g in good) else good + [g for g in found if not g.get("why")]
     if not found:
         return gaps
     return [g for g in gaps if g.get("kind") not in ("ask", "explore")] + found
@@ -1525,7 +1537,9 @@ def _plan_compiled_once(
         import rulebook
 
         gd = goal_data or {}
-        with rulebook.scoped(scope):
+        # 别人在哪按她以为的（snap），不按实际的
+        placed = {n: snap.location.get(n) for n, (lab, _) in raw.objects.items() if lab == "Person" and n != character}
+        with rulebook.scoped(scope, placed):
             offered, offer_costs = contract_types.planning_actions(
                 world, character, conditions, weight=weight, ask=require in (asking.ASK, asking.POST),
                 ask_from=(gd.get("ask_from") or None) if require == asking.ASK else None, now=_sim_now(world),

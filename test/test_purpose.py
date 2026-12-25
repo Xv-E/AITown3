@@ -14,7 +14,10 @@ STAR = {"goal": "Go to location", "target_entity": "StarRoom"}
 def town(world, bp):  # noqa: F811
     from director import build_from_blueprint
 
+    import todos
+
     build_from_blueprint(world, bp, clear=True)
+    todos.save(world, "Nora", [])  # 这里的测试自己给她定目标（蓝图里的 aims 见 test_aims.py）
     return world
 
 

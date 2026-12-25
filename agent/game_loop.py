@@ -208,6 +208,8 @@ class AgentState:
     decision_steps: List[Dict[str, Any]] = field(default_factory=list)
     # 日常日程 / 社交打断
     routine_slot_key: Optional[str] = None
+    # 遇见人停下来聊时手上的计划 (剩下的步骤, 目标)：聊的时候说得出自己正要干什么（talk_tags.py）
+    set_aside: Optional[Tuple[List[Any], Dict[str, Any]]] = None
     last_social_at: float = -1e9
     recent_talk_targets: List[str] = field(default_factory=list)
     made_deals: Dict[Tuple[str, str], str] = field(default_factory=dict)  # 计划里成交的：(对方, 目标) → 约定 id
@@ -250,6 +252,8 @@ class AgentState:
     survival_check_at: float = 0.0
     # 规划失败的吃喝目标 -> 到这个仿真时刻之前不再试（PDDL 一次要一两秒，别每拍重算）
     survival_failed: Dict[str, float] = field(default_factory=dict)
+    # 眼下办不到的物品告警（(物品, 想改的属性) -> 到这个时刻之前不再试）：先办同一处别的告警
+    alert_failed: Dict[Tuple[str, str], float] = field(default_factory=dict)
     # 行为日志：决策 / 动作开始与结果 / 打断（最近 HISTORY_LIMIT 条）
     history: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -278,6 +282,11 @@ def _step_text(step: Any) -> str:
 
 
 _goal_key = goal_key
+
+
+def _alert_key(goal: Dict[str, Any]) -> Tuple[str, str]:
+    """一条物品告警：哪件东西、想改它的哪个属性（同一个工地缺木头和缺石头是两件事）。"""
+    return str(goal.get("target_entity") or ""), str((goal.get("wants") or {}).get("prop") or "")
 
 
 def _todo_key_of(goal: Optional[Dict[str, Any]]) -> str:
@@ -330,7 +339,8 @@ class GameLoop:
         self.verbose = verbose
         self.plan_engines = plan_engines or ["unified_planning", "bfs"]
         self.decider_factory = decider_factory or self._default_decider_factory
-        self.force_mock = False
+        self.force_mock = False  # 规则拿主意（decision_mode.py）
+        self.voice = False  # 规则拿主意时，大模型给台词换说法
         self.decision_cooldown = decision_cooldown
         self.replan_backoff = replan_backoff
         # 世界大事记：物品脚本 rule 的 announce（建成、解锁……）
@@ -1178,25 +1188,57 @@ class GameLoop:
         state.current_plan[state.plan_index] = (act("converse"), [name, other, here])
         return self._start_next_step(state, instant=instant)
 
-    def _after_talk(self, state: AgentState, other: str, lines: List[Dict[str, Any]]) -> None:
-        """她找 other 聊完：来说的话题说到了没有；是来托他办事的，看他答应没有（对话里成了一笔约定）。"""
+    def talk_plan(self, name: str) -> Optional[Tuple[List[Any], Dict[str, Any]]]:
+        """name 眼下打算做的（talk_tags.py）：为了聊天放下的那份，没有就是手上剩下的步骤。"""
+        state = self.get_agent_state(name)
+        if state is None or self._is_player(state):
+            return None
+        at = (state.current_plan or [])[state.plan_index:state.plan_index + 1]
+        if state.set_aside is not None and at and at[0][0] == act("converse"):
+            return state.set_aside
+        return (list(state.current_plan[state.plan_index:]), dict(state.last_goal or {})) if state.current_plan else None
+
+    def _drop_bare_plan(self, state: Optional[AgentState]) -> None:
+        """聊完知道要去的地方已经没得采了（或让给别人了）：不白跑，重新想。"""
+        if state is None or not state.current_plan or state.pending_action is not None and not state.pending_action.hold \
+                or self._is_player(state):
+            return
+        import talk_tags
+
+        try:
+            node, kind = talk_tags.bare_ahead(self.world, state.agent.name, state.current_plan[state.plan_index:],
+                                              str(state.agent.location or ""))
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] bare plan {state.agent.name}: {e}")
+            return
+        if node:
+            self._log(state, "decision", f"Not going to {node} after all: no {kind} to be had there")
+            self._plan_finished(state, f"You heard there is no {kind} to be had at {node} now.")
+
+    def _after_talk(self, state: AgentState, other: str, lines: List[Dict[str, Any]], *, sure: bool = False,
+                    taught: bool = False) -> None:
+        """她找 other 聊完：来说的话题说到了没有；是来托他办事的，看他答应没有（对话里成了一笔约定）。
+        sure：这段话是标签写成的（talk_tags.py），话题一定说到了，问的也已经答了
+        （taught：答出了她原来不知道的）。"""
         import asking
 
         name = state.agent.name
         try:
             about = asking.topic_of(self.world, name) or {}
-            got = asking.after_talk(self.world, name, other, lines, now=self.sim_time)
+            got = asking.after_talk(self.world, name, other, lines, now=self.sim_time,
+                                    sure=sure)
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] after talk {name}: {e}")
             return
         if not got:
             return
-        if got.get("about") and got.get("kept") and self._rule_based(state):  # 规则模式没有台词，当说到了
+        if got.get("about") and got.get("kept") and self._rule_based(state):  # 没有台词的，当说到了
             asking.clear_topic(self.world, name)
             got.update(raised=True, kept=False)
         if got.get("about") and not got.get("kept"):
-            self._asked_around(state, other, got)
+            self._asked_around(state, other, got, answered=sure, taught=taught)
         if not got["ask"]:
             if got["raised"]:
                 self._log(state, "done", f"Talked with {other} about: {got['topic']}")
@@ -1219,31 +1261,32 @@ class GameLoop:
         import purpose
 
         asked = contract_types.parse_goal(got["ask"])
-        if asking.lent(self.world, name, asked):  # 肯借：照"去跟主人拿"重新排
-            state.asked_no[(other, got["ask"])] = f"{other} lets you use {kind}: get it from them"
-            self._log(state, "todo", f"{other} agreed to let you use {kind}")
-            return
         if asked and all(purpose.believes(self.world, name, c) for c in asked):
             nxt = (state.current_plan or [])[state.plan_index:state.plan_index + 1]
             if nxt and nxt[0][0] == "await_deal" and list(nxt[0][1])[1:3] == [other, got["ask"]]:
                 state.current_plan.pop(state.plan_index)  # 当场就给了：不用等
             self._log(state, "done", f"{other} gave you {kind}")
             return
+        if asking.lent(self.world, name, asked):  # 肯借：照"去跟主人拿"重新排
+            state.asked_no[(other, got["ask"])] = f"{other} lets you use {kind}: get it from them"
+            self._log(state, "todo", f"{other} agreed to let you use {kind}")
+            return
         asking.note_refused(self.world, name, other, got["kind"], now=self.sim_time)
         state.asked_no[(other, got["ask"])] = f"{other} didn't agree to get you {kind}"
         self._log(state, "decision", f"{other} didn't agree to get you {kind}")
 
-    def _asked_around(self, state: AgentState, other: str, got: Dict[str, Any]) -> None:
+    def _asked_around(self, state: AgentState, other: str, got: Dict[str, Any], *, answered: bool = False,
+                      taught: bool = False) -> None:
         """她去打听一类东西，问完了：有没有问出什么（记下来，没用的不再去问）；为它记的那一步了结，卡着的事接着想。"""
         import leads
 
         name, kind = state.agent.name, str(got["about"])
         useful = False
         try:
-            if self._rule_based(state):  # 不用大模型时没有人真的回话：对方知道什么就照实说
+            if self._rule_based(state) and not answered:  # 不用大模型时没有人真的回话：对方知道什么就照实说
                 for note in leads.tell_all(self.world, other, name, kind, t=self.sim_time):
                     self._log(state, "event", f"{other} told you: {note}")
-            useful = leads.told_by(self.world, name, other) != got.get("told")
+            useful = taught or leads.told_by(self.world, name, other) != got.get("told")
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] told {name}: {e}")
@@ -1720,7 +1763,7 @@ class GameLoop:
             return None
 
         gaps = getattr(parked, "gaps", None) or []
-        if self._rule_based(state):  # 没有大模型就没有人能答应：不去托，照旧打听
+        if self._rule_based(state) and self.talk_style == "free":  # 不用标签又没有大模型，就没有人能答应：不去托，照旧打听
             gaps = [g for g in gaps if g.get("kind") != "helper"]
         return attempt(leads.goals(gaps, LEADS_TRIED), True)
 
@@ -2640,7 +2683,14 @@ class GameLoop:
                 self.heard(a_name, b_name, lines or [], no_deal)
                 self.heard(b_name, a_name, lines or [], no_deal)
         if action_name == act("converse") and action_result.success and len(args) >= 2 and args[0] == agent.name:
-            self._after_talk(state, str(args[1]), lines or [])
+            self._after_talk(state, str(args[1]), lines or [],
+                             sure=isinstance(dialogue, dict) and dialogue.get("source") == "tags",
+                             taught=isinstance(dialogue, dict)
+                             and bool((dialogue.get("knowledge_gained") or {}).get(agent.name)))
+        if action_name == act("converse"):
+            state.set_aside = None
+            for n in args[:2]:
+                self._drop_bare_plan(self.get_agent_state(n))
         if action_name == act("converse") and action_result.success and len(args) >= 2:
             other = args[1] if args[0] == agent.name else args[0]
             if other and other != agent.name:
@@ -2784,7 +2834,6 @@ class GameLoop:
             should_social_interrupt,
             social_interrupt_goal,
         )
-        from world_systems import urgent_alert_goal
 
         agent = state.agent
 
@@ -2795,25 +2844,18 @@ class GameLoop:
                 return True
 
         # 1) 物品脚本告警（缺货 / 有订单 / 燃料不足…）；是否分内事由 alert.audience 决定
-        fire_goal = urgent_alert_goal(self.world, agent.name, sim_time=self.sim_time)
-        if fire_goal:
-            same = (
-                state.last_goal
-                and state.last_goal.get("goal") == fire_goal.get("goal")
-                and state.last_goal.get("target_entity") == fire_goal.get("target_entity")
-                and state.current_plan
-            )
-            if not same:
-                assessed = assess_goal(
-                    self.world, agent.name, fire_goal, engines=self.plan_engines
-                )
-                if assessed.ok and not assessed.already_satisfied and assessed.plan:
-                    if self.verbose:
-                        print(f"[SCRIPT] [{agent.name}] {fire_goal.get('reason')}")
-                    self._adopt_planned_goal(
-                        state, assessed, reason=fire_goal.get("reason") or "Item script alert"
-                    )
-                    return True
+        for alert_goal in self._alert_goals(state):
+            last = state.last_goal or {}
+            if (state.current_plan and last.get("goal") == alert_goal.get("goal")
+                    and _alert_key(last) == _alert_key(alert_goal)):
+                break  # 正在办的就是这件
+            assessed = assess_goal(self.world, agent.name, alert_goal, engines=self.plan_engines)
+            self._note_alert_result(state, alert_goal, assessed)
+            if assessed.ok and not assessed.already_satisfied and assessed.plan:
+                if self.verbose:
+                    print(f"[SCRIPT] [{agent.name}] {alert_goal.get('reason')}")
+                self._adopt_planned_goal(state, assessed, reason=alert_goal.get("reason") or "Item script alert")
+                return True
 
         slots = load_person_routine(self.world, agent.name)
         if not slots:
@@ -2844,6 +2886,8 @@ class GameLoop:
             if assessed.ok and not assessed.already_satisfied and assessed.plan:
                 if self.verbose:
                     print(f"[MEET] [{agent.name}] met {social_target}; switching to talk")
+                if state.current_plan:
+                    state.set_aside = (list(state.current_plan[state.plan_index:]), dict(state.last_goal or {}))
                 self._adopt_planned_goal(state, assessed, reason=goal.get("reason") or "Met someone to talk to")
                 state.last_social_at = self.sim_time
                 return True
@@ -2904,6 +2948,26 @@ class GameLoop:
         return True
 
     # ----- 决策触发器 -----
+
+    @property
+    def mode(self) -> str:
+        """谁拿主意：rules / voice / llm（decision_mode.py）。跑着也能换。"""
+        import decision_mode as dm
+
+        return dm.LLM if not self.force_mock else dm.VOICE if self.voice else dm.RULES
+
+    @mode.setter
+    def mode(self, mode: str) -> None:
+        import decision_mode as dm
+
+        mode = dm.parse(mode)
+        self.force_mock, self.voice = mode != dm.LLM, mode == dm.VOICE
+
+    @property
+    def talk_style(self) -> str:
+        import decision_mode as dm
+
+        return dm.talk_style(self.mode)
 
     @property
     def trigger_driven(self) -> bool:
@@ -3266,7 +3330,11 @@ class GameLoop:
         failed = state.survival_failed
         for k in [k for k, until in failed.items() if until <= self.sim_time]:
             del failed[k]
-        return [g for g in survival_goal_candidates(self.world, state.agent.name) if g["target_entity"] not in failed]
+        import decision_model
+
+        with decision_model.switched_off(self._rule_based(state)):  # 规则模式一个模型都不问，小的也不问
+            found = survival_goal_candidates(self.world, state.agent.name)
+        return [g for g in found if g["target_entity"] not in failed]
 
     def _note_survival_result(self, state: AgentState, goal: Dict[str, Any], assessed) -> None:
         if goal.get("source") != "survival":
@@ -3275,6 +3343,24 @@ class GameLoop:
             state.survival_failed.pop(goal["target_entity"], None)
         else:
             state.survival_failed[goal["target_entity"]] = self.sim_time + SURVIVAL_RETRY_AFTER
+
+    def _alert_goals(self, state: AgentState) -> List[Dict[str, Any]]:
+        """分内的物品告警目标，去掉刚发现办不到的（过 RETRY_GOAL_AFTER 再试）。"""
+        from world_systems import urgent_alert_goals
+
+        failed = state.alert_failed
+        for k in [k for k, until in failed.items() if until <= self.sim_time]:
+            del failed[k]
+        return [g for g in urgent_alert_goals(self.world, state.agent.name, sim_time=self.sim_time)
+                if _alert_key(g) not in failed]
+
+    def _note_alert_result(self, state: AgentState, goal: Dict[str, Any], assessed) -> None:
+        if goal.get("source") != "item_script":
+            return
+        if assessed.ok and (assessed.plan or assessed.already_satisfied):
+            state.alert_failed.pop(_alert_key(goal), None)
+        else:
+            state.alert_failed[_alert_key(goal)] = self.sim_time + RETRY_GOAL_AFTER
 
     def _adopt_survival_goal(self, state: AgentState) -> bool:
         if (state.last_goal or {}).get("source") == "survival" and state.current_plan:
@@ -3300,12 +3386,9 @@ class GameLoop:
             routine_goal_candidate,
             social_interrupt_goal,
         )
-        from world_systems import urgent_alert_goal
 
         out: List[Dict[str, Any]] = list(self._survival_candidates(state))
-        fire_goal = urgent_alert_goal(self.world, state.agent.name, sim_time=self.sim_time)
-        if fire_goal:
-            out.append(fire_goal)
+        out.extend(self._alert_goals(state))
         # 规则里「想做的事」（want/2：商店缺货去补货……），和日程一起排
         try:
             from rulebook import want
@@ -3440,6 +3523,9 @@ class GameLoop:
                 for other in self.agents:
                     if other.agent.name == c["culprit"] or not self._plan_mentions(other, c["item"]):
                         continue
+                    seen_by = self.get_agent_state(c["culprit"])
+                    if seen_by is not None and seen_by.agent.location != other.agent.location:
+                        continue  # 不在场的不知道：走到了才发现，或者有人告诉他
                     if other.agent.name in self._inflight:
                         continue  # 正在重新决策；新计划的预检会发现东西没了
                     if other.last_decision_at > c["t"]:
@@ -3930,8 +4016,10 @@ class GameLoop:
         old = self._talk_prefetch.pop(name, None)
         if old is not None:
             old["future"].cancel()
-        # Rule-based NPCs (rule mode, or routine-only people) talk without the LLM: nothing to write ahead.
-        if action_name != act("converse") or len(args) < 3 or self._rule_based_name(state.agent):
+        # Rule-based NPCs (rule mode, or routine-only people) talk without the LLM: nothing to write ahead,
+        # unless the LLM puts their lines into words (voice mode).
+        if action_name != act("converse") or len(args) < 3 or (
+                self._rule_based_name(state.agent) and self.mode != "voice"):
             return
         from dialogue_service import generate_talk_dialogue
 
@@ -3945,7 +4033,7 @@ class GameLoop:
             generate_talk_dialogue, self.world, args[0], args[1], args[2],
             memory=self.memory, listener_speaks=not to_player, apply_trust=False,
             # 预生成的台词可能用不上：工具只查不做（不递东西）
-            loop=self, tool_actions=False,
+            loop=self, tool_actions=False, talk=self.talk_style,
         )
         self._talk_prefetch[name] = {"key": tuple(args), "future": future, "t0": time.monotonic()}
 
@@ -4168,6 +4256,10 @@ class GameLoop:
         resumed = None
         if not routine_only and not in_plan and not self._is_player(state):
             resumed = self._resume_intent(state)
+        # 不用大模型的：自己清单上有卡着的事，先顺着线索想办法；一条路都走不了才随便找事做
+        pursuing = self._rule_based(state) and resumed is None and bool(self._stuck_before(state, []))
+        if pursuing:
+            ephemeral_cands = []
         if routine_only:
             candidates = list(routine_cands)
             state.decision_mode = "routine"
@@ -4180,7 +4272,7 @@ class GameLoop:
             from profile_planner import profile_aware_pick_goal
 
             # 有日程的人：日程满足后就待在原地，不随机找事做
-            fallback = [] if has_routine else [profile_aware_pick_goal(self.world, agent)]
+            fallback = [] if has_routine or pursuing else [profile_aware_pick_goal(self.world, agent)]
             candidates = list(routine_cands) + list(ephemeral_cands) + fallback
             state.decision_mode = "mock"
             state.decision_process = {
@@ -4343,6 +4435,7 @@ class GameLoop:
                 engines=self.plan_engines,
             )
             self._note_survival_result(state, rc, assessed)
+            self._note_alert_result(state, rc, assessed)
             key = _goal_key(assessed.goal_data)
             if key in exclude:
                 continue
@@ -4421,7 +4514,7 @@ class GameLoop:
 
         # 大模型定了目标的先不兜底：卡住了下一步由她挑，别抢在前面随便派一件
         by_whim = not has_routine and not routine_only and not turned_down
-        if picked is None and by_whim and (self._rule_based(state) or not llm_goal):
+        if picked is None and by_whim and not pursuing and (self._rule_based(state) or not llm_goal):
             picked = by_profile()
 
         # 想做的事做成了没有：卡住就挂委托 / 请大模型（只看最想做的那一件）
@@ -4481,7 +4574,7 @@ class GameLoop:
                     picked = self._bridge(state, goal_of_it, lead)
                     break
 
-        if picked is None and by_whim and llm_goal and not self._rule_based(state) and not just_told:
+        if picked is None and by_whim and not just_told and (pursuing or (llm_goal and not self._rule_based(state))):
             picked = by_profile()
         if not self._rule_based(state) and not self._is_player(state):
             picked = self._picked_lead(state, picked)
@@ -4734,8 +4827,9 @@ class GameLoop:
                         args[1],
                         args[2],
                         memory=self.memory,
-                        # 规则模式不调用大模型：不写台词（LLM 模式下背景 NPC 也照常说话，只是不用大模型做决定）
-                        force_mock=self.force_mock,
+                        # 规则模式不调用大模型（LLM 模式下背景 NPC 也照常说话，只是不用大模型做决定）
+                        force_mock=self.mode == "rules",
+                        talk=self.talk_style,
                         # 跟玩家说话：只说自己这句，不替玩家回答
                         listener_speaks=not to_player,
                         loop=self,

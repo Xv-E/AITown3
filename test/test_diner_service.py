@@ -78,6 +78,7 @@ def store(diner, monkeypatch):
     st = _Store(monkeypatch, cash={"Oskar": 5, "Marta": 0, "Ren": 0})
     monkeypatch.setattr(contract_types, "absolute", lambda world, goal: goal)
     monkeypatch.setattr(contract_types, "plan_rights", lambda world, c, x, g: [])
+    monkeypatch.setattr(contract_types, "_at", lambda world, who, where: True)
     monkeypatch.setattr(contract_types, "hand_now", lambda world, deal, now=0.0: [])  # 柜台空着：现做
     _rules_see(monkeypatch, cafe())
     return st

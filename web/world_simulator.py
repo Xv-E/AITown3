@@ -168,6 +168,8 @@ class WorldSimulator:
             unique.append(state)
         loop.agents = unique
 
+    voice = False  # 规则拿主意时，大模型给台词换说法（agent/decision_mode.py）
+
     def _overlay(self, name: str) -> AgentUIOverlay:
         if name not in self._overlays:
             self._overlays[name] = AgentUIOverlay()
@@ -202,7 +204,7 @@ class WorldSimulator:
 
     def sync_agents(self, world, *, force_mock: bool = False) -> None:
         loop = self._ensure_loop(world)
-        loop.force_mock = force_mock
+        loop.force_mock, loop.voice = force_mock, self.voice
         seen: set = set()
         near = loop.active_people  # 远近分级：远处的人不重读（这一拍也不处理）
         for name in world.list_entities("Person") or []:

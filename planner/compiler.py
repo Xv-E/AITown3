@@ -1613,6 +1613,15 @@ class Compiler:
             for p in l.needs():
                 needs.setdefault((l.sym, p), set()).add(args)
 
+    @staticmethod
+    def _uses_up(s: Schema, e: Eff) -> bool:
+        """东西被吃掉、用掉了："没人拿着它了"，可它也不在任何地方，谁都捡不起来——不算帮了"捡起来"的忙。
+        （不然每道要捡东西的题都会带上吃喝动作，跟着带上饥饿这种数值，只能交给慢得多的数值求解器。）"""
+        if e.sym != "held" or e.gives() != {"-"}:
+            return False
+        thing = _atom_args(e.text)[0]
+        return not any(o is not e and o.gives() == {"+"} and thing in _atom_args(o.text) for o in s.eff)
+
     def _prune(self) -> None:
         """只保留能把某个所需事实往需要的方向推的动作；保留动作里所有涉及相关符号的效果。
         动作引出的需要按它真正有用的对象收窄（_bindings）；后来又因为别的效果、对别的对象有用了，
@@ -1625,7 +1634,7 @@ class Compiler:
         while changed:
             changed = False
             for i, s in enumerate(self.schemas):
-                helpful = [e for e in s.eff if self._helps(s, e, needs)]
+                helpful = [e for e in s.eff if not self._uses_up(s, e) and self._helps(s, e, needs)]
                 if not helpful:
                     continue
                 bound = self._bindings(s, helpful, needs)

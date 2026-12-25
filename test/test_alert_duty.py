@@ -125,3 +125,18 @@ def test_with_stock_up_cash_is_not_a_tool_for_the_counter():
     assert "Cash_16" in tool_options(view, "Counter")
     up = tool_options(view, "Counter", want=("stock", "up"))
     assert "Cash_16" not in up and "kind:cash" not in up and "StewPot" in up
+
+
+# ---------- 同一件东西几条告警 ----------
+
+def test_every_alert_becomes_a_goal_worst_first(monkeypatch):
+    import world_systems
+
+    def alert(prop, signal="urgent"):
+        return {"item": "Site", "signal": signal, "message": prop, "wants": {"prop": prop, "dir": "down"}}
+
+    monkeypatch.setattr(item_scripts, "active_script_alerts",
+                        lambda world: [alert("need_log"), alert("need_stone"), alert("dust", "info")])
+    monkeypatch.setattr(item_scripts, "alert_applies_to", lambda *a, **k: True)
+    got = world_systems.urgent_alert_goals(None, "Oren")
+    assert [g["wants"]["prop"] for g in got] == ["need_log", "need_stone"]

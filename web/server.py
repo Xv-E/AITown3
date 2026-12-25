@@ -141,6 +141,9 @@ class SimulationStartRequest(BaseModel):
     sim_dt: Optional[float] = Field(default=None, ge=0.05, le=10.0)
     use_llm: bool = False
     force_mock: bool = False
+    # Who decides for the NPCs: "rules" | "voice" (rules decide, the LLM only words the lines) | "llm".
+    # Left out: use_llm picks llm or rules.
+    mode: str = ""
     include_player: bool = False
     # Simulate only these characters; None/empty = all (player still gated by include_player)
     characters: Optional[List[str]] = None
@@ -1236,16 +1239,27 @@ async def _stop_simulation() -> None:
     _sim_task = None
 
 
+def _sim_mode() -> str:
+    return "llm" if _sim_use_llm else "voice" if get_world_simulator().voice else "rules"
+
+
 @app.post("/api/simulation/start")
 async def api_simulation_start(req: SimulationStartRequest):
     global _sim_task, _sim_running, _sim_interval, _sim_dt, _sim_use_llm
     global _sim_force_mock, _sim_include_player, _sim_characters, _sim_started_at, _sim_last_result
+    import decision_mode
+
+    try:
+        mode = decision_mode.parse(req.mode, use_llm=req.use_llm and not req.force_mock)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     async with _sim_lock:
         await _stop_simulation()
         _sim_interval = req.interval_seconds
         _sim_dt = float(req.sim_dt) if req.sim_dt is not None else float(req.interval_seconds)
-        _sim_use_llm = req.use_llm
-        _sim_force_mock = req.force_mock
+        _sim_use_llm = mode == decision_mode.LLM
+        _sim_force_mock = not _sim_use_llm
+        get_world_simulator().voice = mode == decision_mode.VOICE
         chars = [c.strip() for c in (req.characters or []) if c and str(c).strip()]
         _sim_characters = chars or None
         # When a character list is given: everyone on the list auto-plans (including player)
@@ -1261,6 +1275,7 @@ async def api_simulation_start(req: SimulationStartRequest):
         "sim_dt": _sim_dt,
         "use_llm": _sim_use_llm,
         "force_mock": _sim_force_mock,
+        "mode": _sim_mode(),
         "include_player": _sim_include_player,
         "characters": _sim_characters,
     }
@@ -1483,6 +1498,7 @@ def api_simulation_status():
         "sim_dt": _sim_dt,
         "use_llm": _sim_use_llm,
         "force_mock": _sim_force_mock,
+        "mode": _sim_mode(),
         "include_player": _sim_include_player,
         "characters": _sim_characters,
         "started_at": _sim_started_at,

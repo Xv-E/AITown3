@@ -35,7 +35,7 @@ the game-side loop can still be developed.
 - Middle-mouse drag, or `Shift` + `WASD` / arrows: look around (the player stays put). `Home`, `Esc`, the
   **Back to me** button or walking brings the camera back.
 - `M`: world map; pick a region and press `Enter` to walk there (any move key stops).
-- `I`: bag. `H`: an NPC's history. `P`: start/stop NPCs (`Shift+P`: LLM).
+- `I`: bag. `H`: an NPC's history. `P`: start/stop NPCs (`Ctrl+P`: rules decide and the LLM words the lines, `Shift+P`: the LLM decides).
 - `T`: skip an hour (`Shift+T`: six). `R`: force a state refresh. `~`: debug.
 
 The toolbar keeps what a player uses: Bag, Craft, Requests, Map, **Relations** (who
