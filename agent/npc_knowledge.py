@@ -261,9 +261,11 @@ def transfer_facts_from_dialogue(
     lines: List[Dict[str, str]],
     *,
     knowledge: Optional[NpcKnowledge] = None,
+    told: Optional[List[str]] = None,
 ) -> List[str]:
     """
     对话后：仅当 NPC 台词实际传达了某条 Fact 时，才链到听者。
+    told：回话的模型自己标的「这句讲出了哪几件」（事实的名字）；只认她真知道的。台词和事实不是同一种语言时靠它。
     不再按信任批量赠送。
     """
     if world is None or not npc_name or not listener or npc_name == listener:
@@ -281,6 +283,7 @@ def transfer_facts_from_dialogue(
     if not spoken:
         return []
 
+    named = set(told or [])
     kb = knowledge or load_npc_knowledge(world, npc_name)
     gained: List[str] = []
     for clue in kb.facts or []:
@@ -289,7 +292,7 @@ def transfer_facts_from_dialogue(
             continue
         if person_knows_fact(world, listener, fname):
             continue
-        if not fact_reflected_in_dialogue(clue, spoken):
+        if fname not in named and not fact_reflected_in_dialogue(clue, spoken):
             continue
         try:
             from knowledge import learn_facts

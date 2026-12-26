@@ -1,0 +1,5 @@
+{
+  "name": "manor",
+  "description": "A murder case: clues to look at closely, a room bolted from the inside, and one person to accuse.",
+  "requires": ["base", "rpg", "mystery"]
+}

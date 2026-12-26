@@ -949,6 +949,9 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
                 menu.add(label, Command::Talk { person: name.clone() });
                 menu.add("Commissions", Command::Commissions { person: name.clone() });
                 menu.add("Items", Command::OpenItems(Other::Person(name.clone())));
+                if world.world.can_accuse {
+                    menu.add("Accuse of the murder", act("accuse", &[("c", me), ("w", name), ("l", here)]));
+                }
                 menu.add("Attack", act("attack", &[("attacker", me), ("target", name), ("l", here)]));
             } else {
                 menu.add("Search the body", Command::OpenItems(Other::Person(name.clone())));
@@ -977,7 +980,9 @@ fn target_menu(world: &WorldSnapshot, target: &Interactive, waiting: &HashMap<St
                 menu.add(label, act("pick_up", &[("c", me), ("i", name), ("l", here)]));
             }
             if thing.unread {
-                menu.add("Read", act("read", &[("c", me), ("b", name), ("l", here)]));
+                let written = matches!(thing.item_kind.as_str(), "letter" | "notice" | "book" | "journal")
+                    || thing.item_kind.contains("design");
+                menu.add(if written { "Read" } else { "Look closely" }, act("read", &[("c", me), ("b", name), ("l", here)]));
             } else if !thing.writing.is_empty() {
                 menu.add("Read", Command::Examine { title: name.to_string(), text: thing.writing.clone() });
             }

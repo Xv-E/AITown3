@@ -130,11 +130,63 @@ def _interactive(world: Any, item: str) -> bool:
         return False
 
 
+def _acts_on_a_thing(action: str) -> bool:
+    """这个动作要点名的是一件东西，地点只能是脚下这儿（如 read）。"""
+    from content import get_content
+
+    params = (get_content().actions.get(action) or {}).get("params") or []
+    return any(p.get("type") == "Item" for p in params) and not any(
+        p.get("type") == "Location" and p.get("source") != "here" for p in params)
+
+
+def unread_at(world: Any, me: str, place: str) -> List[str]:
+    """这个地方摆着的、她还没看过的带线索的东西。"""
+    rows = world.run_query(
+        "MATCH (i:Item)-[:LOCATED_AT]->(:Location {name: $l}) WHERE i.teaches IS NOT NULL "
+        "AND NOT EXISTS { MATCH (:Person {name: $me})-[:READ]->(i) } RETURN i.name AS n ORDER BY n",
+        l=place, me=me) or []
+    return [str(r["n"]) for r in rows]
+
+
 def _count(raw: Any) -> int:
     try:
         return max(1, int(raw))
     except (TypeError, ValueError):
         return 1
+
+
+def _titled(world: Any, said: Any, people: List[str]) -> Any:
+    """带着称呼的人名（"Doctor Lorn"、"洛恩医生"）→ 世界里的名字（Lorn）；不是这种就原样。"""
+    if not isinstance(said, str) or " " not in said.strip() and said.isascii() or _label(world, said):
+        return said
+    if said.isascii():
+        hit = [n for n in people if said.split()[-1].lower() == n.lower()]
+    else:
+        import game_lang
+
+        there = {n: str(game_lang.glossary(lang).get(n) or "") for lang in game_lang.LANGUAGES for n in people}
+        hit = [n for n, t in there.items() if len(t) > 1 and said != t and said.startswith(t) and len(said) - len(t) <= 3]
+    return hit[0] if len(hit) == 1 else said
+
+
+def _plain_names(world: Any, data: Dict[str, Any]) -> Dict[str, Any]:
+    if world is None:
+        return data
+    said = [data.get("target_entity"), data.get("for"), data.get("from"), *_args(data.get("args")),
+            *[c.get("person") for c in data.get("when_done") or [] if isinstance(c, dict)]]
+    if not any(isinstance(x, str) and (" " in x.strip() or not x.isascii()) for x in said):
+        return data
+    people = [str(n) for n in world.list_entities("Person") or []]
+    out = dict(data)
+    for k in ("target_entity", "for", "from"):
+        if k in out:
+            out[k] = _titled(world, out[k], people)
+    if out.get("args"):
+        out["args"] = [_titled(world, a, people) for a in _args(out["args"])]
+    if isinstance(out.get("when_done"), list):
+        out["when_done"] = [dict(c, person=_titled(world, c["person"], people)) if isinstance(c, dict) and c.get("person") else c
+                            for c in out["when_done"]]
+    return out
 
 
 def to_internal(data: Dict[str, Any], *, world: Any = None, me: str = "") -> Dict[str, Any]:
@@ -143,6 +195,7 @@ def to_internal(data: Dict[str, Any], *, world: Any = None, me: str = "") -> Dic
     term = str(data.get("final_goal") or "").strip()
     if term not in GOALS:
         return dict(data)
+    data = _plain_names(world, data)
     target = _clean(data.get("target_entity"))
     args = _args(data.get("args"))
     method = _clean(data.get("method")).lower()
@@ -209,6 +262,11 @@ def to_internal(data: Dict[str, Any], *, world: Any = None, me: str = "") -> Dic
             args = [item]
         if action and not _performable(action) and args and _interactive(world, args[0]):
             return set_goal("Interact with", args[0], interact_action=action)
+        if args and _label(world, args[0]) == "Location" and _acts_on_a_thing(action):
+            # "读" 一个地方：想的是去那儿看。不在那儿就先过去；已经在了就看那里头一件没看过的
+            if _where(world, me) != args[0]:
+                return set_goal("Go to location", args[0])
+            args = unread_at(world, me, args[0])[:1] or args
         out["args"] = args
         return set_goal("Perform action", action)
 

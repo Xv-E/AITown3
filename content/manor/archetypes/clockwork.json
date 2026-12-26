@@ -1,0 +1,8 @@
+{
+  "archetype": "clockwork",
+  "name": "Clock",
+  "item_kind": "clockwork",
+  "portable": false,
+  "value": 0,
+  "description": "A clock whose hands can be moved."
+}

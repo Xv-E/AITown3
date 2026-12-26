@@ -983,7 +983,18 @@ def world_view(world, viewer: Optional[str]) -> Dict[str, Any]:
     # art_version：这个世界有美术贴图（Tiled 画的，GET /api/art）；变了客户端就重新取
     art = world.run_query("MATCH (a:TileArt {name: 'world'}) RETURN a.version AS v LIMIT 1") or []
     return {"width": width, "height": height, "regions": regions, "items": items, "persons": persons,
-            "tiles": tiles, "decor": decor, "art_version": str(art[0]["v"] or "") if art else ""}
+            "tiles": tiles, "decor": decor, "art_version": str(art[0]["v"] or "") if art else "",
+            "can_accuse": _can_accuse(world, viewer)}
+
+
+def _can_accuse(world, viewer: str) -> bool:
+    """看的人在查案、案子还没结（manor 包的 accuse 动作）：点人时菜单里多一项「指认」。"""
+    from content import get_content
+
+    if not viewer or "accuse" not in get_content().actions:
+        return False
+    return bool(world.run_query(
+        "MATCH (p:Person {name: $n}) WHERE p.detective AND NOT coalesce(p.case_solved, false) RETURN 1 AS ok", n=viewer))
 
 
 def get_play_state(world) -> Dict[str, Any]:

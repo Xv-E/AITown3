@@ -1,0 +1,8 @@
+{
+  "archetype": "evidence",
+  "name": "Evidence",
+  "item_kind": "evidence",
+  "portable": false,
+  "value": 0,
+  "description": "Something the murder left behind. Look at it closely."
+}

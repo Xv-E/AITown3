@@ -73,7 +73,7 @@ def real(world: Any, said: Any, place: bool = False) -> bool:
     import refer
 
     said = re.sub(r"^\d+\s+", "", _in_english(str(said or "").strip()))  # "13 cash"：有没有这种东西，跟几件无关
-    if said.lower() in _ANY:
+    if said.lower() in _ANY or said.lower() in _ME:  # "me"：她自己
         return True
     if _is_kind(world, refer.plain(said)):
         return True

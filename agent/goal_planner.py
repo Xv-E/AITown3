@@ -1263,7 +1263,7 @@ def _positive(value: Any) -> bool:
 def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[str],
                     where: str) -> Optional[Tuple[List[str], str]]:
     """只点名了要点名的参数（read 的 Cookbook）时补全其余的：source=self 是自己，source=here 是做的地方。
-    点名的东西放在别处的地上、又没给 at_location，就先走到那儿再做。对不上返回 None。"""
+    点名的东西放在别处的地上、点名的人在别处（按她以为的地方），又没给 at_location，就先走到那儿再做。对不上返回 None。"""
     from content import get_content
     from goal_terms import auto_param
 
@@ -1278,6 +1278,13 @@ def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[s
                 if spot and spot != _get_person_location(world, character):
                     where = spot
                     break
+            elif p.get("source") == "people_here":  # 要当面做的：人不在这里，就去她以为那人在的地方找
+                mine = _get_person_location(world, character)
+                if _get_person_location(world, a) != mine:
+                    spot = _believed_at(world, character, a)
+                    if spot and spot != mine:
+                        where = spot
+                        break
     here = where or _get_person_location(world, character) or ""
     given = iter(args)
     full = [next(given) if not auto_param(p) else character if p.get("source") == "self" else here for p in params]

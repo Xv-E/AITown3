@@ -1,0 +1,753 @@
+{
+  "id": "manor",
+  "packs": [
+    "base",
+    "rpg",
+    "mystery",
+    "manor"
+  ],
+  "title": "Murder at Mistcrag Manor",
+  "premise": "A snowed-in mountain manor. Edmund Voss, its owner, lies dead in his study, and the door was bolted from the inside. Detective Quill has to find out how the killer got out and who it was: by looking closely at things, questioning the six people in the house, and working what is hidden in the walls. Witnesses may keep things back, and one of them is lying.",
+  "locations": [
+    {
+      "name": "Courtyard",
+      "description": "The snowed-in courtyard of Mistcrag Manor. The road down the mountain is blocked.",
+      "tags": "outdoor,hub"
+    },
+    {
+      "name": "Garden",
+      "description": "A white garden under the Study window. The first stone of the house is set in its wall.",
+      "tags": "outdoor"
+    },
+    {
+      "name": "Hall",
+      "description": "The great hall, a fire burning low. Every room opens off it.",
+      "tags": "social,hub",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Study",
+      "description": "Edmund's study. The door hangs from one hinge, its bolt still shot. Books to the ceiling and a clock that has stopped.",
+      "tags": "work",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Library",
+      "description": "Deep chairs, a reading lamp and a small steel door in the corner.",
+      "tags": "social",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Strongroom",
+      "description": "A closet lined with steel, one shelf of papers.",
+      "tags": "private",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Kitchen",
+      "description": "Copper pans, a warm range and stairs down to the cellar.",
+      "tags": "work,food",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "GuestRoom",
+      "description": "The best guest room, where Doctor Lorn is staying.",
+      "tags": "home,rest",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Cellar",
+      "description": "Racks of dusty bottles against an old brick wall.",
+      "tags": "private",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Passage",
+      "description": "A narrow way between the walls, brick on both sides, thick with dust.",
+      "tags": "private",
+      "indoor": true,
+      "parent": "Courtyard"
+    }
+  ],
+  "terrain": {
+    "legend": {"C": "Courtyard", "G": "Garden", "r": "GuestRoom", "k": "Kitchen", "e": "Cellar", "h": "Hall", "l": "Library", "s": "Strongroom", "y": "Study", "p": "Passage"},
+    "rows": [
+      "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC^",
+      "^^#################+########################GGGGGGGGG^",
+      "^^#rrrrrrrrrr#hhhhhhhhhhhh#lllllllll#ssssss#GGGGGGGGG^",
+      "^^#rrrrrrrrrr#hhhhhhhhhhhh#lllllllll#ssssss#GGGGGGGGG^",
+      "^^#rrrrrrrrrr#hhhhhhhhhhhh#lllllllll+ssssss#GGGGGGGGG^",
+      "^^#rrrrrrrrrr+hhhhhhhhhhhh+lllllllll#ssssss#GGGGGGGGG^",
+      "^^#rrrrrrrrrr#hhhhhhhhhhhh#lllllllll#ssssss#GGGGGGGGG^",
+      "^^#rrrrrrrrrr#hhhhhhhhhhhh#lllllllll#ssssss#GGGGGGGGG^",
+      "^^############hhhhhhhhhhhh##################GGGGGGGGG^",
+      "^^#kkkkkkkkkk#hhhhhhhhhhhh#yyyyyyyyyyyyyyyy#GGGGGGGGG^",
+      "^^#kkkkkkkkkk#hhhhhhhhhhhh#yyyyyyyyyyyyyyyy#GGGGGGGGG^",
+      "^^#kkkkkkkkkk+hhhhhhhhhhhh+yyyyyyyyyyyyyyyy#GGGGGGGGG^",
+      "^^#kkkkkkkkkk#hhhhhhhhhhhh#yyyyyyyyyyyyyyyy#GGGGGGGGG^",
+      "^^#kkkkkkkkkk#hhhhhhhhhhhh#yyyyyyyyyyyyyyyy#GGGGGGGGG^",
+      "^^#kkkkkkkkkk#hhhhhhhhhhhh#yyyyyyyyyyyyyyyy#GGGGGGGGG^",
+      "^^#####+###########################+########GGGGGGGGG^",
+      "^^#eeeeeeeeee#ppppppppppppppppppppppppppppp#GGGGGGGGG^",
+      "^^#eeeeeeeeee+ppppppppppppppppppppppppppppp#GGGGGGGGG^",
+      "^^#eeeeeeeeee###############################GGGGGGGGG^",
+      "^^#eeeeeeeeee^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^GGGGGGGGG^",
+      "^^###########^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^GGGGGGGGG^",
+      "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+    ],
+    "decor": [
+      "",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "                  ccc",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ]
+  },
+  "adjacencies": [
+    {
+      "a": "Courtyard",
+      "b": "Hall"
+    },
+    {
+      "a": "Courtyard",
+      "b": "Garden"
+    },
+    {
+      "a": "Hall",
+      "b": "Study"
+    },
+    {
+      "a": "Hall",
+      "b": "Library"
+    },
+    {
+      "a": "Hall",
+      "b": "Kitchen"
+    },
+    {
+      "a": "Hall",
+      "b": "GuestRoom"
+    },
+    {
+      "a": "Kitchen",
+      "b": "Cellar"
+    },
+    {
+      "a": "Library",
+      "b": "Strongroom",
+      "locked": true,
+      "key": "StrongroomKey"
+    },
+    {
+      "a": "Study",
+      "b": "Passage",
+      "locked": true
+    },
+    {
+      "a": "Passage",
+      "b": "Cellar",
+      "locked": true
+    }
+  ],
+  "persons": [
+    {
+      "name": "Assistant",
+      "located_at": "Courtyard",
+      "role": "player",
+      "personality": "observant",
+      "background": "You came up the mountain with Detective Quill to help with the case. You can look at things, question people and accuse someone yourself.",
+      "mood": "alert",
+      "coins": 20,
+      "knows": {
+        "newcomer": true
+      },
+      "props": {
+        "detective": true
+      }
+    },
+    "manor/quill.json",
+    "manor/barrow.json",
+    "manor/clara.json",
+    "manor/victor.json",
+    "manor/pike.json",
+    "manor/tomas.json",
+    "manor/lorn.json"
+  ],
+  "items": [
+    {
+      "name": "StrongroomDoor",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Library",
+      "connects_to": "Strongroom",
+      "value": 0,
+      "description": "A small steel door with a keyhole.",
+      "accepts_from": [
+        "StrongroomKey"
+      ]
+    },
+    {
+      "name": "Bookcase",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Study",
+      "connects_to": "Passage",
+      "value": 0,
+      "description": "A tall bookcase built into the wall. It doesn't budge."
+    },
+    {
+      "name": "WineRack",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Passage",
+      "connects_to": "Cellar",
+      "value": 0,
+      "description": "The back of a wine rack, held shut by an iron bar."
+    },
+    {
+      "name": "CaseLetter",
+      "archetype": "letter",
+      "held_by": "Quill",
+      "description": "The letter that called the detective here, in the butler's hand.",
+      "teaches": {
+        "places": [
+          "Courtyard",
+          "Garden",
+          "Hall",
+          "Study",
+          "Library",
+          "Kitchen",
+          "GuestRoom",
+          "Cellar"
+        ],
+        "facts": [
+          "TheCase"
+        ]
+      }
+    },
+    {
+      "name": "Body",
+      "archetype": "evidence",
+      "located_at": "Study",
+      "description": "Edmund Voss, face down on the carpet behind his desk, under a sheet.",
+      "teaches": {
+        "facts": [
+          "StruckFromBehind",
+          "StrongroomKeyTaken"
+        ],
+        "places": [
+          "Library"
+        ]
+      }
+    },
+    {
+      "name": "BrokenBolt",
+      "archetype": "evidence",
+      "located_at": "Study",
+      "description": "The iron bolt of the study door, splintered out of its frame.",
+      "teaches": {
+        "facts": [
+          "BoltedFromInside"
+        ]
+      }
+    },
+    {
+      "name": "StudyWindow",
+      "archetype": "evidence",
+      "located_at": "Study",
+      "description": "The only window, looking out on the Garden.",
+      "teaches": {
+        "facts": [
+          "WindowLatched"
+        ],
+        "places": [
+          "Garden"
+        ]
+      }
+    },
+    {
+      "name": "GutteredCandle",
+      "archetype": "evidence",
+      "located_at": "Study",
+      "description": "A candle beside the Bookcase, burnt down on one side only.",
+      "teaches": {
+        "facts": [
+          "DraughtAtTheBookcase"
+        ]
+      }
+    },
+    {
+      "name": "StudyClock",
+      "archetype": "clockwork",
+      "located_at": "Study",
+      "description": "A heavy clock beside the Bookcase. It has stopped. There are words engraved round its face.",
+      "teaches": {
+        "facts": [
+          "ClockOpensTheBookcase"
+        ],
+        "places": [
+          "Garden"
+        ]
+      },
+      "script": {
+        "lore": "Set to the hour the house was founded, the clock lets the Bookcase swing open.",
+        "actions": [
+          {
+            "id": "set",
+            "label": "Set the hands to the founding hour",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "Bookcase",
+                "label": "Item",
+                "prop": "locked",
+                "value": true,
+                "message": "The Bookcase already stands open"
+              },
+              {
+                "op": "holds",
+                "goal": "knows_hour(@actor)",
+                "message": "You don't know the hour this house was founded: find that out first"
+              }
+            ],
+            "effects": [
+              {
+                "op": "set_prop",
+                "entity": "Bookcase",
+                "label": "Item",
+                "prop": "locked",
+                "value": false
+              },
+              {
+                "op": "link",
+                "a": "Study",
+                "a_label": "Location",
+                "b": "Passage",
+                "b_label": "Location",
+                "rel": "ADJACENT_TO",
+                "bidirectional": true
+              }
+            ],
+            "narrative": "@actor turns the hands to a quarter past three. Something drops inside the wall, and the Bookcase swings open on a dark passage."
+          }
+        ]
+      }
+    },
+    {
+      "name": "FoundationStone",
+      "archetype": "evidence",
+      "located_at": "Garden",
+      "description": "A carved stone low in the garden wall, half under snow.",
+      "teaches": {
+        "facts": [
+          "FoundingHour"
+        ]
+      }
+    },
+    {
+      "name": "DustyFootprints",
+      "archetype": "evidence",
+      "located_at": "Passage",
+      "description": "Footprints in the thick dust of the floor.",
+      "teaches": {
+        "facts": [
+          "HowTheKillerLeft"
+        ],
+        "places": [
+          "Cellar"
+        ]
+      }
+    },
+    {
+      "name": "BloodyPoker",
+      "archetype": "trace",
+      "located_at": "Passage",
+      "description": "A fire poker wrapped in a cloth.",
+      "teaches": {
+        "facts": [
+          "WeaponInThePassage"
+        ]
+      }
+    },
+    {
+      "name": "SilverCufflink",
+      "archetype": "trace",
+      "located_at": "Passage",
+      "description": "A small silver cufflink.",
+      "teaches": {
+        "facts": [
+          "CufflinkInThePassage"
+        ]
+      }
+    },
+    {
+      "name": "PassageLever",
+      "archetype": "lever",
+      "located_at": "Passage",
+      "description": "An iron lever beside the back of a WineRack.",
+      "script": {
+        "actions": [
+          {
+            "id": "pull",
+            "label": "Pull the lever",
+            "requires": [
+              {
+                "op": "prop_eq",
+                "entity": "WineRack",
+                "label": "Item",
+                "prop": "locked",
+                "value": true,
+                "message": "The WineRack already stands open"
+              }
+            ],
+            "effects": [
+              {
+                "op": "set_prop",
+                "entity": "WineRack",
+                "label": "Item",
+                "prop": "locked",
+                "value": false
+              },
+              {
+                "op": "link",
+                "a": "Passage",
+                "a_label": "Location",
+                "b": "Cellar",
+                "b_label": "Location",
+                "rel": "ADJACENT_TO",
+                "bidirectional": true
+              }
+            ],
+            "narrative": "@actor pulls the lever. The bar lifts and the WineRack rolls aside: the Cellar."
+          }
+        ]
+      }
+    },
+    {
+      "name": "StrongroomKey",
+      "archetype": "iron_key",
+      "located_at": "Passage",
+      "description": "A small steel key on a snapped chain.",
+      "effects_on": [
+        {
+          "target": "StrongroomDoor",
+          "consume": false,
+          "label": "Unlock",
+          "preconditions": [
+            {
+              "op": "prop_eq",
+              "entity": "StrongroomDoor",
+              "label": "Item",
+              "prop": "locked",
+              "value": true
+            },
+            {
+              "op": "has_item",
+              "person": "@actor",
+              "item": "@tool"
+            },
+            {
+              "op": "person_at",
+              "person": "@actor",
+              "location": "@target_loc"
+            }
+          ],
+          "ops": [
+            {
+              "op": "set_prop",
+              "entity": "StrongroomDoor",
+              "label": "Item",
+              "prop": "locked",
+              "value": false
+            },
+            {
+              "op": "link",
+              "a": "Library",
+              "a_label": "Location",
+              "b": "Strongroom",
+              "b_label": "Location",
+              "rel": "ADJACENT_TO",
+              "bidirectional": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PrivateLedger",
+      "archetype": "journal",
+      "located_at": "Strongroom",
+      "description": "Edmund's private ledger. The last page is dated the day he died.",
+      "teaches": {
+        "facts": [
+          "LornsMotive"
+        ]
+      }
+    },
+    {
+      "name": "DoctorsCoat",
+      "archetype": "evidence",
+      "located_at": "GuestRoom",
+      "description": "A dark evening coat hung behind the door.",
+      "teaches": {
+        "facts": [
+          "CoatMissingACufflink"
+        ]
+      }
+    }
+  ],
+  "quests": [],
+  "facts": [
+    {
+      "name": "TheCase",
+      "text": "Edmund Voss was found dead in his Study at seven this morning. In the house that night: Barrow the butler, Clara his niece, Victor his partner, Pike the cook, Tomas the gardener and Doctor Lorn.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "BoltedFromInside",
+      "text": "The Study door was bolted on the inside: the bolt was still shot when the frame broke, and no string or wire has marked it.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "WindowLatched",
+      "text": "The Study window was latched on the inside, and the snow on its sill was untouched.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "StruckFromBehind",
+      "text": "Edmund was hit once on the back of the head by someone he had let in. His watch broke at 22:40.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "StrongroomKeyTaken",
+      "text": "The chain round Edmund's neck was snapped: whoever killed him took the StrongroomKey, which opens the StrongroomDoor in the Library.",
+      "known_by": [],
+      "tags": [],
+      "rules": [
+        {
+          "op": "works_on",
+          "tool": "StrongroomKey",
+          "target": "StrongroomDoor",
+          "plain": true
+        }
+      ]
+    },
+    {
+      "name": "DraughtAtTheBookcase",
+      "text": "The candle burned lopsided in a draught, and the draught comes from behind the Bookcase: there is a hollow space back there.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "ClockOpensTheBookcase",
+      "text": "Round the face of the StudyClock is engraved: \"Set me to the hour this house was founded, and the wall will let you by.\" The clock works the Bookcase.",
+      "known_by": [],
+      "tags": [],
+      "rules": [
+        {
+          "op": "causes",
+          "do": "StudyClock.set"
+        }
+      ]
+    },
+    {
+      "name": "FoundingHour",
+      "text": "The first stone of Mistcrag Manor was laid at a quarter past three: it is carved on the FoundationStone in the Garden.",
+      "known_by": [
+        "Tomas"
+      ],
+      "tags": []
+    },
+    {
+      "name": "HowTheKillerLeft",
+      "text": "The killer left the bolted Study through the Bookcase: one line of footprints runs down the Passage to the back of the WineRack in the Cellar, and none come back.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "WeaponInThePassage",
+      "text": "The poker from the Study fire was hidden in the Passage, with blood on it: it is the murder weapon.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "CufflinkInThePassage",
+      "text": "A silver cufflink shaped like a doctor's snake and staff lay in the Passage, on top of the dust: the killer lost it.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "CoatMissingACufflink",
+      "text": "One sleeve of Lorn's evening coat has lost its silver snake cufflink, and there is brick dust on the shoulder.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "LornsMotive",
+      "text": "Edmund's ledger: Doctor Lorn sold the house's morphine and forged prescriptions, and Edmund meant to report him in the morning.",
+      "known_by": [],
+      "tags": []
+    },
+    {
+      "name": "DoorBrokenIn",
+      "text": "Barrow broke the bolted Study door in at seven with Victor beside him, and there was nobody else in the room.",
+      "known_by": [
+        "Barrow",
+        "Victor"
+      ],
+      "tags": []
+    },
+    {
+      "name": "QuarrelAtTen",
+      "text": "Barrow heard Edmund and Victor quarrel about money in the Study at ten o'clock.",
+      "known_by": [
+        "Barrow"
+      ],
+      "tags": []
+    },
+    {
+      "name": "VictorLeftHimAlive",
+      "text": "Victor says he left the Study at a quarter past ten, and heard Edmund bolt the door behind him, alive.",
+      "known_by": [
+        "Victor"
+      ],
+      "tags": []
+    },
+    {
+      "name": "VictorAsleep",
+      "text": "Clara saw Victor asleep in a Library chair from half past ten until midnight, so he was not in the Study at 22:40.",
+      "known_by": [
+        "Clara"
+      ],
+      "tags": []
+    },
+    {
+      "name": "ClarasWill",
+      "text": "Edmund had threatened to cut Clara out of his will.",
+      "known_by": [
+        "Clara"
+      ],
+      "tags": [],
+      "secret_level": 1
+    },
+    {
+      "name": "NoFootprints",
+      "text": "The snow stopped at nine and at dawn there was not one footprint round the house: the killer was in the house all along.",
+      "known_by": [
+        "Tomas"
+      ],
+      "tags": []
+    },
+    {
+      "name": "MasonsStory",
+      "text": "Tomas's grandfather, a mason, said there is a way between the walls of the Study, and that the StudyClock opens it.",
+      "known_by": [
+        "Tomas"
+      ],
+      "tags": []
+    },
+    {
+      "name": "PikeSawLorn",
+      "text": "At ten to eleven Pike saw Doctor Lorn come up from the Cellar with brick dust on his shoulder.",
+      "known_by": [
+        "Pike"
+      ],
+      "tags": [],
+      "secret_level": 1
+    },
+    {
+      "name": "LornsAlibi",
+      "text": "Doctor Lorn says he went to bed at nine and never left the GuestRoom.",
+      "known_by": [
+        "Lorn"
+      ],
+      "tags": []
+    },
+    {
+      "name": "LornsHour",
+      "text": "Doctor Lorn says Edmund died after midnight.",
+      "known_by": [
+        "Lorn"
+      ],
+      "tags": []
+    }
+  ],
+  "rumors": [
+    {
+      "name": "GhostOfTheManor",
+      "text": "They say the manor's ghost walks through the walls at night: people have heard steps where there is no room.",
+      "believed_by": [
+        "Pike"
+      ]
+    }
+  ],
+  "social": [
+    {
+      "a": "Barrow",
+      "rel": "KNOWS",
+      "b": "Pike"
+    },
+    {
+      "a": "Tomas",
+      "rel": "FRIENDS_WITH",
+      "b": "Pike"
+    },
+    {
+      "a": "Clara",
+      "rel": "RIVALS_WITH",
+      "b": "Victor"
+    }
+  ],
+  "factions": []
+}

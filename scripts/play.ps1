@@ -19,6 +19,8 @@
   .\scripts\play.ps1 -CommissionLab   # the commission lab (worlds/lab_commissions.json), same database and port as -Lab:
                                       # people to buy from, sell to and run errands for, all on one square
   .\scripts\play.ps1 -StarRoomLab     # the big puzzle map (worlds/lab_star_room.json), same database and port as -Lab
+  .\scripts\play.ps1 -DetectiveLab    # a murder in a snowed-in manor (worlds/manor.json), same database and port as -Lab;
+                                      # Shift+P sets the detective (an LLM) to work
   .\scripts\play.ps1 -StopServer      # stop the server this script started when the client closes
 #>
 param(
@@ -29,12 +31,13 @@ param(
     [switch]$Lab,
     [switch]$CommissionLab,
     [switch]$StarRoomLab,
+    [switch]$DetectiveLab,
     [int]$WaitSeconds = 90
 )
 
 $ErrorActionPreference = "Stop"
-$labScript = if ($CommissionLab) { "commission_lab.py" } elseif ($StarRoomLab) { "star_room_lab.py" } else { "goal_lab.py" }
-if ($CommissionLab -or $StarRoomLab) { $Lab = $true }
+$labScript = if ($CommissionLab) { "commission_lab.py" } elseif ($StarRoomLab) { "star_room_lab.py" } elseif ($DetectiveLab) { "detective_lab.py" } else { "goal_lab.py" }
+if ($CommissionLab -or $StarRoomLab -or $DetectiveLab) { $Lab = $true }
 $root = Split-Path -Parent $PSScriptRoot
 if ($Lab -and -not $PSBoundParameters.ContainsKey("Port")) { $Port = 8766 }
 $url = "http://127.0.0.1:$Port"
@@ -118,7 +121,7 @@ if (Test-Server) {
 $client = Join-Path $root "client"
 $profileDir = if ($Release) { "release" } else { "debug" }
 $exe = Join-Path $client "target\$profileDir\aitown3-bevy-client.exe"
-if ($Lab -and -not $CommissionLab -and -not (Test-Path $exe)) {
+if ($Lab -and -not $CommissionLab -and -not $DetectiveLab -and -not (Test-Path $exe)) {
     # A worktree that never built the client: the main checkout's build will do
     $mainRoot = (git -C $root worktree list --porcelain | Select-Object -First 1) -replace '^worktree ', ''
     $built = Join-Path $mainRoot "client\target\$profileDir\aitown3-bevy-client.exe"

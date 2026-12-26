@@ -1,0 +1,21 @@
+{
+  "name": "accuse",
+  "description": "Accuse someone standing here of the murder, to their face. It settles the case only if you can say how the killer got out of the bolted room and have proof against them",
+  "duration": 1.0,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "w", "type": "Person", "source": "people_here" },
+    { "name": "l", "type": "Location", "source": "here" }
+  ],
+  "requires": [
+    { "op": "neq", "a": "@c", "b": "@w", "message": "You can't accuse yourself" },
+    { "op": "person_at", "person": "@c", "location": "@l" },
+    { "op": "person_at", "person": "@w", "location": "@l", "message": "@w is not here" },
+    { "op": "prop_eq", "entity": "@c", "label": "Person", "prop": "detective", "value": true, "strict": true, "message": "Only those investigating the case can accuse anyone" },
+    { "op": "prop_neq", "entity": "@c", "label": "Person", "prop": "case_solved", "value": true, "message": "The case is closed" },
+    { "op": "holds", "goal": "knows_how(@c)", "message": "You can't accuse anyone yet: you can't say how the killer got out of a room bolted from the inside" },
+    { "op": "holds", "goal": "may_accuse(@c, @w)", "message": "You already accused @w with what you know now. Find something new first, or think again about who it was" }
+  ],
+  "effects": [],
+  "narrative": "@c accuses @w of the murder."
+}

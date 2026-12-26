@@ -117,6 +117,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web ÊúçÂ
 | `lab_commissions` | One person for every kind of commission: buy, sell, a posted request, a favour asked in a talk |
 | `lab_star_room` | A big puzzle map: 38 places, 7 locked doors, clues in letters and in people's heads (see below) |
 | `lab_journey` | Long-term goals: Ada wants a fish, the rod and the pier are further off than one plan reaches (see below) |
+| `manor` | Murder at Mistcrag Manor: a body in a study bolted from the inside, an LLM detective, six witnesses, one liar (see *Detective lab*) |
 | `riverbend` | Growth without an LLM: five settlers, a plan board (Workshop, Bakery, Village Hall), hunger and thirst on (see *Growth lab*) |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
@@ -198,6 +199,28 @@ nearby, then who or where goes with the thing in her way; what she hasn't read f
 is missing: the planner only looks for "this door is open" among the things she knows. A mechanism (a fixture with its
 own `script.actions`) counts as known once she has seen it. Behind a shut door she knows nothing, so she plans as far
 as opening it and looks again. A locked adjacency needs no `key` when a locked door item stands in it.
+
+### Detective lab: a murder in a bolted room
+
+`worlds/manor.json`: Edmund Voss lies dead in his study, and the door was bolted from the inside. **Quill** the detective is
+an LLM character: the model decides. When what it picks can't be done (looking again at
+something already seen), rules give the next open lead (`lead/2`); whom to accuse is always the model's own choice.
+The same name can't be accused twice without a new finding. The six people in the house have `"brain": "routine"`: they stay
+where their day puts them and only their *talk* is written by the LLM, from the facts each one knows. One of them did it and lies.
+You are the detective's assistant and can do all the same things yourself.
+
+```
+python scripts/detective_lab.py            # the LLM works the case until it is closed (uses your configured LLM); --zh for Chinese
+python scripts/detective_lab.py --solve    # no LLM: walk one known solution, to check the puzzle can be solved
+.\scripts\play.ps1 -DetectiveLab           # play it in the game client, port 8766; Shift+P sets the detective to work
+```
+
+- **Clues** are items with `teaches`: *Look closely* (`read`) at one and what it shows goes into your facts. Testimony does too:
+  a reply lists the facts it really told in its `told` field, so it works in any language.
+- **The bolted room** has a way out, worked by a mechanism in the study. What sets it is written elsewhere, or a witness knows.
+  Behind it are a second mechanism and the key to a third door.
+- **Accusing** (`accuse`) takes the answer to *how*, then at least two proofs against that person. A wrong name is remembered by
+  whoever you accused. Who did it is only in `content/manor/rules/case.pl` and in the murderer's own head: no other prompt has it.
 
 ### Commission lab: buy, sell and run errands
 

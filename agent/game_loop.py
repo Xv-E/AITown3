@@ -1896,6 +1896,23 @@ class GameLoop:
             gaps = [g for g in gaps if g.get("kind") != "helper"]
         return attempt(leads.goals(gaps, LEADS_TRIED), True)
 
+    def _rule_lead(self, state: AgentState, exclude: Any = ()) -> Any:
+        """内容包规则给的下一步（lead/2）里第一件现在做得到的；没有就 None。"""
+        from rulebook import leads as rule_leads
+
+        try:
+            for goal in rule_leads(self.world, state.agent.name, at=self.sim_time):
+                res = assess_goal(self.world, state.agent.name, goal, engines=self.plan_engines)
+                if res.ok and res.plan and not res.already_satisfied and _goal_key(res.goal_data) not in exclude:
+                    state.decision_mode = "lead"
+                    state.decision_process = {"planner": "lead", "note": "The rules gave the next step",
+                                              "goal": _goal_text(res.goal_data)}
+                    return res
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] rule lead {state.agent.name}: {e}")
+        return None
+
     def _picked_lead(self, state: AgentState, picked: Any) -> Any:
         """大模型这拍选的，正好是清单上哪件卡住的事列出来的一条路：挂到那件下面，办完了接着做那件。"""
         import deps
@@ -4409,6 +4426,7 @@ class GameLoop:
                              if (c or {}).get("source") in ("routine", "social_interrupt", "shop", "todo")
                              or (c or {}).get("rules")]
         ephemeral_cands = [] if routine_only else self._ephemeral_action_candidates(state)
+        done_already = ""  # 大模型选的动作已经做过了（同一封信再读一遍）：告诉她，不随便派她去走走
         turned_down = False  # 大模型选了，可这拍办不了（清单上在等别人的、对方没要过的）：也不替她随便派一件
         has_routine = self._has_routine(state)
         # 先前卡住的打算：线索找到了（现在规划得出来）就接着做，这一拍不用再问大模型
@@ -4579,6 +4597,8 @@ class GameLoop:
                 if assessed.ok and not assessed.already_satisfied and assessed.plan:
                     picked = assessed
                     break
+                if assessed.ok and assessed.already_satisfied and c0.get("goal") == "Perform action":
+                    done_already = _goal_text(c0)
             if picked is None and in_plan:
                 # 被打断但 LLM 没给出更好的可行目标：继续原计划
                 state.status = "ready"
@@ -4638,7 +4658,10 @@ class GameLoop:
             )
 
         def by_profile() -> Any:
-            """没有别的事可做：按性格随便找一件。"""
+            """没有别的事可做：先看规则有没有给下一步（lead/2，查案的线索），没有就按性格随便找一件。"""
+            step = self._rule_lead(state, exclude)
+            if step is not None:
+                return step
             try:
                 from profile_planner import profile_aware_pick_goal
 
@@ -4693,7 +4716,26 @@ class GameLoop:
 
         stuck: List[Any] = []
         just_told = False
-        if llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
+        if done_already and picked is None:  # 查案的：规则知道还有什么没做，直接走那一步
+            picked = self._rule_lead(state, exclude)
+        if done_already and picked is None:
+            from decision_goals import unread_at
+            from triggers import Trigger
+
+            unread = unread_at(self.world, agent.name, str(agent.location or ""))
+            if unread and any(t.get("kind") == "done_already" for t in state.last_triggers):
+                # 告诉过她还是选同一件：替她走一步，看这里没看过的
+                step = assess_goal(self.world, agent.name, {
+                    "goal": "Perform action", "target_entity": "read", "args": unread[:1], "source": "lead",
+                    "reason": f"{unread[0]} is right here and not looked at yet"}, engines=self.plan_engines)
+                picked = step if step.ok and step.plan else None
+            elif unread or not any(t.get("kind") == "done_already" for t in state.last_triggers):
+                just_told = True
+                here = f" Here you haven't looked at yet: {', '.join(unread)}." if unread else ""
+                self._push_triggers(state, [Trigger(
+                    "event", "done_already", f"You chose {done_already}, but you have already done that and there is "
+                    f"nothing more to get from it.{here} Choose something else.", STUCK_TRIGGER_PRIORITY, self.sim_time)])
+        elif llm_goal and llm_goal.get("goal") and (picked is None or _goal_key(picked.goal_data) != _goal_key(llm_goal)):
             parked = self._park_intent(state, llm_goal, ask=False)
             job = self._earn_first(state, parked)
             if job is not None:

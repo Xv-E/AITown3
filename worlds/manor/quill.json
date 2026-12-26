@@ -1,0 +1,21 @@
+{
+  "name": "Quill",
+  "located_at": "Courtyard",
+  "personality": "patient, exact, curious, trusts objects more than people",
+  "background": "A private detective, called to Mistcrag Manor the morning after its owner, Edmund Voss, was found dead in his study. The door had been bolted from the inside. Looks at the scene first, questions every witness, compares what they say with what the objects say, and accuses only with proof.",
+  "goal": "Find out how the killer left a study bolted from the inside, who it was, and accuse them to their face",
+  "values": "truth, evidence, fairness",
+  "speech_style": "calm, short questions, one at a time",
+  "mood": "focused",
+  "coins": 20,
+  "desire": "A case where every single piece fits",
+  "fear": "Accusing an innocent person",
+  "knows": {
+    "newcomer": true
+  },
+  "props": {
+    "work": "detective",
+    "detective": true,
+    "known_actions": []
+  }
+}

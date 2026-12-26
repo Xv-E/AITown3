@@ -1,0 +1,8 @@
+{
+  "archetype": "trace",
+  "name": "Trace",
+  "item_kind": "trace",
+  "portable": true,
+  "value": 0,
+  "description": "A small thing that could be carried off as proof."
+}

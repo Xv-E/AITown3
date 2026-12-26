@@ -1,0 +1,24 @@
+{
+  "name": "read",
+  "description": "Look closely at something here or in your hands (a body, a bolt, a window, a letter, a ledger) and learn what it tells you",
+  "duration": 1.0,
+  "params": [
+    { "name": "c", "type": "Person", "source": "self" },
+    { "name": "b", "type": "Item", "source": "" },
+    { "name": "l", "type": "Location", "source": "here" }
+  ],
+  "requires": [
+    { "op": "person_at", "person": "@c", "location": "@l" },
+    { "op": "teaches", "item": "@b", "person": "@c", "message": "There is nothing new for @c to learn from @b" },
+    {
+      "op": "any",
+      "of": [
+        { "op": "item_at", "entity": "@b", "location": "@l" },
+        { "op": "has_item", "person": "@c", "item": "@b" }
+      ],
+      "message": "@b is not here"
+    }
+  ],
+  "effects": [ { "op": "learn", "person": "@c", "from": "@b" } ],
+  "narrative": "@c looks closely at @b."
+}

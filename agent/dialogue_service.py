@@ -180,6 +180,9 @@ def _unescape_text(line_text: str) -> str:
     )
 
 
+CLUE_CHARS = 1500  # 回话提示词里放多少字的「她知道的事」：开头的说明就占两百多，太短了证人知道的事放不下
+
+
 def _parse_dialogue_payload(
     text: str,
     speaker_a: str,
@@ -266,6 +269,10 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     says = saying.parse(data.get("says"))
     if says:
         extras["says"] = says
+    told = data.get("told")
+    told = [str(x).strip().strip("[]") for x in told if isinstance(x, str) and x.strip()] if isinstance(told, list) else []
+    if told:
+        extras["told"] = told  # 她说自己讲出了哪几件知道的事（事实的名字）：听的人就知道了，不管用什么语言说的
     price = promise_price(data.get("price"))
     if price and (things or deeds):  # 跑腿也有价钱（以前只有答应给东西时才留着，付钱跑腿的价钱丢了）
         extras["price"] = price
@@ -1584,8 +1591,8 @@ def _build_dialogue_prompt(
     hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
     # 压缩 knowledge，避免长上下文拖慢
     clue = (clue_block or "").strip()
-    if len(clue) > 600:
-        clue = clue[:600] + "…"
+    if len(clue) > CLUE_CHARS:
+        clue = clue[:CLUE_CHARS] + "…"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
     # 格式里也得有 favor：只在上面说一句，模型照着格式填就把它漏了，求助落不成任务
@@ -1612,10 +1619,11 @@ Memory hints: {hints}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
 {says_note}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","says":[],"promise":"","price":0,"will_do":[]{favor_field}}}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","says":[],"told":[],"promise":"","price":0,"will_do":[]{favor_field}}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
+"told": the [names] of the known facts above whose content you really said out loud in this reply, else [].
 JSON:"""
 
 
@@ -1966,6 +1974,7 @@ def _llm_dialogue(
                 "price": parsed.get("price"),
                 "will_do": parsed.get("will_do"),
                 "tips": parsed.get("tips"),
+                "told": parsed.get("told"),
             },
             gbnf=ginfo,
             elapsed_ms=elapsed,
@@ -2296,6 +2305,7 @@ def generate_talk_dialogue(
         result.pop("price", None)
         result.pop("will_do", None)
         result.pop("tips", None)
+        result.pop("told", None)
     for key in ("favor", "mood", "loose"):
         if utterance_meta.get(key):
             result[f"speaker_{key}"] = utterance_meta[key]
@@ -2909,7 +2919,7 @@ def apply_talk_dialogue(
         from npc_knowledge import transfer_facts_from_dialogue
 
         gained = transfer_facts_from_dialogue(
-            world, speaker_b, speaker_a, lines
+            world, speaker_b, speaker_a, lines, told=dialogue.get("told")
         )
         # 反过来也一样：发起的人说出口的事实，对方也就知道了
         told = transfer_facts_from_dialogue(world, speaker_a, speaker_b, lines)

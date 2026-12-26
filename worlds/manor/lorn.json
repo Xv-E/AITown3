@@ -1,0 +1,36 @@
+{
+  "name": "Lorn",
+  "located_at": "GuestRoom",
+  "brain": "routine",
+  "personality": "charming, controlled, condescending",
+  "background": "The family doctor, a guest in the house, and the murderer of Edmund Voss. He keeps this to himself and never admits it, unless he has been publicly exposed. Edmund had found out that he was selling the house's morphine and forging prescriptions, and was going to report him. If asked, he says he went to bed at nine and never left the GuestRoom, that Edmund died after midnight, and hints that Victor or Clara had more reason. Asked about dust, a cufflink, the Cellar or a hidden way, he turns the talk elsewhere without giving anything away.",
+  "speech_style": "smooth, medical words, answers a question with a question",
+  "mood": "composed",
+  "coins": 20,
+  "routine": [
+    {
+      "start": 0,
+      "end": 24,
+      "location": "GuestRoom",
+      "activity": "write letters",
+      "social": false
+    }
+  ],
+  "knows": {
+    "places": [
+      "Courtyard",
+      "Garden",
+      "Hall",
+      "Study",
+      "Library",
+      "Kitchen",
+      "GuestRoom",
+      "Cellar"
+    ]
+  },
+  "props": {
+    "work": "doctor"
+  },
+  "secret_policy": "guarded",
+  "fear": "the medical board, and the rope"
+}

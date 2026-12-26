@@ -1391,6 +1391,9 @@ pub struct WorldView {
     /// The world has the artist's tiles (drawn in Tiled; `GET /api/art`); fetched again when it changes.
     #[serde(default)]
     pub art_version: String,
+    /// The player is on a murder case that is still open: people's menus offer "Accuse of the murder".
+    #[serde(default)]
+    pub can_accuse: bool,
 }
 
 impl WorldView {

@@ -1,0 +1,8 @@
+{
+  "archetype": "lever",
+  "name": "Lever",
+  "item_kind": "lever",
+  "portable": false,
+  "value": 0,
+  "description": "An iron lever set into the wall."
+}
