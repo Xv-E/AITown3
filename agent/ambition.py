@@ -293,6 +293,9 @@ def _prompt(world: Any, who: str, k: Dict[str, Any], why: str, wrong: List[str])
               for n, t in sorted(k["things"].items()) for key, v in (t.get("state") or {}).items()][:SHOW["things"]]
     mine = sorted(k["things"].items(), key=lambda x: (x[1].get("holder") != who, not x[1].get("unread"), x[0]))
     wishes = [todos.text(t) for t in todos.load(world, who) if not t.get("aside")]
+    import inquiry
+
+    asking = "".join(f"{x}\n" for x in inquiry.lines(world, who))
     now = f"Current goal: {a['want']} (stages: {'; '.join(text(s) for s in a['stages'])}; now at stage {a['i'] + 1})\n" \
         if running(a) else ""
     if a.get("past"):
@@ -300,6 +303,7 @@ def _prompt(world: Any, who: str, k: Dict[str, Any], why: str, wrong: List[str])
     return (
         f"Decide what {who} sets out to achieve over the next days, and the stages that lead there.\n{about}\n"
         f"Why now: {why}\n{now}"
+        f"{asking}"
         f"Already on their list: {'; '.join(wishes) or 'nothing'}\n"
         f"Where they are: {k['here']}\n"
         f"Places they know: {', '.join(sorted(k['places'])[:SHOW['places']])}\n"

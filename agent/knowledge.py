@@ -414,8 +414,9 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
             out.objects[name] = (label, props)
             out.holder[name] = me
         elif props.get("portable") is False and snap.location.get(name) in places and (
-                name in k.items or not _is_mechanism(props)):
-            # 固定设施（树、岩壁、鱼塘、锻炉……）：知道这个地方就知道它在那儿，不用亲眼见过；机关要见过才知道。
+                name in k.items or not (_is_mechanism(props) or props.get("teaches"))):
+            # 固定设施（树、岩壁、鱼塘、锻炉……）：知道这个地方就知道它在那儿，不用亲眼见过；
+            # 机关、看了能知道点什么的（碑、脚印）要见过才知道。
             # 还剩多少、缺多少按她上次看到的
             out.objects[name] = (label, props if snap.location[name] == here else believed_props(name, props, k))
             out.location[name] = snap.location[name]

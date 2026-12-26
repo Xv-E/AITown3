@@ -646,7 +646,7 @@
         "Barrow",
         "Victor"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     },
     {
       "name": "QuarrelAtTen",
@@ -654,7 +654,7 @@
       "known_by": [
         "Barrow"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     },
     {
       "name": "VictorLeftHimAlive",
@@ -662,7 +662,7 @@
       "known_by": [
         "Victor"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     },
     {
       "name": "VictorAsleep",
@@ -670,7 +670,7 @@
       "known_by": [
         "Clara"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     },
     {
       "name": "ClarasWill",
@@ -678,7 +678,7 @@
       "known_by": [
         "Clara"
       ],
-      "tags": [],
+      "tags": ["murder_night"],
       "secret_level": 1
     },
     {
@@ -687,7 +687,7 @@
       "known_by": [
         "Tomas"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     },
     {
       "name": "MasonsStory",
@@ -695,7 +695,7 @@
       "known_by": [
         "Tomas"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     },
     {
       "name": "PikeSawLorn",
@@ -703,7 +703,7 @@
       "known_by": [
         "Pike"
       ],
-      "tags": [],
+      "tags": ["murder_night"],
       "secret_level": 1
     },
     {
@@ -712,7 +712,7 @@
       "known_by": [
         "Lorn"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     },
     {
       "name": "LornsHour",
@@ -720,7 +720,7 @@
       "known_by": [
         "Lorn"
       ],
-      "tags": []
+      "tags": ["murder_night"]
     }
   ],
   "rumors": [

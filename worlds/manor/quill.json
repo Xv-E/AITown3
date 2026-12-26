@@ -16,6 +16,8 @@
   "props": {
     "work": "detective",
     "detective": true,
-    "known_actions": []
+    "known_actions": [],
+    "question": "Who murdered Edmund Voss? (One person in the house that night.)",
+    "question_topic": "murder_night"
   }
 }

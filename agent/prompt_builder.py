@@ -322,8 +322,10 @@ Respond with a JSON object:
             if inner.fear:
                 lines.append(f"You fear: {inner.fear}")
             try:
+                import inquiry
                 from rulebook import context
 
+                lines.extend(inquiry.lines(self.world, agent.name))
                 lines.extend(context(self.world, agent.name))  # 内容包规则加的处境（context/2）
             except Exception:
                 pass

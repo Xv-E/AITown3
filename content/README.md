@@ -675,7 +675,7 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 ### 价格和商店（规则 `rpg/rules/market.pl`）
 
 - 每个游戏小时按供需定价：`price = value × (基准数量+2)/(现有数量+2) × (1 + 0.15×需求)`，夹在 0.5–3 倍；买卖都按 `price`。
-- 规则 `lead/2`：角色自己挑的事做不了（比如又去看已经看过的东西）、本来要随便闲逛时，规则给的下一步，写法和 `want/2` 一样（`goal`、`target`、`args`、`priority`、`reason`），急的在前，取第一件现在做得到的。例子：`content/manor/rules/case.pl` 里侦探还没看过的东西、没问过的人、没搜过的屋子。
+- 疑问和结论（`agent/inquiry.py`，不用写规则）：人物的 `props` 里写 `question`（他想弄清楚的一句话）和 `question_topic`（问别人时说的是哪一类事，对着 Fact 的 `tags`），他就会去细看见过的东西、问人、搜没去过的地方；大模型拿他知道的事推出结论（`rules` 档没有大模型，只查）。拿答案去做的动作写 `"answers": "参数名"`（如 `manor/actions/accuse.json`），他有了结论就去做它。弄清楚了，由规则把 `question` 设成空。做到跟前因为 `holds` 条件不成立被挡回来的一步，要等他知道了新的事才会再试。
 - 商人写 `"sells": ["axe", "rod"]`、`"shop_stock": 1`：某类缺货就成了他自己的目标（规则 `want/2`：`Collect item kind:<类别>`，规划器让他采集、制造或收购），拿到手就自动上架。
 - 每类东西一个 `(:MarketGood {name: 类别, base, supply, demand, price, prev, factor})`；导演选项卡的市场面板是规则 `panel(_, market, Rows)`。
 

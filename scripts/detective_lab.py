@@ -7,6 +7,7 @@
   python scripts/detective_lab.py              大模型侦探查案，结案就停（花你配置的大模型的钱）
   python scripts/detective_lab.py --hours 12   最多跑多少个游戏小时
   python scripts/detective_lab.py --zh         人物说中文
+  python scripts/detective_lab.py --voice      每一步由规则走，结论由大模型推，台词也由它写（游戏里的 Ctrl+P）
   python scripts/detective_lab.py --solve      不用大模型：照一条能破案的路一步步走，看谜题解得开
   python scripts/detective_lab.py --build      只建世界（scripts/play.ps1 -DetectiveLab 用）
 """
@@ -37,7 +38,9 @@ def wait_for_talk(lab: goal_lab.Lab) -> None:
     """台词还在后台写：等它写好再走时间。脚本的时间不等人，不然说一句话游戏里就过去几个钟头。"""
     from concurrent.futures import wait
 
-    wait([t["future"] for t in list(lab.loop._talk_prefetch.values()) if t.get("future")], timeout=60)  # noqa: SLF001
+    loop = lab.loop
+    wait([t["future"] for t in list(loop._talk_prefetch.values()) if t.get("future")]  # noqa: SLF001
+         + [*loop._thoughts.values(), *loop._ambitions.values()], timeout=90)  # noqa: SLF001
 
 
 def solved(world) -> bool:
@@ -85,6 +88,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--hours", type=float, default=48.0, help="game hours at most")
     ap.add_argument("--zh", action="store_true", help="people speak Chinese")
+    ap.add_argument("--voice", action="store_true", help="rules take the steps, the LLM concludes and words the lines (Ctrl+P in the game)")
     ap.add_argument("--solve", action="store_true", help="walk a known solution, no LLM")
     ap.add_argument("--build", action="store_true", help="only build the world in the lab database")
     args = ap.parse_args()
@@ -105,7 +109,7 @@ def main() -> int:
         if not primary_available():
             raise SystemExit("The detective needs an LLM: set one up in .env (or use --solve)")
     start = time.time()
-    lab = goal_lab.Lab(world, llm=not args.solve)
+    lab = goal_lab.Lab(world, llm=not (args.solve or args.voice), voice=args.voice)
     ok = solve(lab) if args.solve else lab.run(args.hours, lambda: wait_for_talk(lab) or solved(world))
     print("\n===== case notes =====")
     for line in notes(world):

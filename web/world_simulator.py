@@ -202,8 +202,11 @@ class WorldSimulator:
             self._game_loop.world = world
         return self._game_loop
 
-    def sync_agents(self, world, *, force_mock: bool = False) -> None:
+    def sync_agents(self, world, *, force_mock: Optional[bool] = None) -> None:
+        """force_mock 不给：谁拿主意照旧。只来看一眼计划的（客户端一直在问），不能把规则模式拨成大模型。"""
         loop = self._ensure_loop(world)
+        if force_mock is None:
+            force_mock = loop.force_mock
         loop.force_mock, loop.voice = force_mock, self.voice
         seen: set = set()
         near = loop.active_people  # 远近分级：远处的人不重读（这一拍也不处理）

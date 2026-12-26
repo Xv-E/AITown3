@@ -162,18 +162,18 @@ def test_the_case_notes_hold_what_the_detective_found_and_nothing_else(manor):
     assert not [t for t in context(manor, "Pike") if "CASE NOTES" in t]
 
 
-def test_the_rules_give_the_next_step_but_never_a_name_to_accuse(manor):
-    from rulebook import leads
+def test_what_is_still_to_look_into_is_only_what_she_came_across(manor):
+    from inquiry import leads
 
     _put(manor, ME, "Study")
     _learn(manor, "TheCase")
     manor.run_query("MATCH (p:Person {name: $n}), (l:Location {name: 'Study'}) MERGE (p)-[:VISITED]->(l)", n=ME)
     steps = leads(manor, ME)
-    assert steps and steps[0]["goal"] == "Perform action" and steps[0]["target_entity"] == "read"
+    assert steps[0]["target_entity"] == "read"
     assert steps[0]["args"][0] in {"Body", "BrokenBolt", "StudyWindow", "GutteredCandle", "StudyClock"}
-    assert KILLER in {s["target_entity"] for s in steps if s["goal"] == "Gain information"}, "everyone gets questioned"
-    assert not [s for s in steps if s["target_entity"] == "accuse"]
-    assert leads(manor, KILLER) == []
+    assert "DustyFootprints" not in json.dumps(steps)
+    assert not [s for s in steps if s["target_entity"] == "accuse"], "nothing is concluded yet"
+    assert leads(manor, KILLER) == [], "no question on their mind"
 
 
 def test_accusing_someone_elsewhere_starts_with_the_walk(manor):
@@ -204,3 +204,70 @@ def test_a_title_before_the_name_is_still_that_person(manor, said):
         assert out["when_done"][0]["person"] == KILLER
     finally:
         game_lang.set_world("")
+
+
+def _loop(world, mode):
+    from agent_profile import AgentProfile
+    from game_loop import GameLoop
+
+    loop = GameLoop(world, verbose=False, plan_workers=1)
+    loop.mode = mode
+    loop.add_agent(AgentProfile.from_world(world, ME), force_mock=mode != "llm")
+    return loop, loop.get_agent_state(ME)
+
+
+def test_what_lies_in_a_room_never_seen_is_no_hint(manor):
+    from knowledge import filter_snapshot, load_known_snapshot, load_knowledge, know_places
+
+    know_places(manor, ME, ["Passage", "Garden"])
+    know = load_knowledge(manor, ME)
+    seen = filter_snapshot(load_known_snapshot(manor, ME, know), ME, know)
+    assert "Passage" in seen.objects and "DustyFootprints" not in seen.objects
+
+
+def test_a_step_turned_down_waits_for_something_new(manor):
+    loop, state = _loop(manor, "voice")
+    step = ("interact", [ME, "StudyClock", "set"])
+    state.current_plan, state.plan_index = [step], 0
+    loop._note_refused(state)
+    assert loop._would_be_refused(state, [("move", [ME, "Hall", "Study"]), step])
+    _learn(manor, "FoundingHour")
+    assert not loop._would_be_refused(state, [step])
+
+
+def test_a_greeting_is_not_a_question(manor):
+    import asking
+
+    loop, _ = _loop(manor, "voice")
+    loop._note_asked(ME, "Barrow", tagged=True)
+    assert not _prop(manor, ME, "asked_people")
+    asking.set_topic(manor, ME, "Barrow", "the night of the murder", now=0.0, about="murder_night")
+    loop._note_asked(ME, "Barrow", tagged=True)
+    assert _prop(manor, ME, "asked_people") == ["Barrow"]
+
+
+def test_a_witness_asked_about_that_night_tells_what_they_know(manor):
+    from talk_tags import answers
+
+    told = [m for m in answers(manor, "Clara", ME, "murder_night") if m["act"] == "tell"]
+    assert [m["about"] for m in told] == ["VictorAsleep"]
+
+
+def test_she_acts_on_her_own_conclusion_and_not_twice_on_the_same_facts(manor):
+    import inquiry
+
+    _learn(manor, "HowTheKillerLeft", "QuarrelAtTen")
+    inquiry.adopt(manor, ME, {"answer": "Victor", "because": ["QuarrelAtTen"], "sure": False, "why": "", "look_into": [],
+                              "facts": 2, "final": False}, now=0.0)
+    assert not [s for s in inquiry.leads(manor, ME) if s["target_entity"] == "accuse"], "only a suspicion"
+    inquiry.adopt(manor, ME, {"answer": "Victor", "because": ["QuarrelAtTen", "HowTheKillerLeft"], "sure": True, "why": "",
+                              "look_into": [], "facts": 2, "final": False}, now=0.0)
+    first = inquiry.leads(manor, ME)[0]
+    assert (first["target_entity"], first["args"]) == ("accuse", ["Victor"]), "right or wrong, it is hers"
+    place = manor.run_query("MATCH (:Person {name: 'Victor'})-[:LOCATED_AT]->(l) RETURN l.name AS l")[0]["l"]
+    ok, _, _ = _accuse(manor, "Victor")
+    inquiry.acted(manor, ME, "accuse", [ME, "Victor", place], ok, "It doesn't hold up")
+    _learn(manor, "LornsMotive", "PikeSawLorn")
+    assert not [s for s in inquiry.leads(manor, ME) if s["target_entity"] == "accuse"], "not before thinking again"
+    assert _accuse(manor, KILLER)[0] and not inquiry.question(manor, ME)[0], "the question is answered"
+    assert inquiry.leads(manor, ME) == [] and inquiry.due(manor, ME, now=9.0) == ""

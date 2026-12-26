@@ -11,7 +11,7 @@
 % 侦探的提示词里多一份案情笔记（context/2）：已经知道的、谁还没问过、还差什么。只列她自己知道的事。
 % =====================================================================
 
-:- discontiguous context/2, after/2, lead/2.
+:- discontiguous context/2, after/2.
 
 reads(label('Person')).
 reads(label('Fact')).
@@ -23,7 +23,6 @@ reads(rel('VISITED')).
 reads(rel('HAS_ITEM')).
 reads(label('Item', [teaches, locked, connects_to])).
 reads(label('Location', [name])).
-reads(rel('REGARD')).
 
 const(proofs_needed, 2).
 
@@ -59,6 +58,7 @@ may_accuse(C, W) :- accused_key(W, Key), ( prop(C, Key, Was), number(Was) -> kno
 % 查案的人都算结了：玩家和侦探谁指认都一样
 solved(_, _, _{op: set_prop, entity: P, label: 'Person', prop: case_solved, value: true}) :-
     node('Person', P), prop(P, detective, true).
+solved(C, _, _{op: set_prop, entity: C, label: 'Person', prop: question, value: ''}).
 solved(_, W, _{op: set_prop, entity: W, label: 'Person', prop: exposed, value: true}).
 solved(C, W, _{op: announce, source: case, text: T}) :-
     format(atom(T), "~w names ~w as the murderer, and ~w has no answer. The case is closed.", [C, W, W]).
@@ -149,22 +149,7 @@ shut_off(Me, P) :- shut_off(Me, P, _), !.
 unsearched(Me, P) :- rel('VISITED', Me, L), rel('ADJACENT_TO', L, P), \+ rel('VISITED', Me, P), \+ shut_off(Me, P).
 unread(Me, I) :- noticed(Me, I), prop(I, teaches, _), \+ rel('READ', Me, I).
 unasked(Me, W) :- node('Person', W), suspect(Me, W), \+ questioned(Me, W).
-beside(Me, X) :- rel('LOCATED_AT', Me, L), rel('LOCATED_AT', X, L).
 
-% ---------- 下一步线索（lead/2） ----------
-% 侦探自己挑的事做不了（比如又去看已经看过的东西）时，替她走的一步；先眼前的，再远处的。
-% 指认谁不在里面：那只能由她自己想清楚。
-
-lead(Me, _{goal: 'Perform action', target: read, args: [I], priority: P, reason: Why}) :-
-    investigating(Me), unread(Me, I), ( beside(Me, I) -> P = 90 ; P = 70 ),
-    format(atom(Why), "~w has not been looked at closely yet", [I]).
-lead(Me, _{goal: 'Gain information', target: W, topic: "what they saw and heard on the night of the murder, and where they were", priority: P, reason: Why}) :-
-    investigating(Me), unasked(Me, W), ( beside(Me, W) -> P = 80 ; P = 50 ),
-    format(atom(Why), "~w has not been questioned yet", [W]).
-lead(Me, _{goal: 'Go to location', target: L, priority: 60, reason: Why}) :-
-    investigating(Me), unsearched(Me, L), format(atom(Why), "~w has not been searched yet", [L]).
-lead(Me, _{goal: 'Go to location', target: L, priority: 65, reason: Why}) :-
-    investigating(Me), shut_off(Me, L, D), format(atom(Why), "nobody has looked behind the ~w yet", [D]).
 context(Me, "You have looked at everything and questioned everyone. Go over your case notes, decide who did it, and accuse them now (Do accuse, args [their name]).") :-
     investigating(Me), knows_how(Me), \+ unread(Me, _), \+ unasked(Me, _), \+ unsearched(Me, _), \+ shut_off(Me, _).
 
@@ -176,4 +161,5 @@ context(W, Me, T) :-
     format(atom(T), "~w is investigating Edmund's murder and is questioning you. Answer the question itself, with exact times, places and names from what you know; add one more thing you know if it bears on it.", [Me]).
 
 suspect(Me, W) :- W \== Me, \+ prop(W, detective, true).
-questioned(Me, W) :- rel_prop('REGARD', Me, W, 'n__talk__with', N), number(N), N > 0.
+% 正经问过话的（只打了招呼的不算；game_loop._note_asked）
+questioned(Me, W) :- prop(Me, asked_people, L), memberchk(W, L).

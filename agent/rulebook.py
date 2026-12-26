@@ -541,18 +541,6 @@ def want(world, me: str, *, at: Optional[float] = None) -> List[Dict[str, Any]]:
     return sorted(out, key=lambda g: -float(g.get("priority") or 0))  # 急的在前（各包的规则加载顺序不算数）
 
 
-def leads(world, me: str, *, at: Optional[float] = None) -> List[Dict[str, Any]]:
-    """me 自己挑的事做不了时，规则给的下一步（lead/2，如侦探还没看过的东西、没问过的人），急的在前。"""
-    out = []
-    for g in ask(world, "G", f"lead({atom(me)}, G)", at=at):
-        if isinstance(g, dict) and g.get("goal"):
-            g = dict(g)
-            g["target_entity"] = g.pop("target", "")
-            g["source"] = "lead"
-            out.append(g)
-    return sorted(out, key=lambda g: -float(g.get("priority") or 0))
-
-
 def chores(world, me: str, *, at: Optional[float] = None) -> List[Dict[str, Any]]:
     """这个 NPC 分内的杂务（规则 chore/2）：[{"key", "text", "goal", "now"}, ...]，进待办清单（todos.py）。"""
     out = []

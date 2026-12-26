@@ -46,6 +46,9 @@ def main() -> int:
             f"sync_agents 同步 {len(sim._game_loop.agents) if sim._game_loop else 0} 个角色",
         )
 
+        sim.list_plan_dicts(world)  # 客户端一直在问
+        ok_all &= _expect(sim._game_loop.force_mock, "只看计划不会把规则模式拨成大模型")
+
         result = sim.run_turn(world, auto_plan=False)
         skipped = sum(1 for a in result.get("agents", []) if a.get("skipped"))
         ok_all &= _expect(skipped >= 5, "auto_plan=False 无计划时全部跳过")

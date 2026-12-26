@@ -201,6 +201,8 @@ class AgentState:
     tried_goal_keys: List[str] = field(default_factory=list)
     # 每个试过（失败）的目标是什么时候失败的：过了 RETRY_GOAL_AFTER 就可以再试
     tried_goal_at: Dict[str, float] = field(default_factory=dict)
+    # 做到跟前才知道还不行的一步（规则条件 holds 不成立）→ 那时知道几件事：没有新发现之前，线索不再走这一步
+    refused_steps: Dict[Tuple[str, Tuple[str, ...]], int] = field(default_factory=dict)
     replan_reason: Optional[str] = None
     mission_complete: bool = False
     mission_complete_reason: str = ""
@@ -367,6 +369,7 @@ class GameLoop:
         self._talk_pool: Optional[ThreadPoolExecutor] = None
         self._ambition_pool: Optional[ThreadPoolExecutor] = None  # 大模型在想大目标的（ambition.py）
         self._ambitions: Dict[str, Future] = {}
+        self._thoughts: Dict[str, Future] = {}  # 正在想心里的疑问的（inquiry.py）
         self._talk_prefetch: Dict[str, Dict[str, Any]] = {}
         # 每拍回调（例如任务线进度）：对象实现 on_tick(loop)；出错只记日志，不影响模拟
         self.hooks: List[Any] = []
@@ -591,6 +594,34 @@ class GameLoop:
             res.goal_data = dict(res.goal_data, todo_key=it["key"])  # 替清单上那条办（托人、补的一步都挂在它下面）
         return res
 
+    def _think_it_over(self, state: AgentState) -> None:
+        """心里挂着疑问的：把知道的事凑起来想一想（inquiry.py，大模型在后台想），得出的结论由 _rule_lead 照着去做。"""
+        import inquiry
+
+        name = state.agent.name
+        try:
+            future = self._thoughts.get(name)
+            if future is not None and future.done():
+                del self._thoughts[name]
+                got = future.result()
+                said = inquiry.adopt(self.world, name, got, now=self.sim_time)
+                if said:
+                    self._log(state, "intent", said, reason=got["why"])
+                future = None
+            if future is None and inquiry.due(self.world, name, now=self.sim_time):
+                from llm_router import primary_available
+
+                if primary_available():
+                    self._thoughts[name] = self._thinkers().submit(inquiry.think, self.world, name)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] inquiry {name}: {e}")
+
+    def _thinkers(self) -> ThreadPoolExecutor:
+        if self._ambition_pool is None:
+            self._ambition_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="npc-ambition")
+        return self._ambition_pool
+
     def _big_goal(self, state: AgentState, triggers: List[Any]) -> None:
         """规则 + 大模型说话那档：大目标和阶段由大模型想（ambition.py，在后台），想好了放上清单，照样由规则去办。"""
         import ambition
@@ -612,9 +643,7 @@ class GameLoop:
 
                 if not primary_available():
                     return
-                if self._ambition_pool is None:
-                    self._ambition_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="npc-ambition")
-                self._ambitions[name] = self._ambition_pool.submit(
+                self._ambitions[name] = self._thinkers().submit(
                     ambition.think, self.world, name, why, engines=self.plan_engines)
             elif future.done():
                 del self._ambitions[name]
@@ -1353,6 +1382,7 @@ class GameLoop:
         import asking
 
         name = state.agent.name
+        self._note_asked(name, other, tagged=sure)
         try:
             about = asking.topic_of(self.world, name) or {}
             got = asking.after_talk(self.world, name, other, lines, now=self.sim_time,
@@ -1403,6 +1433,15 @@ class GameLoop:
         asking.note_refused(self.world, name, other, got["kind"], now=self.sim_time)
         state.asked_no[(other, got["ask"])] = f"{other} didn't agree to get you {kind}"
         self._log(state, "decision", f"{other} didn't agree to get you {kind}")
+
+    def _note_asked(self, name: str, other: str, *, tagged: bool) -> None:
+        """name 正经问过 other 话了（asked_people，规则看得到）：标签写的话要有来意才算，只打了招呼的不算。"""
+        import asking
+
+        if tagged and (asking.topic_of(self.world, name) or {}).get("to") != other:
+            return
+        self.world.run_query("MATCH (p:Person {name: $n}) WHERE NOT $o IN coalesce(p.asked_people, []) "
+                             "SET p.asked_people = coalesce(p.asked_people, []) + $o", n=name, o=other)
 
     def _asked_around(self, state: AgentState, other: str, got: Dict[str, Any], *, answered: bool = False,
                       taught: bool = False) -> None:
@@ -1858,6 +1897,32 @@ class GameLoop:
         except Exception:  # noqa: BLE001
             return []
 
+    def _facts_known(self, name: str) -> int:
+        rows = self.world.run_query("MATCH (:Person {name: $n})-[:KNOWS]->(f:Fact) RETURN count(f) AS n", n=name) or []
+        return int(rows[0].get("n") or 0) if rows else 0
+
+    def _note_refused(self, state: AgentState) -> None:
+        """计划断在一个有规则条件（holds，规划时当作成立）的步骤上：记下来（refused_steps）。"""
+        if not state.current_plan or state.plan_index >= len(state.current_plan):
+            return
+        from content import get_content
+
+        name, args = state.current_plan[state.plan_index][:2]
+        requires: List[Any] = list((get_content().actions.get(name) or {}).get("requires") or [])
+        if name == act("interact") and len(args) > 2:
+            from item_scripts import load_item_script
+
+            script = load_item_script(self.world, str(args[1])) or {}
+            requires += [c for a in script.get("actions") or [] if a.get("id") == args[2] for c in a.get("requires") or []]
+        if any(isinstance(c, dict) and c.get("op") == "holds" for c in requires):
+            state.refused_steps[(str(name), tuple(map(str, args)))] = self._facts_known(state.agent.name)
+
+    def _would_be_refused(self, state: AgentState, plan: Any) -> bool:
+        """这个计划要走刚被挡回来的一步，而她知道的事还是那几件：再去一趟也一样。"""
+        hit = [state.refused_steps[k] for s in plan or []
+               if (k := (str(s[0]), tuple(map(str, s[1])))) in state.refused_steps]
+        return bool(hit) and self._facts_known(state.agent.name) <= max(hit)
+
     def _follow_lead(self, state: AgentState, parked: Any) -> Any:
         """卡住的事的缺口里有现在就能做的一步：读一样没读过的东西；去问最有关的人、去看最有关的地方（leads.py 排好的先后）。
         哪一步做不了，先看它自己卡在哪（要去看的地方也过不去，就去打听那扇门），只往下追一层，再试后面的。
@@ -1881,6 +1946,8 @@ class GameLoop:
                     continue
                 if res.already_satisfied:
                     continue
+                if res.ok and res.plan and self._would_be_refused(state, res.plan):
+                    continue
                 if res.ok and res.plan:
                     self._log(state, "intent", f"Following a lead: {_goal_text(goal)}", reason=goal["reason"])
                     return res
@@ -1897,15 +1964,16 @@ class GameLoop:
         return attempt(leads.goals(gaps, LEADS_TRIED), True)
 
     def _rule_lead(self, state: AgentState, exclude: Any = ()) -> Any:
-        """内容包规则给的下一步（lead/2）里第一件现在做得到的；没有就 None。"""
-        from rulebook import leads as rule_leads
+        """心里有疑问的：照结论去做，或者接着查（inquiry.leads），第一件现在做得到的；没有就 None。"""
+        import inquiry
 
         try:
-            for goal in rule_leads(self.world, state.agent.name, at=self.sim_time):
+            for goal in inquiry.leads(self.world, state.agent.name):
                 res = assess_goal(self.world, state.agent.name, goal, engines=self.plan_engines)
-                if res.ok and res.plan and not res.already_satisfied and _goal_key(res.goal_data) not in exclude:
+                if res.ok and res.plan and not res.already_satisfied and _goal_key(res.goal_data) not in exclude \
+                        and not self._would_be_refused(state, res.plan):
                     state.decision_mode = "lead"
-                    state.decision_process = {"planner": "lead", "note": "The rules gave the next step",
+                    state.decision_process = {"planner": "lead", "note": "To answer the question on their mind",
                                               "goal": _goal_text(res.goal_data)}
                     return res
         except Exception as e:  # noqa: BLE001
@@ -2244,6 +2312,7 @@ class GameLoop:
             self._ambition_pool.shutdown(wait=False, cancel_futures=True)
             self._ambition_pool = None
             self._ambitions.clear()
+            self._thoughts.clear()
 
     def run(self, max_turns: Optional[int] = None) -> Dict[str, Any]:
         limit = max_turns if max_turns is not None else self.max_turns
@@ -2751,6 +2820,13 @@ class GameLoop:
             self._absorb_own_changes(state, inventory_before)
         except Exception:
             pass
+        try:
+            import inquiry
+
+            inquiry.acted(self.world, agent.name, action_name, [str(a) for a in args], action_result.success, action_result.message)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] inquiry {agent.name}: {e}")
         if action_result.success:
             self._feelings_after(agent, action_name, args)
             try:
@@ -4431,12 +4507,17 @@ class GameLoop:
         has_routine = self._has_routine(state)
         # 先前卡住的打算：线索找到了（现在规划得出来）就接着做，这一拍不用再问大模型
         resumed = None
+        case = None  # 规则拿主意时，为了心里的疑问要走的下一步
+        if self.mode != "rules" and not routine_only and not self._is_player(state):
+            self._think_it_over(state)
         if self.mode == "voice" and not routine_only and not self._is_player(state):
             self._big_goal(state, triggers)
         if not routine_only and not in_plan and not self._is_player(state):
             resumed = self._resume_intent(state)
+            if self.force_mock and resumed is None:
+                case = self._rule_lead(state, state.tried_goal_keys)
         # 不用大模型的：自己清单上有卡着的事，先顺着线索想办法；一条路都走不了才随便找事做
-        pursuing = self._rule_based(state) and resumed is None and bool(self._stuck_before(state, []))
+        pursuing = self._rule_based(state) and case is None and resumed is None and bool(self._stuck_before(state, []))
         if pursuing:
             ephemeral_cands = []
         if routine_only:
@@ -4571,6 +4652,11 @@ class GameLoop:
                 if assessed.ok and not assessed.already_satisfied and assessed.plan:
                     picked = assessed
                     break
+        if picked is None and case is not None and not any(
+                (rc or {}).get("source") in ("survival", "item_script", "fire_emergency") for rc in routine_cands):
+            picked = case
+            state.decision_mode, state.decision_process = "lead", {
+                "planner": "lead", "note": "To answer the question on their mind", "goal": _goal_text(case.goal_data)}
         if picked is None and resumed is not None:
             picked = resumed
             self._take_up_intent(state, resumed)
@@ -4658,7 +4744,7 @@ class GameLoop:
             )
 
         def by_profile() -> Any:
-            """没有别的事可做：先看规则有没有给下一步（lead/2，查案的线索），没有就按性格随便找一件。"""
+            """没有别的事可做：心里有疑问就接着查（inquiry.py），没有就按性格随便找一件。"""
             step = self._rule_lead(state, exclude)
             if step is not None:
                 return step
@@ -4898,6 +4984,7 @@ class GameLoop:
         state.is_interrupted = True
         self._cancel_pending(state, apply=False)
         walked = state.plan_index > 0
+        self._note_refused(state)
         state.current_plan = None
         state.plan_index = 0
         state.plan_error = reason

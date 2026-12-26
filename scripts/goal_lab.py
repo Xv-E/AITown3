@@ -60,21 +60,21 @@ def _build(world: Any) -> None:
 
 
 class Lab:
-    def __init__(self, world: Any, *, llm: bool = False):
+    def __init__(self, world: Any, *, llm: bool = False, voice: bool = False):
         from agent_profile import AgentProfile
         from game_loop import GameLoop
 
         _build(world)
-        if not llm:  # 没事做就原地待着：规则模式平时会按性格随便找事（找人聊、捡东西），看不清长远目标
+        if not llm and not voice:  # 没事做就原地待着：规则模式平时会按性格随便找事（找人聊、捡东西），看不清长远目标
             import profile_planner
 
             profile_planner.profile_aware_pick_goal = lambda w, agent: {
                 "goal": "Go to location", "target_entity": agent.location, "reason": "nothing to do"}
         self.world, self.shown, self.list = world, None, None  # shown：打印到哪一条（日志只留最近的，不能记下标）
         self.loop = GameLoop(world, verbose=False, plan_workers=1)
-        self.loop.force_mock = not llm
+        self.loop.mode = "voice" if voice else "llm" if llm else "rules"
         self.loop.add_agent(AgentProfile.from_world(world, WHO), force_mock=not llm)
-        if llm:  # 别人按规则过日子（不花大模型的钱）：不然他们答应了的事没有人去办
+        if llm or voice:  # 别人按规则过日子（不花大模型的钱）：不然他们答应了的事没有人去办
             # 玩家的角色没人在玩：撤下场，不然大模型会替他编话
             world.run_query("MATCH (p:Person {is_player: true}) WHERE p.name <> $me DETACH DELETE p", me=WHO)
             world.run_query("MATCH (p:Person) WHERE p.name <> $me SET p.brain = 'routine'", me=WHO)

@@ -2,6 +2,7 @@
   "name": "accuse",
   "description": "Accuse someone standing here of the murder, to their face. It settles the case only if you can say how the killer got out of the bolted room and have proof against them",
   "duration": 1.0,
+  "answers": "w",
   "params": [
     { "name": "c", "type": "Person", "source": "self" },
     { "name": "w", "type": "Person", "source": "people_here" },
