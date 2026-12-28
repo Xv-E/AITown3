@@ -126,7 +126,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (chat_window::chat_window_drag, chat_window::update_chat_log, chat_window::scroll_chat_log)
+            (chat_window::chat_window_drag, chat_window::source_tags, chat_window::update_chat_log, chat_window::scroll_chat_log)
                 .chain()
                 .after(ui::interaction_input)
                 .before(chat_window::update_chat_window),
@@ -164,7 +164,7 @@ fn main() {
                 .after(scene::player_input)
                 .after(scene::render_scene),
         )
-        .add_systems(Update, (auto_screenshot, scene::camera_zoom))
+        .add_systems(Update, (auto_screenshot.before(chat_window::source_tags), scene::camera_zoom))
         .add_systems(Update, panel_edge::drag_panel_edge.after(ui::interaction_input).before(ui::update_history_panel))
         .add_systems(Update, hover::hover_tile.after(ui::interaction_input))
         .add_systems(Update, (relation_cards::update_relations_window, relation_cards::light_relations_tiles).after(ui::interaction_input))
@@ -193,6 +193,7 @@ fn auto_screenshot(
     mut world: ResMut<net::WorldSnapshot>,
     mut items: ResMut<container::ItemWindows>,
     mut camera: Query<&mut Projection, With<Camera2d>>,
+    mut tags: Query<&mut Interaction, With<chat_window::SourceTag>>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let Ok(path) = std::env::var("AITOWN_SCREENSHOT") else { return };
@@ -200,6 +201,21 @@ fn auto_screenshot(
     // AITOWN_SCREENSHOT_BAG=1 (offline): a bag of sample things, one stack split, the menu open on the cash.
     if std::env::var("AITOWN_SCREENSHOT_BAG").is_ok() && !world.online && t > 5.0 {
         container::screenshot_bag(&mut world, &mut ui, &mut items, t > 5.5);
+    }
+    // AITOWN_SCREENSHOT_CHAT=1 (offline): a sample chat; "hover" points at its sources tag
+    // (AITOWN_SCREENSHOT_CURSOR says where the mouse is), "click" clicks it once.
+    if let (true, Ok(how)) = (t > 5.0, std::env::var("AITOWN_SCREENSHOT_CHAT")) {
+        if ui.dialogue.is_none() {
+            chat_window::screenshot_chat(&mut ui);
+        }
+        for mut tag in &mut tags {
+            if how == "hover" {
+                *tag = Interaction::Hovered;
+            } else if how == "click" && t > 6.0 && !*menu_opened {
+                *menu_opened = true;
+                *tag = Interaction::Pressed;
+            }
+        }
     }
     // AITOWN_SCREENSHOT_MENU=relations | requests | debug | settings | factions | quests | build, "/1" opens its first entry too.
     if let Ok(which) = std::env::var("AITOWN_SCREENSHOT_MENU") {

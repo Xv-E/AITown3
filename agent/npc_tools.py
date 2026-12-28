@@ -724,32 +724,19 @@ class NpcToolbox:
         return out
 
     def what_i_know(self, topic: str = "") -> Dict[str, Any]:
-        """知道的事和传言（agent/knowledge.py），按话题挑；秘密标出对眼前这人能不能说。"""
-        import dossier
+        """知道的事和传言（agent/knowledge.py），按话题挑。"""
         from knowledge import facts_of
-        from npc_knowledge import Clue, can_reveal_clue
 
         words = set(re.findall(r"[a-z]{3,}", (topic or "").lower()))
 
         def relevant(text: str) -> bool:
             return not words or bool(words & set(re.findall(r"[a-z]{3,}", text.lower())))
 
-        rows = _rows(self.world, "MATCH (p:Person {name: $n}) RETURN coalesce(p.secret_policy, 'share_gossip') AS sp",
-                     n=self.me)
-        policy = rows[0]["sp"] if rows else "share_gossip"
-        other = self.partner
-        who = ((dossier.read(self.world, self.me, other) or {}).get("label") or "a stranger") if other else ""
         out: List[Dict[str, Any]] = []
         for f in facts_of(self.world, self.me, limit=60):
             if not relevant(f["text"]):
                 continue
-            item: Dict[str, Any] = {"kind": f["kind"], "text": f["text"]}
-            level = int(f.get("secret_level") or 0)
-            if f["kind"] == "fact" and not can_reveal_clue(Clue("fact", f["name"], f["text"], level),
-                                                           secret_policy=policy):
-                item["private"] = (f"level {level}: tell {other} only if you trust {who} that far" if other
-                                   else f"level {level}")
-            out.append(item)
+            out.append({"kind": f["kind"], "text": f["text"]})
             if len(out) >= 10:
                 break
         if not out:

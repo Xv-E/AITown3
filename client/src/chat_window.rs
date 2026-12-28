@@ -3,13 +3,16 @@
 //! (theirs on the left in cream, yours on the right in caramel); "when, where" notes and asides sit
 //! small and grey in the middle. The log scrolls (mouse wheel, PgUp / PgDn) and follows the newest
 //! line unless you have scrolled back.
+//!
+//! Under a bubble, a small tag says what the line is about and how much of what they know went into that line: point at it
+//! for a glance, click it to unfold all of it (and again to fold it).
 
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
-use crate::net::WorldSnapshot;
+use crate::net::{read_sources, Source, WorldSnapshot};
 use crate::skin;
-use crate::ui::{UiAction, UiButton, UiState, ASIDE, FINE_PRINT};
+use crate::ui::{UiAction, UiButton, UiState, ASIDE, FINE_PRINT, SOURCES};
 
 const DEFAULT_SIZE: Vec2 = Vec2::new(720.0, 360.0);
 const MIN_SIZE: Vec2 = Vec2::new(380.0, 220.0);
@@ -22,6 +25,9 @@ const GRIP: f32 = 22.0;
 const PLAYER_BUBBLE: Color = Color::srgb(0.96, 0.77, 0.48);
 const INK: Color = Color::srgb(0.16, 0.10, 0.08);
 const NOTE: Color = Color::srgba(0.80, 0.72, 0.62, 0.85);
+/// The sources tag and its unfolded box.
+const TAG: Color = Color::srgba(0.0, 0.0, 0.0, 0.28);
+const TAG_LIT: Color = Color::srgba(0.84, 0.58, 0.31, 0.45);
 const THUMB: Color = Color::srgb(0.84, 0.58, 0.31);
 
 /// Where the chat window is: its top-left corner and size in logical pixels. Kept while the
@@ -60,6 +66,22 @@ pub struct ChatInputBox;
 pub struct ChatInput;
 #[derive(Component)]
 pub struct ChatFooter;
+/// The tag under a bubble: which line it is for (see `DialogueView::unfolded`) and what the hover panel says.
+#[derive(Component)]
+pub struct SourceTag {
+    line: isize,
+    glance: String,
+}
+/// The panel by the mouse while it points at a [`SourceTag`].
+#[derive(Component)]
+pub struct SourceGlance;
+#[derive(Component)]
+pub struct SourceGlanceText;
+
+const GLANCE_WIDTH: f32 = 360.0;
+/// The hover panel shows this many sources, each cut to this many characters.
+const GLANCE_ROWS: usize = 4;
+const GLANCE_CHARS: usize = 60;
 
 fn font(size: f32) -> TextFont {
     TextFont { font_size: size, ..default() }
@@ -67,6 +89,21 @@ fn font(size: f32) -> TextFont {
 
 pub fn setup_chat_window(mut commands: Commands) {
     let skin = skin::get();
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            padding: UiRect::axes(px(10), px(6)),
+            max_width: px(GLANCE_WIDTH),
+            border: UiRect::all(px(skin::PANEL_BORDER)),
+            border_radius: skin::rounded(),
+            ..default()
+        },
+        skin::panel(),
+        GlobalZIndex(41),
+        Visibility::Hidden,
+        SourceGlance,
+        children![(Text::new(""), font(13.0), TextColor(skin::TEXT), SourceGlanceText)],
+    ));
     commands
         .spawn((
             Node {
@@ -356,7 +393,9 @@ pub fn update_chat_log(
     };
     let lines = view.all_lines();
     let me = world.player.name.as_str();
-    let signature = format!("{}|{}|{}|{}|{:?}", view.partner, view.chat, view.waiting, me, lines);
+    let mut unfolded: Vec<isize> = view.unfolded.iter().copied().collect();
+    unfolded.sort_unstable();
+    let signature = format!("{}|{}|{}|{}|{:?}|{:?}", view.partner, view.chat, view.waiting, me, unfolded, lines);
     if *shown == signature {
         return;
     }
@@ -364,8 +403,13 @@ pub fn update_chat_log(
     commands.entity(log).despawn_related::<Children>();
     commands.entity(log).with_children(|p| {
         let mut last_speaker = "";
-        for (speaker, line) in &lines {
-            if speaker == FINE_PRINT {
+        // Counted from the first line of this chat, so it stays put when the earlier ones arrive.
+        let first = lines.len() as isize - view.lines.len() as isize;
+        for (i, (speaker, line)) in lines.iter().enumerate() {
+            if speaker == SOURCES {
+                let at = i as isize - first;
+                source_tag(p, at, line, view.unfolded.contains(&at));
+            } else if speaker == FINE_PRINT {
                 p.spawn((Text::new(line.to_string()), font(10.0), TextColor(NOTE), crate::i18n::Verbatim));
             } else if speaker == ASIDE {
                 if line == "now" {
@@ -464,6 +508,184 @@ fn bubble(p: &mut ChildSpawnerCommands, mine: bool, name: Option<&str>, text: &s
     });
 }
 
+/// "fact" → what the tag's rows call it.
+fn kind_label(kind: &str) -> &str {
+    match kind {
+        "fact" => "Knows",
+        "rumor" => "Rumour",
+        "memory" => "Remembers",
+        "lookup" => "Looked up",
+        "recipe" => "Recipe",
+        "way" => "Way to do it",
+        "deal" => "Deal",
+        "place" => "Place",
+        "seen" => "Seen",
+        "answer" => "Pointer",
+        "ask" => "Question",
+        "plan" => "Plan",
+        "refuse" => "Refusal",
+        "agree" => "Agreement",
+        "offer" => "Price",
+        "request" => "Request",
+        _ => "Other",
+    }
+}
+
+fn cut(text: &str, max: usize) -> String {
+    let line = text.replace('\n', " ");
+    if line.chars().count() <= max { line } else { line.chars().take(max).collect::<String>() + "…" }
+}
+
+/// What the hover panel says: the ones that came up in the line first, a row each.
+fn glance(sources: &[Source]) -> String {
+    let mut rows = Vec::new();
+    let used: Vec<&Source> = sources.iter().filter(|s| s.used).collect();
+    if used.is_empty() {
+        rows.push("Nothing they know shows in this line".to_string());
+    }
+    rows.extend(used.iter().take(GLANCE_ROWS).map(|s| cut(&s.text, GLANCE_CHARS)));
+    if used.len() > GLANCE_ROWS {
+        rows.push(format!("and {} more", used.len() - GLANCE_ROWS));
+    }
+    let spare = sources.len() - used.len();
+    if spare > 0 {
+        rows.push(format!("At hand, not used: {spare}"));
+    }
+    rows.push("(click for all of it)".to_string());
+    rows.join("\n")
+}
+
+fn source_tag(p: &mut ChildSpawnerCommands, line: isize, packed: &str, open: bool) {
+    let (topic, sources) = read_sources(packed);
+    let used = sources.iter().filter(|s| s.used).count();
+    p.spawn((
+        Node {
+            align_self: AlignSelf::FlexStart,
+            flex_shrink: 0.0,
+            margin: UiRect::left(px(8)),
+            padding: UiRect::axes(px(9), px(2)),
+            border_radius: BorderRadius::all(px(9)),
+            ..default()
+        },
+        BackgroundColor(TAG),
+        Button,
+        SourceTag { line, glance: glance(&sources) },
+    ))
+    .with_children(|t| {
+        let mark = if open { "-" } else { "+" };
+        let label = if topic.is_empty() {
+            format!("{mark} Sources: {used}")
+        } else {
+            format!("{mark} Topic: {topic}  ·  Sources: {used}")
+        };
+        t.spawn((Text::new(label), font(12.0), TextColor(skin::TITLE)));
+    });
+    if !open {
+        return;
+    }
+    p.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            max_width: percent(92),
+            margin: UiRect::left(px(8)),
+            padding: UiRect::axes(px(12), px(8)),
+            row_gap: px(6),
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(TAG),
+    ))
+    .with_children(|b| {
+        for (used, title) in [(true, "In this line"), (false, "At hand, not used")] {
+            let group: Vec<&Source> = sources.iter().filter(|s| s.used == used).collect();
+            if group.is_empty() {
+                continue;
+            }
+            b.spawn((Text::new(title), font(12.0), TextColor(skin::TITLE)));
+            for s in group {
+                b.spawn(Node { column_gap: px(8), ..default() }).with_children(|r| {
+                    r.spawn((
+                        Text::new(kind_label(&s.kind)),
+                        font(12.0),
+                        TextColor(NOTE),
+                        Node { width: px(72), flex_shrink: 0.0, ..default() },
+                    ));
+                    r.spawn(Node { flex_direction: FlexDirection::Column, flex_shrink: 1.0, min_width: px(0), ..default() })
+                        .with_children(|c| {
+                            c.spawn((Text::new(s.text.clone()), font(13.0), TextColor(if used { skin::TEXT } else { skin::MUTED })));
+                            if !s.from.is_empty() {
+                                c.spawn((Text::new(format!("heard from {}", s.from)), font(11.0), TextColor(NOTE)));
+                            }
+                        });
+                });
+            }
+        }
+    });
+}
+
+/// Pointing at a tag shows the glance by the mouse; a click unfolds or folds its sources.
+#[allow(clippy::type_complexity)]
+pub fn source_tags(
+    windows: Query<&Window>,
+    mut ui: ResMut<UiState>,
+    mut tags: Query<(Ref<Interaction>, &SourceTag, &mut BackgroundColor)>,
+    mut panel: Query<(&mut Node, &mut Visibility, &ComputedNode), With<SourceGlance>>,
+    mut words: Query<&mut Text, With<SourceGlanceText>>,
+) {
+    let mut pointed = None;
+    let mut clicked = None;
+    for (interaction, tag, mut fill) in &mut tags {
+        let over = *interaction != Interaction::None;
+        fill.set_if_neq(BackgroundColor(if over { TAG_LIT } else { TAG }));
+        if over {
+            pointed = Some(tag);
+        }
+        if *interaction == Interaction::Pressed && interaction.is_changed() {
+            clicked = Some(tag.line);
+        }
+    }
+    let (Ok((mut node, mut vis, size)), Ok(mut text)) = (panel.single_mut(), words.single_mut()) else { return };
+    let at = windows.single().ok().and_then(|w| Some((crate::ui::screen_cursor(w)?, Vec2::new(w.width(), w.height()))));
+    match (pointed, at, &ui.dialogue) {
+        (Some(tag), Some((at, screen)), Some(_)) => {
+            if crate::i18n::differs(&text.0, &tag.glance) {
+                text.0 = tag.glance.clone();
+            }
+            let size = size.size() * size.inverse_scale_factor();
+            node.left = px((at.x + 16.0).min(screen.x - size.x - 6.0).max(4.0));
+            node.top = px((at.y - size.y - 12.0).max(4.0));
+            vis.set_if_neq(Visibility::Inherited);
+        }
+        _ => {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
+    if let (Some(line), Some(view)) = (clicked, ui.dialogue.as_mut()) {
+        if !view.unfolded.remove(&line) {
+            view.unfolded.insert(line);
+            view.hold = true;
+        }
+    }
+}
+
+/// For the screenshot hook: a chat with sources of every sort.
+pub fn screenshot_chat(ui: &mut UiState) {
+    let source = |kind: &str, text: &str, from: &str, used| Source { kind: kind.into(), text: text.into(), from: from.into(), used };
+    let sources = [
+        source("fact", "The iron key hangs on a hook in the mill.", "Bo", true),
+        source("lookup", "where is: IronKey was at Mill, day 2 09:30.", "", true),
+        source("rumor", "Somebody saw lights near the old well after midnight, and nobody has been able to say whose they were.", "", false),
+        source("memory", "[day 1 18:20] You told Traveller at Diner: come back when you are hungry.", "", false),
+    ];
+    let mut view = crate::ui::DialogueView::shown("Marta", Vec::new());
+    view.chat = true;
+    view.lines.push(("Traveller".into(), "Where is the iron key?".into()));
+    view.lines.push(("Marta".into(), "On a hook in the mill, love. Bo told me so.".into()));
+    view.lines.extend(crate::net::sources_line("the iron key", &sources));
+    ui.dialogue = Some(view);
+}
+
 /// Scroll the log: the wheel and PgUp / PgDn ask for it (DialogueView::scroll_request); it follows
 /// the newest line while you are at the bottom. Also sizes the scrollbar.
 pub fn scroll_chat_log(
@@ -487,6 +709,10 @@ pub fn scroll_chat_log(
     let visible = computed.size().y * scale;
     let content = computed.content_size().y * scale;
     let max = (content - visible).max(0.0);
+    if view.hold {
+        view.hold = false;
+        *follow = false;
+    }
     if view.to_bottom {
         view.to_bottom = false;
         *follow = true;
@@ -519,5 +745,32 @@ pub fn scroll_chat_log(
                 node.top = t;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(text: &str, used: bool) -> Source {
+        Source { kind: "fact".into(), text: text.into(), from: String::new(), used }
+    }
+
+    #[test]
+    fn the_glance_lists_what_was_said_and_only_counts_the_rest() {
+        let mut all: Vec<Source> = (0..6).map(|i| source(&format!("said {i}"), true)).collect();
+        all.push(source("unsaid", false));
+        let text = glance(&all);
+        assert!(text.contains("said 3") && !text.contains("said 4") && text.contains("and 2 more"));
+        assert!(!text.contains("unsaid") && text.contains("At hand, not used: 1"));
+    }
+
+    #[test]
+    fn sources_survive_the_trip_through_a_chat_line() {
+        let all = vec![source("the key is in the mill", true)];
+        let (who, packed) = crate::net::sources_line("the key", &all).unwrap();
+        assert_eq!(who, SOURCES);
+        assert_eq!(read_sources(&packed), ("the key".to_string(), all));
+        assert!(crate::net::sources_line("", &[]).is_none());
     }
 }

@@ -31,6 +31,5 @@
   "props": {
     "work": "doctor"
   },
-  "secret_policy": "guarded",
   "fear": "the medical board, and the rope"
 }

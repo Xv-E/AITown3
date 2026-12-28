@@ -1135,19 +1135,19 @@ def share_from_dialogue(world: Any, lines: List[Dict[str, str]], a: str, b: str)
 
 # ---------- 事实（Fact）：知道的事、听来的传言 ----------
 #
-# 一件事是一个 :Fact 节点 {text, secret_level, faction, rumor}；知道它 = (:Person)-[:KNOWS]->(:Fact)。
+# 一件事是一个 :Fact 节点 {text, faction, rumor}；知道它 = (:Person)-[:KNOWS]->(:Fact)。
 # 传言就是 rumor = true 的 Fact：听说的，未必是真的（可以 -[:ABOUT_FACT]-> 它说的那件真事）。
 # 给提示词 / 界面用的种类：kind = "rumor" | "fact"。
 
 FACT_FIELDS = (
-    "f.name AS name, coalesce(f.text, f.name) AS text, coalesce(f.secret_level, 0) AS secret_level, "
+    "f.name AS name, coalesce(f.text, f.name) AS text, "
     "CASE WHEN coalesce(f.rumor, false) THEN 'rumor' ELSE 'fact' END AS kind, coalesce(f.faction, '') AS faction"
 )
 
 
 def facts_of(world: Any, me: str, *, kind: Optional[str] = None, names: Optional[Iterable[str]] = None,
              limit: int = 0) -> List[Dict[str, Any]]:
-    """她知道的事：[{name, text, secret_level, kind, faction}]，按名字排。
+    """她知道的事：[{name, text, kind, faction}]，按名字排。
     kind = "fact" / "rumor" 只要一种；names 只看这几件；limit > 0 最多这么多条。"""
     where = []
     if kind == "rumor":
@@ -1229,7 +1229,7 @@ def knowers(world: Any, fact: str, *, besides: str = "") -> List[Dict[str, str]]
     return [dict(r) for r in rows]
 
 
-def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: bool = False,
+def add_fact(world: Any, name: str, text: str, *, rumor: bool = False,
              faction: Optional[str] = None, about: Optional[str] = None,
              known_by: Iterable[str] = (), tags: Iterable[str] = (),
              rules: Iterable[Dict[str, Any]] = ()) -> None:
@@ -1238,7 +1238,7 @@ def add_fact(world: Any, name: str, text: str, *, secret_level: int = 0, rumor: 
     import leads
 
     kinds = {leads.canon(t) for t in tags or () if str(t or "").strip()} | set(leads.kinds_in(text))
-    props: Dict[str, Any] = {"text": text, "secret_level": int(secret_level or 0), "rumor": bool(rumor),
+    props: Dict[str, Any] = {"text": text, "rumor": bool(rumor),
                              "kinds": sorted(kinds), "mentions": leads.mentions(world, text)}
     if faction:
         props["faction"] = faction

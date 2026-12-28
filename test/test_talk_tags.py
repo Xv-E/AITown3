@@ -218,20 +218,6 @@ def test_knowledge_is_passed_as_the_very_node(star):
     assert knows_fact(star, "Milo", "WinchInTheGraveyard")
 
 
-def test_a_secret_is_kept_from_strangers_and_told_to_friends(star):
-    from knowledge import knows_fact
-
-    star.run_query("MATCH (f:Fact {name: 'TunnelUnderTheEstate'}) SET f.secret_level = 1")  # 世界里现在没有秘密
-    dlg = _ask_about(star, "Nora", "Osric", "node:TunnelGrate")
-    assert ("withhold", "Osric") in _acts(dlg) and "Cave" not in dlg["lines"][1]["text"]
-    assert not knows_fact(star, "Nora", "TunnelUnderTheEstate")
-    star.run_query("MATCH (a:Person {name: 'Osric'}), (b:Person {name: 'Nora'}) MERGE (a)-[r:REGARD]->(b) "
-                   "SET r.label = 'an old friend'")
-    dlg = _ask_about(star, "Nora", "Osric", "node:TunnelGrate")
-    assert "TunnelUnderTheEstate" in [m["about"] for m in dlg["tags"]]
-    assert knows_fact(star, "Nora", "TunnelUnderTheEstate")
-
-
 def _tell(world, by, to, name, now=9.0):
     got = talk_tags.refer(world, by, name)
     assert got, name

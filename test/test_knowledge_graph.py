@@ -32,10 +32,10 @@ def _rels(world, who):
 def test_facts_and_rumors_are_known_the_same_way(town):
     from knowledge import add_fact, facts_of, knowers, knows_fact, learn_facts
 
-    add_fact(town, "MillFire", "The mill burned down years ago.", secret_level=2, known_by=["Ada"])
+    add_fact(town, "MillFire", "The mill burned down years ago.", known_by=["Ada"])
     add_fact(town, "MillGhost", "A ghost walks the mill at night.", rumor=True, about="MillFire", known_by=["Ada"])
-    assert [(f["name"], f["kind"], f["secret_level"]) for f in facts_of(town, "Ada")] == \
-        [("MillFire", "fact", 2), ("MillGhost", "rumor", 0)]
+    assert [(f["name"], f["kind"]) for f in facts_of(town, "Ada")] == \
+        [("MillFire", "fact"), ("MillGhost", "rumor")]
     assert [f["name"] for f in facts_of(town, "Ada", kind="rumor")] == ["MillGhost"]
     assert town.run_query("MATCH (:Fact {name: 'MillGhost'})-[:ABOUT_FACT]->(f:Fact) RETURN f.name AS n") == \
         [{"n": "MillFire"}]

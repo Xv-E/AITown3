@@ -321,12 +321,7 @@ facing(Me, Other, T) :-
     attitude(Me, Other, S, _), attitude_label(S, L), signed(S, SS),
     format(atom(T), "Because of all this you lean ~w toward ~w (faction score ~w).", [L, Other, SS]).
 facing(Me, Other, T) :- player(Other), findall(H, join_hint(Me, Other, H), Hs), top(2, Hs, H2), member(T, H2).
-facing(Me, Other, T) :-
-    findall(L, secret_line(Me, Other, L), Ls), Ls \== [],
-    (   T = "Faction matters you know:"
-    ;   top(4, Ls, L4), member(X, L4), format(atom(T), "- ~w", [X])
-    ).
-facing(_, _, "Faction ties shape this talk: protect your own people and never hand rivals your side's secrets. Family and gang ties are personal; town-wide ties are looser.").
+facing(_, _, "Faction ties shape this talk: protect your own people. Family and gang ties are personal; town-wide ties are looser.").
 
 direct_or_up(P, G) :- member(P, G, _, _).
 
@@ -341,17 +336,6 @@ join_hint(Me, Other, T) :-
         format(atom(T), "If ~w asks to join ~w: ~w.", [Other, G, How])
     ;   Blockers = [B|_], format(atom(T), "If ~w asks to join ~w: not yet — ~w.", [Other, G, B])
     ).
-
-secret_line(Me, Other, T) :-
-    rel('KNOWS', Me, F), node('Fact', F), prop(F, faction, Fac), Fac \== '',
-    (   in_group(Other, Fac) -> How = "they are one of yours; you may share it"
-    ;   once(( member(Other, G, _, _), stance(Fac, G, S), stance_score(S, K), K =\= 0 )) ->
-        (   foe(S) -> format(atom(How), "they side with ~w's enemies; never tell them", [Fac])
-        ;   How = "an ally; share if it helps both sides"
-        )
-    ;   How = "an outsider; only if they have earned real trust"
-    ),
-    format(atom(T), "[~w] belongs to ~w: ~w", [F, Fac, How]).
 
 membership_summary(P, Text) :-
     memberships(P, Ms),

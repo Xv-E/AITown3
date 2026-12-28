@@ -9,7 +9,7 @@
                           加起来就是这个人还有多挂在心上（on_mind），提示词按它挑人，淡了的就不提了
       t__<kind>__<role>   最后一次的模拟时间
       label               总结时给的称呼（没总结过是 ""，读的时候按来往种类挑一个，见 plain_label/3）
-      called              规则拿主意、大模型只管写的时候它给的称呼：只给人看，规则判断（秘密说不说）看 label
+      called              规则拿主意、大模型只管写的时候它给的称呼：只给人看
       first_at / last_at  第一次 / 最近一次来往
   (:Dossier {id, owner, about, summary, key_events, recent, updated_at})   提示词读的文字
       summary      一小段：他对我来说是谁、我现在怎么看他
@@ -306,7 +306,6 @@ def read(world, owner: str, about: str) -> Dict[str, Any]:
         "key_events": _loads(d.get("key_events")),
         "recent": _loads(d.get("recent")),
         "label": clean_label(r.get("called")) or clean_label(r.get("label")) or plain_label(counts_of(r)),
-        "bond": clean_label(r.get("label")) or plain_label(counts_of(r)),  # 规则判断用的
         "counts": [{"kind": k, "role": ro, "n": n, "text": _phrase(k, ro)} for k, ro, n in counts_of(r)
                    if _phrase(k, ro)],
         "on_mind": on_mind(r, _now(world)),

@@ -150,8 +150,6 @@ def text_of(m: Dict[str, Any], now: float) -> str:
         return "\n".join(_fact(m, now))
     elif act == "tell":
         cells = _tell(m, now)
-    elif act == "withhold":
-        cells = [_w("won't say"), about]
     elif act == "plan":
         cells = [_w("plan"), _t(m["node"]), f"{about} {m['n']}", _pair("for", m.get("for"))]
     elif act == "yield":

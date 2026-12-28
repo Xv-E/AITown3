@@ -151,7 +151,6 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
                coalesce(p.mood, '') AS mood,
                coalesce(p.personality, '') AS personality,
                coalesce(p.speech_style, '') AS speech_style,
-               coalesce(p.secret_policy, 'share_gossip') AS secret_policy,
                p.satiety AS satiety, p.hydration AS hydration,
                coalesce(p.disease, '') AS disease,
                coalesce(p.disease_severity, 0) AS severity, p.max_hp AS max_hp
@@ -181,7 +180,6 @@ def _people_at_location(world, loc: str, exclude: Optional[str] = None) -> List[
             "you_are": _label_toward(world, n, exclude) if exclude and not is_player else "",
             "about_you": _summary_of(world, n, exclude) if exclude and not is_player else "",
             "speech_style": r.get("speech_style") or "",
-            "secret_policy": r.get("secret_policy") or "share_gossip",
             "survival": _survival_of(world, r),
         })
     return out
@@ -1151,8 +1149,7 @@ def _player_known_clues(world, person: str) -> List[Dict[str, Any]]:
     except Exception:
         return []
     return [
-        {"kind": k, "name": f["name"], "text": f.get("text") or "",
-         "secret_level": int(f.get("secret_level") or 0) if k == "fact" else 0}
+        {"kind": k, "name": f["name"], "text": f.get("text") or ""}
         for k in ("fact", "rumor") for f in known if f["kind"] == k
     ]
 

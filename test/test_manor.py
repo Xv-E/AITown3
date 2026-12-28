@@ -250,7 +250,7 @@ def test_a_witness_asked_about_that_night_tells_what_they_know(manor):
     from talk_tags import answers
 
     told = [m for m in answers(manor, "Clara", ME, "murder_night") if m["act"] == "tell"]
-    assert [m["about"] for m in told] == ["VictorAsleep"]
+    assert [m["about"] for m in told] == ["ClarasWill", "VictorAsleep"]
 
 
 def test_she_acts_on_her_own_conclusion_and_not_twice_on_the_same_facts(manor):

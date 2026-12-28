@@ -642,7 +642,6 @@
       "goal": "Be left in peace",
       "speech_style": "sparse, tests people with questions",
       "mood": "calm",
-      "secret_policy": "guarded",
       "knows": {
         "places": [
           "Cave",
@@ -1229,8 +1228,7 @@
       ],
       "tags": [
         "bone_key"
-      ],
-      "secret_level": 0
+      ]
     },
     {
       "name": "HermitHasTheBoneKey",

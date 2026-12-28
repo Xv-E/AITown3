@@ -9,7 +9,7 @@
     has    她以为他手上、那里有（n = 几件：两百条鱼也只有一条边）
     sells  见到他时他卖这个           owns   是他的东西（她知道的那些）
     skill  他的手艺、学会的动作做得出   does   见过他弄这个
-    knows  他懂（他知道的事 Fact 的标签）：退休的老渔夫手上没有鱼竿，可他懂鱼。内情（secret_level、势力的）看不出来
+    knows  他懂（他知道的事 Fact 的标签）：退休的老渔夫手上没有鱼竿，可他懂鱼
     fact   她自己知道的事里，跟这类东西一起提到的人和地方
     tag    地点的标签写着的           told   别人指点的
     works  "node:<地点>"：他在那里干活，沾上那个地方的联系；找他也先去那里看
@@ -441,8 +441,7 @@ def _people(world: Any, me: str, names: Optional[List[str]]) -> List[Dict[str, A
                [(p)-[:HAS_ITEM]->(i:Item) | coalesce(i.archetype, i.item_kind)] AS held,
                [(p)-[:OWNS]->(i:Item) WHERE $names IS NULL OR (:Person {name: $me})-[:KNOWS]->(i)
                 | coalesce(i.archetype, i.item_kind)] AS owned,
-               [(p)-[:KNOWS]->(f:Fact) WHERE coalesce(f.secret_level, 0) = 0 AND coalesce(f.faction, '') = ''
-                | {name: f.name, text: f.text, kinds: f.kinds, m: f.mentions}] AS facts,
+               [(p)-[:KNOWS]->(f:Fact) | {name: f.name, text: f.text, kinds: f.kinds, m: f.mentions}] AS facts,
                [(p)-[g:REGARD]->(o:Person) WHERE coalesce(g.label, '') <> '' | o.name] AS close,
                [(p)-[:!KNOWS&!HAS_ITEM&!OWNS&!LOCATED_AT&!VISITED&!REGARD&!LAST_SAW&!EXPECTS&!READ]->(n)
                 WHERE n.name IS NOT NULL AND NOT (n:Person OR n:Item OR n:Location OR n:Fact)

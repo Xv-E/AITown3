@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -437,7 +437,7 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::ExecuteAction { action, params, message, history } => {
             let history: Vec<_> = history
                 .iter()
-                .filter(|(who, _)| !who.is_empty() && who != crate::ui::ASIDE)
+                .filter(|(who, _)| !who.is_empty() && who != crate::ui::ASIDE && who != crate::ui::SOURCES)
                 .map(|(who, text)| json!({ "speaker": who, "text": text }))
                 .collect();
             let body = json!({ "action": action, "params": params, "message": message, "history": history });
@@ -804,8 +804,9 @@ impl ActionResult {
                     .filter_map(|line| {
                         let speaker = line.get("speaker").and_then(Value::as_str)?.to_string();
                         let text = line.get("text").and_then(Value::as_str)?.to_string();
-                        (!text.trim().is_empty()).then_some((speaker, text))
+                        (!text.trim().is_empty()).then(|| std::iter::once((speaker, text)).chain(sources_of(line)))
                     })
+                    .flatten()
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -1820,7 +1821,7 @@ pub struct Mutter {
     /// "action": what they say as they start doing something; "" = a mutter to themselves.
     #[serde(default, deserialize_with = "lenient_string")]
     pub kind: String,
-    /// Something that matters (a secret slipping out); `overheard` when the player was close enough.
+    /// Something that matters (a clue slipping out); `overheard` when the player was close enough.
     #[serde(default)]
     pub important: bool,
     #[serde(default)]
@@ -1846,6 +1847,12 @@ pub struct ConversationLine {
     pub speaker: String,
     #[serde(default, deserialize_with = "lenient_string")]
     pub text: String,
+    /// What it is about, for the chat box.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub topic: String,
+    /// What the line was made from.
+    #[serde(default)]
+    pub sources: Vec<Source>,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -2448,6 +2455,39 @@ pub struct WorldInfo {
     pub premise: String,
 }
 
+/// One thing a line was made from (agent/sources.py).
+#[derive(Deserialize, Serialize, Clone, Default, PartialEq, Debug)]
+pub struct Source {
+    /// fact, rumor, memory, lookup, or the kind of tag it was.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub text: String,
+    /// Who told them (empty: they know it themselves).
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub from: String,
+    /// Came up in the line; else it was only at hand.
+    #[serde(default)]
+    pub used: bool,
+}
+
+/// The topic and sources of a line as a chat entry that goes right under it; none when there are none.
+pub fn sources_line(topic: &str, sources: &[Source]) -> Option<(String, String)> {
+    (!topic.is_empty() || !sources.is_empty())
+        .then(|| (crate::ui::SOURCES.to_string(), serde_json::to_string(&(topic, sources)).unwrap_or_default()))
+}
+
+/// What [`sources_line`] packed.
+pub fn read_sources(text: &str) -> (String, Vec<Source>) {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+fn sources_of(line: &Value) -> Option<(String, String)> {
+    let sources: Vec<Source> = line.get("sources").and_then(|s| Vec::deserialize(s).ok()).unwrap_or_default();
+    let topic = line.get("topic").and_then(Value::as_str).unwrap_or("");
+    sources_line(topic, &sources)
+}
+
 /// `/api/player/chat_log` → lines to show: a small grey "when, where" line, then what each one said.
 fn chat_log_lines(value: &Value) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -2471,6 +2511,7 @@ fn chat_log_lines(value: &Value) -> Vec<(String, String)> {
             let text = line.get("text").and_then(Value::as_str).unwrap_or("").trim();
             if !text.is_empty() {
                 out.push((speaker.to_string(), text.to_string()));
+                out.extend(sources_of(line));
             }
         }
     }

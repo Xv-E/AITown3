@@ -287,7 +287,6 @@ class TestPlayabilityAndMechanics(unittest.TestCase):
         self.assertTrue(mara.personality)
         self.assertTrue(mara.background)
         self.assertTrue(mara.speech_style)
-        self.assertTrue(mara.secret_policy)
         self.assertTrue(
             any(
                 (a == "Traveler" and b == "InnkeeperMara")

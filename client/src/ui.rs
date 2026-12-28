@@ -681,6 +681,10 @@ pub struct DialogueView {
     pub scroll_request: f32,
     /// Jump to the newest line next frame (just opened, or the player just spoke).
     pub to_bottom: bool,
+    /// Stay where the log is scrolled to although it grew (sources were unfolded).
+    pub hold: bool,
+    /// Lines whose sources are unfolded: place in `lines` (negative: in `earlier`, from its end).
+    pub unfolded: HashSet<isize>,
 }
 
 impl DialogueView {
@@ -695,6 +699,8 @@ impl DialogueView {
             earlier: Vec::new(),
             scroll_request: 0.0,
             to_bottom: true,
+            hold: false,
+            unfolded: HashSet::new(),
         }
     }
 
@@ -2219,6 +2225,9 @@ pub fn update_toast(ui: Res<UiState>, mut query: Query<(&mut Text, &mut Visibili
 pub const ASIDE: &str = "\u{1}aside";
 /// The "speaker" of a line in small print, shown as it is (a thing's id).
 pub const FINE_PRINT: &str = "\u{1}fine";
+/// Speaker marker for what the line above was made from (server `sources`, from agent/sources.py),
+/// as JSON. Shown as a small tag under that bubble, see `chat_window`.
+pub const SOURCES: &str = "\u{1}sources";
 
 pub fn update_debug_hud(
     world: Res<WorldSnapshot>,
@@ -3328,7 +3337,10 @@ pub fn npc_chat_requests(
             .lines
             .iter()
             .filter(|l| !l.text.trim().is_empty())
-            .map(|l| (l.speaker.clone(), l.text.clone()))
+            .flat_map(|l| {
+                let sources = crate::net::sources_line(&l.topic, &l.sources);
+                std::iter::once((l.speaker.clone(), l.text.clone())).chain(sources)
+            })
             .collect();
         if lines.is_empty() {
             continue;

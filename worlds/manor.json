@@ -678,8 +678,7 @@
       "known_by": [
         "Clara"
       ],
-      "tags": ["murder_night"],
-      "secret_level": 1
+      "tags": ["murder_night"]
     },
     {
       "name": "NoFootprints",
@@ -703,8 +702,7 @@
       "known_by": [
         "Pike"
       ],
-      "tags": ["murder_night"],
-      "secret_level": 1
+      "tags": ["murder_night"]
     },
     {
       "name": "LornsAlibi",

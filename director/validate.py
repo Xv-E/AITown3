@@ -16,7 +16,6 @@ ALLOWED_OPS = frozenset({"set_prop", "link", "unlink", "delete_entity"})
 ALLOWED_PRECOND = frozenset({
     "prop_eq", "prop_neq", "has_item", "person_at", "item_at", "has_rel", "not_has_rel",
 })
-ALLOWED_SECRET = frozenset({"share_gossip", "guarded", "lie", "open"})
 
 
 def _loc_names(bp: EventBlueprint) -> Set[str]:
@@ -164,7 +163,6 @@ def _default_profile(role: str, name: str, quest_objective: str) -> Dict[str, An
             "values": "curiosity,duty",
             "mood": "determined",
             "speech_style": "plain and brief",
-            "secret_policy": "open",
             "trust_toward_player": 0,
             "power_level": 10,
         }
@@ -176,7 +174,6 @@ def _default_profile(role: str, name: str, quest_objective: str) -> Dict[str, An
             "values": "order,control",
             "mood": "wary",
             "speech_style": "clipped and formal",
-            "secret_policy": "guarded",
             "trust_toward_player": 0,
             "power_level": 14,
         }
@@ -187,7 +184,6 @@ def _default_profile(role: str, name: str, quest_objective: str) -> Dict[str, An
         "values": "hospitality,honesty",
         "mood": "neutral",
         "speech_style": "warm and plain",
-        "secret_policy": "share_gossip",
         "trust_toward_player": 3,
         "power_level": 10,
     }
@@ -200,7 +196,7 @@ def ensure_cast_quality(
 ) -> EventBlueprint:
     """
     确定性补全 NPC/玩家人设与社交：
-    - 填空 personality/background/goal/speech_style/secret_policy/trust
+    - 填空 personality/background/goal/speech_style/trust
     - 玩家与每位 NPC 至少一条 KNOWS
     - talk_info：保证有一条事实只被 NPC 知道
     """
@@ -216,13 +212,10 @@ def ensure_cast_quality(
         defaults = _default_profile(role, p.name, quest_obj)
         located = p.located_at if p.located_at in locs else default_loc
         works = p.works_at if p.works_at in locs else None
-        secret = (p.secret_policy or "").strip().lower()
-        if secret not in ALLOWED_SECRET:
-            secret = defaults["secret_policy"]
         trust = int(p.trust_toward_player or 0)
         if role == "antagonist" and trust > 1:
             trust = 0
-        elif role == "npc" and trust == 0 and secret == "share_gossip":
+        elif role == "npc" and trust == 0:
             trust = int(defaults["trust_toward_player"])
         persons.append(
             PersonSpec(
@@ -240,7 +233,6 @@ def ensure_cast_quality(
                 role=role,
                 speech_style=(p.speech_style or "").strip() or defaults["speech_style"],
                 verbal_tic=(getattr(p, "verbal_tic", "") or "").strip(),
-                secret_policy=secret,
                 trust_toward_player=trust,
                 accepts_from=list(p.accepts_from or []),
                 routine=[dict(s) for s in (getattr(p, "routine", None) or []) if isinstance(s, dict)],
@@ -274,7 +266,6 @@ def ensure_cast_quality(
                     power_level=8,
                     role="npc",
                     speech_style=defaults["speech_style"],
-                    secret_policy="share_gossip",
                     trust_toward_player=4,
                 )
             )
@@ -312,7 +303,6 @@ def ensure_cast_quality(
                 FactSpec(
                     name="HiddenLead",
                     text=(quest_obj or bp.premise or "A useful lead exists.")[:80],
-                    secret_level=1,
                     known_by=[npcs[0]],
                 )
             )
@@ -325,7 +315,6 @@ def ensure_cast_quality(
             type(f)(
                 name=f.name,
                 text=f.text,
-                secret_level=f.secret_level,
                 known_by=known or ([player] if player else []),
                 faction=f.faction,
                 tags=f.tags,

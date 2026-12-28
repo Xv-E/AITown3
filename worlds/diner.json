@@ -153,7 +153,6 @@
   "facts": [
     {
       "name": "StewRecipe",
-      "secret_level": 0,
       "known_by": [
         "Ren",
         "Marta"
@@ -162,7 +161,6 @@
     },
     {
       "name": "BoSellsProduce",
-      "secret_level": 0,
       "known_by": [
         "Marta",
         "Ren",

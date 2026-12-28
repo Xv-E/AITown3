@@ -4014,8 +4014,11 @@ class GameLoop:
         return out
 
     def record_conversation(self, a: str, b: str, location: str, lines: List[Any]) -> None:
+        from sources import LINE_KEYS
+
         said = [
-            {"speaker": str(ln.get("speaker") or ""), "text": str(ln.get("text") or "")}
+            {"speaker": str(ln.get("speaker") or ""), "text": str(ln.get("text") or ""),
+             **{k: ln[k] for k in LINE_KEYS if ln.get(k)}}  # 话题、用到的语料
             for ln in lines or []
             if isinstance(ln, dict) and ln.get("text")
         ]

@@ -81,23 +81,21 @@ def test_a_summary_that_forgets_the_key_events_keeps_them(town, monkeypatch):
 
 def test_when_rules_decide_what_the_model_calls_someone_is_only_for_show(town, monkeypatch):
     import llm_router
-    import talk_tags
 
     monkeypatch.setattr(dossier, "_llm_on", lambda: True)
     monkeypatch.setattr(llm_router, "invoke_primary", lambda *a, **k:
                         '{"label": "an old friend", "summary": "Bo is good company.", "key_events": []}')
-    secret = {"about": "Hideout", "text": "It is in the cellar.", "level": 1, "faction": ""}
     dossier.configure(use_llm=True, names=False)
     dossier.record(town, "Ada", "Bo", "talk", "with")
     dossier.wait_idle()
     dossier.summarize(town, "Ada", "Bo", sync=True)
     d = dossier.read(town, "Ada", "Bo")
     assert (d["label"], d["summary"]) == ("an old friend", "Bo is good company.")
-    assert "friend" not in d["bond"] and not talk_tags.confides(town, "Ada", "Bo", secret)
+    label = "MATCH (:Person {name: 'Ada'})-[r:REGARD]->(:Person {name: 'Bo'}) RETURN coalesce(r.label, '') AS l"
+    assert "friend" not in town.run_query(label)[0]["l"]
     dossier.configure(use_llm=True)  # 大模型拿主意的那档：它说是朋友就是朋友
     dossier.summarize(town, "Ada", "Bo", sync=True)
-    assert dossier.read(town, "Ada", "Bo")["bond"] == "an old friend"
-    assert talk_tags.confides(town, "Ada", "Bo", secret)
+    assert town.run_query(label)[0]["l"] == "an old friend"
 
 
 @pytest.mark.parametrize("mode, want", [("rules", (False, True)), ("voice", (True, False)), ("llm", (True, True))])

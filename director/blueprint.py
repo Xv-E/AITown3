@@ -109,7 +109,6 @@ class PersonSpec:
     speech_style: str = ""
     # 口癖：每句话末尾都带的词（如 "是也"、"喵"）；对话里由代码补上，见 dialogue_service.with_tic
     verbal_tic: str = ""
-    secret_policy: str = "share_gossip"
     trust_toward_player: int = 0
     accepts_from: List[str] = field(default_factory=list)  # 可被哪些工具 use_on
     # 日常日程槽位：[{start,end,location,activity,social,action,for,pay}, ...]（for = 这一段是答应谁的，pay = 一班的工钱）
@@ -173,7 +172,6 @@ class PersonSpec:
             role=(self.role or "npc").strip().lower(),
             speech_style=(self.speech_style or "").strip(),
             verbal_tic=(self.verbal_tic or "").strip(),
-            secret_policy=(self.secret_policy or "share_gossip").strip(),
             trust_toward_player=int(self.trust_toward_player or 0),
             accepts_from=[_clean_name(str(x)) for x in (self.accepts_from or []) if x],
             routine=routine_out,
@@ -326,9 +324,8 @@ class QuestSpec:
 class FactSpec:
     name: str
     text: str
-    secret_level: int = 0
     known_by: List[str] = field(default_factory=list)
-    faction: Optional[str] = None  # 属于某势力的内情：只与自己人 / 盟友分享
+    faction: Optional[str] = None  # 跟哪个势力有关
     # 说的是哪几类东西（["fish"]）：话里直接提到的会自动认出来，这里补认不出的（agent/leads.py）
     tags: List[str] = field(default_factory=list)
     # 它说明的规则（什么开什么锁、哪个机关弄动什么）：知道这件事才知道（agent/rules_known.py）
@@ -338,7 +335,6 @@ class FactSpec:
         return FactSpec(
             name=_clean_name(self.name, "Fact"),
             text=(self.text or "").strip(),
-            secret_level=int(self.secret_level or 0),
             known_by=[_clean_name(x) for x in (self.known_by or []) if x],
             faction=_clean_name(self.faction) if self.faction else None,
             tags=_tags(self.tags),
@@ -858,7 +854,6 @@ class EventBlueprint:
                     role=p.role,
                     speech_style=p.speech_style,
                     verbal_tic=getattr(p, "verbal_tic", ""),
-                    secret_policy=p.secret_policy,
                     trust_toward_player=p.trust_toward_player,
                     accepts_from=list(p.accepts_from or []),
                     routine=routine_fixed,
@@ -1055,7 +1050,6 @@ class EventBlueprint:
                 role=str(x.get("role", "npc")),
                 speech_style=str(x.get("speech_style", "")),
                 verbal_tic=str(x.get("verbal_tic") or ""),
-                secret_policy=str(x.get("secret_policy", "share_gossip")),
                 trust_toward_player=int(x.get("trust_toward_player", 0) or 0),
                 accepts_from=list(x.get("accepts_from") or []),
                 routine=[dict(s) for s in (x.get("routine") or []) if isinstance(s, dict)],
@@ -1134,7 +1128,6 @@ class EventBlueprint:
             FactSpec(
                 name=str(x.get("name", "")),
                 text=str(x.get("text", "")),
-                secret_level=int(x.get("secret_level", 0) or 0),
                 known_by=list(x.get("known_by") or []),
                 faction=x.get("faction") or None,
                 tags=_tags(x.get("tags")),

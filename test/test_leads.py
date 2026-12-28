@@ -56,18 +56,6 @@ def test_the_one_who_has_to_do_with_it_is_suggested_and_not_the_other(small):
         "kind": "ask", "what": "Fay", "about": "produce", "why": "knows about produce"}
 
 
-def test_a_secret_does_not_give_them_away(small):
-    import knowledge
-    import leads
-
-    knowledge.add_fact(small, "Stash", "Abe hides stolen produce in P3.", secret_level=2, known_by=["Abe"])
-    leads.meet(small, ME, ["Abe"])
-    assert _names(leads.suggest(small, ME, ["produce"])) == ["Fay"]
-    knowledge.learn_facts(small, ME, ["Stash"])  # 她自己知道了：话里的人和地方都算
-    rel = {x.get("who") or x.get("where"): x["rel"] for x in leads.links(small, ME, ["produce"]) if x["score"] > 0}
-    assert rel == {"Fay": "knows", "Abe": "fact", "P3": "fact"}
-
-
 def test_owning_skill_and_workplace_link_people_and_add_up(small):
     import knowledge
     import leads

@@ -104,7 +104,7 @@ Do NOT rename cast members. Do NOT add/remove locations or items. Do NOT write i
 Rules:
 - Keep every cast name/role from the world stubs EXACTLY.
 - Every person needs: personality, background, goal, values, mood, hp, power_level,
-  speech_style, secret_policy, trust_toward_player, located_at (must be an existing location),
+  speech_style, trust_toward_player, located_at (must be an existing location),
   desire, fear.
 - background: a concrete past event that ties this person to the backstory (not a job title).
 - desire: what they long for beyond today's chores; fear: what they dread losing or facing.
@@ -112,7 +112,6 @@ Rules:
 - Optional: works_at, accepts_from (tool names that may be used ON this person).
 - Optional verbal_tic: a short word or sound one odd character ends every sentence with (e.g. "nya", "de gozaru").
   Most people have none; give one to at most one cast member, and only if it fits them.
-- secret_policy: share_gossip | guarded | lie | open
 - trust_toward_player: integer -5..10, how they already feel about the player (antagonist usually <= 1; helpful npc >= 2); it seeds their relationship dossier
 - Player goal should match the quest objective; NPC goals should be local motives.
 - 1-3 facts with known_by listing who already knows them (plot-critical info on the right NPC).
@@ -145,10 +144,10 @@ JSON shape:
   "persons":[{
     "name","located_at","works_at","role",
     "personality","background","goal","values","mood","hp","power_level",
-    "speech_style","secret_policy","trust_toward_player","accepts_from",
+    "speech_style","trust_toward_player","accepts_from",
     "desire","fear","verbal_tic"
   }],
-  "facts":[{name,text,secret_level,known_by}],
+  "facts":[{name,text,known_by}],
   "rumors":[{name,text,about,believed_by}],
   "social":[{a,rel,b}],
   "factions":[{
@@ -548,7 +547,6 @@ def _inject_skeleton_constraints(world: Dict[str, Any], sk: Dict[str, Any]) -> D
             "hp": 100,
             "power_level": 10,
             "speech_style": "",
-            "secret_policy": "share_gossip",
             "trust_toward_player": 0,
             "accepts_from": [],
         }
@@ -742,7 +740,6 @@ def _apply_cast_patch(
             "mood",
             "speech_style",
             "verbal_tic",
-            "secret_policy",
             "parent_goal",
             "desire",
             "fear",
@@ -1040,7 +1037,6 @@ def _fallback_world_from_skeleton(sk: Dict[str, Any], map_data: Dict[str, Any]) 
                 {
                     "name": "Hook",
                     "text": sk["premise"][:80],
-                    "secret_level": 0,
                     "known_by": [sk["player_name"]],
                 }
             ],

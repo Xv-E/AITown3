@@ -64,13 +64,6 @@ def test_a_question_is_answered_from_what_they_know(star, say):
     assert knows_fact(star, ME, "WinchInTheGraveyard")
 
 
-def test_a_secret_stays_a_secret(star, say):
-    star.run_query("MATCH (f:Fact {name: 'TunnelUnderTheEstate'}) SET f.secret_level = 1")  # 世界里现在没有秘密
-    dlg = say("Osric", "what about the tunnel?", {"act": "ask", "about": "TunnelGrate"})
-    assert ("withhold", "Osric") in _acts(dlg)
-    assert not knows_fact(star, ME, "TunnelUnderTheEstate")
-
-
 def test_a_price_is_named_first_and_paid_only_on_a_yes(star, say):
     had = money.have(star, ME)
     dlg = say("Osric", "sell me the bone key", {"act": "get", "about": "BoneKey"})

@@ -227,7 +227,6 @@ def build_from_blueprint(
             "is_player": person.role == "player",
             "speech_style": person.speech_style or "",
             "verbal_tic": getattr(person, "verbal_tic", "") or "",
-            "secret_policy": person.secret_policy or "share_gossip",
             "brain": getattr(person, "brain", "llm") or "llm",
             "trader": bool(getattr(person, "trader", False)),
             "sells": list(getattr(person, "sells", []) or []),
@@ -375,8 +374,7 @@ def build_from_blueprint(
     add_recipes(world)
     methods.add_methods(world)  # 先于 Fact：知识建的时候就跟它说的做法连上
     for fact in bp.facts:
-        add_fact(world, fact.name, fact.text, secret_level=fact.secret_level,
-                 faction=getattr(fact, "faction", None), known_by=fact.known_by, tags=fact.tags,
+        add_fact(world, fact.name, fact.text, faction=getattr(fact, "faction", None), known_by=fact.known_by, tags=fact.tags,
                  rules=fact.rules)
     for rumor in bp.rumors:
         add_fact(world, rumor.name, rumor.text, rumor=True, about=rumor.about, known_by=rumor.believed_by,

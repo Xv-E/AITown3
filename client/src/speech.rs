@@ -250,8 +250,8 @@ mod tests {
                 a: "Ash".into(),
                 b: "Sage".into(),
                 lines: vec![
-                    ConversationLine { speaker: "Ash".into(), text: "Did you take the berries?".into() },
-                    ConversationLine { speaker: "Sage".into(), text: "Only the ones nobody wanted.".into() },
+                    ConversationLine { speaker: "Ash".into(), text: "Did you take the berries?".into(), ..default() },
+                    ConversationLine { speaker: "Sage".into(), text: "Only the ones nobody wanted.".into(), ..default() },
                 ],
             })
             .collect();

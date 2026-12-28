@@ -13,7 +13,7 @@ def town(neo4j_world):
     w.run_query("""
         CREATE (sq:Location {name: 'Square'}), (mill:Location {name: 'Mill'}), (cave:Location {name: 'Cave'})
         CREATE (sq)-[:ADJACENT_TO]->(mill), (mill)-[:ADJACENT_TO]->(cave)
-        CREATE (a:Person {name: 'Ada', hp: 100, secret_policy: 'share_gossip'})-[:LOCATED_AT]->(sq)
+        CREATE (a:Person {name: 'Ada', hp: 100})-[:LOCATED_AT]->(sq)
         CREATE (b:Person {name: 'Bo', hp: 100})-[:LOCATED_AT]->(sq)
         CREATE (c:Person {name: 'Cy', hp: 100})-[:LOCATED_AT]->(cave)
         CREATE (b)-[:HAS_ITEM]->(:Item {name: 'Lute1', item_kind: 'lute'})
@@ -24,7 +24,7 @@ def town(neo4j_world):
     know_places(w, "Ada", ["Square", "Mill"])
     learn(w, "Ada", {"Sack1": ("Square", None)})  # 以为麻袋在广场（其实在磨坊）
     add_fact(w, "MillFire", "The mill burned down years ago.", known_by=["Ada"])
-    add_fact(w, "MillDebt", "The miller owes the guild money.", secret_level=3, known_by=["Ada"])
+    add_fact(w, "MillDebt", "The miller owes the guild money.", known_by=["Ada"])
     add_fact(w, "MillGhost", "A ghost walks the mill at night.", rumor=True, known_by=["Ada"])
     return w
 
@@ -49,8 +49,7 @@ def test_what_she_knows_marks_what_to_keep_to_herself(town):
     got = _box(town, phase="talk").call("what_i_know", {"topic": "mill guild"})["known"]
     by_text = {k["text"]: k for k in got}
     assert by_text["A ghost walks the mill at night."]["kind"] == "rumor"
-    assert "private" not in by_text["The mill burned down years ago."]
-    assert "tell Bo only if" in by_text["The miller owes the guild money."]["private"]
+    assert {"The mill burned down years ago.", "The miller owes the guild money."} <= set(by_text)
     assert _box(town, phase="talk").call("what_i_know", {"topic": "dragons"})["known"] == []
 
 

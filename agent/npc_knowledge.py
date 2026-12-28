@@ -14,7 +14,6 @@ class Clue:
     kind: str  # fact | rumor
     name: str
     text: str
-    secret_level: int = 0
     tags: List[str] = field(default_factory=list)
 
 
@@ -27,7 +26,6 @@ class NpcKnowledge:
     role: str = "npc"
     speech_style: str = ""
     verbal_tic: str = ""         # 口癖（每句末尾带的词）
-    secret_policy: str = "share_gossip"
     relationship: str = ""       # listener 对他来说是谁（关系档案的称呼，如 "an old friend"）；没给 listener 是 ""
     facts: List[Clue] = field(default_factory=list)
     rumors: List[Clue] = field(default_factory=list)
@@ -55,8 +53,7 @@ def load_npc_knowledge(
                coalesce(p.mood, 'neutral') AS mood,
                coalesce(p.role, 'npc') AS role,
                coalesce(p.speech_style, '') AS speech_style,
-               coalesce(p.verbal_tic, '') AS verbal_tic,
-               coalesce(p.secret_policy, 'share_gossip') AS secret_policy
+               coalesce(p.verbal_tic, '') AS verbal_tic
         LIMIT 1
         """,
         name=name,
@@ -69,7 +66,6 @@ def load_npc_knowledge(
         kb.role = r.get("role") or "npc"
         kb.speech_style = r.get("speech_style") or ""
         kb.verbal_tic = str(r.get("verbal_tic") or "").strip()
-        kb.secret_policy = r.get("secret_policy") or "share_gossip"
     if listener and listener != name:
         try:
             import dossier
@@ -89,7 +85,6 @@ def load_npc_knowledge(
                 kind=f["kind"],
                 name=f["name"],
                 text=text,
-                secret_level=int(f.get("secret_level") or 0) if f["kind"] == "fact" else 0,
             )
             (kb.rumors if f["kind"] == "rumor" else kb.facts).append(clue)
         import claims
@@ -130,44 +125,24 @@ def _search_memories(memory, name: str, player_message: str, top_k: int = 5) -> 
 def knowledge_prompt_block(knowledge: NpcKnowledge) -> str:
     """把图数据序列化进 LLM 提示；不含任何预设台词。"""
     parts = [
-        f"secret_policy: {knowledge.secret_policy or 'share_gossip'}",
         f"the listener is, to you: {knowledge.relationship or 'a stranger'}",
         f"role: {knowledge.role or 'npc'}",
     ]
     if knowledge.rumors:
-        parts.append("Known rumors (you may share according to personality/policy):")
+        parts.append("Known rumors:")
         for c in knowledge.rumors:
             parts.append(f"  - [{c.name}] {c.text}")
     else:
         parts.append("Known rumors: (none)")
     if knowledge.facts:
-        parts.append(
-            "Known facts (secret_level > 0 is private: whether to tell is your call, from your policy and "
-            "who the listener is to you; the higher the level, the more it takes):"
-        )
+        parts.append("Known facts:")
         for c in knowledge.facts:
-            parts.append(f"  - [{c.name}] (secret_level={c.secret_level}) {c.text}")
+            parts.append(f"  - [{c.name}] {c.text}")
     else:
         parts.append("Known facts: (none)")
     if knowledge.doubts:
         parts.append(knowledge.doubts)
     return "\n".join(parts)
-
-
-def can_reveal_clue(clue: Clue, *, secret_policy: str = "share_gossip") -> bool:
-    """不用多想就能说的线索：不是秘密（secret_level 0），或这人对什么都直说（open 一类）。
-    其余的说不说由 NPC 自己看关系决定（提示词里给称呼和秘密等级），这里不设门槛。"""
-    level = int(clue.secret_level or 0)
-    policy = (secret_policy or "share_gossip").strip().lower()
-    return level <= 0 or policy in ("open", "share_all", "helpful")
-
-
-def shareable_facts_for_player(knowledge: NpcKnowledge) -> List[Clue]:
-    return [
-        c
-        for c in (knowledge.facts or [])
-        if can_reveal_clue(c, secret_policy=knowledge.secret_policy)
-    ]
 
 
 def person_knows_fact(world, person: str, fact_name: str) -> bool:
@@ -326,7 +301,7 @@ def npc_has_unshared_facts(world, npc_name: str, listener: str) -> bool:
     if world is None or not npc_name or not listener:
         return False
     kb = load_npc_knowledge(world, npc_name, listener=listener)
-    for clue in shareable_facts_for_player(kb):
+    for clue in kb.facts:
         if clue.name and not person_knows_fact(world, listener, clue.name):
             return True
     return False

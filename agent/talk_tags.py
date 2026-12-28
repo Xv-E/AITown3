@@ -8,7 +8,6 @@
            （state）；地方 → 怎么去；知识 → 就是它；配方 → 教会他；别的 → 有这么个。t：什么时候的事，src：听谁说的。
            听的人连到同一个节点（hear），所以能原样再转告别人
            做法（Method，agent/methods.py）→ 靠什么、结果是什么；知识说到做法、位置的，摆的就是那些关系
-  withhold 知道，但是秘密，不肯说（confides）
   plan     正要去 node 弄 about（n 件）            yield   那点不够两个人分：让给你
   request  托你弄（goal）；要的是你自己的东西就是买（buy），当场付钱交货                          agree / refuse（why）
   greet    没有要紧的话
@@ -218,12 +217,12 @@ def _person(world: Any, name: str) -> Dict[str, Any]:
 def _facts(world: Any, by: str, where: str, x: str) -> List[Msg]:
     rows = world.run_query(
         f"MATCH (:Person {{name: $me}})-[:KNOWS]->(f:Fact) WHERE {where} "
-        "RETURN f.name AS n, coalesce(f.text, f.name) AS text, coalesce(f.secret_level, 0) AS level, "
-        "coalesce(f.faction, '') AS faction, coalesce(f.rumor, false) AS rumor, coalesce(f.kinds, []) AS kinds, coalesce(f.mentions, []) AS m ORDER BY level, n", me=by, x=x) or []
+        "RETURN f.name AS n, coalesce(f.text, f.name) AS text, "
+        "coalesce(f.faction, '') AS faction, coalesce(f.rumor, false) AS rumor, coalesce(f.kinds, []) AS kinds, coalesce(f.mentions, []) AS m ORDER BY n", me=by, x=x) or []
     import methods
 
     says = methods.of_facts(world, [r["n"] for r in rows])
-    return [{**says.get(r["n"], {}), "about": r["n"], "label": "Fact", "text": str(r["text"]), "level": int(r["level"] or 0),
+    return [{**says.get(r["n"], {}), "about": r["n"], "label": "Fact", "text": str(r["text"]),
              "faction": str(r["faction"] or ""), "rumor": bool(r["rumor"]), "kinds": list(r["kinds"]), "mentions": list(r["m"])} for r in rows]
 
 
@@ -237,35 +236,8 @@ def facts_about(world: Any, by: str, subject: str) -> List[Msg]:
     return _facts(world, by, "$x IN coalesce(f.kinds, [])", leads.canon(subject))
 
 
-CLOSE = re.compile(r"\b(friend|family|wife|husband|partner|brother|sister|mother|father|son|daughter)s?\b", re.I)
-KIN = re.compile(r"\b(family|wife|husband|brother|sister|mother|father|son|daughter)\b", re.I)
-
-
-def confides(world: Any, by: str, to: str, fact: Msg) -> bool:
-    """这件事 by 肯不肯告诉 to：不是秘密的都肯；势力的事只告诉自己人；秘密看交情——1 级要是朋友，再高要是家人；
-    什么都直说的人（secret_policy: open 一类）不看。"""
-    import dossier
-    from npc_knowledge import Clue, can_reveal_clue
-
-    if fact.get("faction") and not world.run_query(
-            "MATCH (:Person {name: $p})-[:MEMBER_OF]->(:Faction {name: $f}) RETURN 1 AS ok LIMIT 1",
-            p=to, f=fact["faction"]):
-        return False
-    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN coalesce(p.secret_policy, '') AS s", n=by) or []
-    if can_reveal_clue(Clue("fact", fact["about"], fact["text"], fact["level"]),
-                       secret_policy=str(rows[0]["s"] if rows else "") or "share_gossip"):
-        return True
-    label = str((dossier.read(world, by, to) or {}).get("bond") or "")
-    return bool((CLOSE if fact["level"] <= 1 else KIN).search(label))
-
-
-def _secret_way(world: Any, by: str, to: str, facts: List[Msg], way: str) -> bool:
-    """这个做法是他不肯说的那条秘密里的：也不能换个说法漏出去。"""
-    return any(w["name"] == way for f in facts if not confides(world, by, to, f) for w in f.get("ways") or [])
-
-
 def answers(world: Any, by: str, to: str, subject: str) -> List[Msg]:
-    """to 问起 subject，by 怎么答：它本身，再是说到它的知识；都没有才指点去问谁、去哪看看。秘密不说，也不拐弯说。"""
+    """to 问起 subject，by 怎么答：它本身，再是说到它的知识；都没有才指点去问谁、去哪看看。"""
     import leads
     from knowledge import knows_action, knows_fact, recipes_for
 
@@ -281,7 +253,7 @@ def answers(world: Any, by: str, to: str, subject: str) -> List[Msg]:
         facts.sort(key=lambda f: not any(c["x"] == leads.said(subject) for w in f.get("ways") or [] for c in w["changes"]))
     # 会做的当面教：就是问的这样，或者他知道的、说到这样的事里提到的（星门要用星灯开，他会做星灯）；对方早会了就不用说
     kinds = [leads.said(subject) if leads.is_node(subject) else leads.canon(subject)]
-    kinds += [k for f in facts if confides(world, by, to, f) for k in f["kinds"]]
+    kinds += [k for f in facts for k in f["kinds"]]
     learner = _person(world, to)
     out = [m for m in out if m["label"] != "Recipe"]
     for r in {r["name"]: r for k in kinds for r in recipes_for(world, by, k)}.values():
@@ -293,20 +265,14 @@ def answers(world: Any, by: str, to: str, subject: str) -> List[Msg]:
 
         told = {m["name"] for m in methods.known(world, to, leads.said(subject))}
         out += [{**say, "act": "tell", **_method(world, by, m["name"])}
-                for m in methods.known(world, by, leads.said(subject), own=True) if m["name"] not in told
-                and not _secret_way(world, by, to, facts, m["name"])]
-    kept = False
+                for m in methods.known(world, by, leads.said(subject), own=True) if m["name"] not in told]
     for f in facts:
         if knows_fact(world, to, f["about"]):
             continue
-        if not confides(world, by, to, f):
-            kept = True
-        elif sum(m.get("label") == "Fact" for m in out) < MAX_NEWS:
+        if sum(m.get("label") == "Fact" for m in out) < MAX_NEWS:
             out.append({**say, "act": "tell", **f})
     if out:
         return out
-    if kept:
-        return [{**say, "act": "withhold", "about": subject}]
     return [{**say, "act": "answer", "about": subject, "tips": _tips(world, by, to, subject)}]
 
 
@@ -753,8 +719,6 @@ def line_of(m: Msg, now: float) -> str:
         return " ".join(_tip_line(x, m["by"]) for x in m["tips"]) or f"I don't know anything about {about}."
     if act == "tell":
         return _tell_line(m, now)
-    if act == "withhold":
-        return f"I know something about {about}, but I can't talk about it."
     if act == "plan":
         return f"I'm going to {m['node']} for {m['n']} {about}" + (f", for {m['for']}." if m.get("for") else ".")
     if act == "yield":
@@ -865,6 +829,9 @@ def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, lis
         if game_lang.current() != "en":  # 没换成的那句：固定句式只有英文，摆标签（有译文）
             raw = True
             lines = [r if ln == p else ln for ln, p, r in zip(lines, plain, render(spoken, now, raw=True))]
+    import sources
+
+    sources.attach_tags(world, lines, spoken, now)
     if player_message:
         lines = [{"speaker": a, "text": player_message}] + lines
     return {"summary": f"{a} and {b} talked at {location}", "lines": lines, "source": SOURCE, "tags": msgs,

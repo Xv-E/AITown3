@@ -526,7 +526,6 @@
     {
       "name": "BuildOrder",
       "text": "Oren's plan board: first a Workshop (logs and stone), then a Bakery (planks and stone), then a Village Hall (planks and bread for the feast).",
-      "secret_level": 0,
       "known_by": [
         "Oren",
         "Kai",
@@ -539,7 +538,6 @@
     {
       "name": "Materials",
       "text": "Logs come from the Forest, stone from the Quarry, wheat from the Field. The Workshop turns logs into planks; the Bakery turns wheat into bread.",
-      "secret_level": 0,
       "known_by": [
         "Oren",
         "Kai",

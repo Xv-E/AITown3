@@ -246,7 +246,12 @@ def _parse_heart_extras(data: Dict[str, Any]) -> Dict[str, Any]:
     """对话 JSON 里可选的情绪变化与求助。"""
     from inner_life import parse_favor
 
+    import sources
+
     extras: Dict[str, Any] = {}
+    topic = data.get("topic")
+    if isinstance(topic, str) and topic.strip():
+        extras["topic"] = topic.strip()[:sources.TOPIC_CHARS]  # 这句在聊什么：只给玩家看
     mood = str(data.get("mood") or "").strip()
     if mood:
         extras["mood"] = mood[:24]
@@ -681,7 +686,7 @@ def _build_speaker_utterance_prompt(
     favor = f"{favor_block}\n" if favor_block else ""
     from saying import NOTE as says_note
 
-    fmt = '{"text":"...","mood":"one word","says":[]' + (',"favor":{...}' if favor_block else "") + "}"
+    fmt = '{"text":"...","topic":"what this line is about, 1-4 words, same language","mood":"one word","says":[]' + (',"favor":{...}' if favor_block else "") + "}"
     return f"""{retry}You are {speaker_a} at {location}. You will speak ONE line to {speaker_b}.
 {face_to_face(speaker_b)}
 Profile: {agent_a.personality}; {agent_a.background}; mood={agent_a.mood}
@@ -883,6 +888,12 @@ def _llm_speaker_utterance(
             elapsed_ms=(_time.perf_counter() - t0) * 1000,
         )
         meta["trace_id"] = tid
+        import sources
+
+        line: Dict[str, Any] = {"speaker": speaker_a, "text": text}
+        sources.attach_free(world, speaker_a, line, knowledge=knowledge_a, shown=facts_block,
+                            memories=mem_hints[:3], calls=meta.get("tools"), topic=meta.pop("topic", ""))
+        meta["line"] = line
         return text, meta
 
     _record_dialogue_trace(
@@ -1619,7 +1630,7 @@ Memory hints: {hints}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
 {says_note}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"mood":"how you feel now, one word","says":[],"told":[],"promise":"","price":0,"will_do":[]{favor_field}}}
+Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"topic":"what your reply is about, 1-4 words, same language","mood":"how you feel now, one word","says":[],"told":[],"promise":"","price":0,"will_do":[]{favor_field}}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
@@ -1957,6 +1968,11 @@ def _llm_dialogue(
         import claims as claims_check
 
         parsed["loose"] = claims_check.loose(world, says)
+        import sources
+
+        sources.attach_free(world, speaker_b, npc_lines[-1], knowledge=knowledge, shown=clue_block[:CLUE_CHARS],
+                            memories=mem_hints[:3], told=parsed.get("told") or (),
+                            calls=tool_run.calls if tool_run is not None else None, topic=parsed.pop("topic", ""))
         parts = [f'{ln["speaker"]}: "{ln["text"]}"' for ln in parsed["lines"]]
         parsed["summary"] = f"At {location}, " + " | ".join(parts)
         parsed["source"] = "llm"
@@ -2218,7 +2234,7 @@ def generate_talk_dialogue(
         # 对方是玩家：只说发起方这一句，回话由玩家自己在对话框里打
         early = {
             "summary": f"{speaker_a} spoke to {speaker_b}",
-            "lines": [{"speaker": speaker_a, "text": msg}] if msg else [],
+            "lines": [utterance_meta.get("line") or {"speaker": speaker_a, "text": msg}] if msg else [],
             "source": "llm" if msg else "error",
             "player_message": "",
             "utterance_source": utterance_source,
@@ -2296,6 +2312,11 @@ def generate_talk_dialogue(
 
     result["player_message"] = msg
     result["utterance_source"] = utterance_source
+    opening = utterance_meta.get("line")
+    import sources
+
+    if opening and result.get("lines") and result["lines"][0].get("speaker") == speaker_a:
+        result["lines"][0].update({k: opening[k] for k in sources.LINE_KEYS if k in opening})
     if utterance_meta.get("trace_id"):
         result["utterance_trace_id"] = utterance_meta["trace_id"]
     if result.get("source") != "llm":
