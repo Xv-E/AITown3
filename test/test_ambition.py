@@ -101,6 +101,24 @@ def test_the_model_gets_one_more_try_and_is_told_why(star, answers):
     assert '"state":"locked"' not in answers.asked[-1]  # 没见过门：不提这种状态
 
 
+def test_an_answer_whose_meaning_is_clear_is_taken(star):
+    k, read = ambition.known(star, ME), {"of": ME, "state": "does", "value": "read", "args": ["LastLetter"]}
+    for said in ({"of": ME, "state": "reads", "value": "LastLetter"}, {"of": "LastLetter", "state": "read", "value": True},
+                 {"of": ME, "state": "does", "value": "read LastLetter"}, {"of": ME, "state": "read", "args": "LastLetter"}):
+        assert ambition.clean(said, k) == (read, "")
+
+
+def test_a_thing_with_nothing_left_on_it_is_not_asked_after(star, answers):
+    """在哪早知道、又没有没读过的：不去问「它在哪」；多写了这一步不要紧，目标本身是它才重想。"""
+    knowledge.learn(star, ME, {"LampBench": ("Quay", None)}, t=1.0)
+    more = {"of": ME, "state": "knows", "value": "LampBench"}
+    answers.said += [_plan(more, READ)]
+    assert [s["value"] for s in ambition.think(star, ME, "x")["stages"]] == ["LastLetter"] and len(answers.asked) == 1
+    answers.said += [_plan(READ, more), _plan(READ)]
+    assert [s["value"] for s in ambition.think(star, ME, "x")["stages"]] == ["LastLetter"]
+    assert "nothing more to find out from LampBench" in answers.asked[-1]
+
+
 def test_stages_go_on_the_list_one_after_another(star):
     stages = [READ, _at("StarRoom")]
     assert ambition.adopt(star, ME, {"want": "w", "why": "y", "stages": stages}, now=1.0)

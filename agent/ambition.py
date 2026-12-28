@@ -202,15 +202,16 @@ def _actions(me: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     from goal_terms import performable_actions
     from knowledge import unknown_actions
 
-    hidden = unknown_actions(me, get_content())
+    hidden = {*unknown_actions(me, get_content()), "work"}  # 上工归日程管；写进大目标只会拿来凑数，一干就是几个小时
     return {a["name"]: a for a in performable_actions() if a["name"] not in hidden}
 
 
 def _clean_action(raw: Dict[str, Any], k: Dict[str, Any]) -> Tuple[Optional[Stage], str]:
-    act = _actions(k["person"]).get(str(raw.get("value") or "").strip().lower())
+    name, *rest = str(raw.get("value") or "").split() or [""]  # 「accuse Lorn」写在一起的，跟清单上显示的一样
+    act = _actions(k["person"]).get(name.lower())
     if act is None:
         return None, f"{raw.get('value') or '?'} is not an action {k['me']} can do"
-    said = raw.get("args") or []
+    said = raw.get("args") or rest
     said = said if isinstance(said, list) else [said]
     if len(said) != len(act["args"]):
         return None, f"{act['name']} needs args: {', '.join(kind for _, kind in act['args']) or 'none'}"
@@ -251,9 +252,15 @@ def clean(raw: Any, k: Dict[str, Any]) -> Tuple[Optional[Stage], str]:
     of = people.get(said.lower()) or things.get(said.lower())
     if of is None:
         return None, f"{said} is not a known person or thing"
+    if state not in (AT, HAS, KNOWS, ASKS, DOES) and state not in ((k["things"].get(of) or {}).get("state") or {}):
+        verb = next((n for n in _actions(k.get("person") or {}) if state.lower() in (n.lower(), n.lower() + "s")), "")
+        if verb:  # 「Quill · read · 信」「信 · read · true」：意思就是去做这个动作
+            args = raw.get("args") or value
+            named = [x for x in (args if isinstance(args, list) else [args]) if str(x).strip().lower() in {**people, **things, **places}]
+            raw, of, state = {**raw, "value": verb, "args": named or ([of] if of != me else [])}, me, DOES
     person, low = of in people.values(), str(value or "").strip().lower()
     if state == ASKS:
-        about = str(raw.get("about") or "").strip().lower()
+        about = str(raw.get("about") or "").strip().lower().removeprefix("the ")
         whom, what = people.get(low), things.get(about) or places.get(about) or people.get(about)
         if of != me or whom is None or whom == me:
             return None, f"{me} can only ask someone they know"
@@ -340,6 +347,14 @@ def _nothing_more(world: Any, who: str, s: Stage) -> bool:
     except Exception as e:  # noqa: BLE001
         logger.debug("ambition action not checked: %s", e)
         return False
+
+
+def _nothing_left(s: Stage, k: Dict[str, Any]) -> str:
+    """想多知道一点的那样东西，在哪早知道、上面也没有没读过的：再打听只会问「它在哪」。怎么跟大模型说；不是这样就是 ""。"""
+    t = (k["things"].get(s["value"]) or {}) if s["state"] == KNOWS else {}
+    return "" if not (t.get("at") or t.get("holder")) or t.get("unread") else (
+        f"there is nothing more to find out from {s['value']} itself: use {ASKS} to hear what someone can tell about it, "
+        "or go for something else")
 
 
 def _in_the_way(world: Any, who: str, a: Dict[str, Any]) -> Dict[str, Any]:
@@ -510,17 +525,18 @@ def _prompt(world: Any, who: str, k: Dict[str, Any], why: str, wrong: List[str],
         "and how others have treated them. Something they merely know of "
         "is no reason to go after it, and other people's things are not theirs to take. "
         "\n"
-        "First put together everything they have learnt, not only the latest: what does it say about what they want or long for, whom or "
-        "what does it point to, and what is still missing? If it is enough to do the thing itself, that is the goal now: do it, do not go "
-        "on checking. If something is missing, go for that: what is not read yet and who has not been asked come before going "
-        "over the same things again.\n"
+        "First put together everything they have learnt, not only the latest. While something is still not read yet that could bear on what "
+        "they want, go and read that first. When nothing is left to read, decide from what they know: whoever or whatever several "
+        "separate facts point to, not a guess from a single one. "
+        "A trace someone left says more than what someone merely knows or has heard. Then do the thing itself, do not go on checking.\n"
         f"Give 1 to {MAX_STAGES} stages, in order. A stage is one state that should come true, written as "
         '{"of": WHO or THING, "state": STATE, "value": VALUE}. STATE is one of these and nothing else:\n'
         f'- at: {{"of":"{who}","state":"at","value":PLACE}}; also for a thing that should be somewhere\n'
         f'- has: {{"of":"{who}","state":"has","value":THING or KIND,"count":N}}'
         '. Bringing or giving a thing to someone ends with THEM having it: {"of":THAT PERSON,"state":"has","value":THING,"count":N}\n'
         f'- knows: {{"of":"{who}","state":"knows","value":THING, PLACE or PERSON}}: {who} finds out more about it, '
-        "or reads it, when it is marked \"not read yet\" (there is no state \"read\" or \"reads\")\n"
+        "or reads it, when it is marked \"not read yet\" (there is no state \"read\" or \"reads\"). "
+        "Not for a thing whose place is known and that has nothing unread\n"
         f'- asks: {{"of":"{who}","state":"asks","value":PERSON,"about":PERSON, THING or PLACE}}: {who} goes and asks PERSON what they '
         "know about it. For what only people can tell: what they saw, heard or did\n"
         + (f"- a state of a thing, with the value it should get. Only these exist: {'; '.join(states)}\n" if states else "") +
@@ -530,7 +546,11 @@ def _prompt(world: Any, who: str, k: Dict[str, Any], why: str, wrong: List[str],
         "The last stage is the goal itself. Fewer is better: leave out anything already true and anything the goal does not need.\n"
         "Copy names exactly from the lists above. What is not listed is not known to them: never use it.\n"
         + (f"Your last answer did not work: {'; '.join(wrong)}. Choose again.\n" if wrong else "")
-        + 'Answer with JSON only: {"adds_up": "what they have learnt put together, whom or what it points to, and what is still missing: two sentences", '
+        + (f"Still not read, so these can tell {who} something new: {', '.join(unread)}. If any of them bears on the goal, the first stages "
+           "are to read them, before anything else is decided.\n" if unread else
+           "Nothing they know of is left to read: go by what the facts already say.\n")
+        + 'Answer with JSON only: {"weighed": {NAME of each person or thing it could be: "in at most fifteen words, the facts that point to them and those against"}, '
+          '"adds_up": "one sentence: which has the most separate facts, and what is still missing", '
           '"goal": "one short sentence", "why": "one short sentence", "for": the PERSON a thing is to be '
           'brought or given to in the end, or null, "stages": [...]}')
 
@@ -566,29 +586,40 @@ def think(world: Any, who: str, why: str, *, engines: Any = None, memory: Any = 
         try:
             data = _parse_json(str(invoke_primary(
                 _prompt(world, who, k, why, wrong, past), system="You plan for a character in a simulated world. JSON only.",
-                max_tokens=500, timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30"))) or ""))
+                max_tokens=1200, timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30"))) or ""))
         except Exception as e:  # noqa: BLE001
             logger.debug("ambition: %s", e)
             return None
         raw = (data or {}).get("stages")
         wrong = [] if isinstance(raw, list) and raw else ["no stages"]
         stages: List[Stage] = []
-        ends = False  # 最后一个阶段就是目标本身：它不行，剩下的几步就不知道是为了什么
+        ends, idle = False, ""  # 最后一个阶段就是目标本身：它不行，剩下的几步就不知道是为了什么
         todo = [clean(r, k) for r in (raw if isinstance(raw, list) else [])[:MAX_STAGES]]
         handed = _delivered((data or {}).get("for"), todo[-1][0] if todo else None, k)
         for s, bad in [*todo, *([(handed, "")] if handed else [])]:
             ends = s is not None
             if s is None:
                 wrong.append(bad)
+                idle = ""
+                continue
+            idle = _nothing_left(s, k)
+            if idle:  # 多写的一步：不要它，别的照用；目标本身就是它，才要重想
+                ends = False
                 continue
             s = _had(world, who, s)
             if s not in stages and not met(world, who, s):
-                bad = _hopeless(world, who, s, engines)
+                # 前面几步会让他多知道一点的（去看、去问）：现在做不了的动作，到时候也许就能做了，轮到它时再看
+                later = s["state"] == DOES and any(
+                    x["state"] in (KNOWS, ASKS) or x["state"] == DOES and (k["things"].get((x["args"] or [""])[0]) or {}).get("unread")
+                    for x in stages)
+                bad = "" if later else _hopeless(world, who, s, engines)
                 if bad:
                     wrong.append(bad)
                     ends = False
                 else:
                     stages.append(s)
+        if idle:
+            wrong.append(idle)
         if not stages:
             wrong = wrong or ["every stage is already true"]
         elif all(text(s) in did for s in stages):

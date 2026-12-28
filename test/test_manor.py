@@ -334,3 +334,24 @@ def test_a_step_refused_on_the_spot_waits_for_something_new(manor):
     assert ambition._in_the_way(manor, ME, ambition.load(manor, ME))["missing"] == "You don't know the hour"
     _learn(manor, "FoundingHour")
     assert loop._resume_intent(state) is not None
+
+
+def test_a_later_step_waits_its_turn_only_behind_one_that_tells_something_new(manor, monkeypatch):
+    """「去看脚印，再指认」现在还指认不了也留着；「干活，再指认」补不上缺的，照旧退回并说为什么。"""
+    import json
+
+    import ambition
+    import llm_router
+
+    _learn(manor, "TheCase")
+    _put(manor, "Lorn", "Garden")
+    manor.run_query("MATCH (a:Person {name: $me}), (b:Person {name: 'Lorn'}) MERGE (a)-[:LAST_SAW {loc: 'Garden', t: 0.0}]->(b)", me=ME)
+    asked, said = [], []
+    monkeypatch.setattr(llm_router, "invoke_primary", lambda p, **_k: (asked.append(p), json.dumps({"goal": "g", "stages": said.pop(0)}))[1])
+    monkeypatch.setattr(ambition, "_hopeless", lambda _w, _me, s, _e: "not yet" if s["value"] == "accuse" else "")
+    accuse = {"of": ME, "state": "does", "value": "accuse", "args": ["Lorn"]}
+    read = {"of": ME, "state": "does", "value": "read", "args": ["CaseLetter"]}
+    said += [[{"of": ME, "state": "work"}, accuse], [read, accuse]]
+    got = ambition.think(manor, ME, "x")
+    assert [s["value"] for s in got["stages"]] == ["read", "accuse"]
+    assert "not yet" in asked[1]
