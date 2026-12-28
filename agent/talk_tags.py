@@ -794,17 +794,25 @@ def render(msgs: List[Msg], now: float, *, raw: bool = False) -> List[Dict[str, 
     return out
 
 
+def mentions(name: str, text: str, gloss: Dict[str, str]) -> bool:
+    """这段话里提到了 name（原名或译名）。"""
+    from knowledge import _mentions
+
+    local = gloss.get(name) or ""
+    return _mentions(text.lower(), name.lower()) or bool(local and local in text)
+
+
+def world_names(world: Any) -> List[str]:
+    """说话时不能弄错的名字：人、地方、搬不动的东西。"""
+    return [str(r["n"]) for r in world.run_query(
+        "MATCH (x) WHERE x:Person OR x:Location OR (x:Item AND x.portable = false) RETURN x.name AS n") or [] if r.get("n")]
+
+
 def _same_facts(plain: str, said: str, names: Iterable[str], gloss: Dict[str, str]) -> bool:
     """换了口吻的一句，提到的名字和数目跟原句一样：没漏、没多。"""
-    def has(name: str, text: str) -> bool:
-        from knowledge import _mentions
-
-        local = gloss.get(name) or ""
-        return _mentions(text.lower(), name.lower()) or bool(local and local in text)
-
     if sorted(re.findall(r"\d+", plain)) != sorted(re.findall(r"\d+", said)):
         return False
-    return all(has(n, plain) == has(n, said) for n in names)
+    return all(mentions(n, plain, gloss) == mentions(n, said, gloss) for n in names)
 
 
 def translate(world: Any, lines: List[Dict[str, str]]) -> List[Dict[str, str]]:
@@ -828,8 +836,7 @@ def translate(world: Any, lines: List[Dict[str, str]]) -> List[Dict[str, str]]:
         said = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])["lines"]
         if not isinstance(said, list) or len(said) != len(lines):
             return lines
-        names = [str(r["n"]) for r in world.run_query(
-            "MATCH (x) WHERE x:Person OR x:Location OR (x:Item AND x.portable = false) RETURN x.name AS n") or [] if r.get("n")]
+        names = world_names(world)
         gloss = game_lang.glossary()
         return [dict(ln, text=str(s).strip()) if str(s).strip() and _same_facts(ln["text"], str(s), names, gloss) else ln
                 for ln, s in zip(lines, said)]
@@ -842,8 +849,9 @@ def translate(world: Any, lines: List[Dict[str, str]]) -> List[Dict[str, str]]:
 
 def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, listener_speaks: bool = True,
              player_message: str = "", use_llm: bool = False, raw: bool = False,
-             history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
-    """同 dialogue_service.generate_talk_dialogue 的返回：只生成，不写世界。"""
+             history: Optional[List[Dict[str, str]]] = None, guided: bool = False, memory: Any = None) -> Dict[str, Any]:
+    """同 dialogue_service.generate_talk_dialogue 的返回：只生成，不写世界。
+    guided：标签是主要内容，大模型查了工具再用自己的话说（talk_agent.py）；不然只换说法（translate）。"""
     from combat import now as world_now
 
     now = float(loop.sim_time) if loop is not None else world_now(world)
@@ -857,17 +865,30 @@ def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, lis
         plans = {n: got for n in (a, b) if loop is not None and (got := loop.talk_plan(n)) is not None}
         msgs = compose(world, a, b, location, now=now, plans=plans, listener_speaks=listener_speaks)
     spoken = [m for m in msgs if not player_message or m["by"] != a]  # 玩家的话是他自己打的，不用替他说
-    lines = render(spoken, now, raw=raw)
+    lines, calls = render(spoken, now, raw=raw), []
     if use_llm:
         import game_lang
 
-        plain, lines = lines, translate(world, lines)
+        plain = lines
+        if guided:
+            import talk_agent
+
+            lines, calls = talk_agent.speak(world, plain, spoken, a, b, location, memory=memory, loop=loop, history=history,
+                                            player_message=player_message)
+        else:
+            lines = translate(world, lines)
         if game_lang.current() != "en":  # 没换成的那句：固定句式只有英文，摆标签（有译文）
             raw = True
             lines = [r if ln == p else ln for ln, p, r in zip(lines, plain, render(spoken, now, raw=True))]
     if player_message:
         lines = [{"speaker": a, "text": player_message}] + lines
+    aside = ""
+    if calls:
+        from npc_tools import aside_text
+
+        aside = aside_text(lines[-1]["speaker"], calls, partner=a if lines[-1]["speaker"] == b else b)
     return {"summary": f"{a} and {b} talked at {location}", "lines": lines, "source": SOURCE, "tags": msgs,
+            **({"tool_calls": calls} if calls else {}), **({"aside": aside} if aside else {}),
             "tags_t": now, "raw": raw, "player_message": player_message or next((x["text"] for x in lines if x["speaker"] == a), ""),
             "utterance_source": "provided" if player_message else SOURCE,
             # 有大模型听得懂回话时，跟玩家说的话才有下文

@@ -546,8 +546,7 @@ impl UiState {
             menu.add("Pause NPCs  [P]", Command::Ui(UiAction::Sim { mode: "rules" }));
         } else {
             menu.add("Run NPCs (rules)  [P]", Command::Ui(UiAction::Sim { mode: "rules" }));
-            menu.add("Run NPCs (rules, LLM words the lines)  [Ctrl+P]", Command::Ui(UiAction::Sim { mode: "voice" }));
-            menu.add("Run NPCs (LLM)  [Shift+P]", Command::Ui(UiAction::Sim { mode: "llm" }));
+            menu.add("Run NPCs (LLM)  [Shift+P]", Command::Ui(UiAction::Sim { mode: "voice" }));
         }
         menu.add("+1 hour  [T]", Command::Ui(UiAction::AdvanceTime));
         menu.add("Switch world", Command::Ui(UiAction::Worlds));
@@ -1439,8 +1438,7 @@ fn toggle_simulation(ui: &mut UiState, net: &NetBridge, mode: &'static str) {
     net.set_simulation(start, mode);
     ui.toast(match (start, mode) {
         (false, _) => "Pausing NPC simulation...",
-        (true, "llm") => "Starting NPC simulation (LLM decisions)...",
-        (true, "voice") => "Starting NPC simulation (rules decide, the LLM words the lines)...",
+        (true, "voice") => "Starting NPC simulation (the LLM sets goals and does the talking)...",
         _ => "Starting NPC simulation (rule-based)...",
     });
 }
@@ -1452,7 +1450,7 @@ fn global_keys(keys: &ButtonInput<KeyCode>, ui: &mut UiState, net: &mut NetBridg
     }
     if keys.just_pressed(KeyCode::KeyP) {
         let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-        toggle_simulation(ui, net, if shift { "llm" } else if ctrl { "voice" } else { "rules" });
+        toggle_simulation(ui, net, if shift || ctrl { "voice" } else { "rules" });
     }
     if keys.just_pressed(KeyCode::KeyT) {
         net.advance_time(if shift { 6.0 } else { 1.0 });

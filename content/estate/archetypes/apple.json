@@ -1,0 +1,11 @@
+{
+  "archetype": "apple",
+  "name": "Apple",
+  "item_kind": "apple",
+  "portable": true,
+  "value": 2,
+  "description": "A red apple.",
+  "props": {
+    "satiety": 10
+  }
+}

@@ -151,31 +151,6 @@ def test_only_who_is_on_the_case_can_accuse(manor):
     assert not ok and "investigating" in why
 
 
-def test_the_case_notes_hold_what_the_detective_found_and_nothing_else(manor):
-    from rulebook import context
-
-    before = "\n".join(context(manor, ME))
-    assert "Not questioned yet" in before and "HOW the killer got out" in before and "Passage" not in before
-    _learn(manor, "WindowLatched", "HowTheKillerLeft")
-    after = "\n".join(context(manor, ME))
-    assert "latched on the inside" in after and "Now WHO" in after
-    assert not [t for t in context(manor, "Pike") if "CASE NOTES" in t]
-
-
-def test_what_is_still_to_look_into_is_only_what_she_came_across(manor):
-    from inquiry import leads
-
-    _put(manor, ME, "Study")
-    _learn(manor, "TheCase")
-    manor.run_query("MATCH (p:Person {name: $n}), (l:Location {name: 'Study'}) MERGE (p)-[:VISITED]->(l)", n=ME)
-    steps = leads(manor, ME)
-    assert steps[0]["target_entity"] == "read"
-    assert steps[0]["args"][0] in {"Body", "BrokenBolt", "StudyWindow", "GutteredCandle", "StudyClock"}
-    assert "DustyFootprints" not in json.dumps(steps)
-    assert not [s for s in steps if s["target_entity"] == "accuse"], "nothing is concluded yet"
-    assert leads(manor, KILLER) == [], "no question on their mind"
-
-
 def test_accusing_someone_elsewhere_starts_with_the_walk(manor):
     from goal_feasibility import assess_goal
     from knowledge import observe
@@ -225,27 +200,6 @@ def test_what_lies_in_a_room_never_seen_is_no_hint(manor):
     assert "Passage" in seen.objects and "DustyFootprints" not in seen.objects
 
 
-def test_a_step_turned_down_waits_for_something_new(manor):
-    loop, state = _loop(manor, "voice")
-    step = ("interact", [ME, "StudyClock", "set"])
-    state.current_plan, state.plan_index = [step], 0
-    loop._note_refused(state)
-    assert loop._would_be_refused(state, [("move", [ME, "Hall", "Study"]), step])
-    _learn(manor, "FoundingHour")
-    assert not loop._would_be_refused(state, [step])
-
-
-def test_a_greeting_is_not_a_question(manor):
-    import asking
-
-    loop, _ = _loop(manor, "voice")
-    loop._note_asked(ME, "Barrow", tagged=True)
-    assert not _prop(manor, ME, "asked_people")
-    asking.set_topic(manor, ME, "Barrow", "the night of the murder", now=0.0, about="murder_night")
-    loop._note_asked(ME, "Barrow", tagged=True)
-    assert _prop(manor, ME, "asked_people") == ["Barrow"]
-
-
 def test_a_witness_asked_about_that_night_tells_what_they_know(manor):
     from talk_tags import answers
 
@@ -253,21 +207,130 @@ def test_a_witness_asked_about_that_night_tells_what_they_know(manor):
     assert [m["about"] for m in told] == ["VictorAsleep"]
 
 
-def test_she_acts_on_her_own_conclusion_and_not_twice_on_the_same_facts(manor):
-    import inquiry
+def test_in_voice_mode_what_the_model_said_is_what_was_told(manor, monkeypatch):
+    """voice 里大模型替证人答：说了什么算什么，不再由规则把他知道的全倒出来；没说上话的才照实告诉。"""
+    import asking
+    import leads
 
-    _learn(manor, "HowTheKillerLeft", "QuarrelAtTen")
-    inquiry.adopt(manor, ME, {"answer": "Victor", "because": ["QuarrelAtTen"], "sure": False, "why": "", "look_into": [],
-                              "facts": 2, "final": False}, now=0.0)
-    assert not [s for s in inquiry.leads(manor, ME) if s["target_entity"] == "accuse"], "only a suspicion"
-    inquiry.adopt(manor, ME, {"answer": "Victor", "because": ["QuarrelAtTen", "HowTheKillerLeft"], "sure": True, "why": "",
-                              "look_into": [], "facts": 2, "final": False}, now=0.0)
-    first = inquiry.leads(manor, ME)[0]
-    assert (first["target_entity"], first["args"]) == ("accuse", ["Victor"]), "right or wrong, it is hers"
-    place = manor.run_query("MATCH (:Person {name: 'Victor'})-[:LOCATED_AT]->(l) RETURN l.name AS l")[0]["l"]
-    ok, _, _ = _accuse(manor, "Victor")
-    inquiry.acted(manor, ME, "accuse", [ME, "Victor", place], ok, "It doesn't hold up")
-    _learn(manor, "LornsMotive", "PikeSawLorn")
-    assert not [s for s in inquiry.leads(manor, ME) if s["target_entity"] == "accuse"], "not before thinking again"
-    assert _accuse(manor, KILLER)[0] and not inquiry.question(manor, ME)[0], "the question is answered"
-    assert inquiry.leads(manor, ME) == [] and inquiry.due(manor, ME, now=9.0) == ""
+    told = []
+    monkeypatch.setattr(leads, "tell_all", lambda _w, speaker, *_a, **_k: told.append(speaker) or [])
+    loop, state = _loop(manor, "voice")
+    for lines, want in (([{"speaker": ME, "text": "What did you see?"}, {"speaker": "Clara", "text": "Nothing."}], []), ([], ["Clara"])):
+        asking.set_topic(manor, ME, "Clara", "the night of the murder", now=0.0, about="murder_night")
+        loop._after_talk(state, "Clara", lines)
+        assert told == want
+
+
+
+
+def test_a_goal_can_end_in_doing_something(manor):
+    import ambition
+    import todos
+
+    know = ambition.known(manor, ME)
+    know["people"] |= {"Victor"}
+    stage, why = ambition.clean({"of": ME, "state": "does", "value": "accuse", "args": ["victor"]}, know)
+    assert not why and ambition.text(stage) == "Quill · does · accuse Victor"
+    assert ambition.clean({"of": ME, "state": "does", "value": "accuse", "args": ["Nobody"]}, know)[0] is None
+    assert ambition.clean({"of": ME, "state": "does", "value": "accuse"}, know)[0] is None
+    assert ambition.clean({"of": ME, "state": "does", "value": "fly"}, know)[0] is None
+    assert ambition.clean({"of": "Victor", "state": "does", "value": "accuse", "args": [ME]}, know)[0] is None
+
+    ambition.adopt(manor, ME, {"want": "Name the murderer", "why": "", "stages": [stage]}, now=0.0)
+    goal = todos.load(manor, ME)[0]["goal"]
+    assert (goal["goal"], goal["target_entity"], goal["args"]) == ("Perform action", "accuse", ["Victor"])
+    assert ambition.advance(manor, ME, now=1.0) == "", "not done yet"
+    ambition.did(manor, ME, "accuse", [ME, "Clara", "Hall"], "no")
+    assert ambition.advance(manor, ME, now=1.0) == "", "that was someone else"
+    ambition.did(manor, ME, "accuse", [ME, "Victor", "Hall"], "It doesn't hold up")
+    assert ambition.advance(manor, ME, now=2.0).startswith("Goal reached")
+    assert "It doesn't hold up" in ambition._prompt(manor, ME, know, "", []), "she remembers how it went"
+
+
+def test_an_action_turned_down_is_thought_over_and_one_already_done_is_not_waited_for(manor):
+    import ambition
+    import intents
+    from registry import get_registry
+
+    accuse = {"of": ME, "state": "does", "value": "accuse", "args": ["Victor"]}
+    ambition.adopt(manor, ME, {"want": "w", "why": "", "stages": [accuse]}, now=0.0)
+    late = ambition.ASK_AGAIN + 1
+    assert ambition.due(manor, ME, now=late) == ""
+    intents.park(manor, ME, ambition.goal_of(manor, ME, accuse), missing="you can't say how the killer got out", now=1.0)
+    assert ambition.due(manor, ME, now=2.0) == "", "not over and over"
+    assert "how the killer got out" in ambition.due(manor, ME, now=late)
+
+    read = {"of": ME, "state": "does", "value": "read", "args": ["CaseLetter"]}
+    assert not ambition.met(manor, ME, read)
+    here = manor.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l) RETURN l.name AS l", n=ME)[0]["l"]
+    ok, why = get_registry().execute(manor, "read", c=ME, b="CaseLetter", l=here)
+    assert ok, why
+    assert ambition.met(manor, ME, read)
+
+
+def test_what_is_closely_linked_is_warmer_and_a_crowd_says_little(manor):
+    import leads
+
+    _learn(manor, "TheCase", "HowTheKillerLeft", "ClockOpensTheBookcase")
+    hot = leads.heat(manor, ME, ["Location:Passage"])
+    assert hot["Location:Passage"] == 1.0
+    assert hot["Item:Bookcase"] > hot["Item:StudyClock"] > 0, "the clock is linked through the bookcase"
+    assert hot["Location:Study"] > hot["Person:Clara"] > 0, "one of six in the same sentence"
+    assert "Item:DoctorsCoat" not in hot, "she never heard of it"
+    assert leads.heat(manor, ME, []) == {}
+
+
+def test_a_goal_can_be_to_ask_someone(manor):
+    import ambition
+    import todos
+
+    know = ambition.known(manor, ME)
+    know["people"] |= {"Clara"}
+    know["places"] |= {"Study"}
+    stage, why = ambition.clean({"of": ME, "state": "asks", "value": "clara", "about": "study"}, know)
+    assert not why and ambition.text(stage) == "Quill · asks · Clara about Study"
+    assert ambition.clean({"of": ME, "state": "asks", "value": "Clara", "about": "Moon"}, know)[0] is None
+    assert ambition.clean({"of": ME, "state": "asks", "value": ME, "about": "Study"}, know)[0] is None
+    assert ambition.clean({"of": "Clara", "state": "asks", "value": ME, "about": "Study"}, know)[0] is None
+
+    ambition.adopt(manor, ME, {"want": "Hear Clara out", "why": "", "stages": [stage]}, now=0.0)
+    goal = todos.load(manor, ME)[0]["goal"]
+    assert (goal["goal"], goal["target_entity"], goal["about"]) == ("Gain information", "Clara", "node:Study")
+    ambition.asked(manor, ME, "Clara", "node:Garden")
+    assert ambition.advance(manor, ME, now=1.0) == "", "that was about something else"
+    ambition.asked(manor, ME, "Clara", "node:Study")
+    assert ambition.advance(manor, ME, now=2.0).startswith("Goal reached")
+
+
+def test_with_nowhere_new_to_go_nobody_walks_back_and_forth(manor):
+    import profile_planner
+
+    manor.run_query("MATCH (p:Person {name: $n}), (l:Location) MERGE (p)-[:VISITED]->(l) MERGE (p)-[:KNOWS]->(l)", n=ME)
+    first = profile_planner._pick_explore(manor, ME, prefer_unvisited=True)["target_entity"]
+    _put(manor, ME, first)
+    assert profile_planner._pick_explore(manor, ME, prefer_unvisited=True)["target_entity"] == first
+
+
+def test_a_step_refused_on_the_spot_waits_for_something_new(manor):
+    """拨钟要先知道建馆的时刻：被挡回来以后不再一遍遍试，学到新的事才再试。"""
+    import ambition
+    from knowledge import know_places, observe
+
+    loop, state = _loop(manor, "voice")
+    _put(manor, ME, "Study")
+    _learn(manor, "ClockOpensTheBookcase")
+    observe(manor, ME, "Study", places=True)
+    know_places(manor, ME, ["Study", "Passage"])
+    door = {"of": "Bookcase", "state": "locked", "value": False}
+    ambition.adopt(manor, ME, {"want": "Open it", "why": "", "stages": [door]}, now=0.0)
+    res = loop._resume_intent(state)
+    assert res and [s[1][1] for s in res.plan] == ["StudyClock"]
+    state.last_goal, state.current_plan, state.false_starts = dict(res.goal_data), list(res.plan), 9
+    from game_loop import _goal_key
+
+    state.false_start_of = _goal_key(state.last_goal)
+    loop._failure_replan(state, reason="You don't know the hour")
+    assert loop._resume_intent(state) is None
+    assert ambition._in_the_way(manor, ME, ambition.load(manor, ME))["missing"] == "You don't know the hour"
+    _learn(manor, "FoundingHour")
+    assert loop._resume_intent(state) is not None

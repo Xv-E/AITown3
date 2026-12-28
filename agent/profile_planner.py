@@ -84,6 +84,16 @@ def _known_only(world: "Neo4jWorld", character: str, items: List[str]) -> List[s
     return [i for i in items if k.omniscient or (k.items.get(i) or (None, None))[0]]
 
 
+def _heat(world: "Neo4jWorld", character: str) -> Dict[str, float]:
+    """她知道的东西跟她眼下要弄清的那样东西多近（ambition.heat）。"""
+    import ambition
+
+    try:
+        return ambition.heat(world, character)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool) -> Optional[Dict[str, Any]]:
     from knowledge import load_knowledge
 
@@ -112,10 +122,14 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
             todo += new
         locations = [loc for loc in locations if loc in near]
         unvisited = [loc for loc in unvisited if loc in near]
-    pool = unvisited if prefer_unvisited and unvisited else [loc for loc in locations if loc != cur]
-    if not pool:
+    hot = _heat(world, character)
+    if prefer_unvisited and unvisited:
+        goal, pool = "Explore unknown location", sorted(unvisited, key=lambda x: -hot.get(f"Location:{x}", 0.0))
+    elif locations:  # 都去过了：轮着逛，六个钟头换一处；已经在那儿就待着，不来回走
+        ranked = sorted(locations, key=lambda x: -hot.get(f"Location:{x}", 0.0))
+        goal, pool = "Go to location", [ranked[int(k.now // SEEN_LATELY) % len(ranked)]]
+    else:
         return None
-    goal = "Explore unknown location" if prefer_unvisited and unvisited else "Go to location"
     return {
         "goal": goal,
         "target_entity": pool[0],
@@ -134,11 +148,13 @@ def _pick_social(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]
     rows = world.run_query(
         "MATCH (:Person {name: $me})-[s:LAST_SAW]->(p:Person) WHERE coalesce(s.loc, '') <> '' AND s.t <= $t "
         "AND NOT coalesce(p.is_player, false) AND NOT EXISTS { (:Person {name: $me})-[:LOCATED_AT]->(:Location {name: s.loc}) } "
-        "RETURN p.name AS n ORDER BY s.t, n LIMIT 1",
+        "AND NOT EXISTS { MATCH (:Person {name: $me})-[r:REGARD]->(p) WHERE r.last_at > $t } "  # 刚打过交道的
+        "RETURN p.name AS n ORDER BY s.t, n",
         me=character, t=load_knowledge(world, character).now - SEEN_LATELY)
     if not rows:
         return None
-    who = rows[0]["n"]
+    hot = _heat(world, character)
+    who = max((r["n"] for r in rows), key=lambda n: hot.get(f"Person:{n}", 0.0))  # 一样热的，最久没见的先
     return {
         "goal": "Gain information",
         "target_entity": who,
@@ -303,6 +319,7 @@ def profile_aware_pick_goal(world: "Neo4jWorld", agent: "AgentProfile") -> Dict[
     unlock_first = _pick_unlock(world, agent.name) if "unlock" in kinds else None
     if unlock_first:
         return unlock_first
+    stroll = None
     for kind in kinds:
         if kind == "unlock":
             continue
@@ -310,8 +327,12 @@ def profile_aware_pick_goal(world: "Neo4jWorld", agent: "AgentProfile") -> Dict[
         if picker is None:
             continue
         result = picker(world, agent.name)
-        if result:
+        if result and kind == "explore" and result["goal"] == "Go to location":
+            stroll = result  # 没有新地方了，只是走走：先看有没有别的事
+        elif result:
             return result
+    if stroll:
+        return stroll
 
     return {  # 没有合性子的事：待在原地
         "goal": "Go to location",

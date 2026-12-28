@@ -150,7 +150,7 @@ impl NetBridge {
         self.send(NetRequestKind::ChatEnd { player: player.to_string(), npc: npc.to_string() });
     }
 
-    /// `mode`: who decides for the NPCs: "rules", "voice" (rules, the LLM words the lines) or "llm".
+    /// `mode`: who decides for the NPCs: "rules" or "voice" (the LLM sets goals and does the talking, rules take the steps).
     pub fn set_simulation(&self, running: bool, mode: &'static str) {
         self.send(NetRequestKind::SetSimulation { running, mode });
     }

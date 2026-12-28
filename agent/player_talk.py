@@ -1,8 +1,8 @@
-"""玩家打的字 → 标签（规则 + 大模型说话这一档，decision_mode.VOICE）。
+"""玩家打的字 → 标签（标签定内容、大模型来说时，decision_mode.BY_TAGS）。
 
 大模型只做翻译：玩家这句话是在问、要、告诉，还是答应 / 不要，说的是哪几样东西（understand）。
 东西得是世界里真有的，对不上的丢掉。怎么答由规则定（reply → talk_tags.answers / decide），
-再由 talk_tags.translate 说成人话。不闲聊：没有事的话只打个招呼，或者说没听懂。
+再由 talk_tags.translate 说成人话。没有事的话（打招呼、没听懂）不带内容：voice 里由大模型自然地接一句，别的只打个招呼。
 
 要花钱的不当场成交：先报价（offer），玩家说好才算。悬着的那件事记在 NPC 身上（player_offer），
 NPC 来托玩家办的事也记在那里，等玩家回话。
@@ -39,6 +39,9 @@ def _names(world: Any) -> Dict[str, str]:
     out = {str(r["n"]).lower(): leads.node(r["n"]) for r in rows if r.get("n")}
     kinds = {str(v) for r in rows for v in (r.get("a"), r.get("k")) if v}
     kinds |= {str(r["m"]) for r in world.run_query("MATCH (r:Recipe) RETURN r.makes AS m") or [] if r.get("m")}
+    # 知识说的是哪一类事（murder_night）：只给类别，不给知识的名字
+    kinds |= {str(r["k"]) for r in world.run_query(
+        "MATCH (f:Fact) UNWIND coalesce(f.kinds, []) AS k RETURN DISTINCT k ORDER BY k") or [] if r.get("k")}
     for k in sorted(kinds):
         out.setdefault(k.lower(), leads.canon(k))
     return dict(list(out.items())[:MAX_NAMES])
@@ -60,7 +63,7 @@ def understand(world: Any, player: str, npc: str, text: str,
     prompt = (
         f"{player} is talking to {npc}. Turn what {player} just said into a list of acts.\n"
         "Acts:\n"
-        '- {"act":"ask","about":NAME}: asks where NAME is, how to get, make or get past it, or what is known of it\n'
+        '- {"act":"ask","about":NAME}: asks where NAME is, how to get, make or get past it, or what is known of it (NAME may also be an event or a subject)\n'
         f'- {{"act":"get","about":NAME}}: wants {npc} to sell, give or fetch NAME for {player}\n'
         f'- {{"act":"unlock","about":NAME}}: wants {npc} to go and open the locked NAME\n'
         '- {"act":"tell","about":NAME,"place":NAME} or {"act":"tell","about":NAME,"person":NAME}: '

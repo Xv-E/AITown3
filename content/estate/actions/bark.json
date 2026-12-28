@@ -1,0 +1,27 @@
+{
+  "name": "bark",
+  "description": "Bark like a dog, on order",
+  "duration": 0.3,
+  "talk": true,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    }
+  ],
+  "effects": [],
+  "narrative": "@c barks like a dog. Woof!"
+}

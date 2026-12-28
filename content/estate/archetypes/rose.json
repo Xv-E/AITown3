@@ -1,0 +1,8 @@
+{
+  "archetype": "rose",
+  "name": "Rose",
+  "item_kind": "rose",
+  "portable": true,
+  "value": 3,
+  "description": "A dark red rose, thorns and all."
+}

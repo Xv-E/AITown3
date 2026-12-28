@@ -1,0 +1,56 @@
+{
+  "name": "Bram",
+  "located_at": "Smithy",
+  "brain": "routine",
+  "personality": "gruff, honest, soft-hearted underneath",
+  "background": "The village blacksmith. Made the lock on the estate's vault and is still proud of it. Drinks a cup at the market after work.",
+  "speech_style": "short, gruff sentences",
+  "mood": "content",
+  "routine": [
+    {
+      "start": 8,
+      "end": 18,
+      "location": "Smithy",
+      "activity": "work the forge"
+    },
+    {
+      "start": 18,
+      "end": 21,
+      "location": "Village",
+      "activity": "rest after work",
+      "social": true
+    },
+    {
+      "start": 22,
+      "end": 7,
+      "location": "Smithy",
+      "action": "sleep"
+    }
+  ],
+  "knows": {
+    "places": [
+      "Courtyard",
+      "GreatHall",
+      "DiningRoom",
+      "Kitchen",
+      "Cellar",
+      "Library",
+      "Study",
+      "MasterBedroom",
+      "MaidRoom",
+      "Attic",
+      "RoseGarden",
+      "Greenhouse",
+      "Orchard",
+      "Stables",
+      "Lake",
+      "Woods",
+      "Village",
+      "Smithy"
+    ]
+  },
+  "props": {
+    "work": "blacksmith"
+  },
+  "coins": 25
+}

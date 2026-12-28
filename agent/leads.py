@@ -767,6 +767,11 @@ def links(world: Any, me: str, kinds: Iterable[str]) -> List[Dict[str, Any]]:
         if r["rel"] == "works":
             place = ("where", places[r["kind"]])
             put(("who", r["n"]), "near", WORKS * total(place), max(ways[place].values())[1])
+    friends = {node(n): (total((what, n)), max(ways[(what, n)].values())[1]) for (what, n) in ways if what == "who"}
+    for r in read(world, me, friends) if friends else []:  # 跟这些人亲近的：渔夫的好朋友多半也知道点鱼的事
+        if r["rel"] == "close" and r["n"] not in themselves:
+            hot, kind = friends[r["kind"]]
+            put(("who", r["n"]), "friend", CLOSE * hot, kind)
     info = {(r["what"], r["n"]): r for r in _rows(world, """
         MATCH (me:Person {name: $me})
         MATCH (x:Person) WHERE x.name IN $who AND x.name <> $me AND coalesce(x.hp, 1) >= 1
@@ -905,7 +910,8 @@ def why(x: Dict[str, Any]) -> str:
             "told": f"said to have to do with {kind}",
             "owns": f"owns {kind}", "skill": f"can make {kind}", "knows": f"knows about {kind}",
             "fact": f"goes with {kind}, from what you know", "tag": f"a place for {kind}",
-            "works": f"works at {kind}", "near": f"works where there is {kind}"}.get(str(x.get("rel") or ""), "")
+            "works": f"works at {kind}", "near": f"works where there is {kind}",
+            "friend": f"close to someone who has to do with {kind}"}.get(str(x.get("rel") or ""), "")
 
 
 def gaps(world: Any, me: str, kinds: Iterable[str], *, now: float = 0.0) -> List[Dict[str, Any]]:
@@ -1203,3 +1209,70 @@ def tell_all(world: Any, speaker: str, listener: str, kind: str, *, t: float = 0
     return pass_on(world, speaker, listener, [
         {"about": tip_about(x, kind), **({"who": x["who"]} if "who" in x else {"where": x["where"]})}
         for x in answers(world, speaker, [kind], asker=listener)], t=t)
+
+
+HEAT_STEP, HEAT_LAYERS = 0.5, 3  # 隔一层打几折；最多走几层
+
+
+def seeds(world: Any, texts: Iterable[Any]) -> List[str]:
+    """几段话（她想要什么、眼下的目标）里提到的节点和类别：heat 从这些出发。"""
+    said_ = " ".join(str(x) for x in texts if x)
+    return [*mentions(world, said_), *(f"kind:{canon(k)}" for k in kinds_in(said_))] if said_.strip() else []
+
+
+def heat(world: Any, me: str, start: Iterable[str]) -> Dict[str, float]:
+    """她知道的东西跟 start 关系多近，间接的也算：{"Person:Bo" | "Item:Rod" | "Location:Market" | "Fact:X" | "kind:fish": 0–1}。
+    同一件事里提到的、东西和它在的地方、人和上次见到他的地方、东西和它那一类，都算挨着；她记着的联系（EXPECTS：谁会弄、
+    卖、懂这个，在哪干活，跟谁亲近）也算：要了解鱼，鱼竿、渔夫都热，渔夫的好朋友也有一点。每隔一层打折，几条路都通到的叠加。
+    一件事提到的越多，传过去的越少（"那晚在场的有六个人"说明不了谁更有关）。只走她知道的，用的时候算，不存。"""
+    start = [x for x in start if x]
+    if not start:
+        return {}
+    groups: List[Tuple[str, List[str]]] = []
+    for r in _rows(world, "MATCH (:Person {name: $me})-[:KNOWS]->(f:Fact) RETURN f.name AS n, f.mentions AS m, f.kinds AS k "
+                          "ORDER BY n", me=me):
+        groups.append((f"Fact:{r['n']}", [*(r["m"] or []), *(f"kind:{canon(k)}" for k in r["k"] or [])]))
+    for r in _rows(world, "MATCH (:Person {name: $me})-[b:KNOWS]->(i:Item) RETURN i.name AS n, b.loc AS l, b.holder AS h, "
+                          "i.item_kind AS k ORDER BY n", me=me):
+        item = f"Item:{r['n']}"
+        groups += [("", [item, x]) for x in (r["l"] and f"Location:{r['l']}", r["h"] and f"Person:{r['h']}",
+                                             r["k"] and f"kind:{canon(r['k'])}") if x]
+    for r in _rows(world, "MATCH (:Person {name: $me})-[s:LAST_SAW]->(p:Person) WHERE coalesce(s.loc, '') <> '' "
+                          "RETURN p.name AS n, s.loc AS l ORDER BY n", me=me):
+        groups.append(("", [f"Person:{r['n']}", f"Location:{r['l']}"]))
+    near: Dict[str, List[Tuple[str, float]]] = {}
+    for _, group in groups:
+        group = [x for x in dict.fromkeys(group) if x != f"Person:{me}"]
+        w = HEAT_STEP / max(1, len(group) - 1) ** 0.5
+        for a in group:
+            near.setdefault(a, []).extend((b, w) for b in group if b != a)
+    for r in _rows(world, "MATCH ()-[e:EXPECTS]->(x) WHERE e.who = $me AND NOT e.rel IN ['fact', 'asked'] "  # fact：上面算过了
+                          "OPTIONAL MATCH (y) WHERE e.kind STARTS WITH $node AND y.name = substring(e.kind, size($node)) "
+                          "AND (y:Person OR y:Location OR y:Item OR y:Fact) "
+                          "WITH e, x, head(collect(y)) AS y "
+                          "RETURN x.name AS n, x:Person AS person, e.kind AS kind, e.strength * e.conf AS w, y.name AS y, "
+                          "CASE WHEN y:Person THEN 'Person' WHEN y:Location THEN 'Location' WHEN y:Item THEN 'Item' ELSE 'Fact' END AS label "
+                          "ORDER BY n, kind", me=me, node=NODE):
+        if is_node(r["kind"]) and not r["y"]:
+            continue
+        a, b = f"{'Person' if r['person'] else 'Location'}:{r['n']}", f"{r['label']}:{r['y']}" if r["y"] else f"kind:{canon(r['kind'])}"
+        if a != b and f"Person:{me}" not in (a, b):
+            near.setdefault(a, []).append((b, float(r["w"] or 0)))
+            near.setdefault(b, []).append((a, float(r["w"] or 0)))
+    out = {x: 1.0 for x in start}
+    for k, w in related([x[5:] for x in start if x.startswith("kind:")], _content()).items():
+        out.setdefault(f"kind:{k}", w)
+    ring = dict(out)
+    for _ in range(HEAT_LAYERS):
+        cold: Dict[str, float] = {}
+        for a, h in ring.items():
+            kin = related([a[5:]], _content()).items() if a.startswith("kind:") else ()
+            for b, w in [*near.get(a, []), *((f"kind:{k}", w) for k, w in kin)]:
+                if b not in out:
+                    cold[b] = cold.get(b, 1.0) * (1.0 - h * w)
+        ring = {b: 1.0 - c for b, c in cold.items()}
+        out.update(ring)
+    for fact, group in groups:
+        if fact:  # 一件事有多热：看它提到的里最热的那个，跟出发点直接有关的在前
+            out[fact] = max([out.get(x, 0.0) for x in group] or [0.0])
+    return out

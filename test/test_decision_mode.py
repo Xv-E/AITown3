@@ -1,4 +1,4 @@
-"""谁拿主意：一个开关，三档，跑着也能换（agent/decision_mode.py）。"""
+"""谁拿主意：一个开关，两档，跑着也能换（agent/decision_mode.py）。"""
 
 import pytest
 
@@ -11,15 +11,15 @@ def _no_env(monkeypatch):
 
 
 def test_the_way_people_talk_follows_who_decides(monkeypatch):
-    assert [dm.talk_style(m) for m in dm.MODES] == ["tags", "reworded", "free"]
+    assert [dm.talk_style(m) for m in dm.MODES] == ["tags", "guided"]
     monkeypatch.setenv("AITOWN3_FREE_TALK", "0")
-    assert [dm.talk_style(m) for m in dm.MODES] == ["tags", "reworded", "reworded"]
+    assert [dm.talk_style(m) for m in dm.MODES] == ["tags", "reworded"]
     monkeypatch.setenv("AITOWN3_FREE_TALK", "1")
     assert {dm.talk_style(m) for m in dm.MODES} == {"free"}
 
 
 def test_a_request_names_the_mode_or_uses_the_old_flag():
-    assert dm.parse("", use_llm=True) == "llm" and dm.parse(None) == "rules" and dm.parse("Voice") == "voice"
+    assert dm.parse("", use_llm=True) == dm.parse("llm") == "voice" and dm.parse(None) == "rules" and dm.parse("Voice") == "voice"
     with pytest.raises(ValueError):
         dm.parse("magic")
 
@@ -28,9 +28,9 @@ def test_the_loop_can_be_switched_while_it_runs():
     from game_loop import GameLoop
 
     loop = GameLoop.__new__(GameLoop)
-    for mode, by_rules, triggers in (("rules", True, False), ("llm", False, True), ("voice", True, False)):
-        loop.mode = mode
-        assert (loop.mode, loop.force_mock, loop.trigger_driven) == (mode, by_rules, triggers)
+    for said, mode in (("rules", "rules"), ("voice", "voice"), ("rules", "rules"), ("llm", "voice")):  # llm：旧名字
+        loop.mode = said
+        assert (loop.mode, loop.force_mock, loop.trigger_driven) == (mode, True, False)
 
 
 @pytest.mark.parametrize("mode, by_tags, reworded", [("rules", True, False), ("voice", True, True), ("llm", False, False)])

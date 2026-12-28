@@ -1,0 +1,27 @@
+{
+  "name": "sing",
+  "description": "Sing a song",
+  "duration": 1.0,
+  "talk": true,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    }
+  ],
+  "effects": [],
+  "narrative": "@c sings a song."
+}

@@ -62,11 +62,11 @@ def _view(todo: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _kept(goal: Dict[str, Any]) -> bool:
-    """值不值得记：随便找人聊不算，有话要说才记（顺着线索去打听的是别的事的一步，也不记）；没写对象的目标（"Use item" 没说用什么）不是缺线索，是本来就办不了。"""
+    """值不值得记：随便找人聊不算，有话要说才记（顺着线索去打听的是别的事的一步，也不记；大目标里定的要记）；没写对象的目标（"Use item" 没说用什么）不是缺线索，是本来就办不了。"""
     from goal_terms import missing_target
 
     if goal.get("goal") == "Gain information" and goal.get("target_entity") and goal.get("topic"):
-        return not goal.get("about") and goal.get("source") != "story"
+        return goal.get("source") == "ambition" or (not goal.get("about") and goal.get("source") != "story")
     return str(goal.get("goal") or "") not in SKIP_GOALS and not missing_target(goal)
 
 

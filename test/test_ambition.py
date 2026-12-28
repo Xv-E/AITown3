@@ -81,7 +81,7 @@ def test_a_state_takes_only_a_value_of_its_kind():
     assert ambition.clean({"of": "Gate", "state": "has", "value": "Lia"}, {**k, "people": {"Lia"}})[0]["of"] == "Lia"  # 说反了
     lia = ambition.clean({"of": "lia", "state": "has", "value": "bread", "count": 2}, k)[0]  # 别人的状态也写得出
     assert ambition.text(lia) == "Lia · has · bread × 2"
-    assert ambition.goal_of(None, ME, lia)["conditions"] == [{"op": "has_item", "person": "Lia", "item": "kind:bread"}]
+    assert ambition.goal_of(None, ME, lia)["conditions"] == [{"op": "has_item", "person": "Lia", "item": "kind:bread", "count": 2}]
     assert ambition.clean({"of": "Lia", "state": "at", "value": "Quay"}, k)[0] is None  # 去哪由她自己定
 
 
@@ -91,10 +91,12 @@ def test_the_model_gets_one_more_try_and_is_told_why(star, answers):
     assert [{**x, "had": 0} for x in got["stages"]] == [{**READ, "had": 0}]
     assert "StarRoom is not a known place" in answers.asked[1]
     assert "StarRoom" not in answers.asked[0].split("Places they know")[1]  # 他不知道的不给它看
-    answers.said += [_plan(_at("Moon"))] * 2
+    answers.said += [_plan(_at("Moon"))] * 3
     assert ambition.think(star, ME, "x") is None
     assert ambition.think(star, ME, "x") is None  # 答非所问
-    answers.said += [_plan(READ, {"of": "LastLetter", "state": "locked", "value": False})] * 2
+    answers.said += [_plan(READ, {"of": "LastLetter", "state": "locked", "value": False})] * 3
+    assert ambition.think(star, ME, "x") is None  # 最后一条就是目标本身，它不成立就不要了
+    answers.said += [_plan({"of": "LastLetter", "state": "locked", "value": False}, READ)] * 3
     assert [s["state"] for s in ambition.think(star, ME, "x")["stages"]] == ["knows"]  # 改过还写错的那条去掉，别的照用
     assert '"state":"locked"' not in answers.asked[-1]  # 没见过门：不提这种状态
 
@@ -204,3 +206,92 @@ def test_it_can_be_turned_off_or_kept_to_some(monkeypatch):
     for env, nora, bram in (("", True, True), ("0", False, False), ("Nora", True, False)):
         monkeypatch.setenv("AITOWN3_AMBITION", env)
         assert (ambition.enabled("Nora"), ambition.enabled("Bram")) == (nora, bram)
+
+
+class Remembers:
+    """假记忆：list 从旧到新，search 只按类别挑。"""
+
+    def __init__(self, *rows):
+        self.rows = [{"text": x, "metadata": {"type": kind, "t": float(i)}} for i, (kind, x) in enumerate(rows)]
+
+    def list(self, _who):
+        return self.rows
+
+    def search(self, _who, _query, top_k=5, where=None):
+        return [{**r, "distance": 0.1} for r in self.rows if r["metadata"]["type"] == (where or {}).get("type")][:top_k]
+
+
+def test_what_they_have_been_through_is_weighed_too(star, answers):
+    import dossier
+
+    dossier.seed(star, ME, "Milo", summary="Milo cheated me over a lamp")
+    mem = Remembers(("dialogue", "Milo told you: the lamp is worthless"), ("action", "move(Nora, Inn, Quay) -> ok"),
+                    *[("observation", f"The sea was rough, night {i}") for i in range(30)])
+    answers.said.append(_plan(READ))
+    assert ambition.think(star, ME, "There is no goal yet.", memory=mem)["stages"]
+    prompt = answers.asked[0]
+    assert "the lamp is worthless" in prompt and "Milo cheated me over a lamp" in prompt
+    assert "move(Nora" not in prompt, "walking about is no experience"
+    assert prompt.count("The sea was rough") < ambition.MEMORIES
+
+
+def test_a_memory_that_fails_does_not_stop_the_thinking(star, answers):
+    answers.said.append(_plan(READ))
+    assert ambition.think(star, ME, "x", memory=object())["stages"]
+
+
+def test_what_people_spoke_of_can_be_wanted(world, answers):
+    from director import build_from_blueprint, load_world
+
+    build_from_blueprint(world, load_world("riverbend"), clear=True)
+    bread = _plan({"of": "Lia", "state": "has", "value": "bread", "count": 2})
+    answers.said += [bread] * 3
+    assert "bread" not in ambition.known(world, "Kai")["kinds"] and ambition.think(world, "Kai", "x") is None
+    answers.said += [bread] * 3
+    got = ambition.think(world, "Kai", "x", memory=Remembers(("promise", "I promised Lia two loaves of bread")))
+    assert [ambition.text(s) for s in got["stages"]] == ["Lia · has · bread × 2"]
+
+
+def _riverbend(world):
+    from director import build_from_blueprint, load_world
+
+    build_from_blueprint(world, load_world("riverbend"), clear=True)
+    world.run_query("UNWIND range(1, 2) AS i MATCH (p:Person {name: 'Kai'}) "
+                    "CREATE (p)-[:HAS_ITEM]->(:Item {name: 'KaisLoaf' + i, item_kind: 'food', archetype: 'bread', portable: true})")
+
+
+def test_a_thing_meant_for_someone_ends_in_their_hands(world, answers):
+    _riverbend(world)
+    mine = {**_plan({"of": "Kai", "state": "has", "value": "bread", "count": 2}), "for": "lia"}
+    answers.said.append(mine)
+    mem = Remembers(("promise", "I promised Lia two loaves of bread"))
+    got = ambition.think(world, "Kai", "x", memory=mem)
+    assert [ambition.text(s) for s in got["stages"]] == ["Lia · has · bread × 2"], "he has it already: handing over is what is left"
+    answers.said += [{**mine, "for": who} for who in ("nobody I know", None, None)]
+    assert ambition.think(world, "Kai", "x", memory=mem) is None
+
+
+def test_the_rules_carry_it_over_and_it_counts_only_when_they_have_it(world, monkeypatch):
+    from agent_profile import AgentProfile
+    from game_loop import GameLoop
+
+    _riverbend(world)
+    monkeypatch.setenv("AITOWN3_AMBITION", "0")  # 大模型不插手：只看规则送不送得到
+    world.run_query("MATCH (p:Person {name: 'Lia'}) SET p.brain = 'routine'")
+    end = {"of": "Lia", "state": "has", "value": "kind:bread", "count": 2}
+    ambition.adopt(world, "Kai", {"want": "Bring Lia bread", "why": "", "stages": [end]}, now=0.0)
+    assert not ambition.load(world, "Kai").get("done")
+    loop = GameLoop(world, verbose=False, plan_workers=1)
+    loop.mode = "rules"
+    for n in ("Kai", "Lia"):
+        loop.add_agent(AgentProfile.from_world(world, n), force_mock=True)
+    count = "MATCH (:Person {name: 'Lia'})-[:HAS_ITEM]->(i:Item) WHERE i.name STARTS WITH 'KaisLoaf' RETURN count(i) AS n"
+    said = ""
+    for _ in range(400):
+        loop.tick(0.5)
+        had = world.run_query(count)[0]["n"]
+        said = ambition.advance(world, "Kai", now=loop.sim_time)
+        assert not said or had == 2, "not before she has both"
+        if said:
+            break
+    assert said == "Goal reached: Bring Lia bread", [h["text"] for h in loop.get_agent_state("Kai").history][-15:]

@@ -1,0 +1,25 @@
+{
+  "archetype": "tea_bush",
+  "name": "TeaBush",
+  "item_kind": "tea_bush",
+  "portable": false,
+  "value": 0,
+  "description": "Tea bushes, kept warm under glass.",
+  "script": {
+    "lore": "Tea bushes, kept warm under glass.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 4
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.02,
+        "max": 4
+      }
+    ]
+  }
+}

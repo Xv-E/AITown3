@@ -100,7 +100,7 @@ def test_when_rules_decide_what_the_model_calls_someone_is_only_for_show(town, m
     assert talk_tags.confides(town, "Ada", "Bo", secret)
 
 
-@pytest.mark.parametrize("mode, want", [("rules", (False, True)), ("voice", (True, False)), ("llm", (True, True))])
+@pytest.mark.parametrize("mode, want", [("rules", (False, True)), ("voice", (True, False)), ("llm", (True, False))])  # llm：voice 的旧名字
 def test_who_writes_the_notes_in_each_mode(monkeypatch, mode, want):
     from game_loop import GameLoop
 

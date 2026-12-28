@@ -1,0 +1,54 @@
+{
+  "name": "clean",
+  "description": "Dust, scrub or polish something here until it shines",
+  "duration": 1.0,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "i",
+      "type": "Item",
+      "source": ""
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "any",
+      "of": [
+        {
+          "op": "item_at",
+          "entity": "@i",
+          "location": "@l"
+        },
+        {
+          "op": "has_item",
+          "person": "@c",
+          "item": "@i"
+        }
+      ],
+      "message": "@i is not here"
+    }
+  ],
+  "effects": [
+    {
+      "op": "set_prop",
+      "entity": "@i",
+      "prop": "dusty",
+      "value": false
+    }
+  ],
+  "narrative": "@c cleans @i until it shines."
+}

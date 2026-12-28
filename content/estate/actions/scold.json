@@ -1,0 +1,48 @@
+{
+  "name": "scold",
+  "description": "Scold your servant harshly",
+  "duration": 0.3,
+  "planning": false,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "p",
+      "type": "Person",
+      "source": "people_here"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "neq",
+      "a": "@c",
+      "b": "@p"
+    },
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "person_at",
+      "person": "@p",
+      "location": "@l",
+      "message": "@p is not here"
+    },
+    {
+      "op": "holds",
+      "goal": "serves(@p, @c)",
+      "message": "@p does not serve you"
+    }
+  ],
+  "effects": [],
+  "narrative": "@c scolds @p harshly."
+}

@@ -173,9 +173,39 @@ def _record_solve_trace(
 
 # 同一份 domain+problem 的求解结果（规划器是确定性的）。一次决策里可行性检查常把
 # 同一个问题解好几遍，每遍都要起一个 ENHSP/JVM 子进程（1–3 秒）
-_UP_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_UP_CACHE: "OrderedDict[str, Tuple[Dict[str, Any], Optional[float]]]" = OrderedDict()
 _UP_CACHE_MAX = 256
 _up_cache_lock = threading.Lock()
+NO_PLAN = "no plan found"  # 规划器说清楚了：这题无解。别的报错都是没解成（引擎崩了、内存不够……），不等于无解
+_ERROR_KEEP_SEC = 10.0  # 没解成的只记这么久（免得同一拍里反复起引擎），之后同一题再试
+
+
+def _recall(key: str) -> Optional[Dict[str, Any]]:
+    with _up_cache_lock:
+        hit = _UP_CACHE.get(key)
+        if hit is None:
+            return None
+        result, until = hit
+        if until is not None and time.monotonic() >= until:
+            del _UP_CACHE[key]
+            return None
+        _UP_CACHE.move_to_end(key)
+        return copy.deepcopy(result)
+
+
+def _remember(key: str, result: Dict[str, Any]) -> None:
+    """解出来的、确实无解的一直记着；引擎出错的只记一小会儿；超时的不记，下次再试。"""
+    error = str(result.get("error") or "")
+    if TIMEOUT_MARK in error:
+        return
+    until = None
+    if not result.get("success") and error != NO_PLAN:
+        logger.warning("%s failed, will retry: %s", result.get("engine") or "planner", error[:300])
+        until = time.monotonic() + _ERROR_KEEP_SEC
+    with _up_cache_lock:
+        _UP_CACHE[key] = (copy.deepcopy(result), until)
+        while len(_UP_CACHE) > _UP_CACHE_MAX:
+            _UP_CACHE.popitem(last=False)
 
 
 def _solve_with_unified_planning_timeout(
@@ -187,18 +217,12 @@ def _solve_with_unified_planning_timeout(
     search: Optional[str] = None,
 ) -> Dict[str, Any]:
     key = hashlib.sha1(f"{planner_name or ''}\0{search or ''}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
-    with _up_cache_lock:
-        hit = _UP_CACHE.get(key)
-        if hit is not None:
-            _UP_CACHE.move_to_end(key)
-            return copy.deepcopy(hit)
+    hit = _recall(key)
+    if hit is not None:
+        return hit
     result = _solve_with_unified_planning_timeout_uncached(domain_str, problem_str, timeout_sec=timeout_sec,
                                                            planner_name=planner_name, search=search)
-    if TIMEOUT_MARK not in str(result.get("error") or ""):  # 超时的不缓存，下次再试
-        with _up_cache_lock:
-            _UP_CACHE[key] = copy.deepcopy(result)
-            while len(_UP_CACHE) > _UP_CACHE_MAX:
-                _UP_CACHE.popitem(last=False)
+    _remember(key, result)
     return result
 
 
@@ -300,19 +324,13 @@ def solve_cheapest(domain_str: str, problem_str: str, *, timeout_sec: float = _U
     AITOWN3_UPPER_SEARCH 为空就用最优搜索；search 给了就用它。结果按 domain + problem 文本缓存。"""
     search = search or _UPPER_SEARCH or "astar(lmcut())"
     key = hashlib.sha1(f"fd-direct\0{search}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
-    with _up_cache_lock:
-        hit = _UP_CACHE.get(key)
-        if hit is not None:
-            _UP_CACHE.move_to_end(key)
-            return copy.deepcopy(hit)
+    hit = _recall(key)
+    if hit is not None:
+        return hit
     result = _solve_fast_downward_inprocess(domain_str, problem_str, search=search, timeout_sec=timeout_sec)
     if result is None:
         result = _solve_fast_downward_direct(domain_str, problem_str, search=search, timeout_sec=timeout_sec)
-    if TIMEOUT_MARK not in str(result.get("error") or ""):
-        with _up_cache_lock:
-            _UP_CACHE[key] = copy.deepcopy(result)
-            while len(_UP_CACHE) > _UP_CACHE_MAX:
-                _UP_CACHE.popitem(last=False)
+    _remember(key, result)
     return result
 
 
@@ -363,17 +381,12 @@ def _solve_classical_inprocess(domain_str: str, problem_str: str) -> Optional[Di
     if not _FD_SEARCH or ":numeric-fluents" in domain_str:
         return None
     key = hashlib.sha1(f"fd-inprocess\0{_FD_SEARCH}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
-    with _up_cache_lock:
-        hit = _UP_CACHE.get(key)
-        if hit is not None:
-            _UP_CACHE.move_to_end(key)
-            return copy.deepcopy(hit)
+    hit = _recall(key)
+    if hit is not None:
+        return hit
     result = _solve_fast_downward_inprocess(domain_str, problem_str, search=_FD_SEARCH, timeout_sec=_UP_TIMEOUT_SEC)
-    if result is not None and TIMEOUT_MARK not in str(result.get("error") or ""):
-        with _up_cache_lock:
-            _UP_CACHE[key] = copy.deepcopy(result)
-            while len(_UP_CACHE) > _UP_CACHE_MAX:
-                _UP_CACHE.popitem(last=False)
+    if result is not None:
+        _remember(key, result)
     return result
 
 
@@ -649,22 +662,17 @@ def _solve_numeric_service(domain_str: str, problem_str: str, timeout_sec: float
     params：ENHSP 的参数（搜索方式、启发式），不给用 AITOWN3_ENHSP_PARAMS。"""
     params = params or _ENHSP_PARAMS
     key = hashlib.sha1(f"enhsp-service\0{params}\0{domain_str}\0{problem_str}".encode("utf-8")).hexdigest()
-    with _up_cache_lock:
-        hit = _UP_CACHE.get(key)
-        if hit is not None:
-            _UP_CACHE.move_to_end(key)
-            return copy.deepcopy(hit)
+    hit = _recall(key)
+    if hit is not None:
+        return hit
     try:
         result = _SERVICE.solve(domain_str, problem_str, params, timeout_sec)
     except EnhspServiceError as e:
         logger.error("ENHSP service failed to start: %s", e)
         return {"success": False, "engine": "enhsp-service", "plan": [], "raw": "",
                 "error": f"planner error: the ENHSP service failed to start: {e}"}
-    if TIMEOUT_MARK not in str(result.get("error") or "") and "service" not in str(result.get("error") or ""):
-        with _up_cache_lock:
-            _UP_CACHE[key] = copy.deepcopy(result)
-            while len(_UP_CACHE) > _UP_CACHE_MAX:
-                _UP_CACHE.popitem(last=False)
+    if "service" not in str(result.get("error") or ""):
+        _remember(key, result)
     return result
 
 
@@ -822,8 +830,9 @@ def _solve_parsed(env, domain_path: str, problem_path: str, domain_str: str, pro
         if "TIMEOUT" in str(result.status):
             return {"success": False, "engine": f"up:{engine_used}", "plan": [],
                     "raw": str(result), "error": f"the planner {TIMEOUT_MARK} (over {timeout:.0f}s)"}
+        broke = result.status.name in ("INTERNAL_ERROR", "MEMOUT")  # 引擎自己出的错，不是这题无解
         return {"success": False, "engine": f"up:{engine_used}", "plan": [],
-                "raw": str(result), "error": "no plan found"}
+                "raw": str(result), "error": f"planner error: {result.status.name}" if broke else NO_PLAN}
 
     case_map = _build_case_map(problem_str)
     steps: List[PlanStep] = []

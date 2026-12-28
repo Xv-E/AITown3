@@ -1,0 +1,25 @@
+{
+  "archetype": "rose_bush",
+  "name": "RoseBush",
+  "item_kind": "rose_bush",
+  "portable": false,
+  "value": 0,
+  "description": "Dark roses. New ones open every day.",
+  "script": {
+    "lore": "Dark roses. New ones open every day.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 6
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.02,
+        "max": 6
+      }
+    ]
+  }
+}

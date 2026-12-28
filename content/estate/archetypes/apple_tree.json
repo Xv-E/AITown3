@@ -1,0 +1,25 @@
+{
+  "archetype": "apple_tree",
+  "name": "AppleTree",
+  "item_kind": "apple_tree",
+  "portable": false,
+  "value": 0,
+  "description": "Old apple trees, heavy with fruit.",
+  "script": {
+    "lore": "Old apple trees, heavy with fruit.",
+    "state_props": [
+      "stock"
+    ],
+    "initial_state": {
+      "stock": 5
+    },
+    "on_tick": [
+      {
+        "op": "add_prop",
+        "prop": "stock",
+        "delta_per_sec": 0.02,
+        "max": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "archetype": "instrument",
+  "name": "Instrument",
+  "item_kind": "instrument",
+  "portable": false,
+  "value": 20,
+  "description": "Something to make music on."
+}

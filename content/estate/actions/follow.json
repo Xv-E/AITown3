@@ -1,0 +1,56 @@
+{
+  "name": "follow",
+  "description": "Follow the one you serve wherever they go, until told to stay",
+  "duration": 0.3,
+  "talk": true,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "p",
+      "type": "Person",
+      "source": "people_here"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "neq",
+      "a": "@c",
+      "b": "@p"
+    },
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "person_at",
+      "person": "@p",
+      "location": "@l",
+      "message": "@p is not here"
+    },
+    {
+      "op": "holds",
+      "goal": "serves(@c, @p)",
+      "message": "@c does not serve @p"
+    }
+  ],
+  "effects": [
+    {
+      "op": "set_prop",
+      "entity": "@c",
+      "label": "Person",
+      "prop": "following",
+      "value": "@p"
+    }
+  ],
+  "narrative": "@c falls in behind @p."
+}

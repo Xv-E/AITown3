@@ -1,0 +1,8 @@
+{
+  "archetype": "tea_leaves",
+  "name": "TeaLeaves",
+  "item_kind": "tea_leaves",
+  "portable": true,
+  "value": 3,
+  "description": "Fresh tea leaves."
+}

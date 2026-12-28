@@ -1,0 +1,43 @@
+{
+  "name": "rub_shoulders",
+  "description": "Rub someone's tired shoulders",
+  "duration": 1.0,
+  "talk": true,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "p",
+      "type": "Person",
+      "source": "people_here"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "neq",
+      "a": "@c",
+      "b": "@p"
+    },
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "person_at",
+      "person": "@p",
+      "location": "@l",
+      "message": "@p is not here"
+    }
+  ],
+  "effects": [],
+  "narrative": "@c rubs @p's shoulders."
+}
