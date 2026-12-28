@@ -1,0 +1,8 @@
+{
+  "archetype": "flour",
+  "name": "Flour",
+  "item_kind": "flour",
+  "portable": true,
+  "value": 3,
+  "description": "A bag of flour."
+}

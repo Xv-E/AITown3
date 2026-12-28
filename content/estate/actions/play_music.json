@@ -1,0 +1,55 @@
+{
+  "name": "play_music",
+  "description": "Play an instrument that is here or in your hands",
+  "duration": 2.0,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "i",
+      "type": "Item",
+      "source": ""
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "prop_eq",
+      "entity": "@i",
+      "prop": "archetype",
+      "value": "instrument",
+      "strict": true,
+      "message": "@i is no instrument"
+    },
+    {
+      "op": "any",
+      "of": [
+        {
+          "op": "item_at",
+          "entity": "@i",
+          "location": "@l"
+        },
+        {
+          "op": "has_item",
+          "person": "@c",
+          "item": "@i"
+        }
+      ],
+      "message": "@i is not here"
+    }
+  ],
+  "effects": [],
+  "narrative": "@c plays @i."
+}

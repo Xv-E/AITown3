@@ -1,0 +1,11 @@
+{
+  "archetype": "tea",
+  "name": "Tea",
+  "item_kind": "tea",
+  "portable": true,
+  "value": 8,
+  "description": "A pot of hot tea.",
+  "props": {
+    "hydration": 30
+  }
+}

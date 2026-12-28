@@ -1,0 +1,772 @@
+{
+  "id": "estate",
+  "packs": [
+    "rpg",
+    "mystery",
+    "estate"
+  ],
+  "title": "Blackthorn Estate",
+  "premise": "You are the new master of Blackthorn Estate: a big house full of rooms, gardens, a lake, woods and a village down the road. A few people keep to their daily round. Mia, your devoted servant, does whatever you order, and the harsher you are the happier she gets.",
+  "locations": [
+    {
+      "name": "Courtyard",
+      "description": "The gravel courtyard of Blackthorn Estate, a stone fountain in the middle.",
+      "tags": "hub,social"
+    },
+    {
+      "name": "GreatHall",
+      "description": "A high hall with a staircase, portraits and a grand piano. Most rooms open off it.",
+      "tags": "hub,social",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "DiningRoom",
+      "description": "A long table for twenty, usually laid for one.",
+      "tags": "social,food",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Kitchen",
+      "description": "Copper pans, a big iron stove and a water tap.",
+      "tags": "work,food",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Cellar",
+      "description": "A cool cellar of dusty bottles under the kitchen.",
+      "tags": "private",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Library",
+      "description": "Books up to the ceiling and one deep armchair.",
+      "tags": "quiet",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Study",
+      "description": "The master's study: a heavy desk, a globe and a small steel door.",
+      "tags": "work,private",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Vault",
+      "description": "A windowless room behind the study where the estate keeps its secrets.",
+      "tags": "private",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "MasterBedroom",
+      "description": "The master's bedroom, with a four-poster bed and a view of the lake.",
+      "tags": "home,rest,private",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "MaidRoom",
+      "description": "A tiny, spotless room with a narrow bed and a bell on the wall.",
+      "tags": "home,rest",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "Attic",
+      "description": "Trunks, cobwebs and things nobody has thrown away.",
+      "tags": "quiet",
+      "indoor": true,
+      "parent": "Courtyard"
+    },
+    {
+      "name": "RoseGarden",
+      "description": "Clipped hedges around beds of dark roses.",
+      "tags": "work"
+    },
+    {
+      "name": "Greenhouse",
+      "description": "Warm, damp glasshouse full of tea bushes and herbs.",
+      "tags": "work",
+      "indoor": true,
+      "parent": "RoseGarden"
+    },
+    {
+      "name": "Orchard",
+      "description": "Rows of old apple trees and a vegetable plot.",
+      "tags": "work"
+    },
+    {
+      "name": "Stables",
+      "description": "A stable that smells of hay, with one proud black horse.",
+      "tags": "work"
+    },
+    {
+      "name": "Lake",
+      "description": "A still lake with a wooden jetty.",
+      "tags": "quiet"
+    },
+    {
+      "name": "Woods",
+      "description": "Dark woods at the edge of the estate.",
+      "tags": "work,wild"
+    },
+    {
+      "name": "Village",
+      "description": "A small market square down the road, with Elsie's stall.",
+      "tags": "hub,trade,social"
+    },
+    {
+      "name": "Smithy",
+      "description": "Bram's forge: an anvil, a glowing hearth and a lot of noise.",
+      "tags": "work",
+      "indoor": true,
+      "parent": "Village"
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Courtyard",
+      "b": "GreatHall"
+    },
+    {
+      "a": "GreatHall",
+      "b": "DiningRoom"
+    },
+    {
+      "a": "DiningRoom",
+      "b": "Kitchen"
+    },
+    {
+      "a": "Kitchen",
+      "b": "Cellar"
+    },
+    {
+      "a": "GreatHall",
+      "b": "Library"
+    },
+    {
+      "a": "Library",
+      "b": "Study"
+    },
+    {
+      "a": "GreatHall",
+      "b": "MasterBedroom"
+    },
+    {
+      "a": "Kitchen",
+      "b": "MaidRoom"
+    },
+    {
+      "a": "MaidRoom",
+      "b": "Attic"
+    },
+    {
+      "a": "Courtyard",
+      "b": "RoseGarden"
+    },
+    {
+      "a": "RoseGarden",
+      "b": "Greenhouse"
+    },
+    {
+      "a": "Courtyard",
+      "b": "Orchard"
+    },
+    {
+      "a": "Courtyard",
+      "b": "Stables"
+    },
+    {
+      "a": "RoseGarden",
+      "b": "Lake"
+    },
+    {
+      "a": "Orchard",
+      "b": "Woods"
+    },
+    {
+      "a": "Courtyard",
+      "b": "Village"
+    },
+    {
+      "a": "Village",
+      "b": "Smithy"
+    },
+    {
+      "a": "Study",
+      "b": "Vault",
+      "locked": true,
+      "key": "VaultKey"
+    }
+  ],
+  "persons": [
+    {
+      "name": "Master",
+      "located_at": "GreatHall",
+      "role": "player",
+      "personality": "imperious",
+      "background": "You have just inherited Blackthorn Estate, and Mia with it.",
+      "mood": "bored",
+      "coins": 50,
+      "knows": {
+        "places": [
+          "Courtyard",
+          "GreatHall",
+          "DiningRoom",
+          "Kitchen",
+          "Cellar",
+          "Library",
+          "Study",
+          "MasterBedroom",
+          "MaidRoom",
+          "Attic",
+          "RoseGarden",
+          "Greenhouse",
+          "Orchard",
+          "Stables",
+          "Lake",
+          "Woods",
+          "Village",
+          "Smithy"
+        ]
+      }
+    },
+    "estate/mia.json",
+    "estate/agnes.json",
+    "estate/tobias.json",
+    "estate/elsie.json",
+    "estate/bram.json"
+  ],
+  "items": [
+    {
+      "name": "Fountain",
+      "archetype": "furnishing",
+      "located_at": "Courtyard",
+      "props": {
+        "dusty": true
+      },
+      "description": "A stone fountain with a mossy rim."
+    },
+    {
+      "name": "Portraits",
+      "archetype": "furnishing",
+      "located_at": "GreatHall",
+      "props": {
+        "dusty": true
+      },
+      "description": "Six stern ancestors in gilt frames."
+    },
+    {
+      "name": "Chandelier",
+      "archetype": "furnishing",
+      "located_at": "GreatHall",
+      "props": {
+        "dusty": true
+      },
+      "description": "A crystal chandelier with a hundred drops."
+    },
+    {
+      "name": "LongTable",
+      "archetype": "furnishing",
+      "located_at": "DiningRoom",
+      "props": {
+        "dusty": true
+      },
+      "description": "A long oak table."
+    },
+    {
+      "name": "Silverware",
+      "archetype": "furnishing",
+      "located_at": "DiningRoom",
+      "props": {
+        "dusty": true
+      },
+      "description": "A cabinet of silver that tarnishes by the hour."
+    },
+    {
+      "name": "WineShelf",
+      "archetype": "furnishing",
+      "located_at": "Cellar",
+      "props": {
+        "dusty": true
+      },
+      "description": "Bottles older than anyone in the house."
+    },
+    {
+      "name": "Bookshelves",
+      "archetype": "furnishing",
+      "located_at": "Library",
+      "props": {
+        "dusty": true
+      },
+      "description": "Shelves up to the ceiling."
+    },
+    {
+      "name": "Desk",
+      "archetype": "furnishing",
+      "located_at": "Study",
+      "props": {
+        "dusty": true
+      },
+      "description": "The master's heavy desk."
+    },
+    {
+      "name": "Globe",
+      "archetype": "furnishing",
+      "located_at": "Study",
+      "props": {
+        "dusty": true
+      },
+      "description": "A globe with a few countries missing."
+    },
+    {
+      "name": "FourPosterBed",
+      "archetype": "furnishing",
+      "located_at": "MasterBedroom",
+      "props": {
+        "dusty": true
+      },
+      "description": "A four-poster bed with dark curtains."
+    },
+    {
+      "name": "OldTrunks",
+      "archetype": "furnishing",
+      "located_at": "Attic",
+      "props": {
+        "dusty": true
+      },
+      "description": "Trunks nobody has opened in years."
+    },
+    {
+      "name": "Saddle",
+      "archetype": "furnishing",
+      "located_at": "Stables",
+      "props": {
+        "dusty": true
+      },
+      "description": "A fine leather saddle on its rack."
+    },
+    {
+      "name": "Piano",
+      "archetype": "instrument",
+      "located_at": "GreatHall",
+      "description": "A grand piano, nearly in tune.",
+      "item_kind": "piano"
+    },
+    {
+      "name": "Violin",
+      "archetype": "instrument",
+      "located_at": "Attic",
+      "portable": true,
+      "description": "An old violin from the attic.",
+      "item_kind": "violin"
+    },
+    {
+      "name": "Stove",
+      "archetype": "stove",
+      "located_at": "Kitchen"
+    },
+    {
+      "name": "KitchenTap",
+      "archetype": "water_tap",
+      "located_at": "Kitchen"
+    },
+    {
+      "name": "Larder",
+      "archetype": "chest",
+      "located_at": "Kitchen",
+      "description": "A larder for keeping food."
+    },
+    {
+      "name": "Flour1",
+      "archetype": "flour",
+      "in": "Larder"
+    },
+    {
+      "name": "Flour2",
+      "archetype": "flour",
+      "in": "Larder"
+    },
+    {
+      "name": "Vegetable1",
+      "archetype": "vegetable",
+      "in": "Larder"
+    },
+    {
+      "name": "RedWine",
+      "archetype": "wine",
+      "located_at": "Cellar",
+      "description": "A bottle of very good red wine.",
+      "item_kind": "red_wine"
+    },
+    {
+      "name": "WhiteWine",
+      "archetype": "wine",
+      "located_at": "Cellar",
+      "description": "A bottle of crisp white wine.",
+      "item_kind": "white_wine"
+    },
+    {
+      "name": "OldBrandy",
+      "archetype": "wine",
+      "located_at": "Cellar",
+      "description": "A squat bottle of brandy, sealed with wax.",
+      "item_kind": "old_brandy"
+    },
+    {
+      "name": "EstateHistory",
+      "archetype": "journal",
+      "located_at": "Library",
+      "teaches": {
+        "facts": [
+          "VaultStory"
+        ]
+      },
+      "description": "A thick history of Blackthorn Estate.",
+      "item_kind": "estate_history"
+    },
+    {
+      "name": "PoetryBook",
+      "archetype": "journal",
+      "located_at": "Library",
+      "description": "A slim book of love poems, well thumbed.",
+      "item_kind": "poetry_book"
+    },
+    {
+      "name": "Cookbook",
+      "archetype": "journal",
+      "located_at": "Kitchen",
+      "teaches": {
+        "facts": [
+          "PieRecipe",
+          "TeaRecipe"
+        ]
+      },
+      "description": "Agnes's cookbook, stained with butter.",
+      "item_kind": "cookbook"
+    },
+    {
+      "name": "NightstandDrawer",
+      "archetype": "chest",
+      "located_at": "MasterBedroom",
+      "description": "A nightstand with one drawer."
+    },
+    {
+      "name": "VaultKey",
+      "archetype": "iron_key",
+      "in": "NightstandDrawer",
+      "effects_on": [
+        {
+          "target": "VaultDoor",
+          "consume": false,
+          "label": "Unlock",
+          "preconditions": [
+            {
+              "op": "prop_eq",
+              "entity": "VaultDoor",
+              "label": "Item",
+              "prop": "locked",
+              "value": true
+            },
+            {
+              "op": "has_item",
+              "person": "@actor",
+              "item": "@tool"
+            },
+            {
+              "op": "person_at",
+              "person": "@actor",
+              "location": "@target_loc"
+            }
+          ],
+          "ops": [
+            {
+              "op": "set_prop",
+              "entity": "VaultDoor",
+              "label": "Item",
+              "prop": "locked",
+              "value": false
+            },
+            {
+              "op": "link",
+              "a": "Study",
+              "a_label": "Location",
+              "b": "Vault",
+              "b_label": "Location",
+              "rel": "ADJACENT_TO",
+              "bidirectional": true
+            }
+          ]
+        }
+      ],
+      "description": "A small steel key with a thorn stamped on it."
+    },
+    {
+      "name": "VaultDoor",
+      "item_kind": "door",
+      "locked": true,
+      "portable": false,
+      "located_at": "Study",
+      "connects_to": "Vault",
+      "value": 0,
+      "accepts_from": [
+        "VaultKey"
+      ],
+      "description": "A small steel door. Bram's mark is on the lock."
+    },
+    {
+      "name": "FoundersLetter",
+      "archetype": "letter",
+      "located_at": "Vault",
+      "teaches": {
+        "facts": [
+          "FoundersSecret"
+        ]
+      },
+      "description": "A yellowed letter from the first master of the estate."
+    },
+    {
+      "name": "BlackthornRing",
+      "archetype": "trinket",
+      "located_at": "Vault",
+      "description": "A heavy silver ring, a thorn for a crest.",
+      "item_kind": "blackthorn_ring"
+    },
+    {
+      "name": "SilverBell",
+      "archetype": "trinket",
+      "located_at": "MasterBedroom",
+      "description": "A little silver bell for summoning a servant.",
+      "item_kind": "silver_bell"
+    },
+    {
+      "name": "Slippers",
+      "archetype": "trinket",
+      "located_at": "MasterBedroom",
+      "description": "The master's velvet slippers.",
+      "item_kind": "slippers"
+    },
+    {
+      "name": "FeatherDuster",
+      "archetype": "trinket",
+      "held_by": "Mia",
+      "description": "Mia's beloved feather duster.",
+      "item_kind": "feather_duster"
+    },
+    {
+      "name": "Telescope",
+      "archetype": "trinket",
+      "located_at": "Attic",
+      "description": "A brass telescope with a cracked lens.",
+      "item_kind": "telescope"
+    },
+    {
+      "name": "MusicBox",
+      "archetype": "trinket",
+      "located_at": "Attic",
+      "description": "A music box that plays half a waltz.",
+      "item_kind": "music_box"
+    },
+    {
+      "name": "RoseBush",
+      "archetype": "rose_bush",
+      "located_at": "RoseGarden"
+    },
+    {
+      "name": "TeaBush",
+      "archetype": "tea_bush",
+      "located_at": "Greenhouse"
+    },
+    {
+      "name": "HerbPatch",
+      "archetype": "herb_patch",
+      "located_at": "Greenhouse"
+    },
+    {
+      "name": "AppleTree",
+      "archetype": "apple_tree",
+      "located_at": "Orchard"
+    },
+    {
+      "name": "VegetablePlot",
+      "value": 0,
+      "located_at": "Orchard",
+      "item_kind": "vegetable_patch",
+      "portable": false,
+      "footprint": [
+        4,
+        2
+      ],
+      "description": "A plot of vegetables. They grow back.",
+      "script": {
+        "lore": "Pick vegetables here; they grow back over a day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 10
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.04,
+            "max": 10
+          }
+        ]
+      }
+    },
+    {
+      "name": "OldOaks",
+      "value": 0,
+      "located_at": "Woods",
+      "item_kind": "woodlot",
+      "portable": false,
+      "footprint": [
+        3,
+        2
+      ],
+      "description": "Tall old oaks. An axe will fell a log.",
+      "script": {
+        "lore": "Fallen trees. Haul logs out; storms bring more down.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "FallenBranches",
+      "value": 0,
+      "located_at": "Woods",
+      "item_kind": "deadwood",
+      "portable": false,
+      "footprint": [
+        2,
+        2
+      ],
+      "description": "Dry branches under the trees.",
+      "script": {
+        "lore": "Gather dry sticks here; more fall every day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 6
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.03,
+            "max": 6
+          }
+        ]
+      }
+    },
+    {
+      "name": "Axe",
+      "archetype": "axe",
+      "located_at": "Stables"
+    },
+    {
+      "name": "BlackHorse",
+      "archetype": "furnishing",
+      "located_at": "Stables",
+      "item_kind": "horse",
+      "props": {
+        "dusty": true
+      },
+      "description": "A proud black horse. It only likes Tobias."
+    },
+    {
+      "name": "FishingRod",
+      "archetype": "fishing_rod",
+      "located_at": "Lake"
+    },
+    {
+      "name": "FishingSpot",
+      "archetype": "fishing_spot",
+      "located_at": "Lake"
+    },
+    {
+      "name": "Bread1",
+      "archetype": "bread",
+      "held_by": "Elsie",
+      "owned_by": "Elsie"
+    },
+    {
+      "name": "Bread2",
+      "archetype": "bread",
+      "held_by": "Elsie",
+      "owned_by": "Elsie"
+    },
+    {
+      "name": "Bread3",
+      "archetype": "bread",
+      "held_by": "Elsie",
+      "owned_by": "Elsie"
+    }
+  ],
+  "quests": [],
+  "facts": [
+    {
+      "name": "VaultStory",
+      "known_by": [
+        "Mia",
+        "Bram"
+      ],
+      "text": "Behind the study of Blackthorn Estate is a vault. Its key is kept in the nightstand in the master's bedroom."
+    },
+    {
+      "name": "PieRecipe",
+      "known_by": [
+        "Agnes",
+        "Mia"
+      ],
+      "text": "An apple and a bag of flour, baked on the stove, make an apple pie."
+    },
+    {
+      "name": "TeaRecipe",
+      "known_by": [
+        "Agnes",
+        "Mia"
+      ],
+      "text": "Tea leaves from the greenhouse and a flask of water, on the stove, make a pot of tea."
+    },
+    {
+      "name": "FoundersSecret",
+      "known_by": [],
+      "text": "The first master of Blackthorn won the whole estate at cards, from a cat fancier who asked only that someone in the house should always say 'nya'."
+    }
+  ],
+  "rumors": [],
+  "social": [
+    {
+      "a": "Agnes",
+      "rel": "FRIENDS_WITH",
+      "b": "Mia"
+    },
+    {
+      "a": "Elsie",
+      "rel": "FRIENDS_WITH",
+      "b": "Bram"
+    }
+  ],
+  "factions": []
+}

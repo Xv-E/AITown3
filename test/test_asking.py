@@ -100,6 +100,7 @@ def loop(world, monkeypatch):
 
     lp = GameLoop.__new__(GameLoop)
     lp.world, lp.sim_time, lp.verbose = world, 10.0, False
+    lp.mode = "rules"
     lp.logged = []
     lp._log = lambda state, kind, text, **d: lp.logged.append((kind, text))
     state = AgentState(agent=NS(name="Ada", location="Yard"))

@@ -1,0 +1,43 @@
+{
+  "name": "kneel",
+  "description": "Kneel before someone here",
+  "duration": 0.5,
+  "talk": true,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "p",
+      "type": "Person",
+      "source": "people_here"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "neq",
+      "a": "@c",
+      "b": "@p"
+    },
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    },
+    {
+      "op": "person_at",
+      "person": "@p",
+      "location": "@l",
+      "message": "@p is not here"
+    }
+  ],
+  "effects": [],
+  "narrative": "@c kneels before @p."
+}

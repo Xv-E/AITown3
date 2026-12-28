@@ -1,0 +1,8 @@
+{
+  "archetype": "wine",
+  "name": "Wine",
+  "item_kind": "wine",
+  "portable": true,
+  "value": 15,
+  "description": "A bottle of wine."
+}

@@ -1,0 +1,11 @@
+{
+  "archetype": "apple_pie",
+  "name": "ApplePie",
+  "item_kind": "food",
+  "portable": true,
+  "value": 14,
+  "description": "A warm apple pie.",
+  "props": {
+    "satiety": 40
+  }
+}

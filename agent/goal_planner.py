@@ -1103,8 +1103,8 @@ def _real_names(world: "Neo4jWorld", character: str, action: Any, args: List[str
 
 def _cannot_perform(world: "Neo4jWorld", character: str, action: Any, args: List[str], *, on_the_spot: bool) -> str:
     """这个动作现在做不成的缘由（内容里的 requires），做得成就是 ""。
-    人已经在那里：全部核对。还要走过去的：只看自己知道的（东西在不在自己手上、对象是不是自己），
-    那边的情况到了才知道。"""
+    人已经在那里：全部核对。还要走过去的：只看自己知道的（东西在不在自己手上、对象是不是自己、
+    那是什么东西——炉子到哪都不是乐器），那边的情况到了才知道。"""
     from graph_ops import check_all
 
     requires = getattr(action, "requires", None)
@@ -1116,7 +1116,8 @@ def _cannot_perform(world: "Neo4jWorld", character: str, action: Any, args: List
         ok, why = action.check(world, **kwargs)
         return "" if ok else why
     me = ("@actor", f"@{names[0]}")
-    mine = [c for c in requires if c.get("op") == "neq" or (c.get("op") == "has_item" and c.get("person") in me)]
+    mine = [c for c in requires if c.get("op") == "neq" or (c.get("op") == "has_item" and c.get("person") in me)
+            or (c.get("op") in ("prop_eq", "prop_in") and c.get("prop") in ("archetype", "item_kind"))]
     ok, why = check_all(world, mine, dict(kwargs, actor=character))
     return "" if ok else why
 

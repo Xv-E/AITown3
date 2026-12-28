@@ -1,0 +1,18 @@
+{
+  "id": "apple_pie",
+  "label": "Bake an apple pie",
+  "inputs": [
+    {
+      "kind": "apple"
+    },
+    {
+      "kind": "flour"
+    }
+  ],
+  "station": "stove",
+  "output": {
+    "archetype": "apple_pie"
+  },
+  "duration": 2,
+  "description": "Bake an apple pie from an apple and flour."
+}

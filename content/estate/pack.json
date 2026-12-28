@@ -1,0 +1,9 @@
+{
+  "name": "estate",
+  "description": "A big house and a servant who obeys: orders, service at the master's side, chores and small comforts.",
+  "requires": [
+    "base",
+    "rpg",
+    "mystery"
+  ]
+}

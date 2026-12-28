@@ -251,7 +251,7 @@
     });
     simRunning = !!res.running;
     simMissionLogged = false;
-    const decides = { rules: "Rules decide", voice: "Rules decide, LLM words the lines", llm: "LLM decides" }[mode];
+    const decides = { rules: "Rules decide", voice: "LLM sets goals and talks" }[mode];
     const scope = who
       ? `${who} only`
       : includePlayer

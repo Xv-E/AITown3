@@ -1,0 +1,15 @@
+{
+  "id": "grilled_fish",
+  "label": "Fry fish",
+  "inputs": [
+    {
+      "kind": "fish"
+    }
+  ],
+  "station": "stove",
+  "output": {
+    "archetype": "grilled_fish"
+  },
+  "duration": 2,
+  "description": "Fry a lake fish on the stove."
+}

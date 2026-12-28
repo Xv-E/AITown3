@@ -1,0 +1,11 @@
+{
+  "id": "pick_apple",
+  "label": "Pick an apple",
+  "node": "apple_tree",
+  "stock": "stock",
+  "yield": {
+    "archetype": "apple"
+  },
+  "duration": 1,
+  "narrative": "@c picks an apple from @node."
+}

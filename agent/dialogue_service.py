@@ -910,6 +910,39 @@ def _llm_speaker_utterance(
 HISTORY_TURNS = 8
 
 
+def _serves(world, who: str, master: str) -> bool:
+    """who 是不是 master 的侍从（人物属性 serves，内容包 estate）。"""
+    if world is None:
+        return False
+    try:
+        return bool(world.run_query("MATCH (p:Person {name: $n}) WHERE p.serves = $m RETURN 1 AS ok", n=who, m=master))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _keep_keys_needed_later(world, terms: List[Dict[str, Any]], who: str) -> List[Dict[str, Any]]:
+    """「去拿钥匙、开门、把里面的戒指拿来」列成了先把钥匙交出去：后面要去的地方、要拿的东西还锁在这把钥匙开的
+    门里，交了自己就进不去，去掉这条（路上自然会去拿钥匙）。"""
+    from todos import resolve_name
+
+    def said(t: Dict[str, Any]) -> str:
+        return str((t.get("do") or {}).get("what") if t["kind"] == "do" else t.get("what") or "")
+
+    out = []
+    for n, t in enumerate(terms):
+        key = resolve_name(world, "Item", said(t), who=who) if t["kind"] == "give" else None
+        rows = world.run_query(
+            "MATCH (d:Item) WHERE d.locked = true AND coalesce(d.accepts_from, '') CONTAINS $k "
+            "MATCH (l:Location {name: d.connects_to}) OPTIONAL MATCH (i:Item)-[:LOCATED_AT]->(l) "
+            "RETURN d.name AS door, l.name AS place, collect(i.name) AS inside", k=f'"{key}"') or [] if key else []
+        behind = {str(x) for r in rows for x in (r["door"], r["place"], *(r["inside"] or []))}
+        if behind and any(resolve_name(world, label, said(x), who=who) in behind
+                          for x in terms[n + 1:] for label in ("Item", "Location")):
+            continue
+        out.append(t)
+    return out
+
+
 def _is_player_name(world, name: str) -> bool:
     if world is None or not name:
         return False
@@ -2154,6 +2187,8 @@ def generate_talk_dialogue(
 
     # NPC 之间怎么说话（decision_mode.talk_style）；没给就照 force_mock 是规则还是大模型
     talk = talk or decision_mode.talk_style(decision_mode.RULES if force_mock else decision_mode.LLM)
+    if msg and not force_mock and _serves(world, speaker_b, speaker_a):
+        talk = decision_mode.FREE  # 主人吩咐的什么都可能，标签装不下：总是大模型自由答，答应的照样落成约定
 
     def by_tags(use_llm: bool) -> Optional[Dict[str, Any]]:
         if world is None:
@@ -2161,7 +2196,7 @@ def generate_talk_dialogue(
         try:
             out = talk_tags.dialogue(world, speaker_a, speaker_b, location, loop=loop, listener_speaks=listener_speaks,
                                      player_message=msg, use_llm=use_llm, raw=talk == decision_mode.TAGS,
-                                     history=history)
+                                     history=history, guided=talk == decision_mode.GUIDED, memory=memory)
         except Exception:  # noqa: BLE001
             logger.warning("tagged talk failed", exc_info=True)
             return None
@@ -2196,9 +2231,9 @@ def generate_talk_dialogue(
     except Exception:
         available = True
 
-    # 标签定内容的：大模型只换说法，跟玩家聊还负责听懂他打的字（player_talk.py）。没有模型就用标签答
-    if not available or talk == decision_mode.REWORDED or (not msg and listener_speaks and talk != decision_mode.FREE):
-        tagged = by_tags(available and talk == decision_mode.REWORDED)
+    # 标签定内容的：大模型照着说（talk_agent.py）或者只换说法，跟玩家聊还负责听懂他打的字（player_talk.py）。没有模型就用标签答
+    if not available or talk in decision_mode.BY_TAGS or (not msg and listener_speaks and talk != decision_mode.FREE):
+        tagged = by_tags(available and talk in decision_mode.BY_TAGS)
         if tagged is not None:
             return tagged
     if not available:
@@ -2760,16 +2795,25 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     history = dialogue.pop("_history", None)
     talk = {**dialogue, "_history": history or []}
     found: List[List[Dict[str, Any]]] = []
+    own = reply_terms(world, dialogue, speaker_a, speaker_b)
+    serving = _serves(world, speaker_b, speaker_a)
+    # 侍从对主人：自己列了要办的事就照那份，不从台词里再抠——"这就去采茶、烧水"会被当成另外几件事；
+    # 清单里有办不到的（要苹果写成了苹果树）才再去话里找
+    if own and serving and not _cant_keep(world, dialogue, speaker_a, speaker_b):
+        _make_deal(world, memory, dialogue, speaker_a, speaker_b, location,
+                   _keep_keys_needed_later(world, own, speaker_b))
+        return
     if (dialogue.get("source") == "llm" and os.getenv("AGREEMENT_EXTRACT", "1").strip().lower() not in ("0", "false", "no")
             and agreements.need_extract(talk, speaker_a, speaker_b,
                                         asked=_asked_thing(world, dialogue, speaker_a, speaker_b))):
         found = agreements.extract(talk, speaker_a, speaker_b, location)
-    own = reply_terms(world, dialogue, speaker_a, speaker_b)
     if not found:
         found = [own] if own else []
     elif own:
         found = [with_reply(world, found[0], own, speaker_a, speaker_b)] + found[1:]
     for terms in found:
+        if serving:
+            terms = _keep_keys_needed_later(world, terms, speaker_b)
         _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
 
 

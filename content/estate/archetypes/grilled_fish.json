@@ -1,0 +1,11 @@
+{
+  "archetype": "grilled_fish",
+  "name": "GrilledFish",
+  "item_kind": "food",
+  "portable": true,
+  "value": 14,
+  "description": "A lake fish fried in butter.",
+  "props": {
+    "satiety": 35
+  }
+}

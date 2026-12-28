@@ -1,0 +1,61 @@
+{
+  "name": "Tobias",
+  "located_at": "RoseGarden",
+  "brain": "routine",
+  "personality": "quiet, patient, talks more to plants than to people",
+  "background": "Gardener and groom. Tends the roses in the morning, the orchard after noon and the black horse in the evening.",
+  "speech_style": "few words, dry humour",
+  "mood": "calm",
+  "routine": [
+    {
+      "start": 6,
+      "end": 11,
+      "location": "RoseGarden",
+      "activity": "prune the roses"
+    },
+    {
+      "start": 11,
+      "end": 16,
+      "location": "Orchard",
+      "activity": "tend the orchard"
+    },
+    {
+      "start": 16,
+      "end": 20,
+      "location": "Stables",
+      "activity": "feed and brush the horse"
+    },
+    {
+      "start": 21,
+      "end": 6,
+      "location": "Stables",
+      "action": "sleep"
+    }
+  ],
+  "knows": {
+    "places": [
+      "Courtyard",
+      "GreatHall",
+      "DiningRoom",
+      "Kitchen",
+      "Cellar",
+      "Library",
+      "Study",
+      "MasterBedroom",
+      "MaidRoom",
+      "Attic",
+      "RoseGarden",
+      "Greenhouse",
+      "Orchard",
+      "Stables",
+      "Lake",
+      "Woods",
+      "Village",
+      "Smithy"
+    ]
+  },
+  "props": {
+    "work": "gardener"
+  },
+  "coins": 15
+}

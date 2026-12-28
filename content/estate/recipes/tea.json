@@ -1,0 +1,18 @@
+{
+  "id": "tea",
+  "label": "Brew tea",
+  "inputs": [
+    {
+      "kind": "tea_leaves"
+    },
+    {
+      "kind": "water"
+    }
+  ],
+  "station": "stove",
+  "output": {
+    "archetype": "tea"
+  },
+  "duration": 2,
+  "description": "Brew a pot of tea on the stove."
+}

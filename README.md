@@ -118,6 +118,7 @@ VS Code / Cursor: launch configs under `.vscode/launch.json` (`AITown3: Web 服�
 | `lab_star_room` | A big puzzle map: 38 places, 7 locked doors, clues in letters and in people's heads (see below) |
 | `lab_journey` | Long-term goals: Ada wants a fish, the rod and the pier are further off than one plan reaches (see below) |
 | `manor` | Murder at Mistcrag Manor: a body in a study bolted from the inside, an LLM detective, six witnesses, one liar (see *Detective lab*) |
+| `estate` | Blackthorn Estate: 19 places, a cook, a gardener, a merchant and a smith on daily schedules, and Mia, an LLM servant who does whatever you order (see *Blackthorn Estate*) |
 | `riverbend` | Growth without an LLM: five settlers, a plan board (Workshop, Bakery, Village Hall), hunger and thirst on (see *Growth lab*) |
 
 Add a new world by placing a JSON file in `worlds/` (filename stem = world id). Any entry of a list in a world file
@@ -200,24 +201,33 @@ is missing: the planner only looks for "this door is open" among the things she 
 own `script.actions`) counts as known once she has seen it. Behind a shut door she knows nothing, so she plans as far
 as opening it and looks again. A locked adjacency needs no `key` when a locked door item stands in it.
 
+### Blackthorn Estate: a servant who does as she is told
+
+`worlds/estate.json`: you are the master of a big house with a kitchen, greenhouse, orchard, lake and a locked vault. **Mia** is an
+LLM character who has chosen to serve you, ends her lines with 喵, and is happier the harsher you are (`scold` her, or `praise` /
+`pat_head` to embarrass her). Say an order in plain words: she can go anywhere, follow you or stay, fetch, make, clean, take a
+message to someone, dance, kneel, play the piano. An order she takes becomes a promise on her to-do list, like any other deal;
+what makes her obey is `content/estate/rules/servant.pl` and `"serves": "Master"` in her file.
+She won't steal other people's things, and an order to attack or to use two named things at once isn't understood.
+
+```powershell
+.\scripts\play.ps1 -Estate                     # play it in the game client, port 8766; Shift+P for the LLM to run her
+python scripts/estate_lab.py "fetch me a rose!"  # give one order and watch her carry it out (uses your configured LLM)
+```
+
 ### Detective lab: a murder in a bolted room
 
 `worlds/manor.json`: Edmund Voss lies dead in his study, and the door was bolted from the inside. **Quill** the detective is
-an LLM character: the model decides. When what it picks can't be done (looking again at
-something already seen), she looks into what is still open. Who did it is always the LLM's own conclusion, in voice mode
-(Ctrl+P) too: nothing tells her the answer. How that works is general (`agent/inquiry.py`): anyone with a `question` prop looks
-at, asks about and searches what they came across, and the LLM weighs everything they know against each possible answer. An
-idea counts once it still holds after more news, or when nothing is left to look into; then they act on it. In `rules` mode
-there is no LLM, so she only gathers clues.
+an LLM character: the model sets her goals and does the talking, rules work out each step. Nothing in the engine is made for
+detective work except `accuse`: she looks, asks and remembers like anyone else, and who did it is the LLM's own idea.
 The same name can't be accused twice without a new finding. The six people in the house have `"brain": "routine"`: they stay
 where their day puts them and only their *talk* is written by the LLM, from the facts each one knows. One of them did it and lies.
 You are the detective's assistant and can do all the same things yourself.
 
 ```
 python scripts/detective_lab.py            # the LLM works the case until it is closed (uses your configured LLM); --zh for Chinese
-python scripts/detective_lab.py --voice    # voice mode: rules take the steps, the LLM draws the conclusion and words the lines
 python scripts/detective_lab.py --solve    # no LLM: walk one known solution, to check the puzzle can be solved
-.\scripts\play.ps1 -DetectiveLab           # play it in the game client, port 8766; Shift+P (or Ctrl+P, voice mode) sets the detective to work
+.\scripts\play.ps1 -DetectiveLab           # play it in the game client, port 8766; Shift+P sets the detective to work
 ```
 
 - **Clues** are items with `teaches`: *Look closely* (`read`) at one and what it shows goes into your facts. Testimony does too:
@@ -496,8 +506,8 @@ Only `spatial`/`graph_ops`/`compiler` are reused; the engine sees questlines onl
 | `OPENAI_CREATIVE_MODEL` | `OPENAI_MODEL` | Model for new events, questlines and object-action generation |
 | `AITOWN3_FACTIONS` | `0` | `1` lets factions evolve on their own (new ones, territory, tension, recruiting) — see *Factions evolve on their own* |
 | `AITOWN3_TRUE_STATE` | `0` | `1` lets NPCs plan with the true state of far-off fixtures (logs left, stones a site needs) and people's true places. By default they go by what they last saw, moved on by the fixture's own `on_tick` rule (`agent/knowledge.py`) |
-| `AITOWN3_AMBITION` | (unset) | In `voice` mode the LLM also picks a bigger goal for each NPC and splits it into stages (`agent/ambition.py`). It is asked when they have no goal, when one is reached, after a whole day without progress on a stage, or when they are hurt or robbed. It can only name things that NPC knows; the rules and the planner work out every step and decide when a stage is done. `0` = off; names separated by commas = only those NPCs. |
-| `AITOWN3_FREE_TALK` | (unset) | How NPCs talk to each other follows the decision mode picked when the simulation starts (`agent/decision_mode.py`): `rules` - rules decide, the tags are shown as they are ("ask · EstateGate · want: unlocked", `agent/talk_raw.py`), no model; `voice` - rules decide, the LLM only rewords the lines, and when you type to an NPC it only turns your words into tags (`agent/player_talk.py`: rules answer, a price is named before you pay, no small talk) and writes the notes people keep on each other; `llm` - the LLM decides what to do, what to say and what to agree to. `1` always lets the LLM write freely, `0` always uses tags. With tags, what NPCs tell each other is a set of tags picked by rules - ask / answer, tell, plan / yield, request / agree / refuse - and only the tags change anyone's memory or make a deal. With an LLM they are first written as fixed sentences, which it only rewords, and a rewording that changes a name or number is dropped One meeting can take several questions: after an answer she asks for the next thing she still lacks (the recipe, then what it needs), up to four, each answered with just the line that fits. A tag can point at any entity in the graph (person, item, place, fact, faction, recipe, a deal of one's own; every recipe file becomes a `:Recipe` node, and whoever learned it, from a drawing or from a person, can teach it on; every special way the world's own item data offers to change something - a key on a door, a winch, a weight in a bowl - is a `:Method` node with what it requires and what it changes, derived when the world is built (`agent/methods.py`), and a fact that speaks of one is linked to it); the listener is linked to that same node. Secret facts go only to friends or family, faction facts only to members. Asking for a thing its owner carries is buying it at its value, paid and handed over on the spot; the owner refuses only if they need it themselves. What someone asks for a thing of their own depends on them: twice its worth if they know a use for it, five times if their own plans need it (`own_price` in `trade.pl`, `agent/worth.py`); goods put up for sale go at the market price. Money is the only thing anyone trades with; it buys things and services (opening a door for someone) alike. (`agent/talk_tags.py`) |
+| `AITOWN3_AMBITION` | (unset) | In `voice` mode the LLM also picks a bigger goal for each NPC and splits it into stages (`agent/ambition.py`). It is asked when they have no goal, when one is reached, after a whole day without progress on a stage (six hours if nothing can be done about it now), or when they are hurt or robbed. It weighs who they are, what they have learnt, up to ten memories (talks, promises, favors, things seen) and the people most on their mind (their dossiers). It can only name things that NPC knows; a stage is a state to reach, one action to do or a question to ask someone; what is closely linked to what they want, directly or through other things they know, is shown first (`leads.heat`); the rules and the planner work out every step and decide when a stage is done. `0` = off; names separated by commas = only those NPCs. |
+| `AITOWN3_FREE_TALK` | (unset) | How NPCs talk to each other follows the decision mode picked when the simulation starts (`agent/decision_mode.py`): `rules` - rules decide, the tags are shown as they are ("ask · EstateGate · want: unlocked", `agent/talk_raw.py`), no model; `voice` - rules decide what to do, the rules also work out what is said (the tags), and that is the main part of the prompt from which the LLM speaks each line, after looking things up with tools (`agent/talk_agent.py`: a line that loses or invents a name or number is said again, or falls back to the plain one; when you type to an NPC the LLM first turns your words into tags, `agent/player_talk.py`: rules answer, a price is named before you pay); it also writes the notes people keep on each other. (`llm` is an old name for `voice`.) `1` always lets the LLM write freely, `0` always uses tags: in `voice` the LLM then only rewords the lines, without tools. With tags, what NPCs tell each other is a set of tags picked by rules - ask / answer, tell, plan / yield, request / agree / refuse - and only the tags change anyone's memory or make a deal. With an LLM they are first written as fixed sentences, which it only rewords, and a rewording that changes a name or number is dropped One meeting can take several questions: after an answer she asks for the next thing she still lacks (the recipe, then what it needs), up to four, each answered with just the line that fits. A tag can point at any entity in the graph (person, item, place, fact, faction, recipe, a deal of one's own; every recipe file becomes a `:Recipe` node, and whoever learned it, from a drawing or from a person, can teach it on; every special way the world's own item data offers to change something - a key on a door, a winch, a weight in a bowl - is a `:Method` node with what it requires and what it changes, derived when the world is built (`agent/methods.py`), and a fact that speaks of one is linked to it); the listener is linked to that same node. Asking for a thing its owner carries is buying it at its value, paid and handed over on the spot; the owner refuses only if they need it themselves. What someone asks for a thing of their own depends on them: twice its worth if they know a use for it, five times if their own plans need it (`own_price` in `trade.pl`, `agent/worth.py`); goods put up for sale go at the market price. Money is the only thing anyone trades with; it buys things and services (opening a door for someone) alike. (`agent/talk_tags.py`) |
 | `AITOWN3_INVENT_ACTIONS` | `0` | `1` lets the LLM invent actions for objects that have none authored |
 | `AITOWN3_NPC_TOOLS` | `on` | `off` / `talk` / `decide`: LLM NPCs call tools (look things up, hand items over) — see *NPC tool calls* |
 | `AITOWN3_NPC_TOOL_CALLS` | `4` | Max tool calls per decision / reply |

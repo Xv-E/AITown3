@@ -8,7 +8,6 @@
 %   指对了、证据够      结案
 %   指对了、证据不够    他不认
 %   指错了              记一次，被指的人记恨
-% 侦探的提示词里多一份案情笔记（context/2）：已经知道的、谁还没问过、还差什么。只列她自己知道的事。
 % =====================================================================
 
 :- discontiguous context/2, after/2.
@@ -16,13 +15,6 @@
 reads(label('Person')).
 reads(label('Fact')).
 reads(rel('KNOWS', 'Fact')).
-reads(rel('LOCATED_AT')).
-reads(rel('ADJACENT_TO')).
-reads(rel('READ')).
-reads(rel('VISITED')).
-reads(rel('HAS_ITEM')).
-reads(label('Item', [teaches, locked, connects_to])).
-reads(label('Location', [name])).
 
 const(proofs_needed, 2).
 
@@ -58,7 +50,6 @@ may_accuse(C, W) :- accused_key(W, Key), ( prop(C, Key, Was), number(Was) -> kno
 % 查案的人都算结了：玩家和侦探谁指认都一样
 solved(_, _, _{op: set_prop, entity: P, label: 'Person', prop: case_solved, value: true}) :-
     node('Person', P), prop(P, detective, true).
-solved(C, _, _{op: set_prop, entity: C, label: 'Person', prop: question, value: ''}).
 solved(_, W, _{op: set_prop, entity: W, label: 'Person', prop: exposed, value: true}).
 solved(C, W, _{op: announce, source: case, text: T}) :-
     format(atom(T), "~w names ~w as the murderer, and ~w has no answer. The case is closed.", [C, W, W]).
@@ -86,80 +77,8 @@ halflife(accused, 0).
 say(accused, to_me, "accused you of murder").
 say(accused, by_me, "you accused them of murder").
 
-% ---------- 案情笔记 ----------
-
-investigating(P) :- prop(P, detective, true), \+ prop(P, case_solved, true).
+% ---------- 指认之后 ----------
 
 context(Me, "The case is closed: the murderer has been named. There is nothing left to investigate.") :-
     prop(Me, detective, true), prop(Me, case_solved, true).
-context(Me, T) :-
-    investigating(Me),
-    findall(X, ( rel('KNOWS', Me, F), \+ prop(F, rumor, true), prop(F, text, X) ), Xs0), sort(Xs0, Xs), Xs \== [],
-    atomic_list_concat(Xs, '\n  - ', Body),
-    format(atom(T), "CASE NOTES (everything you have established; what someone \"says\" may be a lie):\n  - ~w", [Body]).
-context(Me, T) :-
-    investigating(Me),
-    findall(W, unasked(Me, W), Ws0), sort(Ws0, Ws), Ws \== [],
-    atomic_list_concat(Ws, ', ', L),
-    format(atom(T), "Not questioned yet: ~w. Ask each what they saw and where they were (Talk).", [L]).
-context(Me, T) :-
-    investigating(Me),
-    findall(I, unread(Me, I), Is0), sort(Is0, Is), Is \== [],
-    atomic_list_concat(Is, ', ', L),
-    format(atom(T), "Seen but not looked at closely yet: ~w. (Do read, args [its name]: the thing, not the room.)", [L]).
-context(Me, T) :-
-    investigating(Me),
-    findall(I, rel('READ', Me, I), Is0), sort(Is0, Is), Is \== [],
-    atomic_list_concat(Is, ', ', L),
-    format(atom(T), "Already looked at, nothing more to learn from them: ~w.", [L]).
-context(Me, T) :-
-    investigating(Me),
-    findall(P, unsearched(Me, P), Ps0), sort(Ps0, Ps), Ps \== [],
-    atomic_list_concat(Ps, ', ', L),
-    format(atom(T), "Rooms you haven't searched yet: ~w. (Go there.)", [L]).
-context(Me, T) :-
-    investigating(Me),
-    findall(X, ( shut_off(Me, P, D), format(atom(X), "~w (behind the ~w)", [P, D]) ), Xs0), sort(Xs0, Xs), Xs \== [],
-    atomic_list_concat(Xs, ', ', L),
-    format(atom(T), "Shut, and not yet searched: ~w. Once you know what opens one, choose Go with the place behind it: you will work the lock on the way.", [L]).
-context(Me, "Still open: HOW the killer got out of a study bolted from the inside. Search the Study, look closely at everything in it, and follow whatever that points to.") :-
-    investigating(Me), \+ knows_how(Me).
-context(Me, "You know how the killer got out. Now WHO: match what lay on the way out, who had a reason, and who was seen where. When you are sure and have proof, go to them and accuse them (Do accuse, args [their name]).") :-
-    investigating(Me), knows_how(Me).
 context(Me, "You have been exposed as the murderer. There is no point in lying any more.") :- prop(Me, exposed, true).
-
-context(Me, T) :-
-    investigating(Me),
-    findall(W, ( node('Person', W), suspect(Me, W), questioned(Me, W) ), Ws0), sort(Ws0, Ws), Ws \== [],
-    atomic_list_concat(Ws, ', ', L),
-    format(atom(T), "Already questioned: ~w. If one of them couldn't tell you something, asking again won't help: ask someone else, or go and look for yourself.", [L]).
-context(Me, T) :-
-    investigating(Me),
-    findall(W, ( node('Person', W), accused_key(W, Key), prop(Me, Key, _) ), Ws0), sort(Ws0, Ws), Ws \== [],
-    atomic_list_concat(Ws, ', ', L),
-    format(atom(T), "You already accused ~w, and it didn't stick with what you knew. Think again about who your case notes really point to.", [L]).
-
-% 去过那个地方，就见过那里摆着的东西
-noticed(Me, I) :- rel('VISITED', Me, L), rel('LOCATED_AT', I, L), node('Item', I).
-noticed(Me, I) :- rel('HAS_ITEM', Me, I).
-% 她见过的、关着的门后面的地方，还没进去过
-shut_off(Me, P, D) :- noticed(Me, D), prop(D, locked, true), prop(D, connects_to, P), \+ rel('VISITED', Me, P).
-shut_off(Me, P) :- shut_off(Me, P, _), !.
-
-unsearched(Me, P) :- rel('VISITED', Me, L), rel('ADJACENT_TO', L, P), \+ rel('VISITED', Me, P), \+ shut_off(Me, P).
-unread(Me, I) :- noticed(Me, I), prop(I, teaches, _), \+ rel('READ', Me, I).
-unasked(Me, W) :- node('Person', W), suspect(Me, W), \+ questioned(Me, W).
-
-context(Me, "You have looked at everything and questioned everyone. Go over your case notes, decide who did it, and accuse them now (Do accuse, args [their name]).") :-
-    investigating(Me), knows_how(Me), \+ unread(Me, _), \+ unasked(Me, _), \+ unsearched(Me, _), \+ shut_off(Me, _).
-
-% 盘问：侦探问得直接，证人（包括说谎的那个）有问必答；说什么、瞒什么仍由各人自己定
-context(Me, W, "You are here to question them about the night of the murder. Ask ONE short, direct question about what they saw or heard, where they were, or something in your case notes that concerns them.") :-
-    investigating(Me), suspect(Me, W).
-context(W, Me, T) :-
-    investigating(Me), suspect(Me, W), \+ prop(W, exposed, true),
-    format(atom(T), "~w is investigating Edmund's murder and is questioning you. Answer the question itself, with exact times, places and names from what you know; add one more thing you know if it bears on it.", [Me]).
-
-suspect(Me, W) :- W \== Me, \+ prop(W, detective, true).
-% 正经问过话的（只打了招呼的不算；game_loop._note_asked）
-questioned(Me, W) :- prop(Me, asked_people, L), memberchk(W, L).

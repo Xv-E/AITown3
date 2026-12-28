@@ -1,0 +1,35 @@
+{
+  "name": "stay",
+  "description": "Stop following and wait here",
+  "duration": 0.3,
+  "talk": true,
+  "params": [
+    {
+      "name": "c",
+      "type": "Person",
+      "source": "self"
+    },
+    {
+      "name": "l",
+      "type": "Location",
+      "source": "here"
+    }
+  ],
+  "requires": [
+    {
+      "op": "person_at",
+      "person": "@c",
+      "location": "@l"
+    }
+  ],
+  "effects": [
+    {
+      "op": "set_prop",
+      "entity": "@c",
+      "label": "Person",
+      "prop": "following",
+      "value": ""
+    }
+  ],
+  "narrative": "@c stays put and waits."
+}

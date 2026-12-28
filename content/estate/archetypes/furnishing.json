@@ -1,0 +1,8 @@
+{
+  "archetype": "furnishing",
+  "name": "Furnishing",
+  "item_kind": "furnishing",
+  "portable": false,
+  "value": 0,
+  "description": "Part of the house. It gathers dust."
+}

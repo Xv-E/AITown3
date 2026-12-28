@@ -94,8 +94,10 @@ def attach_free(world: Any, me: str, line: Dict[str, Any], *, knowledge: Any, sh
         logger.debug("sources not attached", exc_info=True)
 
 
-def attach_tags(world: Any, lines: List[Dict[str, Any]], tags: Iterable[Dict[str, Any]], now: float) -> None:
-    """标签定内容的几句（talk_tags.render：同一个人接连几条并成一句）：每条标签就是一条语料。"""
+def attach_tags(world: Any, lines: List[Dict[str, Any]], tags: Iterable[Dict[str, Any]], now: float, *,
+                calls: Optional[Iterable[Dict[str, Any]]] = None) -> None:
+    """标签定内容的几句（talk_tags.render：同一个人接连几条并成一句）：每条标签就是一条语料。
+    calls：最后说话那个人开口前用的工具（talk_agent.speak）。"""
     try:
         import talk_raw
 
@@ -105,6 +107,9 @@ def attach_tags(world: Any, lines: List[Dict[str, Any]], tags: Iterable[Dict[str
             _put(line, [_source(_kind(m), talk_raw.text_of(m, now),
                                 told_by=_teller(m.get("src")) or tellers.get(m.get("about"), "")) for m in msgs],
                  topic=_topic(msgs))
+        looked = _lookups(calls)
+        if lines and looked:
+            lines[-1]["sources"] = lines[-1].get("sources", []) + looked
     except Exception:  # noqa: BLE001
         logger.debug("sources not attached", exc_info=True)
 

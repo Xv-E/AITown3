@@ -1,0 +1,11 @@
+{
+  "id": "cut_rose",
+  "label": "Cut a rose",
+  "node": "rose_bush",
+  "stock": "stock",
+  "yield": {
+    "archetype": "rose"
+  },
+  "duration": 1,
+  "narrative": "@c cuts a rose from @node."
+}

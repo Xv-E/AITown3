@@ -1,0 +1,11 @@
+{
+  "id": "pick_tea",
+  "label": "Pick tea leaves",
+  "node": "tea_bush",
+  "stock": "stock",
+  "yield": {
+    "archetype": "tea_leaves"
+  },
+  "duration": 1,
+  "narrative": "@c picks tea leaves from @node."
+}

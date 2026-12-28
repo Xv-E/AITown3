@@ -23,7 +23,9 @@ content/
   厨师从储藏柜拿两筐 `produce`，在 `stove` 上做 `stew_pot`（配方 `stew_pot`），放上柜台就是柜台里多四碗（柜台里不到两碗时告警 `contains_lt`）；菜贩从菜园采 `produce`（`pick_produce`）卖给老板。
   没有雇佣：各人的职业（`work`）只是说法，日程是各自的习惯；钱只转手，全世界的钱数不变
 - `manor`：山庄命案（世界 `worlds/manor.json`）— 线索是带 `teaches` 的东西（`read` 改成"细看"），证词靠对话传（回话里的 `told`）；
-  指认是动作 `accuse`，对不对、证据够不够由 `manor/rules/case.pl` 判；侦探的案情笔记是同一个文件里的 `context/2`
+  指认是动作 `accuse`，对不对、证据够不够由 `manor/rules/case.pl` 判
+- `estate`：黑荆庄园（世界 `worlds/estate.json`）— 人物属性 `serves` 写着主人是谁，听令、跟随、挨骂高兴、落灰都在
+  `estate/rules/servant.pl`；动作有 `follow` / `stay` / `clean` / `scold` 等，配方有茶、苹果派、烤鱼
 
 **按世界加载。** 每个世界文件写明自己用哪些包，建世界时只加载这些包和它们依赖的包：
 
@@ -674,7 +676,6 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 ### 价格和商店（规则 `rpg/rules/market.pl`）
 
 - 每个游戏小时按供需定价：`price = value × (基准数量+2)/(现有数量+2) × (1 + 0.15×需求)`，夹在 0.5–3 倍；买卖都按 `price`。
-- 疑问和结论（`agent/inquiry.py`，不用写规则）：人物的 `props` 里写 `question`（他想弄清楚的一句话）和 `question_topic`（问别人时说的是哪一类事，对着 Fact 的 `tags`），他就会去细看见过的东西、问人、搜没去过的地方；大模型拿他知道的事推出结论（`rules` 档没有大模型，只查）。拿答案去做的动作写 `"answers": "参数名"`（如 `manor/actions/accuse.json`），他有了结论就去做它。弄清楚了，由规则把 `question` 设成空。做到跟前因为 `holds` 条件不成立被挡回来的一步，要等他知道了新的事才会再试。
 - 商人写 `"sells": ["axe", "rod"]`、`"shop_stock": 1`：某类缺货就成了他自己的目标（规则 `want/2`：`Collect item kind:<类别>`，规划器让他采集、制造或收购），拿到手就自动上架。
 - 每类东西一个 `(:MarketGood {name: 类别, base, supply, demand, price, prev, factor})`；导演选项卡的市场面板是规则 `panel(_, market, Rows)`。
 

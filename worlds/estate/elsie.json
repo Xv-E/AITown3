@@ -1,0 +1,55 @@
+{
+  "name": "Elsie",
+  "located_at": "Village",
+  "brain": "routine",
+  "personality": "cheerful, curious, drives a fair bargain",
+  "background": "Keeps the market stall in the village and sells bread and lanterns. Hears every rumour first.",
+  "speech_style": "quick, chatty",
+  "mood": "cheerful",
+  "routine": [
+    {
+      "start": 7,
+      "end": 19,
+      "location": "Village",
+      "activity": "mind the stall",
+      "social": true
+    },
+    {
+      "start": 21,
+      "end": 6,
+      "location": "Village",
+      "action": "sleep"
+    }
+  ],
+  "knows": {
+    "places": [
+      "Courtyard",
+      "GreatHall",
+      "DiningRoom",
+      "Kitchen",
+      "Cellar",
+      "Library",
+      "Study",
+      "MasterBedroom",
+      "MaidRoom",
+      "Attic",
+      "RoseGarden",
+      "Greenhouse",
+      "Orchard",
+      "Stables",
+      "Lake",
+      "Woods",
+      "Village",
+      "Smithy"
+    ]
+  },
+  "props": {
+    "work": "merchant"
+  },
+  "coins": 30,
+  "trader": true,
+  "sells": [
+    "bread"
+  ],
+  "shop_stock": 3
+}

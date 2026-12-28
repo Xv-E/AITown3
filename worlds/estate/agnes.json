@@ -1,0 +1,62 @@
+{
+  "name": "Agnes",
+  "located_at": "Kitchen",
+  "brain": "routine",
+  "personality": "bossy, warm, proud of her kitchen",
+  "background": "The estate's cook for twenty years. Rises before everyone, cooks, and buys bread from Elsie at noon. Finds the master's devoted servant ridiculous and is fond of her anyway.",
+  "speech_style": "loud, motherly, full of kitchen sayings",
+  "mood": "busy",
+  "routine": [
+    {
+      "start": 5,
+      "end": 11,
+      "location": "Kitchen",
+      "activity": "cook breakfast and lunch"
+    },
+    {
+      "start": 11,
+      "end": 13,
+      "location": "Village",
+      "activity": "buy supplies",
+      "social": true
+    },
+    {
+      "start": 13,
+      "end": 20,
+      "location": "Kitchen",
+      "activity": "cook supper"
+    },
+    {
+      "start": 21,
+      "end": 5,
+      "location": "MaidRoom",
+      "action": "sleep"
+    }
+  ],
+  "knows": {
+    "places": [
+      "Courtyard",
+      "GreatHall",
+      "DiningRoom",
+      "Kitchen",
+      "Cellar",
+      "Library",
+      "Study",
+      "MasterBedroom",
+      "MaidRoom",
+      "Attic",
+      "RoseGarden",
+      "Greenhouse",
+      "Orchard",
+      "Stables",
+      "Lake",
+      "Woods",
+      "Village",
+      "Smithy"
+    ]
+  },
+  "props": {
+    "work": "cook"
+  },
+  "coins": 20
+}

@@ -262,3 +262,30 @@ def test_a_question_names_what_it_is_about(small):
     assert leads.subject_in(small, "have you seen Fay?") == "node:Fay"
     assert leads.subject_in(small, "where can I get produce") == "produce"
     assert leads.subject_in(small, "Fay is a good friend of mine") == ""
+
+
+def test_heat_starts_from_one_thing_and_reaches_the_friend_of_the_one_who_knows(small):
+    """要了解 produce：懂它的 Fay 热，Fay 的好朋友 Gil 也有一点热，没关系的 Abe 不热；问不着 Fay 时会想到 Gil。"""
+    import leads
+
+    small.run_query("MATCH (l:Location {name: 'P3'}) MATCH (f:Person {name: 'Fay'}) MATCH (me:Person {name: $m}) "
+                    "CREATE (g:Person {name: 'Gil', hp: 100})-[:LOCATED_AT]->(l) CREATE (g)-[:REGARD {label: 'old friend'}]->(f) "
+                    "CREATE (me)-[:LAST_SAW {loc: 'P3', t: 0}]->(g)", m=ME)
+    leads.meet(small, ME, ["Gil"])
+    hot = leads.heat(small, ME, ["kind:produce"])
+    assert 1 > hot["Person:Fay"] > hot["Person:Gil"] > hot.get("Person:Abe", 0.0)
+    assert hot["kind:produce_patch"] > 0, "what it is got from"
+    assert _names(leads.suggest(small, ME, ["produce"])) == ["Fay", "Gil"]
+    leads.asked(small, ME, "Fay", "produce", t=1.0, useful=False)
+    [x] = leads.gaps(small, ME, ["produce"], now=2.0)
+    assert (x["what"], x["why"]) == ("Gil", "close to someone who has to do with produce")
+
+
+def test_heat_follows_what_is_being_looked_into(small):
+    import ambition
+    import leads
+
+    assert "Person:Fay" not in leads.heat(small, ME, ["Location:P0"])
+    ambition.adopt(small, ME, {"want": "Learn about produce", "why": "", "stages": [
+        {"of": ME, "state": "knows", "value": "produce"}]}, now=0.0)
+    assert ambition.heat(small, ME)["Person:Fay"] > ambition.heat(small, ME).get("Person:Abe", 0.0)

@@ -55,10 +55,10 @@ def test_tags_go_to_the_line_they_were_merged_into():
              "mentions": ["Item:Iron_Key", "Location:Mill"]},
             {"act": "answer", "tips": [], "by": "Marta", "to": "Bo", "about": "Debt"}]
     lines = [{"speaker": "Bo", "text": "Hi"}, {"speaker": "Marta", "text": "..."}]
-    sources.attach_tags(_World(), lines, tags, 0.0)
+    sources.attach_tags(_World(), lines, tags, 0.0, calls=[{"tool": "where_is", "result": {"answer": "At the mill."}}])
     assert "sources" not in lines[0] and "topic" not in lines[0]
     assert lines[1]["topic"] == "Iron Key, Mill, Debt"
-    assert [(s["kind"], s["from"]) for s in lines[1]["sources"]] == [("fact", "Bo"), ("answer", "")]
+    assert [(s["kind"], s["from"]) for s in lines[1]["sources"]] == [("fact", "Bo"), ("answer", ""), ("lookup", "")]
 
 
 def test_the_model_names_the_topic():

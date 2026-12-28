@@ -1,0 +1,8 @@
+{
+  "archetype": "trinket",
+  "name": "Trinket",
+  "item_kind": "trinket",
+  "portable": true,
+  "value": 5,
+  "description": "A small belonging."
+}

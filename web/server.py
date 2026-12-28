@@ -141,8 +141,8 @@ class SimulationStartRequest(BaseModel):
     sim_dt: Optional[float] = Field(default=None, ge=0.05, le=10.0)
     use_llm: bool = False
     force_mock: bool = False
-    # Who decides for the NPCs: "rules" | "voice" (rules decide, the LLM only words the lines) | "llm".
-    # Left out: use_llm picks llm or rules.
+    # Who decides for the NPCs: "rules" | "voice" (the LLM sets the big goals and does the talking, rules take the steps).
+    # "llm" is an old name for "voice". Left out: use_llm picks voice or rules.
     mode: str = ""
     include_player: bool = False
     # Simulate only these characters; None/empty = all (player still gated by include_player)
@@ -815,7 +815,7 @@ async def api_execute(req: ExecuteActionRequest):
                 get_world_simulator().chat(b, a)
                 import decision_mode as dm
 
-                # 规则 + 大模型说话：听懂、说话归大模型，怎么答归规则。别的档照旧（有模型就自由聊）
+                # 规则 + 大模型说话：怎么答归规则，听懂、查工具、说出来归大模型。别的档照旧（有模型就自由聊）
                 talk = dm.talk_style(dm.VOICE) if _sim_mode() == dm.VOICE else ""
 
                 def _talk():

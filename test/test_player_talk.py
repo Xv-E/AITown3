@@ -42,7 +42,7 @@ def say(star, monkeypatch):
         star.run_query("MATCH (me:Person {name: $me})-[r:LOCATED_AT]->(), (:Person {name: $n})-[:LOCATED_AT]->(l) DELETE r "
                        "MERGE (me)-[:LOCATED_AT]->(l)", me=ME, n=npc)  # 站到他跟前：不在一处不成交
         dlg = handle_talk_dialogue(star, ME, npc, "Graveyard", player_message=text, loop=NS(sim_time=now),
-                                   talk=dm.talk_style(dm.VOICE))
+                                   talk=dm.REWORDED)
         assert dlg["source"] == "tags" and dlg["lines"][0] == {"speaker": ME, "text": text}
         assert [ln["speaker"] for ln in dlg["lines"][1:]] == [npc]  # 不替玩家说话
         return dlg
@@ -111,7 +111,7 @@ def test_someone_who_comes_asking_waits_for_the_players_yes(star, say, monkeypat
     asking.set_topic(star, "Pell", ME, "get me bread", now=1.0, ask=goal, kind="bread")
     monkeypatch.setattr(llm_router, "invoke_primary", lambda *a, **k: "no")
     dlg = handle_talk_dialogue(star, "Pell", ME, "Graveyard", listener_speaks=False, loop=NS(
-        sim_time=1.0, talk_plan=lambda n: None), talk=dm.talk_style(dm.VOICE))
+        sim_time=1.0, talk_plan=lambda n: None), talk=dm.REWORDED)
     assert _acts(dlg) == [("request", "Pell")] and dlg["awaiting_reply"]
     assert not deals.open_deals(star)
     assert _acts(say("Pell", "sure", {"act": "yes"}, now=2.0)) == [("agree", ME), ("thanks", "Pell")]

@@ -72,8 +72,8 @@ class Lab:
                 "goal": "Go to location", "target_entity": agent.location, "reason": "nothing to do"}
         self.world, self.shown, self.list = world, None, None  # shown：打印到哪一条（日志只留最近的，不能记下标）
         self.loop = GameLoop(world, verbose=False, plan_workers=1)
-        self.loop.mode = "voice" if voice else "llm" if llm else "rules"
-        self.loop.add_agent(AgentProfile.from_world(world, WHO), force_mock=not llm)
+        self.loop.mode = "voice" if voice or llm else "rules"
+        self.loop.add_agent(AgentProfile.from_world(world, WHO), force_mock=True)
         if llm or voice:  # 别人按规则过日子（不花大模型的钱）：不然他们答应了的事没有人去办
             # 玩家的角色没人在玩：撤下场，不然大模型会替他编话
             world.run_query("MATCH (p:Person {is_player: true}) WHERE p.name <> $me DETACH DELETE p", me=WHO)
