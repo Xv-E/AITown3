@@ -355,3 +355,24 @@ def test_a_later_step_waits_its_turn_only_behind_one_that_tells_something_new(ma
     got = ambition.think(manor, ME, "x")
     assert [s["value"] for s in got["stages"]] == ["read", "accuse"]
     assert "not yet" in asked[1]
+
+
+def test_the_rules_go_on_until_there_are_as_many_as_wanted(manor, monkeypatch):
+    """自己要两件：手上有了一件不算办完，接着去拿第二件。"""
+    import ambition
+    import knowledge
+
+    monkeypatch.setenv("AITOWN3_AMBITION", "0")  # 大模型不插手：只看规则拿不拿得够
+    _put(manor, ME, "Passage")
+    knowledge.know_places(manor, ME, ["Passage"])
+    ambition.adopt(manor, ME, {"want": "Secure the traces", "why": "", "stages": [
+        {"of": ME, "state": "has", "value": "kind:trace", "count": 2}]}, now=0.0)
+    loop, _ = _loop(manor, "rules")
+    said = ""
+    for _ in range(80):
+        loop.tick(0.5)
+        said = ambition.advance(manor, ME, now=loop.sim_time)
+        if said:
+            break
+    held = manor.run_query("MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {item_kind: 'trace'}) RETURN count(i) AS n", n=ME)[0]["n"]
+    assert (said, held) == ("Goal reached: Secure the traces", 2)

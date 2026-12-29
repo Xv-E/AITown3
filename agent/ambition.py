@@ -397,8 +397,12 @@ def goal_of(world: Any, who: str, s: Stage, why: str = "") -> Dict[str, Any]:
     if s["state"] == DOES:
         return {**g, "goal": "Perform action", "target_entity": s["value"], "args": list(s["args"])}
     cond = condition(s, who)
-    if s["of"] == who:
-        cond.pop("count", None)  # 要几件的一次只排再多一件，够数为止（advance）：一口气排十件，规划器要算很久
+    if s["of"] == who and cond.get("count"):
+        import purpose
+
+        # 要几件的一次只排比现在多一件，够数为止（advance）：一口气排十件，规划器要算很久；不写数的话，有了一件就算办完
+        have = purpose._held(world, who, cond)  # noqa: SLF001
+        cond.update(count=min(int(cond["count"]), have + 1), base=have)  # base：count 是总数，不是再多几件
     # 给别人的写明总数：不写的话，他手上有了一件就算成了，剩下的永远送不到
     return {**g, "goal": "Achieve", "target_entity": None, "conditions": [cond]}
 
@@ -691,7 +695,9 @@ def advance(world: Any, who: str, *, now: float) -> str:
             _save(world, who, a)
         goal = goal_of(world, who, s, a.get("why") or a["want"])
         if not intents.find(world, who, goal):  # 从清单上掉了（以为办完了、其实没有）：放回去
-            intents.ensure(world, who, goal, now=now)
+            key = intents.ensure(world, who, goal, now=now)
+            if a.get("key") and key != a["key"]:  # 又多了一件，清单上换成了「再多一件」
+                _save(world, who, {**a, "key": key})
         return ""
     if a.get("key"):
         _drop(world, who, a["key"])
