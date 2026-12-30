@@ -220,7 +220,8 @@ def build_from_blueprint(
             "personality": person.personality,
             "background": person.background,
             "parent_goal": person.parent_goal,
-            "goal": getattr(person, "goal", "") or "",
+            "goal": getattr(person, "goal", "") or "",  # 跑起来以后会改成眼下在做的事
+            "initial_goal": getattr(person, "goal", "") or "",  # 写好的心愿：一直留着
             "values": person.values,
             "mood": person.mood,
             "role": person.role,

@@ -243,7 +243,7 @@ def test_a_goal_can_end_in_doing_something(manor):
     ambition.did(manor, ME, "accuse", [ME, "Clara", "Hall"], "no")
     assert ambition.advance(manor, ME, now=1.0) == "", "that was someone else"
     ambition.did(manor, ME, "accuse", [ME, "Victor", "Hall"], "It doesn't hold up")
-    assert ambition.advance(manor, ME, now=2.0).startswith("Goal reached")
+    assert ambition.advance(manor, ME, now=2.0).startswith("Done")
     assert "It doesn't hold up" in ambition._prompt(manor, ME, know, "", []), "she remembers how it went"
 
 
@@ -299,7 +299,7 @@ def test_a_goal_can_be_to_ask_someone(manor):
     ambition.asked(manor, ME, "Clara", "node:Garden")
     assert ambition.advance(manor, ME, now=1.0) == "", "that was about something else"
     ambition.asked(manor, ME, "Clara", "node:Study")
-    assert ambition.advance(manor, ME, now=2.0).startswith("Goal reached")
+    assert ambition.advance(manor, ME, now=2.0).startswith("Done")
 
 
 def test_with_nowhere_new_to_go_nobody_walks_back_and_forth(manor):
@@ -337,7 +337,7 @@ def test_a_step_refused_on_the_spot_waits_for_something_new(manor):
 
 
 def test_a_later_step_waits_its_turn_only_behind_one_that_tells_something_new(manor, monkeypatch):
-    """「去看脚印，再指认」现在还指认不了也留着；「干活，再指认」补不上缺的，照旧退回并说为什么。"""
+    """指认不了就退回并说为什么；改成先去看，就照办。"""
     import json
 
     import ambition
@@ -346,56 +346,11 @@ def test_a_later_step_waits_its_turn_only_behind_one_that_tells_something_new(ma
     _learn(manor, "TheCase")
     _put(manor, "Lorn", "Garden")
     manor.run_query("MATCH (a:Person {name: $me}), (b:Person {name: 'Lorn'}) MERGE (a)-[:LAST_SAW {loc: 'Garden', t: 0.0}]->(b)", me=ME)
-    asked, said = [], []
-    monkeypatch.setattr(llm_router, "invoke_primary", lambda p, **_k: (asked.append(p), json.dumps({"goal": "g", "stages": said.pop(0)}))[1])
+    asked, said = [], [{"do": "accuse", "to": "Lorn"}, {"do": "look", "to": "CaseLetter"}]
+    monkeypatch.setattr(llm_router, "invoke_primary", lambda p, **_k: (asked.append(p), json.dumps({"goal": "g", "next": said.pop(0)}))[1])
     monkeypatch.setattr(ambition, "_hopeless", lambda _w, _me, s, _e: "not yet" if s["value"] == "accuse" else "")
-    accuse = {"of": ME, "state": "does", "value": "accuse", "args": ["Lorn"]}
-    read = {"of": ME, "state": "does", "value": "read", "args": ["CaseLetter"]}
-    said += [[{"of": ME, "state": "work"}, accuse], [read, accuse]]
-    got = ambition.think(manor, ME, "x")
-    assert [s["value"] for s in got["stages"]] == ["read", "accuse"]
+    assert [s["value"] for s in ambition.think(manor, ME, "x")["stages"]] == ["CaseLetter"]
     assert "not yet" in asked[1]
-
-
-def test_the_rules_go_on_until_there_are_as_many_as_wanted(manor, monkeypatch):
-    """自己要两件：手上有了一件不算办完，接着去拿第二件。"""
-    import ambition
-    import knowledge
-
-    monkeypatch.setenv("AITOWN3_AMBITION", "0")  # 大模型不插手：只看规则拿不拿得够
-    _put(manor, ME, "Passage")
-    knowledge.know_places(manor, ME, ["Passage"])
-    ambition.adopt(manor, ME, {"want": "Secure the traces", "why": "", "stages": [
-        {"of": ME, "state": "has", "value": "kind:trace", "count": 2}]}, now=0.0)
-    loop, _ = _loop(manor, "rules")
-    said = ""
-    for _ in range(80):
-        loop.tick(0.5)
-        said = ambition.advance(manor, ME, now=loop.sim_time)
-        if said:
-            break
-    held = manor.run_query("MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {item_kind: 'trace'}) RETURN count(i) AS n", n=ME)[0]["n"]
-    assert (said, held) == ("Goal reached: Secure the traces", 2)
-
-
-def test_what_can_not_be_done_here_is_not_walked_after_back_and_forth(manor):
-    """从钟里拿基石：两样东西各在一处。到了一处就说得出做不成，记在清单上，过一个钟头就换个目标。"""
-    import ambition
-    import knowledge
-
-    for place in ("Study", "Garden", "Hall", "Courtyard"):
-        knowledge.know_places(manor, ME, [place])
-        knowledge.observe(manor, ME, place, places=True)
-    loop, state = _loop(manor, "voice")
-    step = {"of": ME, "state": "does", "value": "take_out", "args": ["StudyClock", "FoundationStone"]}
-    ambition.adopt(manor, ME, {"want": "w", "why": "", "stages": [step]}, now=0.0)
-    _put(manor, ME, "Study")
-    res = loop._resume_intent(state)
-    assert res is None
-    missing = ambition._in_the_way(manor, ME, ambition.load(manor, ME))["missing"]
-    assert "FoundationStone is not here" in missing
-    assert ambition.due(manor, ME, now=1.0) == "", "not at once"
-    assert missing in ambition.due(manor, ME, now=ambition.NEXT + 1)
 
 
 def test_with_nothing_in_hand_the_next_goal_is_not_far_off(manor):
@@ -430,26 +385,41 @@ def test_the_idle_ask_those_not_asked_yet_and_leave_people_alone_otherwise(manor
     assert len(seen) == len(set(seen)) <= 2 * (1 + profile_planner.TOPICS), "each thing once, then no more"
 
 
-def test_a_plan_that_is_too_long_keeps_what_it_is_for(manor, monkeypatch):
-    """步数超了：已经成了的不占名额，还超就省中间的，最后那步（目标本身）留着。"""
-    import json
-
+def test_only_what_to_do_is_said_and_the_rules_find_the_state(manor, monkeypatch):
+    """「用时钟」「打开书柜」是同一件事；钟面上的字没读过，就只能先去看。提示词里不露出 locked 这种状态。"""
     import ambition
     import knowledge
+
+    knowledge.know_places(manor, ME, ["Study", "Hall"])
+    knowledge.observe(manor, ME, "Study", places=True)
+    knowledge.learn(manor, ME, {"StudyClock": ("Study", None), "Bookcase": ("Study", None)}, t=1.0)
+    k = ambition.known(manor, ME)
+    k["things"]["Bookcase"]["state"] = {"locked": True}
+    use = {"do": "use", "to": "studyclock"}
+    k["things"]["StudyClock"]["unread"] = True
+    assert [s["state"] for _, s in ambition._next(manor, k, use, False)[0]] == ["knows"]
+    k["things"]["StudyClock"]["unread"] = False
+    opened = {"of": "Bookcase", "state": "locked", "value": False}
+    for said in (use, {"do": "open", "to": "StudyClock"}, {"do": "unlock", "to": "Bookcase"}, {"do": "open Bookcase"}):
+        assert [s for _, s in ambition._next(manor, k, said, False)[0]] == [opened], said
+    prompt = ambition._prompt(manor, ME, k, "x", [])
+    assert "Bookcase (door, at Study, closed" in prompt and "locked" not in prompt.split("What they have learnt")[0]
+    assert "accuse <Person>" in prompt and "take_out" not in prompt, "only what is an end in itself is listed"
+    k["things"]["Bookcase"]["state"] = {"locked": False}
+    assert ambition._next(manor, k, use, False)[0] == [], "it stands open already"
+
+
+def test_with_several_things_to_do_there_the_model_picks_one(manor, monkeypatch):
+    import ambition
     import llm_router
 
-    _learn(manor, "TheCase")
-    knowledge.know_places(manor, ME, [r["n"] for r in manor.run_query("MATCH (l:Location) RETURN l.name AS n")])
-    here = {"of": ME, "state": "at", "value": manor.run_query(
-        "MATCH (:Person {name: $n})-[:LOCATED_AT]->(l) RETURN l.name AS l", n=ME)[0]["l"]}
-    known = sorted(ambition.known(manor, ME)["places"] - {here["value"]})
-    go = [{"of": ME, "state": "at", "value": x} for x in known]
-    said = [[here, here, *go[:5]], go[:7]]
-    assert len(go) >= 7
-    monkeypatch.setattr(llm_router, "invoke_primary", lambda _p, **_k: json.dumps({"goal": "g", "stages": said.pop(0)}))
-    monkeypatch.setattr(ambition, "_hopeless", lambda *_: "")
-    assert ambition.think(manor, ME, "x")["stages"] == go[:5]
-    assert ambition.think(manor, ME, "x")["stages"] == [*go[:4], go[6]]
+    know = {**ambition.known(manor, ME), "been": {"Library"}, "places": {"Library"}, "here": "Hall",
+            "things": {"StrongroomDoor": {"kind": "door", "at": "Library", "state": {"locked": True}}}}
+    options, _ = ambition._next(manor, know, {"do": "go", "to": "Library"}, False)
+    assert [label for label, _ in options] == ["open StrongroomDoor", "just be at Library"]
+    for said, state in (('{"n": 1}', "locked"), ('{"n": 2}', "at"), ("??", None), ('{"n": 9}', None)):
+        monkeypatch.setattr(llm_router, "invoke_primary", lambda _p, _s=said, **_k: _s)
+        assert (ambition._choose(ME, options, "g") or {}).get("state") == state
 
 
 def test_nobody_goes_visiting_for_want_of_anything_to_do(manor):

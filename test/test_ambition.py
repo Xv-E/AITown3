@@ -41,8 +41,8 @@ def answers(monkeypatch):
     return model
 
 
-def _plan(*stages):
-    return {"goal": "Find out what Vera left", "why": "She was my aunt", "stages": list(stages)}
+def _plan(do, to=None, about=None, **more):
+    return {"goal": "Find out what Vera left", "why": "She was my aunt", "next": {"do": do, "to": to, "about": about, **more}}
 
 
 READ = {"of": ME, "state": "knows", "value": "LastLetter"}
@@ -86,19 +86,32 @@ def test_a_state_takes_only_a_value_of_its_kind():
 
 
 def test_the_model_gets_one_more_try_and_is_told_why(star, answers):
-    answers.said += [_plan(_at("StarRoom")), _plan(READ)]
+    answers.said += [_plan("go", "StarRoom"), _plan("look", "LastLetter")]
     got = ambition.think(star, ME, "There is no goal yet.")
     assert [{**x, "had": 0} for x in got["stages"]] == [{**READ, "had": 0}]
     assert "StarRoom is not a known place" in answers.asked[1]
     assert "StarRoom" not in answers.asked[0].split("Places they know")[1]  # 他不知道的不给它看
-    answers.said += [_plan(_at("Moon"))] * 3
+    answers.said += [_plan("go", "Moon")] * 3
     assert ambition.think(star, ME, "x") is None
     assert ambition.think(star, ME, "x") is None  # 答非所问
-    answers.said += [_plan(READ, {"of": "LastLetter", "state": "locked", "value": False})] * 3
-    assert ambition.think(star, ME, "x") is None  # 最后一条就是目标本身，它不成立就不要了
-    answers.said += [_plan({"of": "LastLetter", "state": "locked", "value": False}, READ)] * 3
-    assert [s["state"] for s in ambition.think(star, ME, "x")["stages"]] == ["knows"]  # 改过还写错的那条去掉，别的照用
-    assert '"state":"locked"' not in answers.asked[-1]  # 没见过门：不提这种状态
+
+
+def test_what_finishes_the_goal_is_done_once_they_know_enough(star, answers):
+    """够了就直接去了结；还不够、或者了结不了，就先办眼下缺的那件。"""
+    knowledge.know_places(star, ME, ["Chapel"])
+    star.run_query("MATCH (:Person {name: $n})-[r:VISITED]->(:Location {name: 'Chapel'}) DELETE r", n=ME)
+    for enough, end, value in ((True, "Chapel", "Chapel"), (False, "Chapel", "LastLetter"), ("no", "Chapel", "LastLetter"), (True, "Moon", "LastLetter")):
+        answers.said.append({**_plan("look", "LastLetter"), "enough": enough, "end": {"do": "go", "to": end}})
+        assert ambition.think(star, ME, "x")["stages"][0]["value"] == value, (enough, end)
+
+
+def test_what_did_not_work_is_not_taken_up_again_at_once(star, answers):
+    ambition.adopt(star, ME, {"want": "w", "why": "", "stages": [READ]}, now=0.0)
+    knowledge.know_places(star, ME, ["Chapel"])
+    star.run_query("MATCH (:Person {name: $n})-[r:VISITED]->(:Location {name: 'Chapel'}) DELETE r", n=ME)
+    answers.said += [_plan("look", "LastLetter"), _plan("go", "Chapel")]
+    assert ambition.think(star, ME, "Hours have gone by")["stages"][0]["value"] == "Chapel"
+    assert "is what has not worked" in answers.asked[1]
 
 
 def test_an_answer_whose_meaning_is_clear_is_taken(star):
@@ -109,12 +122,9 @@ def test_an_answer_whose_meaning_is_clear_is_taken(star):
 
 
 def test_a_thing_with_nothing_left_on_it_is_not_asked_after(star, answers):
-    """在哪早知道、又没有没读过的：不去问「它在哪」；多写了这一步不要紧，目标本身是它才重想。"""
+    """在哪早知道、又没有没读过的：不去问「它在哪」，要重想。"""
     knowledge.learn(star, ME, {"LampBench": ("Quay", None)}, t=1.0)
-    more = {"of": ME, "state": "knows", "value": "LampBench"}
-    answers.said += [_plan(more, READ)]
-    assert [s["value"] for s in ambition.think(star, ME, "x")["stages"]] == ["LastLetter"] and len(answers.asked) == 1
-    answers.said += [_plan(READ, more), _plan(READ)]
+    answers.said += [_plan("look", "LampBench"), _plan("read", "LastLetter")]  # read 也认
     assert [s["value"] for s in ambition.think(star, ME, "x")["stages"]] == ["LastLetter"]
     assert "nothing more to find out from LampBench" in answers.asked[-1]
 
@@ -130,23 +140,34 @@ def test_stages_go_on_the_list_one_after_another(star):
     assert [t["goal"]["target_entity"] for t in todos.load(star, ME)] == ["StarRoom"]
     star.run_query("MATCH (p:Person {name: $n})-[r:LOCATED_AT]->(), (l:Location {name: 'StarRoom'}) DELETE r "
                    "MERGE (p)-[:LOCATED_AT]->(l)", n=ME)
-    assert ambition.advance(star, ME, now=4.0) == "Goal reached: w"
+    assert ambition.advance(star, ME, now=4.0) == "Done: Nora at StarRoom"
     assert todos.load(star, ME) == []
-    assert ambition.due(star, ME, now=4.0) == ""  # 刚想过
-    assert ambition.due(star, ME, now=14.0) == "The last goal is reached."
+    assert ambition.due(star, ME, now=1.5) == ""  # 刚想过
+    assert ambition.due(star, ME, now=6.0) == "The last thing they set out to do is done."
+
+
+def _put(world, place):
+    world.run_query("MATCH (p:Person {name: $n})-[r:LOCATED_AT]->(), (l:Location {name: $l}) DELETE r MERGE (p)-[:LOCATED_AT]->(l)", n=ME, l=place)
 
 
 def test_what_is_already_achieved_is_not_set_again(star, answers):
-    inn = _at("Chapel")
-    star.run_query("MATCH (p:Person {name: $n})-[r:LOCATED_AT]->(), (l:Location {name: 'Chapel'}) DELETE r "
-                   "MERGE (p)-[:LOCATED_AT]->(l)", n=ME)
-    ambition.adopt(star, ME, {"want": "See the chapel", "why": "", "stages": [inn]}, now=0.0)
+    _put(star, "Chapel")
+    ambition.adopt(star, ME, {"want": "See the chapel", "why": "", "stages": [_at("Chapel")]}, now=0.0)
     assert ambition.load(star, ME)["done"]
-    star.run_query("MATCH (p:Person {name: $n})-[r:LOCATED_AT]->(), (l:Location {name: 'Quay'}) DELETE r "
-                   "MERGE (p)-[:LOCATED_AT]->(l)", n=ME)
-    answers.said += [_plan(inn), _plan(inn, READ)]
-    assert [x["state"] for x in ambition.think(star, ME, "x")["stages"]] == ["at", "knows"]  # 顺路再去一趟可以，光是再去一趟不算新的
-    assert "do not repeat: See the chapel" in answers.asked[0] and "achieved before" in answers.asked[1]
+    _put(star, "Quay")
+    knowledge.know_places(star, ME, ["Chapel"])
+    answers.said += [_plan("go", "Chapel"), _plan("look", "LastLetter")]
+    assert [x["state"] for x in ambition.think(star, ME, "x")["stages"]] == ["knows"]
+    assert "do not repeat: go to Chapel" in answers.asked[0].replace("Nora at ", "go to ") and "done before" in answers.asked[1]
+
+
+def test_going_back_somewhere_needs_something_to_do_there(star, answers):
+    """去过的地方：没有知道能做的，要它说清去做什么；实在要去，最后也照去。"""
+    knowledge.know_places(star, ME, ["Chapel"])
+    star.run_query("MATCH (p:Person {name: $n}), (l:Location {name: 'Chapel'}) MERGE (p)-[:VISITED]->(l)", n=ME)
+    answers.said += [_plan("go", "Chapel")] * 3
+    assert [ambition.text(s) for s in ambition.think(star, ME, "x")["stages"]] == ["Nora · at · Chapel"]
+    assert "say what to do" in answers.asked[1]
 
 
 def test_finding_out_about_a_place_goes_by_the_clues_and_ends_with_news_of_it(star):
@@ -159,7 +180,7 @@ def test_finding_out_about_a_place_goes_by_the_clues_and_ends_with_news_of_it(st
     res = assess_goal(star, ME, todos.goal_of(todo))
     assert not res.ok and {"kind": "unread", "what": "LastLetter"} in res.gaps
     knowledge.learn_facts(star, ME, ["WhatWaitsInTheStarRoom"])
-    assert ambition.advance(star, ME, now=2.0) == "Goal reached: w"
+    assert ambition.advance(star, ME, now=2.0) == "Done: look into StarRoom"
 
 
 def test_when_to_think_again(star):
@@ -168,7 +189,7 @@ def test_when_to_think_again(star):
     assert ambition.due(star, ME, now=80.0) == "" != ambition.due(star, ME, now=160.0)
     ambition.adopt(star, ME, {"want": "w", "why": "", "stages": [READ]}, now=80.0)
     assert ambition.due(star, ME, now=200.0) == ""
-    assert "Nora · knows · LastLetter" in ambition.due(star, ME, now=400.0)
+    assert "look into LastLetter" in ambition.due(star, ME, now=400.0)
     assert "You lost 5 HP" in ambition.due(star, ME, now=200.0, events=["You lost 5 HP"])
 
 
@@ -198,7 +219,7 @@ def test_several_of_a_kind_are_fetched_one_by_one_until_there_are_enough(star):
     assert ambition.advance(star, ME, now=250.0) == "" and len(todos.load(star, ME)) == 1  # 还差一件：接着弄
     assert ambition.due(star, ME, now=350.0) == ""  # 又多了一件，不算卡着
     more()
-    assert ambition.advance(star, ME, now=400.0) == "Goal reached: w"
+    assert ambition.advance(star, ME, now=400.0) == "Done: Nora has log x2"
 
 
 @pytest.mark.parametrize("mode, asks", [("voice", True), ("rules", False)])
@@ -206,7 +227,7 @@ def test_only_the_voice_mode_asks_the_model(star, answers, mode, asks):
     from agent_profile import AgentProfile
     from game_loop import GameLoop
 
-    answers.said.append(_plan(READ))
+    answers.said.append(_plan("look", "LastLetter"))
     loop = GameLoop(star, verbose=False, plan_workers=1)
     loop.mode = mode
     loop.add_agent(AgentProfile.from_world(star, ME), force_mock=True)
@@ -245,7 +266,7 @@ def test_what_they_have_been_through_is_weighed_too(star, answers):
     dossier.seed(star, ME, "Milo", summary="Milo cheated me over a lamp")
     mem = Remembers(("dialogue", "Milo told you: the lamp is worthless"), ("action", "move(Nora, Inn, Quay) -> ok"),
                     *[("observation", f"The sea was rough, night {i}") for i in range(30)])
-    answers.said.append(_plan(READ))
+    answers.said.append(_plan("look", "LastLetter"))
     assert ambition.think(star, ME, "There is no goal yet.", memory=mem)["stages"]
     prompt = answers.asked[0]
     assert "the lamp is worthless" in prompt and "Milo cheated me over a lamp" in prompt
@@ -254,7 +275,7 @@ def test_what_they_have_been_through_is_weighed_too(star, answers):
 
 
 def test_a_memory_that_fails_does_not_stop_the_thinking(star, answers):
-    answers.said.append(_plan(READ))
+    answers.said.append(_plan("look", "LastLetter"))
     assert ambition.think(star, ME, "x", memory=object())["stages"]
 
 
@@ -262,7 +283,7 @@ def test_what_people_spoke_of_can_be_wanted(world, answers):
     from director import build_from_blueprint, load_world
 
     build_from_blueprint(world, load_world("riverbend"), clear=True)
-    bread = _plan({"of": "Lia", "state": "has", "value": "bread", "count": 2})
+    bread = _plan("give", "Lia", "bread", count=2)
     answers.said += [bread] * 3
     assert "bread" not in ambition.known(world, "Kai")["kinds"] and ambition.think(world, "Kai", "x") is None
     answers.said += [bread] * 3
@@ -280,12 +301,12 @@ def _riverbend(world):
 
 def test_a_thing_meant_for_someone_ends_in_their_hands(world, answers):
     _riverbend(world)
-    mine = {**_plan({"of": "Kai", "state": "has", "value": "bread", "count": 2}), "for": "lia"}
-    answers.said.append(mine)
     mem = Remembers(("promise", "I promised Lia two loaves of bread"))
-    got = ambition.think(world, "Kai", "x", memory=mem)
-    assert [ambition.text(s) for s in got["stages"]] == ["Lia · has · bread × 2"], "he has it already: handing over is what is left"
-    answers.said += [{**mine, "for": who} for who in ("nobody I know", None, None)]
+    for give in (_plan("give", "lia", "bread", count=2), _plan("give", "bread", "Lia", count=2)):  # 说反了也认
+        answers.said.append(give)
+        got = ambition.think(world, "Kai", "x", memory=mem)
+        assert [ambition.text(s) for s in got["stages"]] == ["Lia · has · bread × 2"], "he has it already: handing over is what is left"
+    answers.said += [_plan("give", "nobody I know", "bread"), _plan("get", "bread", count=2), _plan("give")]
     assert ambition.think(world, "Kai", "x", memory=mem) is None
 
 
@@ -312,4 +333,48 @@ def test_the_rules_carry_it_over_and_it_counts_only_when_they_have_it(world, mon
         assert not said or had == 2, "not before she has both"
         if said:
             break
-    assert said == "Goal reached: Bring Lia bread", [h["text"] for h in loop.get_agent_state("Kai").history][-15:]
+    assert said == "Done: Lia has bread x2", [h["text"] for h in loop.get_agent_state("Kai").history][-15:]
+
+
+@pytest.fixture
+def village(world):
+    from director import build_from_blueprint, load_world
+
+    build_from_blueprint(world, load_world("riverbend"), clear=True)
+    from graph_ops import apply_op
+
+    apply_op(world, {"op": "spawn_item", "archetype": "workshop_site", "located_at": "Village"}, {})  # 开局以后公告板才立起来
+    knowledge.observe(world, "Kai", "Village")
+    return world
+
+
+def test_the_wish_they_were_given_stays_when_the_goal_of_the_moment_changes(village, answers):
+    village.run_query("MATCH (p:Person {name: 'Lia'}) SET p.goal = 'Sleep'")
+    ambition.think(village, "Lia", "There is no goal yet.")
+    assert "Wants: Make sure nobody goes hungry" in answers.asked[0]
+
+
+def test_what_a_site_still_needs_can_be_brought_to_it(village, answers):
+    answers.said.append(_plan("use", "WorkshopSite", "log", count=2))
+    got = ambition.think(village, "Kai", "There is no goal yet.")
+    assert "takes log / stone" in answers.asked[0]
+    s = got["stages"][0]
+    assert (s["args"], s["times"], ambition.words(s)) == (["WorkshopSite", "log"], 2, "use log on WorkshopSite x2")
+    ambition.adopt(village, "Kai", got, now=0.0)
+    assert [t["goal"]["item_kind"] for t in todos.load(village, "Kai") if t["goal"].get("goal") == "Use item on"] == ["log"]
+    for n, args in enumerate((["Kai", "Stone", "WorkshopSite"], ["Kai", "Log", "WorkshopSite"], ["Kai", "Log_2", "WorkshopSite"])):
+        assert not ambition.met(village, "Kai", ambition.load(village, "Kai")["stages"][0]), n
+        ambition.did(village, "Kai", "use_on", args)
+    assert ambition.advance(village, "Kai", now=1.0).startswith("Done")
+
+
+@pytest.mark.parametrize("said", [("use", "log", "WorkshopSite"), ("give", "WorkshopSite", "log"), ("give", "log", "WorkshopSite"), ("use", "WorkshopSite", "logs")])
+def test_other_ways_of_saying_it(village, answers, said):
+    answers.said.append(_plan(*said))
+    assert ambition.think(village, "Kai", "There is no goal yet.")["stages"][0]["args"] == ["WorkshopSite", "log"]
+
+
+def test_a_site_that_needs_no_more_logs_takes_only_stone(village):
+    village.run_query("MATCH (i:Item {name: 'WorkshopSite'}) SET i.need_log = 0")
+    knowledge.observe(village, "Kai", "Village")
+    assert ambition._takes(village, ambition.known(village, "Kai"), "WorkshopSite") == ["stone"]
