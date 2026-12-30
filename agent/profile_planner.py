@@ -29,7 +29,6 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
     scores: Dict[str, int] = {
         "unlock": 0,
         "explore": 0,
-        "social": 0,
         "collect": 0,
         "combat": 0,
     }
@@ -38,7 +37,6 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
     nature = _text_hints(agent.personality, ",".join(agent.values) if agent.values else "", agent.parent_goal)
 
     explore_kw = ("explore", "探索", "visit", "unknown", "mystery", "秘密", "角落")
-    social_kw = ("meet", "talk", "social", "friend", "information", "交谈", "结识", "信息")
     collect_kw = ("collect", "item", "gather", "pick", "收集", "物品", "钥匙", "装备", "key")
     unlock_kw = ("unlock", "door", "vault", "开门", "开锁", "门", "金库", "use it on")
     combat_kw = ("defeat", "fight", "enemy", "attack", "guard", "击败", "战斗", "敌人")
@@ -46,9 +44,6 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
     for kw in explore_kw:
         if kw in blob:
             scores["explore"] += 2
-    for kw in social_kw:
-        if kw in blob:
-            scores["social"] += 2
     for kw in collect_kw:
         if kw in nature:
             scores["collect"] += 2
@@ -62,8 +57,6 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
     personality = (agent.personality or "").lower()
     if any(w in personality for w in ("curious", "explorer", "好奇", "冒险")):
         scores["explore"] += 3
-    if any(w in personality for w in ("friendly", "social", "友善", "外向")):
-        scores["social"] += 3
     if any(w in personality for w in ("greedy", "collector", "贪心", "囤积")):
         scores["collect"] += 3
     if any(w in personality for w in ("aggressive", "warrior", "brave", "好战", "勇敢")):
@@ -72,8 +65,9 @@ def _goal_priorities(agent: "AgentProfile") -> List[str]:
         scores["unlock"] += 2
         scores["collect"] += 1
 
+    # 闲着不专程去找人：没有要问的事，找上门也只有客套话。要打听、要求人帮忙的，各有各的目标
     # 捡东西、开锁、打架要合性子才会随便去做：不然谁闲着都去捡，别人要用的钥匙就没了
-    return sorted((k for k in scores if scores[k] or k in ("explore", "social")), key=lambda k: scores[k], reverse=True)
+    return sorted((k for k in scores if scores[k] or k == "explore"), key=lambda k: scores[k], reverse=True)
 
 
 def _known_only(world: "Neo4jWorld", character: str, items: List[str]) -> List[str]:
@@ -127,7 +121,7 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
         goal, pool = "Explore unknown location", sorted(unvisited, key=lambda x: -hot.get(f"Location:{x}", 0.0))
     elif locations:  # 都去过了：轮着逛，六个钟头换一处；已经在那儿就待着，不来回走
         ranked = sorted(locations, key=lambda x: -hot.get(f"Location:{x}", 0.0))
-        goal, pool = "Go to location", [ranked[int(k.now // SEEN_LATELY) % len(ranked)]]
+        goal, pool = "Go to location", [ranked[int(k.now // STROLL_EVERY) % len(ranked)]]
     else:
         return None
     return {
@@ -139,29 +133,7 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
     }
 
 
-SEEN_LATELY = 75.0  # 仿真秒（6 小时）：这么久没见的熟人才专程去找，不然闲着的人全围着同一个人打招呼
-
-
-def _pick_social(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]]:
-    from knowledge import load_knowledge
-
-    rows = world.run_query(
-        "MATCH (:Person {name: $me})-[s:LAST_SAW]->(p:Person) WHERE coalesce(s.loc, '') <> '' AND s.t <= $t "
-        "AND NOT coalesce(p.is_player, false) AND NOT EXISTS { (:Person {name: $me})-[:LOCATED_AT]->(:Location {name: s.loc}) } "
-        "AND NOT EXISTS { MATCH (:Person {name: $me})-[r:REGARD]->(p) WHERE r.last_at > $t } "  # 刚打过交道的
-        "RETURN p.name AS n ORDER BY s.t, n",
-        me=character, t=load_knowledge(world, character).now - SEEN_LATELY)
-    if not rows:
-        return None
-    hot = _heat(world, character)
-    who = max((r["n"] for r in rows), key=lambda n: hot.get(f"Person:{n}", 0.0))  # 一样热的，最久没见的先
-    return {
-        "goal": "Gain information",
-        "target_entity": who,
-        "reason": f"Based on profile: haven't seen {who} for a while",
-        "priority": 0.8,
-        "confidence": 0.7,
-    }
+STROLL_EVERY = 75.0  # 仿真秒（6 小时）：都去过了，隔这么久才换一处走走
 
 
 def _pick_collect(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]]:
@@ -306,7 +278,6 @@ def _pick_combat(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]
 _PICKERS = {
     "unlock": _pick_unlock,
     "explore": lambda w, c: _pick_explore(w, c, prefer_unvisited=True),
-    "social": _pick_social,
     "collect": _pick_collect,
     "combat": _pick_combat,
 }

@@ -376,3 +376,36 @@ def test_the_rules_go_on_until_there_are_as_many_as_wanted(manor, monkeypatch):
             break
     held = manor.run_query("MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {item_kind: 'trace'}) RETURN count(i) AS n", n=ME)[0]["n"]
     assert (said, held) == ("Goal reached: Secure the traces", 2)
+
+
+def test_a_plan_that_is_too_long_keeps_what_it_is_for(manor, monkeypatch):
+    """步数超了：已经成了的不占名额，还超就省中间的，最后那步（目标本身）留着。"""
+    import json
+
+    import ambition
+    import knowledge
+    import llm_router
+
+    _learn(manor, "TheCase")
+    knowledge.know_places(manor, ME, [r["n"] for r in manor.run_query("MATCH (l:Location) RETURN l.name AS n")])
+    here = {"of": ME, "state": "at", "value": manor.run_query(
+        "MATCH (:Person {name: $n})-[:LOCATED_AT]->(l) RETURN l.name AS l", n=ME)[0]["l"]}
+    known = sorted(ambition.known(manor, ME)["places"] - {here["value"]})
+    go = [{"of": ME, "state": "at", "value": x} for x in known]
+    said = [[here, here, *go[:5]], go[:7]]
+    assert len(go) >= 7
+    monkeypatch.setattr(llm_router, "invoke_primary", lambda _p, **_k: json.dumps({"goal": "g", "stages": said.pop(0)}))
+    monkeypatch.setattr(ambition, "_hopeless", lambda *_: "")
+    assert ambition.think(manor, ME, "x")["stages"] == go[:5]
+    assert ambition.think(manor, ME, "x")["stages"] == [*go[:4], go[6]]
+
+
+def test_nobody_goes_visiting_for_want_of_anything_to_do(manor):
+    """闲着不专程去找人：熟人很久没见也一样，再爱交朋友也一样。"""
+    import profile_planner
+    from types import SimpleNamespace
+
+    manor.run_query("MATCH (p:Person {name: $n}), (l:Location) MERGE (p)-[:VISITED]->(l) MERGE (p)-[:KNOWS]->(l)", n=ME)
+    manor.run_query("MATCH (a:Person {name: $n}), (b:Person) WHERE b.name <> $n MERGE (a)-[s:LAST_SAW]->(b) SET s.loc = 'Kitchen', s.t = -500.0", n=ME)
+    who = SimpleNamespace(name=ME, personality="friendly, social", background="Loves to talk", values=["friends"], parent_goal="")
+    assert profile_planner.profile_aware_pick_goal(manor, who)["goal"] in ("Go to location", "Explore unknown location")

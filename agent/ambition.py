@@ -598,7 +598,7 @@ def think(world: Any, who: str, why: str, *, engines: Any = None, memory: Any = 
         wrong = [] if isinstance(raw, list) and raw else ["no stages"]
         stages: List[Stage] = []
         ends, idle = False, ""  # 最后一个阶段就是目标本身：它不行，剩下的几步就不知道是为了什么
-        todo = [clean(r, k) for r in (raw if isinstance(raw, list) else [])[:MAX_STAGES]]
+        todo = [clean(r, k) for r in (raw if isinstance(raw, list) else [])[:2 * MAX_STAGES]]
         handed = _delivered((data or {}).get("for"), todo[-1][0] if todo else None, k)
         for s, bad in [*todo, *([(handed, "")] if handed else [])]:
             ends = s is not None
@@ -622,6 +622,8 @@ def think(world: Any, who: str, why: str, *, engines: Any = None, memory: Any = 
                     ends = False
                 else:
                     stages.append(s)
+        if len(stages) > MAX_STAGES:  # 去掉已经成了的还是太多：省中间的，最后一步是目标本身
+            stages = [*stages[:MAX_STAGES - 1], stages[-1]]
         if idle:
             wrong.append(idle)
         if not stages:
