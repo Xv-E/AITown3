@@ -256,7 +256,7 @@ def test_a_hand_over_set_for_a_time_is_booked_and_counts_if_brought_early(store,
     t["at"] = "day 2 09:00"
     deal, said = _make([T("pay", "Traveller", "Ren", cash=3), t])
     assert said.endswith("Ren will see that Traveller has 1 bowl of stew at Day 2 09:00")
-    assert stamp(store.todo("Ren", 1)["at_t"]) == "Day 2 09:00"
+    assert stamp(store.todo("Ren", 1)["win"][0]) == "Day 2 09:00"
     store.give("Traveller", "bowl_of_stew")  # 他早早端来了：东西到了对方手上，就算办成
     assert "Traveller paid Ren 3 cash" in deals.check(None, "Ren") and store.deal()["status"] == "done"
 

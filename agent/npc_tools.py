@@ -803,20 +803,22 @@ class NpcToolbox:
         """日程：今天剩下的和明天（问到更远的那天就到那天）的班和约好的事；给了时间就答那时有没有空。"""
         import todos
         from dialogue_service import busy_at_line
-        from routine import day_index, format_clock, parse_when, sim_time_of
+        import when as when_
+        from routine import day_index, format_clock, sim_time_of
 
         now = self._sim_time()
-        at = parse_when(when, now) if str(when or "").strip() else None
+        at = when_.book(self.world, when, now, by=self.me, to=self.partner or "")
+        asked = when_.window(at)
         until = sim_time_of(day_index(now) + 2, 0)
-        if at is not None:
-            until = max(until, sim_time_of(day_index(at) + 1, 0))
+        if asked:
+            until = max(until, sim_time_of(day_index(asked[0]) + 1, 0))
         out: Dict[str, Any] = {"now": format_clock(now),
                                "schedule": [x[2:] for x in todos.schedule_lines(self.world, self.me, now=now, until=until)]
                                or ["nothing booked, no shifts"]}
-        if at is not None:
+        if asked:
             out["at_that_time"] = busy_at_line(self.world, self.me, at, now).replace("They are asking about ", "")
         elif str(when or "").strip():
-            out["note"] = f"couldn't tell what time {when!r} is; try 'day 3 09:00' or 'tomorrow 9am'"
+            out["note"] = f"couldn't tell what time {when!r} is; try 'day 3 09:00', 'tomorrow morning' or 'after work'"
         return out
 
     # ----- 做 -----

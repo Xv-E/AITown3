@@ -212,7 +212,7 @@ def test_she_can_look_up_her_schedule_with_a_tool(town):
     ("今晚", "Day 2 20:00"), ("今晚八点", "Day 2 20:00"), ("晚上十点", "Day 2 22:00"), ("今晚12点", "Day 3 00:00"),
     ("明早", "Day 3 09:00"), ("明早七点", "Day 3 07:00"), ("明晚9点", "Day 3 21:00"), ("凌晨两点", "Day 3 02:00"),
     ("中午12点", "Day 2 12:00"), ("中午", "Day 2 12:00"), ("后天傍晚", "Day 4 18:00"), ("大后天上午十点", "Day 5 10:00"),
-    ("第三天14点", "Day 3 14:00"), ("第十二天早上8点", "Day 12 08:00"), ("三点", "Day 3 03:00"),
+    ("第三天14点", "Day 3 14:00"), ("第十二天早上8点", "Day 12 08:00"), ("三点", "Day 2 15:00"), ("03:00", "Day 3 03:00"), ("5 am", "Day 3 05:00"),
     ("两小时后", "Day 2 12:30"), ("半个小时后", "Day 2 11:00"), ("一个半小时后", "Day 2 12:00"), ("20分钟后", "Day 2 10:50"),
     ("我每天都在，明天9点来吧", "Day 3 09:00"),
     ("tonight at 8", "Day 2 20:00"), ("3 o'clock at 3 in the afternoon", "Day 2 15:00"),
@@ -256,3 +256,113 @@ def test_rules_and_quests_use_the_same_clock_and_parts():
         [[day, parts]] = json.loads(rows[0]["J"])
         assert day + 1 == day_index(t) == 2
         assert set(parts) == {p for p in PARTS if in_part(hour, p)}
+
+
+# ---------- 时间标签（when.py）----------
+
+def _book(town, said, *, by="Ada", to="Bea", now=None):
+    import when
+
+    return when.book(town, said, town.sim_time if now is None else now, by=by, to=to)
+
+
+FARM = [{"start": 10, "end": 14, "location": "Farm", "activity": "dig"},
+        {"start": 21, "end": 6, "location": "Home", "action": "sleep"}]
+
+
+@pytest.mark.parametrize("said, start, end", [
+    ("tomorrow morning", (3, 6), (3, 12)), ("明早", (3, 6), (3, 12)), ("今晚", (2, 18), (2, 23)),
+    ("today", (2, 0), (3, 0)), ("tomorrow", (3, 7), (3, 19)), ("the day after tomorrow", (4, 7), (4, 19)),
+    ("before dark", (2, 10.5), (2, 21)), ("天黑前", (2, 10.5), (2, 21)), ("before 5pm", (2, 10.5), (2, 17)),
+    ("5点前", (2, 10.5), (2, 17)), ("明天之前", (2, 10.5), (3, 0)), ("by tomorrow", (2, 10.5), (4, 0)),
+    ("after lunch", (2, 14), (2, 17)), ("午饭后", (2, 14), (2, 17)), ("明天下午3点以后", (3, 15), (3, 18)),
+    ("between 2 and 4", (2, 14), (2, 16)), ("明天下午2点到4点", (3, 14), (3, 16)), ("10-2pm tomorrow", (3, 10), (3, 14)),
+    ("after work", (2, 17), (2, 20)), ("下班后", (2, 17), (2, 20)), ("明天下班后", (3, 17), (3, 20)),
+    ("我下班后", (2, 14), (2, 17)), ("after my shift", (2, 14), (2, 17)), ("after your shift", (2, 17), (2, 20)),
+    ("上班前", (2, 10.5), (3, 8)), ("下班前", (2, 10.5), (2, 17)),
+    ("tonight at 8", (2, 20), (2, 20)), ("after work, at 8pm", (2, 20), (2, 20)), ("然后明天9点来", (3, 9), (3, 9)),
+])
+def test_a_time_said_becomes_a_span(town, said, start, end):
+    """Ada 8–17 点在酒馆，Bea 10–14 点在田里；话是 Bea 说的，Ada 去办。现在是第 2 天 10:30。"""
+    import when
+
+    town.routines = {"Ada": TAVERN, "Bea": FARM}
+    town.sim_time = sim_time_of(2, 10.5)
+    got = when.window(_book(town, said))
+    assert got == pytest.approx((sim_time_of(*start), sim_time_of(*end)))
+
+
+@pytest.mark.parametrize("said", ["every morning", "每天早上", "whenever", "from 2 to 4 loaves"])
+def test_what_names_no_time_keeps_the_words(town, said):
+    assert _book(town, said) == {"at_said": said}
+
+
+def test_after_work_without_any_shift_keeps_the_words(town):
+    assert _book(town, "after work") == {"at_said": "after work"}
+
+
+def _errand(town, said, place="Market"):
+    import todos
+
+    return todos.add_task(town, "Ada", "Bea", {"goal": "Go to location", "target_entity": place}, now=town.sim_time,
+                          text_=f"go to {place}", extra=_book(town, said))
+
+
+def test_after_work_moves_with_the_shift(town):
+    import todos
+
+    town.routines["Ada"] = TAVERN
+    town.sim_time = sim_time_of(2, 10)
+    _errand(town, "after work")
+    assert "after Ada's shift on Day 2 (Day 2 17:00), in 7 h" in todos.lines(town, "Ada", now=town.sim_time)[0]
+    town.routines["Ada"] = [dict(TAVERN[0], end=13)]  # 班改到 13 点下
+    town.sim_time = sim_time_of(2, 13.5)
+    assert "(Day 2 13:00), any time now" in todos.lines(town, "Ada", now=town.sim_time)[0]
+    assert todos.candidates(town, "Ada")[0]["target_entity"] == "Market"
+    town.routines["Ada"] = []  # 班没了：照原来算好的
+    assert todos.due_at(todos.load(town, "Ada")[0]) is not None
+
+
+def test_a_morning_is_the_whole_morning_and_before_dark_is_from_now(town):
+    import todos
+
+    town.sim_time = sim_time_of(1, 10)
+    _errand(town, "tomorrow morning")
+    town.sim_time = sim_time_of(2, 5.5)
+    assert todos.candidates(town, "Ada") == []  # 约的是一段：没到不提前算
+    town.sim_time = sim_time_of(2, 11)
+    assert "any time now, 1 h left" in todos.lines(town, "Ada", now=town.sim_time)[0]
+    assert len(todos.candidates(town, "Ada")) == 1
+    _errand(town, "before dark", place="Well")
+    assert len(todos.candidates(town, "Ada")) == 2
+
+
+def test_a_loose_time_clashes_only_when_no_free_hour_is_left(town):
+    import todos
+
+    town.routines["Ada"] = TAVERN
+    town.sim_time = sim_time_of(1, 18)
+    _errand(town, "tomorrow morning")  # 6–8 点有空
+    assert "clashes" not in todos.lines(town, "Ada", now=town.sim_time)[0]
+    _errand(town, "tomorrow afternoon", place="Well")  # 12–18 点：17 点下班后还有一个钟头
+    assert "clashes" not in " ".join(todos.lines(town, "Ada", now=town.sim_time))
+    _errand(town, "between 1pm and 3pm tomorrow", place="Mill")  # 都在上班
+    assert "clashes with your shift at Tavern" in todos.lines(town, "Ada", now=town.sim_time)[2]
+
+
+def test_asked_about_a_span_she_says_when_she_is_free(town):
+    from dialogue_service import schedule_brief
+
+    town.routines["Ada"] = TAVERN
+    town.sim_time = sim_time_of(1, 18)
+    got = " ".join(schedule_brief(town, "Ada", "Come by tomorrow afternoon?", town.sim_time))
+    assert "you have some time then, from Day 2 17:00" in got
+    assert "you are busy then" in " ".join(schedule_brief(town, "Ada", "明天下午2点到4点来？", town.sim_time))
+    assert "you have nothing on then" in " ".join(schedule_brief(town, "Ada", "下班后来一趟？", town.sim_time))
+
+
+def test_an_old_save_with_a_single_moment_reads_as_an_exact_time():
+    import todos
+
+    t = {"type": "task", "for": "Bea", "goal": {"goal": "Go to location"}, "at_t": sim_time_of(2, 9)}
+    assert todos.exact(t) and todos.when_text(t, sim_time_of(2, 8)) == "at Day 2 09:00, in 1 h"

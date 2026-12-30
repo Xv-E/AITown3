@@ -107,8 +107,8 @@ Getting someone a thing (bring, fetch, buy, make it for them) is "gives", in its
 (not "go" to where it is): "go to the tap and bring me water" = [{{"step":1,"by":"<helper>","gives":"water"}}].
 Several deeds asked for one after another are separate terms with growing steps, in the order they were said:
 "read the letter and come tell me" = [{{"step":1,"by":"<reader>","does":{{"do":"read","what":"letter"}}}}, {{"step":2,"by":"<reader>","does":{{"do":"tell","what":"<asker>","about":"what the letter says"}}}}].
-A deed or a hand-over set for a day and time ("meet me at the market tomorrow at 9", "bring me bread tonight")
-keeps it in "at", as they said it.
+A deed or a hand-over set for some time ("meet me at the market tomorrow at 9", "bring me bread before dark",
+"come by after work") keeps it in "at", as they said it.
 Only steps that were actually said.
 Return ONLY JSON: {{"deals": [{{"terms": [...]}}]}}  ({{"deals": []}} if nothing was agreed)
 JSON:"""

@@ -124,11 +124,11 @@ def describe(t: Dict[str, Any]) -> str:
     if k == "right":
         thing = t.get("item") or f"{t.get('count', 1)} {str(t.get('what') or '').replace('_', ' ')}"
         return f"{to} may use {by}'s {thing}"
-    at = f" ({t['at_said']})" if t.get("at_said") else ""
-    if t.get("at_t") is not None:
-        from routine import stamp
+    import when
 
-        at = f" at {stamp(t['at_t'])}"
+    at = f" ({t['at_said']})" if t.get("at_said") else ""
+    if when.window(t):
+        at = f" {when.say(t)}"
     if t.get("task"):
         said = str(t.get("said") or t["task"].get("target_entity"))
         if said.startswith(f"tell {to} "):
@@ -264,7 +264,7 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             conds = [{"op": "has_item", "person": to, "item": f"kind:{k}", "count": base + n, "base": base}]
         g = goal(by, to, conds, step=step)
         g["what"] = str(t.get("what") or item)
-        _book(world, g, t.get("at"))  # 约好几日几点交：之前先把东西备在自己手上，到点再交（todos.prep_goal）
+        g.update(_book(world, by, to, t.get("at")))  # 约好几日几点交：之前先把东西备在自己手上，到点再交（todos.prep_goal）
         for k2 in ("state", "given"):
             if t.get(k2):
                 g[k2] = t[k2]
@@ -284,34 +284,20 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return None
         g = goal(by, to, [], step=step)
         g.update(task=task, said=said)
-        _book(world, g, d.get("at"))  # 约了几日几点办（「第 3 天 9 点去集市」）：进待办时带上，到点前不办
+        g.update(_book(world, by, to, d.get("at")))  # 约了几日几点办（「第 3 天 9 点去集市」）：进待办时带上，到点前不办
         return g
     return None
 
 
-def _when(world: Any, said: Any) -> Optional[float]:
-    """对话里约的时间（"day 3 09:00"、"tomorrow 9am"）→ 模拟时间；没说或认不得是 None。"""
+def _book(world: Any, by: str, to: str, said: Any) -> Dict[str, Any]:
+    """约的时间 → 记到目标上的：认得出的是标签和一段时间（when.py）；认不出的（"when I feel like it"）原话记成
+    at_said，清单上照样写出来，免得当成随时都行。"""
     if said in (None, ""):
-        return None
+        return {}
+    import when
     from combat import now
-    from routine import parse_when
 
-    try:
-        return parse_when(said, now(world))
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _book(world: Any, g: Dict[str, Any], said: Any) -> None:
-    """约的时间记到目标上：认得出的是 at_t；说了却认不出钟点的（"after work"）原话记成 at_said，
-    清单上照样写出来，免得当成随时都行。"""
-    if said in (None, ""):
-        return
-    at = _when(world, said)
-    if at is not None:
-        g["at_t"] = at
-    else:
-        g["at_said"] = str(said)[:40]
+    return when.book(world, said, now(world), by=by, to=to)
 
 
 def _held(world: Any, who: str, kind: str) -> int:
@@ -451,6 +437,7 @@ def make(world: Any, parties: Sequence[str], terms: List[Dict[str, Any]], *, now
 def both_sides(world: Any, deal: Dict[str, Any], where: str, *, now: float = 0.0) -> str:
     """当场没交成的一样东西，两边都记上要做的事：by 在 where 备好 → for 到 where 来取 → 交给他。
     玩家自己定去不去，不给他派事；有好几件要办的、不是东西的，照旧。返回给人看的一句（没加就是 ""）。"""
+    import when
     from inner_life import is_player_name
 
     todo = [t for t in _goals(deal) if t.get("state") == OPEN]
@@ -459,7 +446,7 @@ def both_sides(world: Any, deal: Dict[str, Any], where: str, *, now: float = 0.0
     t = todo[0]
     by, to, c = str(t["by"]), str(t["for"]), dict(t["conditions"][0])
     if t.get("task") or t.get("prep") or c.get("op") != "has_item" or c.get("person") != to \
-            or t.get("at_t") is not None or t.get("at_said") or is_player_name(world, by) or is_player_name(world, to):
+            or when.window(t) or t.get("at_said") or is_player_name(world, by) or is_player_name(world, to):
         return ""
     item = str(c.get("item") or "")
     ready = {"op": "has_item", "person": by, "item": item}
@@ -590,12 +577,10 @@ def rights_of(world: Any, user: str) -> List[str]:
 
 def _add_todo(world: Any, deal: Dict[str, Any], t: Dict[str, Any], *, now: float) -> bool:
     import todos
+    import when
 
     tag = {"deal": deal["id"], "term": t["n"]}
-    if t.get("at_t") is not None:
-        tag["at_t"] = float(t["at_t"])  # 约好的几日几点
-    elif t.get("at_said"):
-        tag["at_said"] = t["at_said"]
+    tag.update(when.carried(t))  # 约好的时间
     why = f"our deal: {summary(deal)}"[:200]
     if t.get("task"):
         task, text_ = t["task"], t.get("said") or ""

@@ -196,9 +196,9 @@ def memory_note(todo: Dict[str, Any], *, done: bool, why: str = "") -> str:
         what = todo.get("what") or todo.get("kind")
         line = f"I got {who} the {what} I said I would." if done else f"I gave up on getting {who} the {what} I said I would."
     if due_at(todo) is not None and not is_shift(todo):
-        from routine import stamp
+        import when
 
-        line = f"{line[:-1]} (booked for {stamp(due_at(todo))})."
+        line = f"{line[:-1]} (booked {when.say(todo).replace('at ', 'for ', 1) if exact(todo) else when.say(todo)})."
     why = str(why or "").strip().rstrip(".")
     return f"{line[:-1]}, because {why}." if why and not done else line
 
@@ -229,12 +229,14 @@ def _own(world: Any, who: str) -> List[Dict[str, Any]]:
 def load(world: Any, who: str) -> List[Dict[str, Any]]:
     """她的待办：她名下还开着的委托（contracts.py；旧存档里身上记的也算上），按记下的先后。"""
     import contracts
+    import when
 
     own = _own(world, who)
     have = {t.get("cid") for t in own if t.get("cid")}
     owed = [t for t in contracts.open_for(world, who) if _valid(t) and t.get("cid") not in have]
     for t in owed:
         t.pop("status", None)
+    when.refresh(world, owed)  # 「下班后」跟着现在的班走
     return sorted(own + owed, key=lambda t: float(t.get("since") or 0))
 
 
@@ -944,28 +946,32 @@ def goal_of(todo: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def due_at(todo: Dict[str, Any]) -> Optional[float]:
-    """约好了几日几点办的（at_t，如「第 3 天 14 点去集市」）：那个时刻；没约时间的是 None。"""
-    try:
-        return float(todo["at_t"]) if todo.get("at_t") is not None else None
-    except (TypeError, ValueError):
-        return None
+    """约好了什么时候办的（when.py）：最早从哪个时刻起（「第 3 天 14 点」就是那时，「明天上午」是上午开始）；没约时间的是 None。"""
+    import when
+
+    win = when.window(todo)
+    return win[0] if win else None
+
+
+def exact(todo: Dict[str, Any]) -> bool:
+    """约的是一个钟点，不是一段时间。"""
+    import when
+
+    win = when.window(todo)
+    return win is not None and win[0] == win[1]
 
 
 def too_early(todo: Dict[str, Any], now: Optional[float]) -> bool:
-    """约了时间、离那时还早（开始前 SHIFT_LEAD_HOURS 以外）：先不办，到点前才进候选。"""
+    """约了时间、离那时还早：先不办，到时候才进候选。约了钟点的提前 SHIFT_LEAD_HOURS 动身；约了一段时间的，到了那段才算。"""
     at = due_at(todo)
-    return at is not None and now is not None and float(now) < at - _hours(SHIFT_LEAD_HOURS)
+    return at is not None and now is not None and float(now) < at - (_hours(SHIFT_LEAD_HOURS) if exact(todo) else 0.0)
 
 
 def when_text(todo: Dict[str, Any], now: Optional[float]) -> str:
-    """约的几日几点，和离那时还有多久：「at Day 3 14:00, in 3 h」。"""
-    from routine import stamp, until_text
+    """约的什么时候，和离那时还有多久：「at Day 3 14:00, in 3 h」。"""
+    import when
 
-    at = due_at(todo)
-    if at is None:
-        return ""
-    rel = until_text(at, now)
-    return f"at {stamp(at)}" + (f", {rel}" if rel else "")
+    return when.when_text(todo, now)
 
 
 PREP_HOURS = 6.0  # 约好几点交东西：提前多久开始备（去拿、去买、去做）
@@ -1124,8 +1130,10 @@ def commitments(world: Any, who: str, *, now: float, until: float,
                 items: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """[now, until) 里她占着的时段，按开始时间排：
     日程上的班（还没上清单的也算，说了不去的不算）、约了几点的事。
-    每项 {start, end, place, label, key, kind: shift|booked}；key 是清单上那条的 key（班没上清单时是将来的 key）。"""
+    每项 {start, end, place, label, key, kind: shift|booked}；key 是清单上那条的 key（班没上清单时是将来的 key）。
+    约的是一段时间的（「明天上午」）再带 loose：里头还腾得出空来办，就不算占着，也不跟谁冲突。"""
     import contracts
+    import when
     from routine import day_index, load_person_routine, sim_time_of, stamp
 
     items = load(world, who) if items is None else items
@@ -1158,17 +1166,37 @@ def commitments(world: Any, who: str, *, now: float, until: float,
     for t in items:
         if not _booked(t):
             continue
-        at = due_at(t)
-        end = at + _hours(BOOKED_HOURS)
+        at, end = when.window(t)
+        if exact(t):
+            end = at + _hours(BOOKED_HOURS)
         if end <= now or at >= until:
             continue
         out.append({"start": at, "end": end, "place": _place(world, who, t), "key": key(t), "kind": "booked",
-                    "label": f"{text(t)} at {stamp(at)}"})
+                    "what": text(t), "when": when.say(t), "exact": exact(t), "label": f"{text(t)} {when.say(t)}"})
+    for c in out:
+        if c["kind"] == "booked" and not c["exact"]:
+            c["loose"] = free_hour(out, max(c["start"], now), c["end"], c["place"]) is not None
     return sorted(out, key=lambda c: c["start"])
 
 
+def free_hour(busy: List[Dict[str, Any]], start: float, end: float, place: str = "") -> Optional[float]:
+    """[start, end) 里最早从什么时候起有 BOOKED_HOURS 的空（在 place 忙着的不碍事）；没有返回 None。
+    定死的（班、约了钟点的）才占时间。"""
+    need = min(_hours(BOOKED_HOURS), end - start)
+    fixed = sorted((c["start"], c["end"]) for c in busy
+                   if (c["kind"] == "shift" or c.get("exact")) and not (place and c["place"] == place))
+    at = start
+    for a, b in fixed:
+        if a >= at + need - 1e-6:
+            break
+        at = max(at, b)
+    return at if at + need <= end + 1e-6 else None
+
+
 def clashes(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
-    """两段时间重叠、又在不同的地方（地方说不准的不算）。"""
+    """两段时间重叠、又在不同的地方（地方说不准的不算；约的那段里还腾得出空的不算）。"""
+    if a.get("loose") or b.get("loose"):
+        return False
     return (a["key"] != b["key"] and a["start"] < b["end"] and b["start"] < a["end"]
             and bool(a["place"]) and bool(b["place"]) and a["place"] != b["place"])
 
@@ -1197,7 +1225,8 @@ def schedule_lines(world: Any, who: str, *, now: float, until: Optional[float] =
     mine = commitments(world, who, now=now, until=until)
     out = []
     for c in mine:
-        head = c["label"] if c["kind"] == "shift" else f"{stamp(c['start'])}: {c['label'].rsplit(' at Day ', 1)[0]}"
+        head = c["label"] if c["kind"] == "shift" else \
+            f"{stamp(c['start']) if c['exact'] else c['when'][:1].upper() + c['when'][1:]}: {c['what']}"
         bad = [x["label"] for x in mine if clashes(c, x)]
         out.append(f"- {head}" + (f" — clashes with {'; '.join(bad)}" if bad else ""))
     return out
@@ -1374,9 +1403,12 @@ def _task_progress(t: Dict[str, Any]) -> str:
 def owed_lines(world: Any, me: str, *, now: Optional[float] = None) -> List[str]:
     """别人欠 me 的（契约里 from = me）：谁答应了什么，办得怎么样（代码记的事实）。"""
     import contracts
+    import when
 
     out = []
-    for t in contracts.owed_to(world, me):
+    owed = contracts.owed_to(world, me)
+    when.refresh(world, owed)
+    for t in owed:
         who = t.get("owed_by") or "someone"
         if is_task(t):
             age = _age(t.get("since"), now)

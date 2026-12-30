@@ -104,6 +104,8 @@ class _Check:
 
     def term(self, t: Dict[str, Any], *, checked: bool, alone: bool) -> str:
         """这条做不做得到；做不到返回缺什么。顺带把东西过到对方手上。"""
+        import when
+
         by, to = t["by"], t["for"]
         if t["kind"] == "right":
             want = str(t.get("item") or t.get("what") or "").lower()
@@ -112,7 +114,7 @@ class _Check:
         if t["kind"] != "goal" or t.get("state") == "done":
             return ""
         if t.get("task"):
-            if not (checked and alone) or t.get("at_t") is not None:
+            if not (checked and alone) or when.window(t):
                 return ""  # 要用对方给的东西、约了以后的：现在说不准
             from goal_feasibility import assess_goal
 
