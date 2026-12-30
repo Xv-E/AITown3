@@ -1264,7 +1264,8 @@ def _positive(value: Any) -> bool:
 def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[str],
                     where: str) -> Optional[Tuple[List[str], str]]:
     """只点名了要点名的参数（read 的 Cookbook）时补全其余的：source=self 是自己，source=here 是做的地方。
-    点名的东西放在别处的地上、点名的人在别处（按她以为的地方），又没给 at_location，就先走到那儿再做。对不上返回 None。"""
+    点名的东西放在别处的地上、点名的人在别处（按她以为的地方），又没给 at_location，就先走到那儿再做。对不上返回 None。
+    点名的东西已经有一样在眼前：不为另一样走开，就在这儿核对做不做得成，不然两处来回走，永远说不出做不成。"""
     from content import get_content
     from goal_terms import auto_param
 
@@ -1273,10 +1274,12 @@ def _fill_auto_args(world: "Neo4jWorld", character: str, name: str, args: List[s
     if not params or len(named) != len(args):
         return None
     if not where:
+        spots = {a: _get_entity_location(world, "Item", a) for p, a in zip(named, args) if p.get("type") == "Item"}  # 拿在手上的没有 LOCATED_AT
+        at_hand = _get_person_location(world, character) in spots.values()
         for p, a in zip(named, args):
             if p.get("type") == "Item":
-                spot = _get_entity_location(world, "Item", a)  # 拿在手上的没有 LOCATED_AT
-                if spot and spot != _get_person_location(world, character):
+                spot = spots[a]
+                if spot and not at_hand:
                     where = spot
                     break
             elif p.get("source") == "people_here":  # 要当面做的：人不在这里，就去她以为那人在的地方找

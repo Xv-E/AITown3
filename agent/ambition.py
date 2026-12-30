@@ -38,7 +38,7 @@ MAX_PAST = 5       # 记得最近办完的几个，不再定一样的
 STUCK = 300.0      # 一个阶段（或者自己的一件心事）这么久（一天）没成：重新想
 NO_WAY_ON = 75.0   # 眼前的阶段卡着、清单上说现在做不了：这么久（六个钟头）就重新想
 ASK_AGAIN = 75.0   # 刚想过的，这么久（六个钟头）之内不再想
-NEXT = 12.5        # 上一个办完了：歇一个钟头就想下一个
+NEXT = 12.5        # 上一个办完了、或者眼前这步做不了：歇一个钟头就想下一个
 EVENTS = ("hurt", "conflict")  # 出了这些事就重新想想
 MEMORIES = 10      # 提示词里最多几条往事
 MEMORY_CHARS = 220
@@ -82,14 +82,15 @@ def due(world: Any, who: str, *, now: float, events: Any = ()) -> str:
     import todos
 
     a = load(world, who)
-    if a.get("asked") is not None and now - float(a["asked"]) < (
-            ASK_AGAIN * 2 ** min(int(a["misses"]), 3) if a.get("misses") else NEXT if a.get("done") else ASK_AGAIN):  # 老想不出来：越问越少
+    no = _refused(world, who, a) if running(a) else ""
+    # 手上空着（办完了，或者眼前这步做不了）：歇一个钟头就想，不干等；老想不出来的越问越少
+    rest = (NEXT if a.get("done") or no else ASK_AGAIN) * 2 ** min(int(a.get("misses") or 0), 3)
+    if a.get("asked") is not None and now - float(a["asked"]) < rest:
         return ""
     hit = [str(e) for e in events if e]
     if hit:
         return "Something just happened: " + " ".join(hit)[:300]
     if running(a):
-        no = _refused(world, who, a)
         if no:  # 做不了的原因已经知道了：不用等上一天，换个先后
             return f"This can't be done yet: {text(a['stages'][a['i']])}: {no}. Something else has to come first."
         old, step = now - float(a.get("since") or 0.0), text(a["stages"][a["i"]])

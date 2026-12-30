@@ -376,3 +376,55 @@ def test_the_rules_go_on_until_there_are_as_many_as_wanted(manor, monkeypatch):
             break
     held = manor.run_query("MATCH (:Person {name: $n})-[:HAS_ITEM]->(i:Item {item_kind: 'trace'}) RETURN count(i) AS n", n=ME)[0]["n"]
     assert (said, held) == ("Goal reached: Secure the traces", 2)
+
+
+def test_what_can_not_be_done_here_is_not_walked_after_back_and_forth(manor):
+    """从钟里拿基石：两样东西各在一处。到了一处就说得出做不成，记在清单上，过一个钟头就换个目标。"""
+    import ambition
+    import knowledge
+
+    for place in ("Study", "Garden", "Hall", "Courtyard"):
+        knowledge.know_places(manor, ME, [place])
+        knowledge.observe(manor, ME, place, places=True)
+    loop, state = _loop(manor, "voice")
+    step = {"of": ME, "state": "does", "value": "take_out", "args": ["StudyClock", "FoundationStone"]}
+    ambition.adopt(manor, ME, {"want": "w", "why": "", "stages": [step]}, now=0.0)
+    _put(manor, ME, "Study")
+    res = loop._resume_intent(state)
+    assert res is None
+    missing = ambition._in_the_way(manor, ME, ambition.load(manor, ME))["missing"]
+    assert "FoundationStone is not here" in missing
+    assert ambition.due(manor, ME, now=1.0) == "", "not at once"
+    assert missing in ambition.due(manor, ME, now=ambition.NEXT + 1)
+
+
+def test_with_nothing_in_hand_the_next_goal_is_not_far_off(manor):
+    import ambition
+
+    done = {"want": "w", "why": "", "stages": [{"of": ME, "state": "at", "value": "Courtyard"}]}
+    ambition.adopt(manor, ME, done, now=0.0)
+    assert ambition.load(manor, ME)["done"]
+    ambition.adopt(manor, ME, None, now=0.0)  # 想过一次没想出来
+    assert ambition.due(manor, ME, now=ambition.NEXT + 1) == "" != ambition.due(manor, ME, now=2 * ambition.NEXT + 1)
+
+
+def test_the_idle_ask_those_not_asked_yet_and_leave_people_alone_otherwise(manor):
+    import ambition
+    import leads
+    import profile_planner
+
+    _learn(manor, "TheCase", "DoorBrokenIn")
+    for who in ("Clara", "Pike"):
+        manor.run_query("MATCH (a:Person {name: $me}), (b:Person {name: $w})-[:LOCATED_AT]->(l) "
+                        "MERGE (a)-[s:LAST_SAW]->(b) SET s.loc = l.name, s.t = 0.0", me=ME, w=who)
+    manor.run_query("MATCH (m {name: 'WorldMeta'}) SET m.sim_time = 400.0")
+    assert profile_planner._pick_social(manor, ME) is None, "nothing to find out, nothing to tell"
+    ambition.adopt(manor, ME, {"want": "Find out who was in the Study", "why": "", "stages": [
+        {"of": ME, "state": "at", "value": "Study"}]}, now=400.0)
+    seen = []
+    while (goal := profile_planner._pick_social(manor, ME)) and len(seen) < 30:
+        seen.append((goal["target_entity"], goal["about"]))
+        assert goal["topic"]
+        leads.asked(manor, ME, *seen[-1], t=400.0, useful=False)
+    assert seen[:2] == [("Clara", "murder_night"), ("Pike", "murder_night")], seen
+    assert len(seen) == len(set(seen)) <= 2 * (1 + profile_planner.TOPICS), "each thing once, then no more"

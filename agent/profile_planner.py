@@ -139,29 +139,56 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
     }
 
 
-SEEN_LATELY = 75.0  # 仿真秒（6 小时）：这么久没见的熟人才专程去找，不然闲着的人全围着同一个人打招呼
+SEEN_LATELY = 75.0  # 仿真秒（6 小时）：闲逛隔这么久换一处；这么久没见的熟人才专程去告诉他新鲜事
+TOPICS = 3  # 没别的事时，拿跟眼下的大目标最近的几样东西去问人
+
+
+def _to_ask(world: "Neo4jWorld", character: str) -> List[str]:
+    """闲着时想跟人打听的（leads 的对象），要紧的在前：她听说过的那件事（知识的标签，像「案发那晚」），
+    再是跟大目标最近的几样。没有大目标就没有要打听的。"""
+    import ambition
+    import leads
+    from content import get_content
+
+    a = ambition.load(world, character)
+    if not (ambition.running(a) or a.get("past")):
+        return []
+    hot = _heat(world, character)
+    things = set(leads._names(get_content()).values())  # noqa: SLF001  一类东西不算一件事：不去问「房子」
+    tags = world.run_query("MATCH (:Person {name: $n})-[:KNOWS]->(f:Fact) WHERE ('Fact:' + f.name) IN $hot "
+                           "UNWIND coalesce(f.kinds, []) AS tag WITH DISTINCT tag WHERE NOT tag IN $things RETURN tag ORDER BY tag",
+                           n=character, hot=[x for x in hot if x.startswith("Fact:")], things=sorted(things)) or []
+    near = sorted((x for x in hot if x.startswith(("Person:", "Location:", "Item:")) and x != f"Person:{character}"),
+                  key=lambda x: (-hot[x], x))[:TOPICS]
+    return [leads.canon(r["tag"]) for r in tags] + [leads.node(x.split(":", 1)[1]) for x in near]
 
 
 def _pick_social(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]]:
-    from knowledge import load_knowledge
+    """有话要说才去找人：先问大目标里想弄清的事（没问过的人在前），再是去告诉他他不知道的。没有就不去打扰。"""
+    import leads
+    from knowledge import current_location, load_knowledge
+    from talk_tags import _news
 
-    rows = world.run_query(
-        "MATCH (:Person {name: $me})-[s:LAST_SAW]->(p:Person) WHERE coalesce(s.loc, '') <> '' AND s.t <= $t "
-        "AND NOT coalesce(p.is_player, false) AND NOT EXISTS { (:Person {name: $me})-[:LOCATED_AT]->(:Location {name: s.loc}) } "
-        "AND NOT EXISTS { MATCH (:Person {name: $me})-[r:REGARD]->(p) WHERE r.last_at > $t } "  # 刚打过交道的
-        "RETURN p.name AS n ORDER BY s.t, n",
-        me=character, t=load_knowledge(world, character).now - SEEN_LATELY)
-    if not rows:
-        return None
-    hot = _heat(world, character)
-    who = max((r["n"] for r in rows), key=lambda n: hot.get(f"Person:{n}", 0.0))  # 一样热的，最久没见的先
-    return {
-        "goal": "Gain information",
-        "target_entity": who,
-        "reason": f"Based on profile: haven't seen {who} for a while",
-        "priority": 0.8,
-        "confidence": 0.7,
-    }
+    k = load_knowledge(world, character)
+    people = world.run_query(
+        "MATCH (me:Person {name: $me})-[s:LAST_SAW]->(p:Person) WHERE coalesce(s.loc, '') <> '' AND coalesce(p.hp, 1) > 0 "
+        "AND NOT coalesce(p.is_player, false) "
+        "RETURN p.name AS n, s.loc AS loc, s.t AS t, "
+        "[(me)-[e:EXPECTS]->(p) WHERE e.rel = 'asked' AND e.t > $since | e.kind] AS asked ORDER BY s.t, n",
+        me=character, since=k.now - leads.ASK_AGAIN) or []
+    subjects = _to_ask(world, character)
+    left = [(len(r["asked"]), i, n, r["n"], x) for n, r in enumerate(people) for i, x in enumerate(subjects)
+            if x not in r["asked"] and leads.said(x) != r["n"]]
+    goal = {"goal": "Gain information", "priority": 0.8, "confidence": 0.7}
+    if left:
+        *_, who, about = min(left)
+        return {**goal, "target_entity": who, "about": about, "topic": f"anything about {leads.said(about)}",
+                "reason": f"Based on profile: {who} may know something about {leads.said(about)}"}
+    here = current_location(world, character) or ""
+    for r in people:
+        if r["t"] <= k.now - SEEN_LATELY and _news(world, character, r["n"], k, load_knowledge(world, r["n"]), here, ""):
+            return {**goal, "target_entity": r["n"], "reason": f"Based on profile: has news for {r['n']}"}
+    return None
 
 
 def _pick_collect(world: "Neo4jWorld", character: str) -> Optional[Dict[str, Any]]:
