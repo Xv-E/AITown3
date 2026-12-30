@@ -116,12 +116,18 @@ def known_keys(world: Any, to: str, keys: List[str]) -> set:
 
 def put(world: Any, who: str, todo: Dict[str, Any], *, key: str, status: Optional[str] = None) -> None:
     """记下 / 更新一份契约（待办那一条原样存进 data）。没写委托人（for）的是她自己给自己的：from = to。"""
+    import when
+
     todo.setdefault("cid", contract_id(who, todo, key))
+    win = when.window(todo) or (None, None)  # 约好的时间：规则据此看迟没迟到（contracts.pl）
     st = status or status_of(todo)
     world.run_query(
         "MERGE (c:Contract {id: $id}) "
         "SET c.name = $id, c.from = $frm, c.to = $to, c.kind = $kind, c.key = $key, c.status = $status, "
-        "c.since = $since, c.item = $item, c.data = $data, c.waiting = $waiting, c.deal = $deal",
+        "c.since = $since, c.item = $item, c.data = $data, c.waiting = $waiting, c.deal = $deal, "
+        "c.from_t = $from_t, c.due_t = $due_t, c.meet = $meet, c.place = $place",
+        from_t=win[0], due_t=win[1], meet=todo.get("meet"),
+        place=str((todo.get("goal") or {}).get("target_entity") or "") if todo.get("meet") else None,
         waiting=str(todo.get("waiting") or ""), deal=str(todo.get("deal") or ""),
         id=todo["cid"], frm=str(todo.get("for") or who or ""), to=who, kind=str(todo.get("type")), key=key,
         status=st, since=float(todo.get("since") or 0), item=str(todo.get("kind") or "") if is_deliver(todo) else "",

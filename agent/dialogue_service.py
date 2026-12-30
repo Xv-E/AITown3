@@ -316,7 +316,7 @@ def deed_verbs() -> str:
                  for a in performable_actions() if len(a["args"]) <= 1]
     except Exception:  # noqa: BLE001
         verbs = []
-    return ", ".join(["go <place>", "give <thing> (get it to them: fetch, make or buy it first if need be)"] + verbs
+    return ", ".join(["go <place>", "meet <place> (the two of you, there, at a set time)", "give <thing> (get it to them: fetch, make or buy it first if need be)"] + verbs
                      + ['tell <person> (with "about": what to tell or ask them)'])
 
 
@@ -340,7 +340,7 @@ def will_do_note() -> str:
         '{"do":"tell","what":"<their name>","about":"what the letter says"}]. '
         f"Verbs: {deed_verbs()}. "
         'If they want a deed done at a set time ("meet me at the market tomorrow at 9", "after work", "before dark"), '
-        'add "at": the time as they said it, e.g. {"do":"go","what":"market","at":"day 3 09:00"}; '
+        'add "at": the time as they said it, e.g. {"do":"meet","what":"market","at":"day 3 09:00"}; '
         'a thing to hand over at a set time goes here too: {"do":"give","what":"bread","at":"before dark"}; '
         "leave it out when any time will do. "
         "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "

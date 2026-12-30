@@ -35,6 +35,7 @@ halflife(theft, 20).
 halflife(assault, 12).
 halflife(kept_word, 10).
 halflife(delivered, 10).
+halflife(late_word, 5).
 halflife(broke_word, 20).
 halflife(dropped_word, 8).
 halflife(took_needed, 3).
@@ -58,6 +59,7 @@ say(assault, to_me, "attacked you").
 say(assault, seen, "you saw them attack someone").
 say(kept_word, to_me, "kept their word to you").
 say(delivered, to_me, "brought you what they promised").
+say(late_word, to_me, "kept their word to you, but late").
 say(broke_word, to_me, "broke their word to you").
 say(dropped_word, to_me, "backed out of a promise to you").
 say(took_needed, to_me, "took something you needed").

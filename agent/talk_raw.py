@@ -38,7 +38,7 @@ def _why(text: str) -> str:
         for key, said in game_lang.tables().items():
             if "{}" in key and re.sub(r"\{\}|\W", "", key):
                 got = re.fullmatch("(.+?)".join(re.escape(p) for p in key.split("{}")), text)
-                if got and said.count("{}") == len(got.groups()):
+                if got and len(re.findall(r"\{\d*\}", said)) == len(got.groups()):  # {1} {0}：换了次序的
                     return said.format(*(_t(g) for g in got.groups()))
     return _t(text)
 
@@ -135,6 +135,13 @@ def _tips(m: Dict[str, Any], about: str) -> List[str]:
             "" if tips else _w("don't know")]
 
 
+def _time(m: Dict[str, Any]) -> str:
+    """最晚什么时候要 / 说好什么时候办。"""
+    from talk_tags import _time_of
+
+    return f"{_w('when')}: {_why(_time_of(m))}" if m.get("booked") or m.get("need") is not None else ""
+
+
 def text_of(m: Dict[str, Any], now: float) -> str:
     import leads
 
@@ -155,9 +162,11 @@ def text_of(m: Dict[str, Any], now: float) -> str:
     elif act == "yield":
         cells = [_w("yours to take"), _t(m["node"]), about]
     elif act == "request":
-        cells = [_w("buy" if m.get("buy") else "request"), about]
+        cells = [_w("buy" if m.get("buy") else "request"), about, _time(m)]
     elif act == "agree":
-        cells = [_w("agree"), _pair("price", str(m["price"])) if m.get("price") else ""]
+        cells = [_w("agree"), _pair("price", str(m["price"])) if m.get("price") else "", _time(m)]
+    elif act in ("delay", "allow", "insist"):
+        cells = [_w(act), about, _time(m) if act == "delay" else ""]
     elif act == "refuse":
         cells = [_w("refuse"), _why(m["why"])]
     elif act == "say":

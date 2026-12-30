@@ -327,3 +327,56 @@ def book(world: Any, said: Any, now: float, *, by: str = "", to: str = "") -> Di
     except Exception:  # noqa: BLE001
         tag = win = None
     return {"when": tag, "win": list(win)} if win else {"at_said": str(said)[:40]}
+
+
+def by_time(due: float, now: float) -> Dict[str, Any]:
+    """「最迟到 due」，记到条款上的写法。"""
+    return {"when": {"k": "by", "of": _at(due), "from": float(now)}, "win": [min(float(now), float(due)), float(due)]}
+
+
+def between(start: float, end: float) -> Dict[str, Any]:
+    return {"when": {"k": "between", "a": _at(start), "b": _at(end)}, "win": [float(start), float(end)]}
+
+
+def pin(booked: Dict[str, Any]) -> Dict[str, Any]:
+    """约见面得有个准点，不然一个六点到、一个九点到：「明天上午」按 9 点，「下班后」按下班，「天黑前」按最晚的前一个钟头。"""
+    win, tag = window(booked), booked.get("when") or {}
+    if win is None or win[0] == win[1]:
+        return booked
+    if tag.get("k") == "part":
+        at = sim_time_of(tag["day"], PARTS[tag["part"]].typical)
+    elif tag.get("k") in ("before", "by", "day"):
+        at = max(win[0], win[1] - HOUR)
+    else:
+        at = win[0]
+    at = max(at, float(tag.get("from") or 0.0))
+    return {"when": _at(at), "win": [at, at]}
+
+
+def busy_until(world: Any, who: str, now: float) -> Tuple[float, Optional[Tag]]:
+    """who 什么时候腾得出手：正在上班就是收工（连同那一班的标签），不然就是现在。"""
+    from routine import load_person_routine
+
+    slots = [s for s in load_person_routine(world, who) if s.action == "work"]  # 只是待在哪儿的，走得开
+    for d in (day_index(now) - 1, day_index(now)):
+        got = work_span(slots, d) if d >= 1 else None
+        if got and got[0] <= now < got[1]:
+            return got[1], {"k": "shift", "who": who, "day": d}
+    return float(now), None
+
+
+def offer(world: Any, who: str, now: float, need: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """who 答应帮忙时说得出的时间（规则 favour_due）；need：对方最晚什么时候要。赶不上返回 None。"""
+    from rulebook import ask
+
+    free, shift = busy_until(world, who, now)
+    got = ask(world, "D", f"once(favour_due({free}, {'none' if need is None else float(need)}, D))", at=now)
+    if not got:
+        return None
+    due = float(got[0])
+    if shift is None:
+        return by_time(due, now)
+    after = {"k": "after", "of": shift}
+    if due >= free + AFTER_HOURS * HOUR:
+        return {"when": after, "win": [free, free + AFTER_HOURS * HOUR]}
+    return between(free, due)

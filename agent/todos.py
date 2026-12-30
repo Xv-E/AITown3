@@ -169,7 +169,7 @@ def text(todo: Dict[str, Any]) -> str:
         what = str(todo.get("text") or goal_key(todo["goal"]))
         if not todo.get("for"):
             return what  # 自己给自己补的一步（deps.add_bridge）
-        if what.startswith(f"tell {todo.get('for')} "):
+        if what.startswith((f"tell {todo.get('for')} ", f"meet {todo.get('for')} ")):
             return what  # 回去告诉他：「tell Bea what … for Bea」只说一次他
         return f"{what} for {todo.get('for')}"
     if is_shift(todo):
@@ -411,6 +411,25 @@ def mark_done(world: Any, who: str, todo_key: str) -> bool:
     return False
 
 
+def by_key(world: Any, who: str, todo_key: str) -> Optional[Dict[str, Any]]:
+    return next((t for t in load(world, who) if key(t) == todo_key), None) if todo_key else None
+
+
+def set_time(world: Any, who: str, todo_key: str, booked: Dict[str, Any], *, delayed: bool = False) -> bool:
+    """说好 / 改了什么时候办（booked：when.book、when.offer 的写法）。delayed：是拖后的，记一回。"""
+    items = load(world, who)
+    for t in items:
+        if key(t) == todo_key:
+            for k in ("when", "win", "at_t", "at_said"):
+                t.pop(k, None)
+            t.update(booked)
+            if delayed:
+                t["delays"] = int(t.get("delays") or 0) + 1
+            save(world, who, items)
+            return True
+    return False
+
+
 def update_goal(world: Any, who: str, todo_key: str, goal: Dict[str, Any]) -> None:
     """改一条的目标（约定里"至少几件"往上挪了，deals._rebase）。key 不变（按约定和条款记的）。"""
     items = load(world, who)
@@ -514,6 +533,7 @@ def take_back(world: Any, who: str, todo_key: str) -> bool:
 
 # ---------- 对话里答应做的事（will_do）→ 决策目标 ----------
 
+MEET = "meet"
 _GO_WORDS = frozenset({"go", "go to", "visit", "walk", "walk to", "travel", "travel to", "head to", "explore",
                        "look around", "check", "check on"})
 
@@ -604,10 +624,12 @@ def task_goal(world: Any, who: str, do: str, what: str, *, for_whom: str = "",
                 f"tell {person} {topic}" if topic.startswith(("what", "how", "where", "who", "why", "when", "if"))
                 else f"tell {person} about {topic}")
     content = get_content()
-    if do in _GO_WORDS or content.capability_of(do) == "travel":
+    if do in _GO_WORDS or do == MEET or content.capability_of(do) == "travel":
         place = resolve_name(world, "Location", what) or _place_of_thing(world, who, what)
         if not place:
             return None, f"no such place: {what!r}"
+        if do == MEET and for_whom:
+            return {"goal": "Go to location", "target_entity": place, "meet": for_whom}, f"meet {for_whom} at {place}"
         return {"goal": "Go to location", "target_entity": place}, f"go to {place}"
     action = next((a for a in performable_actions() if a["name"].lower() == do), None)
     if action is None:  # 说的是动作的能力名（"study" 之类）而不是动作名：只认唯一一个
@@ -653,18 +675,29 @@ def on_action(world: Any, who: str, action: str, args: Iterable[Any], *, capabil
 
     items = load(world, who)
     args = [str(a) for a in args or []]
-    done = []
+    done, arrived = [], False
     now = _now(world)
     for t in items:
         if is_own(t) and t["goal"].get("goal") not in (*_PLACE_GOALS, "Perform action"):
             continue  # 想要的结果，不是一个动作：计划做完了才算（game_loop._drop_done_intent）
         if is_task(t) and not t.get("done") and not too_early(t, now) \
                 and _matches(t["goal"], str(action or ""), args, capability):
+            if t.get("meet"):  # 约好在那儿见：到了还得见着人（contracts.pl 看）
+                arrived = _arrive(t, now) or arrived
+                continue
             t["done"] = True
             done.append(t)
-    if done:
+    if done or arrived:
         save(world, who, items)
     return done
+
+
+def _arrive(t: Dict[str, Any], now: float) -> bool:
+    """约好见面的地方到了：记下几点到的（头一回才算）。"""
+    if t.get("arrived_t") is not None:
+        return False
+    t["arrived_t"] = float(now)
+    return True
 
 
 def owes_talk(world: Any, who: str, other: str) -> bool:
@@ -702,9 +735,13 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
     from combat import now as _now
 
     now = _now(world)
-    keep, done = [], []
+    keep, done, arrived = [], [], False
     for t in items:
-        if is_chore(t):
+        if t.get("meet") and not t.get("done"):  # 约好见面：见没见着由规则看（contracts.pl），这里只记到了
+            if not t.get("waiting") and not too_early(t, now) and _already_there(world, who, t.get("goal") or {}):
+                arrived = _arrive(t, now) or arrived
+            keep.append(t)
+        elif is_chore(t):
             keep.append(t)  # 杂务由 sync_chores 管
         elif is_task(t):
             if not t.get("done") and not t.get("deal") and (t.get("goal") or {}).get("conditions"):
@@ -720,7 +757,7 @@ def review(world: Any, who: str) -> List[Dict[str, Any]]:
             done.append(t)
         else:
             keep.append(t)
-    if done:
+    if done or arrived:
         save(world, who, keep)
     return done
 
@@ -940,6 +977,8 @@ def lateness(todo: Dict[str, Any]) -> str:
 
 
 def goal_of(todo: Dict[str, Any]) -> Dict[str, Any]:
+    if todo.get("meet") and todo.get("arrived_t") is not None:
+        return {"goal": "Perform action", "target_entity": "wait", "at_location": todo["goal"]["target_entity"]}  # 到了：等他来
     if is_chore(todo) or is_task(todo) or is_shift(todo):
         return dict(todo["goal"])
     return {"goal": GOAL, "target_entity": todo["for"], "args": [todo["kind"]]}
@@ -1266,6 +1305,8 @@ def lines(world: Any, who: str, *, now: Optional[float] = None) -> List[str]:
                 tail = f" (your part of a deal with {t['for']}{', made ' + age if age else ''}{wait})"
             else:
                 tail = f" (you promised {t['for']}{' ' + age if age else ''}{pay})"
+            if t.get("arrived_t") is not None and t.get("meet"):
+                tail += f" — you are there, waiting for {t['meet']}"
             if due_at(t) is not None:
                 tail += f" — booked {when_text(t, now)}" + _booked_note(world, who, t, now)
             elif t.get("at_said"):
@@ -1459,8 +1500,25 @@ def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str
         notes += deals.on_settled(world, who, todo, outcome)
     from rulebook import happen
 
+    if outcome == "kept" and was_late(world, todo):
+        outcome = "late"
     got = happen(world, "contract", outcome, who, str(todo["for"]), str(todo.get("type")), what)
     return notes + [str(n) for n in got.get("notes") or [] if n]
+
+
+def was_late(world: Any, todo: Dict[str, Any]) -> bool:
+    """办成的时候过了说好的时间没有（规则 is_late）；约好见面的看几点到的。"""
+    if todo.get("late"):
+        return True
+    import when
+    from combat import now as _now
+    from rulebook import ask
+
+    win = when.window(todo)
+    if win is None:
+        return False
+    at = float(todo["arrived_t"]) if todo.get("arrived_t") is not None else _now(world)
+    return bool(ask(world, "yes", f"is_late({win[1]}, {at})"))
 
 
 def _pay(world: Any, frm: str, to: str, amount: int, todo: Dict[str, Any]) -> str:

@@ -63,7 +63,7 @@ def _set_prop(world: Any, who: str, prop: str, value: Any) -> None:
 # ---------- 话题 ----------
 
 def set_topic(world: Any, who: str, to: str, topic: str, *, now: float, ask: str = "", kind: str = "",
-              about: str = "") -> None:
+              about: str = "", need: Optional[float] = None) -> None:
     """她要去找 to 说 topic（ask：托他办的那件事的目标 JSON；kind：那类东西；about：来打听的是哪类东西，leads.py）。"""
     topic = str(topic or "").strip()
     if not to or not topic or to == who:
@@ -72,7 +72,7 @@ def set_topic(world: Any, who: str, to: str, topic: str, *, now: float, ask: str
     tries = int(old.get("tries") or 0) if old.get("to") == to and old.get("topic") == topic else 0
     note = {"to": to, "topic": topic[:200], "since": float(now), "tries": tries}
     if ask:
-        note.update(ask=ask, kind=kind)
+        note.update(ask=ask, kind=kind, **({"need": float(need)} if need is not None else {}))  # need：最晚什么时候要
     if about:
         import leads
 

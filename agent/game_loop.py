@@ -1332,9 +1332,23 @@ class GameLoop:
             return None
         words = f"get me {kind or 'something'}" if asking.is_thing(goal_json) else f"help with {kind}"
         asking.set_topic(self.world, name, other, words, now=self.sim_time,
-                         ask=goal_json, kind=kind)
+                         ask=goal_json, kind=kind, need=self._needed_by(state))
         state.current_plan[state.plan_index] = (act("converse"), [name, other, here])
         return self._start_next_step(state, instant=instant)
+
+    def _needed_by(self, state: AgentState) -> Optional[float]:
+        """她手上这件事是答应了别人、说好了时间的：托人弄的东西最晚什么时候得到手（留一个钟头自己去办）。"""
+        import todos
+        import when
+
+        try:
+            t = todos.by_key(self.world, state.agent.name, _todo_key_of(state.last_goal))
+            win = when.window(t) if t else None
+            return win[1] - when.HOUR if win and win[1] - when.HOUR > self.sim_time else None
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] needed by {state.agent.name}: {e}")
+            return None
 
     def talk_plan(self, name: str) -> Optional[Tuple[List[Any], Dict[str, Any]]]:
         """name 眼下打算做的（talk_tags.py）：为了聊天放下的那份，没有就是手上剩下的步骤。"""

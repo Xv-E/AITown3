@@ -2,6 +2,7 @@
 规则的扩展（效果 {"op": "extend", "name": ...}）：规则做不了、只能交给引擎的事。
 
   make_deal         规则成交一笔约定（contract_types.make → deals.make）：如餐馆里店里的人问过客人、客人点了菜
+  lapse / meet      说好了时间的契约：过了很久没办（失约）；约好见面的见着了 / 对方没来（规则 contracts.pl 判断）
   new_group_story   新群体出现（分裂 / 结盟另立门户 / 外来者）：LLM 按世界里的人和事写名字、目标、来历、特性。
                     规则先给一版模板故事（story/2），LLM 写得合格就逐项替换；
                     写好后交回规则 founding/3，由规则把新群体写进世界。
@@ -172,3 +173,55 @@ def make_deal(world, effect: Dict[str, Any]) -> List[Any]:
     deal, said = place(world, client, contractor, effect.get("goal") or [], now=float(effect.get("at") or 0.0),
                        memory=rulebook._memory[0])
     return [{"op": "note", "text": said}] if said else []
+
+
+def _open_todo(world, cid: str):
+    """这份契约还在谁的清单上：(谁, 那一条)；已经了结了是 ("", None)。"""
+    import todos
+
+    rows = world.run_query("MATCH (c:Contract {id: $id, status: 'open'}) RETURN c.to AS who", id=cid) or []
+    who = str(rows[0].get("who") or "") if rows else ""
+    return who, next((t for t in todos.load(world, who) if t.get("cid") == cid), None) if who else None
+
+
+def _close(world, who: str, t: Dict[str, Any], outcome: str) -> List[Any]:
+    """了结这一条（后果照 after(contract(...))），她自己也记住。"""
+    import todos
+
+    todos.close(world, who, todos.key(t), status="broken" if outcome == "broken" else "done")
+    notes = todos.settle(world, who, t, outcome)
+    return [{"op": "note", "text": n} for n in notes] + [
+        {"op": "remember", "who": who, "text": todos.memory_note(t, done=outcome != "broken",
+                                                                 why="the time for it passed" if outcome == "broken" else ""),
+         "type": "todo", "actor": t.get("for"), "target": t.get("for")}]
+
+
+@extension("lapse")
+def lapse(world, effect: Dict[str, Any]) -> List[Any]:
+    import when
+
+    who, t = _open_todo(world, str(effect.get("contract") or ""))
+    win = when.window(t) if t else None
+    if win is None or t.get("done") or not ask(world, "yes", f"is_lapsed({win[1]})"):
+        return []  # 办成了还没销账；或者跟着班走的，班改晚了
+    return _close(world, who, t, "broken")
+
+
+@extension("meet")
+def meet(world, effect: Dict[str, Any]) -> List[Any]:
+    from rulebook import happen
+
+    who, t = _open_todo(world, str(effect.get("contract") or ""))
+    if t is None:
+        return []
+    out = _close(world, who, t, "kept")
+    if effect.get("outcome") == "stood_up":  # 没来的是请她来的那个人
+        import todos
+
+        late = str(t["for"])
+        theirs = next((x for x in todos.load(world, late) if x.get("meet") == who and x.get("deal") == t.get("deal")), None)
+        if theirs:
+            return out + _close(world, late, theirs, "broken")
+        got = happen(world, "contract", "stood_up", str(t["for"]), who, "task", str(t.get("text") or "meet"))
+        out += [{"op": "note", "text": n} for n in got.get("notes") or []]
+    return out

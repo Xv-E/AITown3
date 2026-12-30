@@ -131,7 +131,7 @@ def describe(t: Dict[str, Any]) -> str:
         at = f" {when.say(t)}"
     if t.get("task"):
         said = str(t.get("said") or t["task"].get("target_entity"))
-        if said.startswith(f"tell {to} "):
+        if said.startswith((f"tell {to} ", f"meet {to} ")):
             return f"{by} will {said}{at}"  # 回去告诉他：不说两遍他
         return f"{by} will {said} for {to}{at}"
     return f"{by} will see that {_conds_text(t.get('conditions') or [])}{at}"
@@ -284,7 +284,14 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return None
         g = goal(by, to, [], step=step)
         g.update(task=task, said=said)
-        g.update(_book(world, by, to, d.get("at")))  # 约了几日几点办（「第 3 天 9 点去集市」）：进待办时带上，到点前不办
+        booked = _book(world, by, to, d.get("at"))
+        if task.get("meet"):
+            import when
+
+            booked = when.pin(booked)  # 见面得有个准点
+            if when.window(booked) is None:
+                task.pop("meet")  # 没说什么时候：去一趟就是了
+        g.update(booked)  # 约了几日几点办（「第 3 天 9 点去集市」）：进待办时带上，到点前不办
         return g
     return None
 
@@ -386,6 +393,7 @@ def make(world: Any, parties: Sequence[str], terms: List[Dict[str, Any]], *, now
         if x["kind"] == "goal" and not x.get("conditions") and not x.get("task"):
             continue
         out.append(x)
+    _meet_both(out)
     for n, item in (done or {}).items():
         if 0 <= n < len(out) and out[n]["kind"] == "goal":
             out[n].update(state=DONE, given=item, done_by=out[n]["by"])
@@ -432,6 +440,36 @@ def make(world: Any, parties: Sequence[str], terms: List[Dict[str, Any]], *, now
             except Exception:  # noqa: BLE001
                 pass
     return deal, "; ".join([text] + notes)
+
+
+def _meet_both(terms: List[Dict[str, Any]]) -> None:
+    """约好见面是两个人的事：一个人答应去，另一个也得去（没单独说的补上一条）。就地改。"""
+    for t in [t for t in terms if (t.get("task") or {}).get("meet")]:
+        place = t["task"].get("target_entity")
+        same = next((x for x in terms if x is not t and x.get("by") == t["for"] and x.get("task")
+                     and x["task"].get("goal") == "Go to location" and x["task"].get("target_entity") == place), None)
+        if same is None:
+            terms.append(dict(t, by=t["for"], **{"for": t["by"]}, task=dict(t["task"], meet=t["by"]),
+                              said=f"meet {t['by']} at {place}"))
+        elif not same["task"].get("meet"):
+            same["task"] = dict(same["task"], meet=t["by"])
+            same.update({k: t[k] for k in ("when", "win") if k in t}, said=f"meet {t['by']} at {place}")
+
+
+def set_time(world: Any, deal: Dict[str, Any], who: str, booked: Dict[str, Any], *, delayed: bool = False) -> bool:
+    """说好 who 什么时候办完：记在他眼下该办的那一条上（备好、或者直接交），约定和待办一起改。"""
+    import todos
+
+    t = next((t for t in _goals(deal) if t["by"] == who and t.get("state") == OPEN and t.get("todo") and _ready(deal, t)), None)
+    if t is None:
+        return False
+    for k in ("when", "win", "at_t", "at_said"):
+        t.pop(k, None)
+    t.update(booked)
+    if deal.get("deadline") and booked.get("win"):
+        deal["deadline"] = max(float(deal["deadline"]), float(booked["win"][1]))  # 说好了时间的，等到那时候
+    save(world, deal)
+    return todos.set_time(world, who, t["todo"], booked, delayed=delayed)
 
 
 def both_sides(world: Any, deal: Dict[str, Any], where: str, *, now: float = 0.0) -> str:
@@ -581,6 +619,8 @@ def _add_todo(world: Any, deal: Dict[str, Any], t: Dict[str, Any], *, now: float
 
     tag = {"deal": deal["id"], "term": t["n"]}
     tag.update(when.carried(t))  # 约好的时间
+    if (t.get("task") or {}).get("meet"):
+        tag["meet"] = t["task"]["meet"]
     why = f"our deal: {summary(deal)}"[:200]
     if t.get("task"):
         task, text_ = t["task"], t.get("said") or ""
@@ -655,8 +695,9 @@ def _pay_out(world: Any, deal: Dict[str, Any], *, keep_done: bool = True) -> Lis
     return notes
 
 
-def _finish(world: Any, deal: Dict[str, Any], *, status: str, breaker: str = "", why: str = "") -> List[str]:
-    """结账：放钱 / 退钱；使用权收回，东西归属理清。"""
+def _finish(world: Any, deal: Dict[str, Any], *, status: str, breaker: str = "", why: str = "",
+            settled: str = "") -> List[str]:
+    """结账：放钱 / 退钱；使用权收回，东西归属理清。settled：正在了结的那条待办（由报来的人记结局，这里不动）。"""
     import todos
 
     notes = _pay_out(world, deal, keep_done=not breaker)
@@ -687,7 +728,7 @@ def _finish(world: Any, deal: Dict[str, Any], *, status: str, breaker: str = "",
     for t in _goals(deal):
         if t.get("state") == OPEN:
             t["state"] = MOOT
-            if t.get("todo") and t["by"] != breaker:
+            if t.get("todo") and t["todo"] != settled:  # 违约的人剩下的几条也撤掉，免得一直挂着
                 todos.close(world, t["by"], t["todo"], status="cancelled")
     deal["status"] = status
     if breaker:
@@ -760,9 +801,12 @@ def _prep_done(world: Any, deal: Dict[str, Any], t: Dict[str, Any], *, now: floa
     import contract_types
     import todos
 
-    if t.get("todo"):
-        todos.close(world, t["by"], t["todo"], status="done")
+    hit = todos.close(world, t["by"], t["todo"], status="done") if t.get("todo") else None
     t.update(state=DONE, done_by=t["by"])
+    if hit and not t.get("come") and todos.was_late(world, hit):  # 备晚了，交的时候就是晚了
+        for x in _goals(deal):
+            if x["by"] == t["by"] and x.get("state") == OPEN and x.get("todo"):
+                todos.set_time(world, x["by"], x["todo"], {"late": True})
     notes = _advance(world, deal, now=now)
     save(world, deal)
     if t.get("come"):
@@ -857,6 +901,8 @@ def _moot(world: Any, deal: Dict[str, Any], t: Dict[str, Any]) -> List[str]:
 
 def on_settled(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str]:
     """待办上属于某笔约定的一条了结了（todos.settle 报来）。返回要记进日志的话。"""
+    import todos
+
     deal_id = todo.get("deal")
     if not deal_id:
         return []
@@ -881,7 +927,8 @@ def on_settled(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List
         if deal.get("status") == OPEN:
             save(world, deal)
         return notes
-    return _finish(world, deal, status="broken", breaker=who, why=f"{who} didn't keep their part")
+    return _finish(world, deal, status="broken", breaker=who, why=f"{who} didn't keep their part",
+                   settled=todos.key(todo))
 
 
 def call_off(world: Any, deal_id: str, who: str, why: str = "") -> List[str]:

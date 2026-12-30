@@ -10,6 +10,8 @@
            做法（Method，agent/methods.py）→ 靠什么、结果是什么；知识说到做法、位置的，摆的就是那些关系
   plan     正要去 node 弄 about（n 件）            yield   那点不够两个人分：让给你
   request  托你弄（goal）；要的是你自己的东西就是买（buy），当场付钱交货                          agree / refuse（why）
+           托人时说得出最晚什么时候要（need）；白帮忙的答应时说好什么时候办完（booked：when.offer）
+  delay    答应你的赶不上了，想拖到 booked       allow / insist   行 / 不行（规则 allows_delay）
   greet    没有要紧的话
   offer    报价：要这么多钱，玩家说好才成交    decline / noted / thanks   不要 / 记下了 / 多谢（player_talk.py，只跟玩家说话时有）
 
@@ -349,9 +351,9 @@ def _own_item(world: Any, goal: List[Dict[str, Any]], client: str, helper: str) 
     return str(rows[0]["n"]) if rows else ""
 
 
-def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float) -> Msg:
+def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, need: Optional[float] = None) -> Msg:
     """client 当面托 helper 办一件事，helper 答不答应：规则成交的照规则；要东西又没有卖的，看他办不办得到、忙不忙。
-    只读，不成交。"""
+    need：最晚什么时候要；赶不上就不答应。只读，不成交。"""
     import contract_types
     import worth
     from goal_feasibility import assess_goal
@@ -390,7 +392,42 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float) 
     if not plan.ok or len(plan.plan or []) > MAX_HELP_STEPS or any(a in ("deal", "ask_help", "post_request")
                                                                  for a, _ in plan.plan or []):
         return {**say, "act": "refuse", "why": "I can't get that myself"}
-    return {**say, "act": "agree", "price": 0, "deal": False}
+    if len(plan.plan or []) <= 1:  # 手上就有，递过去就是了：不用约时间
+        return {**say, "act": "agree", "price": 0, "deal": False}
+    import when
+
+    booked = when.offer(world, helper, now, need)
+    if booked is None:
+        return {**say, "act": "refuse", "why": "I can't do it in time"}
+    return {**say, "act": "agree", "price": 0, "deal": False, "booked": booked}
+
+
+def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
+    """by 答应 to 的事赶不上了：当面说一声，想拖到什么时候；to 肯不肯。东西已经在手上的不用说，递过去就是了。只读。"""
+    import deals
+    import todos
+    import when
+    from prolog_engine import atom
+    from rulebook import ask
+
+    for t in todos.load(world, by):
+        win = when.window(t)
+        if not t.get("deal") or t.get("for") != to or win is None or t.get("done") or t.get("waiting") or t.get("meet"):
+            continue
+        conds = [c for c in (t.get("goal") or {}).get("conditions") or [] if c.get("op") == "has_item"]
+        if not conds or not ask(world, "yes", f"running_late({win[1]})", at=now):
+            continue
+        item = str(conds[0].get("item") or "")
+        kind = item.removeprefix("kind:")
+        if (deals._held(world, by, kind) if item != kind else deals._holder(world, item) == by):  # noqa: SLF001
+            continue
+        booked = when.offer(world, by, now)
+        if booked is None or booked["win"][1] <= win[1]:
+            continue
+        ok = ask(world, "yes", f"once(allows_delay({atom(to)}, {atom(by)}, {int(t.get('delays') or 0)}))", at=now)
+        about = {"about": kind, "booked": booked, "deal_id": str(t["deal"])}
+        return [{"act": "delay", "by": by, "to": to, **about}, {"act": "allow" if ok else "insist", "by": to, "to": by, **about}]
+    return []
 
 
 def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
@@ -410,6 +447,8 @@ def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
         contract_types.hand_now(world, deal, now=now)
         here = world.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l", n=client) or []
         deals.both_sides(world, deals.load(world, deal["id"]) or deal, str(here[0].get("l") or "") if here else "", now=now)
+        if m.get("booked"):
+            deals.set_time(world, deals.load(world, deal["id"]) or deal, helper, m["booked"])
     return "" if deal else said
 
 
@@ -541,10 +580,11 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
             import contract_types
 
             item = _own_item(world, contract_types.parse_goal(topic["ask"]) or [], a, b)
+            need = float(topic["need"]) if topic.get("need") is not None else None
             out.append({"act": "request", "by": a, "to": b, "about": str(topic.get("kind") or ""), "goal": topic["ask"],
-                        **({"buy": item} if item else {})})
+                        **({"buy": item} if item else {}), **({"need": need} if need is not None else {})})
             if listener_speaks:
-                out.append({**decide(world, a, b, topic["ask"], now=now), "about": str(topic.get("kind") or "")})
+                out.append({**decide(world, a, b, topic["ask"], now=now, need=need), "about": str(topic.get("kind") or "")})
         elif topic.get("about"):
             q = {"act": "ask", "by": a, "to": b, "about": str(topic["about"]), "topic": str(topic["topic"]),
                  "want": recipe_wanted(world, a, str(topic["about"])), **_purpose(world, a, str(topic["about"]))}
@@ -558,6 +598,7 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
         else:
             out.append({"act": "say", "by": a, "to": b, "about": "", "topic": str(topic["topic"])})
     if listener_speaks:
+        out += _delays(world, a, b, now=now) + _delays(world, b, a, now=now)
         ka, kb = load_knowledge(world, a), load_knowledge(world, b)
         mine, theirs = (_headed(world, *plans[w]) if w in plans else None for w in (a, b))
         told = {m["about"] for m in out if m["act"] == "tell"}
@@ -706,6 +747,13 @@ def _tip_line(x: Dict[str, Any], by: str) -> str:
     return head + (f"; I last saw them at {x['at']}." if x.get("at") else ". I don't know where they are.")
 
 
+def _time_of(m: Msg) -> str:
+    """这条信息里说的时间（英文）：「by Day 2 14:00」。"""
+    import when
+
+    return when.say(m["booked"]) if m.get("booked") else when.say(when.by_time(float(m["need"]), 0.0))
+
+
 def line_of(m: Msg, now: float) -> str:
     import leads
 
@@ -726,9 +774,17 @@ def line_of(m: Msg, now: float) -> str:
     if act == "request" and m.get("buy"):
         return f"Can I buy {about} from you?"
     if act == "request":
-        return f"Could you help me with {about}?"
+        return f"Could you help me with {about}?" + (f" I need it {_time_of(m)}." if m.get("need") is not None else "")
     if act == "agree":
+        if m.get("booked"):
+            return f"All right, I will do it {_time_of(m)}."
         return "All right, I will." if not m.get("price") else f"All right, for {m['price']} cash."
+    if act == "delay":
+        return f"I'm late with {about}. Can you wait? I can do it {_time_of(m)}."
+    if act == "allow":
+        return "All right, I can wait."
+    if act == "insist":
+        return "No, I need it when you said."
     if act == "refuse":
         return f"I can't help with that: {m['why']}."
     if act == "say":
@@ -883,6 +939,12 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
             hear_plan(world, to, m["node"], m["loc"], by, m["n"], t=now)
         elif m["act"] == "answer":
             notes = leads.pass_on(world, by, to, m["tips"], t=now)
+        elif m["act"] == "allow":
+            import deals
+
+            deal = deals.load(world, m["deal_id"])
+            if deal:
+                deals.set_time(world, deal, to, m["booked"], delayed=True)
         elif m["act"] == "agree":
             why = _strike(world, m, now=now, memory=memory)
             if why:  # 说了答应、当场却没成（钱不够、东西刚没了）：改口，谁都不会干等

@@ -3,7 +3,8 @@
 % base 包：契约了结之后（agent/contracts.py）。引擎只报事实，后果全在这里：
 %
 %   after(contract(Outcome, Debtor, Owner, Kind, What), E)
-%     Outcome  kept（办成）| broken（没办）| dropped（说了不办）
+%     Outcome  kept（办成）| late（办成了，可过了说好的时间）| broken（没办）| dropped（说了不办）
+%              | stood_up（Debtor 约好见面却没来；Owner 是等的人）
 %     Debtor   欠的人；Owner 被欠的人（托她办事的人）
 %     Kind     task | deliver（给他弄一样东西：对话里答应的，或委托板上接下的）
 %     What     那件事的说法（"go Ford"；deliver 是那样东西："stew"）
@@ -14,7 +15,9 @@
 % 记进档案的是哪种来往
 contract_kind(kept, deliver, delivered) :- !.
 contract_kind(kept, _, kept_word).
+contract_kind(late, _, late_word).
 contract_kind(broken, _, broke_word).
+contract_kind(stood_up, _, broke_word).
 contract_kind(dropped, _, dropped_word).
 
 contract_key(broke_word, true) :- !.
@@ -23,6 +26,9 @@ contract_key(_, false).
 % 被欠的人怎么看这件事（一句话，记进他的记忆和关系档案）
 contract_story(kept, D, deliver, What, T) :- !, format(atom(T), "~w brought me the ~w I asked for", [D, What]).
 contract_story(kept, D, _, What, T) :- format(atom(T), "~w did what they promised (~w)", [D, What]).
+contract_story(late, D, deliver, What, T) :- !, format(atom(T), "~w brought me the ~w I asked for, but late", [D, What]).
+contract_story(late, D, _, What, T) :- format(atom(T), "~w did what they promised, but late (~w)", [D, What]).
+contract_story(stood_up, D, _, What, T) :- format(atom(T), "~w never turned up (~w)", [D, What]).
 contract_story(broken, D, _, What, T) :- format(atom(T), "~w never did what they promised (~w)", [D, What]).
 contract_story(dropped, D, deliver, What, T) :- !,
     format(atom(T), "~w said they would not get me the ~w after all", [D, What]).
@@ -57,3 +63,44 @@ overdue(R, C, Why) :-
     prop(R, deadline, D), number(D), D > 0, N > D,
     prop(R, from, C), \+ player(C),
     format(atom(Why), "~w got tired of waiting", [C]).
+
+% ---------------------------------------------------------------------
+% 说好了时间的（agent/when.py；契约上 from_t / due_t 是最早、最晚，meet 是约好在那儿见的人，place 是在哪）
+%   过了最晚的时间再宽限 late_grace 才算迟到；再过 lapse_after 还没办，就是失约（引擎了结：extend lapse）。
+%   还在等别人先办的那一条（waiting）不怪他。
+% ---------------------------------------------------------------------
+reads(rel('LOCATED_AT')).
+const(late_grace, 6.25).      % 半个游戏小时
+const(lapse_after, 50.0).     % 四个游戏小时
+const(wait_for, 12.5).        % 约好见面：过了时间再等对方一个游戏小时
+
+is_late(Due, At) :- const(late_grace, G), At > Due + G.
+is_lapsed(Due) :- now(N), const(lapse_after, L), N > Due + L.
+
+timed(R, P, O, Due) :-
+    node('Contract', R), prop(R, status, open), prop(R, due_t, Due), number(Due),
+    prop(R, to, P), P \== '', prop(R, from, O), O \== P, \+ ( prop(R, waiting, W), W \== '' ).
+
+check_times :- const(deal_check_every, P), every(P).
+tick(_{op: extend, name: lapse, contract: R}) :- check_times, timed(R, _, _, Due), is_lapsed(Due).
+
+tick_phase(20, meet).      % 单独一步：tick/1 每拍都问，不该为它读人在哪
+% 约好见面：两个人都到了就算见着了；到了的人等到 wait_for 还不见人，就不等了
+tick(meet, _{op: extend, name: meet, contract: R, outcome: Out}) :-
+    check_times, timed(R, P, O, Due), prop(R, meet, O), prop(R, place, L), location(P, L), \+ is_lapsed(Due),
+    now(N), prop(R, from_t, From), N >= From - 12.5,
+    (   location(O, L) -> Out = kept
+    ;   const(wait_for, W), N > Due + W, Out = stood_up ).
+
+% ---------------------------------------------------------------------
+% 答应帮忙时说好什么时候办完：腾得出手（Free）之后 favour_time 之内；对方有自己的期限（Need）就赶在那之前。
+% 腾得出手时已经过了他的期限：答不出，就帮不上。
+% ---------------------------------------------------------------------
+const(favour_time, 75.0).     % 六个游戏小时
+favour_due(Free, Need, Due) :-
+    const(favour_time, F), D0 is Free + F, ( number(Need) -> Free < Need, Due is min(D0, Need) ; Due = D0 ).
+
+% 赶不上了，当面说要晚些：离最晚的时间不到一个钟头才说；一件事只准拖一回
+const(max_delays, 1).
+running_late(Due) :- now(N), N > Due - 12.5.
+allows_delay(O, P, Times) :- const(max_delays, M), Times < M, \+ unwilling(O, P, _).
