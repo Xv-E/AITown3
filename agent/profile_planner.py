@@ -127,7 +127,7 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
         goal, pool = "Explore unknown location", sorted(unvisited, key=lambda x: -hot.get(f"Location:{x}", 0.0))
     elif locations:  # 都去过了：轮着逛，六个钟头换一处；已经在那儿就待着，不来回走
         ranked = sorted(locations, key=lambda x: -hot.get(f"Location:{x}", 0.0))
-        goal, pool = "Go to location", [ranked[int(k.now // SEEN_LATELY) % len(ranked)]]
+        goal, pool = "Go to location", [ranked[int(k.now // STROLL_EVERY) % len(ranked)]]
     else:
         return None
     return {
@@ -139,7 +139,8 @@ def _pick_explore(world: "Neo4jWorld", character: str, *, prefer_unvisited: bool
     }
 
 
-SEEN_LATELY = 75.0  # 仿真秒（6 小时）：闲逛隔这么久换一处；这么久没见的熟人才专程去告诉他新鲜事
+STROLL_EVERY = 75.0  # 仿真秒（6 小时）：都去过了，隔这么久才换一处走走
+SEEN_LATELY = 75.0  # 仿真秒（6 小时）：这么久没见的熟人才专程去告诉他新鲜事
 TOPICS = 3  # 没别的事时，拿跟眼下的大目标最近的几样东西去问人
 
 
