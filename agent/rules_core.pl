@@ -12,6 +12,7 @@
 %                                   给了 g_sees(W, P) 事实就只用这些（测试 / 调用方指定）
 %   busy_since(P, T).               问 react/2 时：P 从 T 起正在做一件事
 %   g_day_length(L). g_day_start(H). 一个游戏日有几模拟秒、sim_time = 0 是几点（day_length/1、day/2、hour/1 用）
+%   g_day_part(Name, From, Until).  时段从几点到几点（agent/dayparts.py 的表；From > Until 是跨午夜；in_part/1 用）
 % 读哪些标签 / 关系由规则声明：reads(label('Person')). reads(rel('REGARD')). reads(rel('KNOWS', 'Fact')).（只要指向 Fact 的）
 %
 % 规则应通过下面这些谓词读图——它们会叠加「假设」（推演时）：
@@ -50,14 +51,14 @@
 :- use_module(library(lists)).
 :- use_module(library(occurs)).
 
-:- dynamic g_node/2, g_prop/3, g_rel/4, g_now/1, g_tick/2, g_sees/2, g_day_length/1, g_day_start/1, busy_since/2, hyp/1, memo_/2.
+:- dynamic g_node/2, g_prop/3, g_rel/4, g_now/1, g_tick/2, g_sees/2, g_day_length/1, g_day_start/1, g_day_part/3, busy_since/2, hyp/1, memo_/2.
 :- multifile deal_ok/5, cannot_contract/4, plan_contract/4, deal_patience/2, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, label/2, explain/4, const/2.
 :- dynamic deal_ok/5, cannot_contract/4, plan_contract/4, deal_patience/2, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, label/2, explain/4, const/2.
 :- discontiguous deal_ok/5, cannot_contract/4, plan_contract/4, deal_patience/2, reads/1, after/2, tick/1, tick/2, tick_phase/2, tick_period/1, forecast/2, react/2, want/2, chore/2, context/2, context/3, keeps/2, panel/3, label/2, explain/4, const/2.
 
 load_facts(Facts) :-
     retractall(g_node(_, _)), retractall(g_prop(_, _, _)), retractall(g_rel(_, _, _, _)),
-    retractall(g_now(_)), retractall(g_tick(_, _)), retractall(g_sees(_, _)), retractall(g_day_length(_)), retractall(g_day_start(_)), retractall(busy_since(_, _)),
+    retractall(g_now(_)), retractall(g_tick(_, _)), retractall(g_sees(_, _)), retractall(g_day_length(_)), retractall(g_day_start(_)), retractall(g_day_part(_, _, _)), retractall(busy_since(_, _)),
     retractall(hyp(_)), retractall(memo_(_, _)),
     forall(member(F, Facts), assertz(F)).
 
@@ -112,12 +113,15 @@ now(0).
 sees(W, P) :- g_sees(_, _), !, g_sees(W, P).
 sees(W, P) :- nonvar(P), catch(py_call(sees, P, L), _, fail), member(W, L).
 
-% 一个游戏日的长度（模拟秒）；T 时刻是第几天（从 0 起）
+% 一个游戏日的长度（模拟秒）；T 时刻是第几天（从 0 起，午夜换天，同 routine.day_index 减 1）
 day_length(L) :- g_day_length(L), !.
 day_length(300.0).
-day(T, D) :- day_length(L), D is floor(T / L).
+day(T, D) :- day_length(L), day_start(S), D is floor((T / L * 24 + S) / 24).
+day_start(S) :- ( g_day_start(S0) -> S = S0 ; S = 6.0 ).
 % 现在几点（0 ≤ H < 24，可带小数）
-hour(H) :- now(T), day_length(L), ( g_day_start(S) -> true ; S = 6.0 ), H0 is T / L * 24 + S, H is H0 - 24 * floor(H0 / 24).
+hour(H) :- now(T), day_length(L), day_start(S), H0 is T / L * 24 + S, H is H0 - 24 * floor(H0 / 24).
+% 现在是不是这个时段（night、morning…；时段会重叠，不给名字就逐个列出）
+in_part(Name) :- hour(H), g_day_part(Name, A, B), ( A =< B -> H >= A, H < B ; ( H >= A -> true ; H < B ) ).
 
 % 可复现的「概率 P 发生」：同一时刻、同一个 Key 每次结果一样（存档重跑也一样）
 chance(Key, P) :- now(T), term_hash(k(Key, T), H), X is (H mod 100000) / 100000.0, X < P.

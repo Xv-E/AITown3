@@ -12,6 +12,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
+from dayparts import PARTS, in_span as in_hours
+
 NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9]{1,31}$")
 MIN_STAGES, MAX_STAGES = 2, 6
 REGION_SIZE = (8, 30)
@@ -83,9 +85,9 @@ class StageSpec:
     news: str = ""
 
 
-# 时段：start.at 用这些词或 "22-4" 这样的小时区间
-TIMES_OF_DAY = {"night": (21, 5), "dawn": (5, 8), "morning": (6, 12), "day": (7, 19),
-                "afternoon": (12, 18), "dusk": (18, 21), "evening": (18, 23)}
+# 时段：start.at 用这些词或 "22-4" 这样的小时区间；几点到几点见 agent/dayparts.py
+TIMES_OF_DAY = {p: (PARTS[p].start, PARTS[p].end)
+                for p in ("night", "dawn", "morning", "day", "afternoon", "dusk", "evening")}
 PATTERN_EVENTS = ("enter", "pick_up", "drop", "talk", "do")
 
 
@@ -98,11 +100,6 @@ def parse_hours(at: str) -> Optional[tuple]:
     if m and 0 <= int(m.group(1)) <= 24 and 0 <= int(m.group(2)) <= 24:
         return int(m.group(1)), int(m.group(2))
     return None
-
-
-def in_hours(hour: float, span: tuple) -> bool:
-    start, end = span
-    return start <= hour < end if start <= end else hour >= start or hour < end
 
 
 @dataclass

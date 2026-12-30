@@ -13,6 +13,8 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from dayparts import PARTS, clock_part, in_part, in_span
+
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
 
@@ -25,15 +27,12 @@ ROUTINE_GOAL_PRIORITY = 0.72
 SOCIAL_GOAL_PRIORITY = 0.88
 FIRE_EMERGENCY_PRIORITY = 0.95
 
-# 昼夜分段（小时）
-NIGHT_START = 21.0
-NIGHT_END = 6.0
+# 吃饭的钟点（时段见 dayparts.py）
 MEAL_WINDOWS = ((12.0, 14.0), (18.5, 20.5))
 
 
 def is_night(hour: float) -> bool:
-    h = float(hour) % 24
-    return h >= NIGHT_START or h < NIGHT_END
+    return in_part(hour, "night")
 
 
 def is_meal_time(hour: float) -> bool:
@@ -45,20 +44,8 @@ def is_meal_time(hour: float) -> bool:
 
 
 def day_phase(hour: float) -> str:
-    h = float(hour) % 24
-    if 5 <= h < 8:
-        return "dawn"
-    if 8 <= h < 12:
-        return "morning"
-    if 12 <= h < 14:
-        return "lunch"
-    if 14 <= h < 17:
-        return "afternoon"
-    if 17 <= h < 18.5:
-        return "dusk"
-    if 18.5 <= h < 21:
-        return "dinner"
-    return "night"
+    """时钟上显示的时段（时段表在 dayparts.py）。"""
+    return clock_part(hour)
 
 
 def phase_label(phase: str) -> str:
@@ -376,6 +363,7 @@ def stamp(sim_time: Any, *, day_length: float = DAY_LENGTH_SECONDS) -> str:
         t = float(sim_time)
     except (TypeError, ValueError):
         return ""
+    t += 1e-6  # 浮点误差：15:20 换算回来差一点点，不能显示成 15:19
     h = hour_of_day(t, day_length=day_length)
     return f"Day {day_index(t, day_length=day_length)} {int(h) % 24:02d}:{int((h - int(h)) * 60):02d}"
 
@@ -399,14 +387,57 @@ def sim_time_of(day: int, hour: float, *, day_length: float = DAY_LENGTH_SECONDS
     return max(0.0, absolute_hours / 24.0 * float(day_length))
 
 
-_WORD_HOURS = {"dawn": 6.0, "morning": 9.0, "noon": 12.0, "midday": 12.0, "lunch": 12.5, "afternoon": 15.0,
-               "evening": 18.0, "dusk": 17.5, "dinner": 19.0, "supper": 19.0, "tonight": 20.0, "night": 21.0,
-               "midnight": 0.0}
+# 嘴上说的词 → (时段, 只说这个词时当作几点)。中文的长词在前，免得「半夜」只认出「夜」；「今晚」另算哪天。
+_WORDS: Tuple[Tuple[str, str, float], ...] = tuple(
+    (rf"\b{w}\b", part, PARTS[part].typical if at is None else at) for w, part, at in (
+        ("dawn", "dawn", None), ("morning", "morning", None), ("noon", "noon", None), ("midday", "noon", None),
+        ("lunch", "lunch", None), ("afternoon", "afternoon", None), ("evening", "evening", None),
+        ("dusk", "dusk", None), ("dinner", "dinner", None), ("supper", "dinner", None),
+        ("tonight", "night", 20.0), ("night", "night", None), ("midnight", "midnight", None))
+) + (
+    ("半夜|午夜", "midnight", 0.0), ("凌晨", "small_hours", 3.0), ("黎明|清晨|天亮时", "dawn", 6.0),
+    ("早上|早晨|上午|[今明]早", "morning", 9.0), ("中午|正午", "noon", 12.0), ("下午", "afternoon", 15.0),
+    ("黄昏", "dusk", 17.5), ("傍晚", "evening", 18.0), ("晚上|[今明]晚|夜里|夜晚", "night", 20.0))
+# 跟钟点一起说时，这个词管到几点（「晚上8点」「今晚12点」比 night 宽，「中午11点半」也算中午）
+_WORD_SPANS = {"night": (18.0, 6.0), "noon": (11.0, 14.0), "lunch": (11.0, 15.0), "dusk": (16.0, 20.0),
+               "evening": (16.0, 24.0), "dinner": (17.0, 23.0), "small_hours": (0.0, 6.0)}
+
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _cn_numbers(s: str) -> str:
+    """钟点、天数、小时数前面的中文数字换成阿拉伯数字：「三点」→「3点」，「第十二天」→「第12天」。「早一点」不是钟点。"""
+    import re
+
+    def num(m: Any) -> str:
+        w = m.group(0)
+        if "十" not in w:
+            return "".join(str(_CN_DIGITS[c]) for c in w)
+        tens, ones = w.split("十", 1)
+        return str(_CN_DIGITS.get(tens, 1) * 10 + _CN_DIGITS.get(ones, 0))
+
+    return re.sub(r"(?<!(?<![今明])[早晚](?=一点))(?<![快慢有差](?=一点))(?:[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九])"
+                  r"(?=\s*(?:点|时|分|天|日|个?半?小时|个?半?钟头))", num, s)
+
+
+def _span_from_now(s: str) -> Optional[float]:
+    """「in 2 hours」「两个半小时后」「半小时后」「20分钟后」→ 几小时；不是这种说法返回 None。"""
+    import re
+
+    m = re.search(r"\bin\s+(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|min|mins|minutes?)\b", s)
+    if m:
+        return float(m.group(1)) / (60.0 if m.group(2).startswith("m") else 1.0)
+    m = re.search(r"(\d+(?:\.\d+)?)?\s*个?(半)?个?(小时|钟头|分钟)\s*(?:之后|以后|后)", s)
+    if m and (m.group(1) or m.group(2)):
+        n = float(m.group(1) or 0) + (0.5 if m.group(2) else 0.0)
+        return n / 60.0 if m.group(3) == "分钟" else n
+    return None
 
 
 def parse_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) -> Optional[float]:
     """嘴上说的时间 → 模拟时间：「day 3 14:00」「Day 3 at 2pm」「14:00」「3pm」「tomorrow morning」「tonight」
-    「in 2 hours」「noon」。没说哪天：今天还没到那个钟点就是今天，过了就是明天。认不得返回 None。"""
+    「in 2 hours」「noon」「明天下午3点」「今晚八点半」「两小时后」。没说哪天：今天还没到那个钟点就是今天，过了就是明天。
+    说了时段又说钟点的，钟点按时段认（「下午3点」是 15 点）。认不得返回 None；「每天早上」不是一个时刻，也是 None。"""
     import re
 
     s = str(text or "").strip().lower()
@@ -414,43 +445,52 @@ def parse_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS)
         return None
     if isinstance(text, (int, float)):
         return float(text)
-    m = re.search(r"\bin\s+(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|min|mins|minutes?)\b", s)
-    if m:
-        n = float(m.group(1))
-        hours = n / 60.0 if m.group(2).startswith("m") else n
-        return float(now) + hours * day_length / 24.0
+    if re.search(r"每[天日早晚]", s) and not re.search(r"[今明][天早晚]|后天|第\s*\S+\s*[天日]", s):
+        return None
+    s = _cn_numbers(s)
+    ahead = _span_from_now(s)
+    if ahead is not None:
+        return float(now) + ahead * day_length / 24.0
     today = day_index(now, day_length=day_length)
+    hour_now = hour_of_day(now, day_length=day_length)
     day: Optional[int] = None
     m = re.search(r"\bday\s*(\d+)\b|第\s*(\d+)\s*[天日]", s)
     if m:
         day = int(m.group(1) or m.group(2))
     elif "day after tomorrow" in s or "后天" in s:
-        day = today + 2
-    elif "tomorrow" in s or "明天" in s:
+        day = today + (3 if "大后天" in s else 2)
+    elif re.search(r"tomorrow|明[天早晚]", s):
         day = today + 1
-    elif re.search(r"\btoday\b|\btonight\b|\bthis (morning|afternoon|evening)\b|今天|今晚", s):
+    elif re.search(r"\btoday\b|\btonight\b|\bthis (morning|afternoon|evening)\b|今[天早晚]", s):
         day = today
     rest = re.sub(r"\bday\s*\d+\b|第\s*\d+\s*[天日]", " ", s)
+    part, typical = next(((p, h) for word, p, h in _WORDS if re.search(word, rest)), ("", None))
     hour: Optional[float] = None
-    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|点|时)?", rest)
+    # re.A：汉字不算 \w，「下午3点」的 3 前面才有词边界
+    m = re.search(r"\b(\d{1,2})(?:[:：](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|[点时](?:\s*(半|\d{1,2}(?=\s*分)))?)?", rest, re.A)
     if m and (m.group(2) or m.group(3) or re.search(r"\bat\s+\d", rest) or re.fullmatch(r"\s*\d{1,2}\s*", rest)):
         h, mins = int(m.group(1)), int(m.group(2) or 0)
+        if m.group(4):
+            mins = 30 if m.group(4) == "半" else int(m.group(4))
         ap = (m.group(3) or "").replace(".", "")
         if ap == "pm" and h < 12:
             h += 12
         elif ap == "am" and h == 12:
             h = 0
+        elif part and ap not in ("am", "pm") and h <= 12:  # 几点是上午还是下午，看说的是哪个时段
+            span = _WORD_SPANS.get(part) or PARTS[part]
+            h = next((x for x in (h, (h + 12) % 24) if in_span(x, span)), h)
         if 0 <= h <= 24 and 0 <= mins < 60:
             hour = (h % 24) + mins / 60.0
+            # 「今晚12点」「明晚1点」：那天夜里过了午夜，算到第二天凌晨（现在就是凌晨时，「今晚1点」是眼下这一夜）
+            if part == "night" and day is not None and hour < 6 and not (day == today and hour_now < 6):
+                hour += 24.0
     if hour is None:
-        for word, h in _WORD_HOURS.items():
-            if re.search(rf"\b{word}\b", rest):
-                hour = h
-                break
+        hour = typical
     if hour is None and day is None:
         return None
     if hour is None:
-        hour = 9.0 if day != today else hour_of_day(now, day_length=day_length)
+        hour = 9.0 if day != today else hour_now
     if day is None:
         t = sim_time_of(today, hour, day_length=day_length)
         return t if t > float(now) else t + day_length

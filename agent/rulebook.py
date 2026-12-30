@@ -373,11 +373,13 @@ def _rel_facts(world, t: str, to: Tuple[str, ...] = (), scope: Optional[List[str
 
 
 def _day_fact() -> str:
-    """一天多长、sim_time = 0 是几点（routine 的时钟）。"""
+    """一天多长、sim_time = 0 是几点（routine 的时钟）、各时段从几点到几点（dayparts 的表）。"""
     try:
+        from dayparts import PARTS
         from routine import DAY_HOUR_OFFSET, DAY_LENGTH_SECONDS
 
-        return f"{fact('g_day_length', float(DAY_LENGTH_SECONDS))}, {fact('g_day_start', float(DAY_HOUR_OFFSET))}"
+        return ", ".join([fact("g_day_length", float(DAY_LENGTH_SECONDS)), fact("g_day_start", float(DAY_HOUR_OFFSET)),
+                          *(fact("g_day_part", name, float(p.start), float(p.end)) for name, p in PARTS.items())])
     except Exception:
         return fact("g_day_length", 300.0)
 

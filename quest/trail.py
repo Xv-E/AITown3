@@ -244,12 +244,12 @@ class Observer:
         self.news = ids[-1]
 
     def _time(self, now: float, first: bool) -> None:
-        from routine import DAY_LENGTH_SECONDS, hour_of_day
+        from routine import day_index, hour_of_day
 
         from .spec import TIMES_OF_DAY, in_hours
 
         hour = hour_of_day(now)
-        day = int(now // DAY_LENGTH_SECONDS) + 1
+        day = day_index(now)
         # 时段会重叠（day 包含 morning）：每个刚开始的时段各记一条
         periods = frozenset(p for p, span in TIMES_OF_DAY.items() if in_hours(hour, span))
         clock = (day, int(hour), periods)

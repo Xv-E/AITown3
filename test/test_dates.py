@@ -205,3 +205,54 @@ def test_she_can_look_up_her_schedule_with_a_tool(town):
     assert res["at_that_time"].startswith("Day 2 09:00: you are busy then")
     res = box.call("check_schedule", {"when": "tomorrow 7pm"})
     assert "you have nothing on then" in res.get("result", res)["at_that_time"]
+
+
+@pytest.mark.parametrize("said, at", [
+    ("下午3点", "Day 2 15:00"), ("下午三点半", "Day 2 15:30"), ("明天下午3点20分", "Day 3 15:20"),
+    ("今晚", "Day 2 20:00"), ("今晚八点", "Day 2 20:00"), ("晚上十点", "Day 2 22:00"), ("今晚12点", "Day 3 00:00"),
+    ("明早", "Day 3 09:00"), ("明早七点", "Day 3 07:00"), ("明晚9点", "Day 3 21:00"), ("凌晨两点", "Day 3 02:00"),
+    ("中午12点", "Day 2 12:00"), ("中午", "Day 2 12:00"), ("后天傍晚", "Day 4 18:00"), ("大后天上午十点", "Day 5 10:00"),
+    ("第三天14点", "Day 3 14:00"), ("第十二天早上8点", "Day 12 08:00"), ("三点", "Day 3 03:00"),
+    ("两小时后", "Day 2 12:30"), ("半个小时后", "Day 2 11:00"), ("一个半小时后", "Day 2 12:00"), ("20分钟后", "Day 2 10:50"),
+    ("我每天都在，明天9点来吧", "Day 3 09:00"),
+    ("tonight at 8", "Day 2 20:00"), ("3 o'clock at 3 in the afternoon", "Day 2 15:00"),
+    ("tomorrow evening at 5", "Day 3 17:00"), ("tonight at 8pm", "Day 2 20:00"),
+])
+def test_a_time_said_with_its_part_of_the_day(said, at):
+    assert stamp(parse_when(said, sim_time_of(2, 10.5))) == at
+
+
+@pytest.mark.parametrize("said", ["每天早上", "早一点来", "快点", "下班后", "天黑前"])
+def test_what_is_not_one_moment_stays_unparsed(said):
+    assert parse_when(said, sim_time_of(2, 10.5)) is None
+
+
+def test_tonight_said_after_midnight_is_this_night():
+    assert stamp(parse_when("今晚两点", sim_time_of(2, 1))) == "Day 2 02:00"
+
+
+def test_every_hour_has_one_clock_part_and_typical_hours_fit():
+    from dayparts import CLOCK_ORDER, PARTS, clock_part, in_part
+
+    assert {clock_part(h / 4) for h in range(96)} == set(CLOCK_ORDER)  # 没有空档（空档会 StopIteration）
+    assert all(in_part(p.typical, name) for name, p in PARTS.items())
+
+
+def test_rules_and_quests_use_the_same_clock_and_parts():
+    """规则、任务线、Python 对「第几天」「什么时段」说法一致；凌晨也算新的一天。"""
+    import json
+
+    from dayparts import PARTS, in_part
+    from prolog_engine import fact, solve
+    from quest.spec import TIMES_OF_DAY
+    from routine import day_index
+    from rulebook import _day_fact, rule_files
+
+    assert all(TIMES_OF_DAY[p] == PARTS[p][:2] for p in TIMES_OF_DAY)
+    for hour in (2, 5.5, 6, 10, 12.5, 17.5, 23.5):
+        t = sim_time_of(2, hour)
+        rows = solve(rule_files(), [fact("g_now", t), _day_fact()],
+                     "answers_json([D, Ps], (now(T), day(T, D), findall(P, in_part(P), Ps)), J)")
+        [[day, parts]] = json.loads(rows[0]["J"])
+        assert day + 1 == day_index(t) == 2
+        assert set(parts) == {p for p in PARTS if in_part(hour, p)}

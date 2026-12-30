@@ -742,7 +742,7 @@ sees(W, P)                         % W 看得见 P（引擎的感知；规则问
 `note`（告诉做的人）、`report`（并进返回值）、`announce`（进新闻，NPC 会重新决策）、`remember`（写进 `who` 的记忆）、
 `extend`（交给 Python 注册的同名扩展，见 `agent/rule_extensions.py`；目前只有 `new_group_story`：让 LLM 写新群体的名字和来历）。
 
-**时间和随机**：`now(T)`、`day_length(L)`、`day(T, D)`（第几天）、`every(P)`、`chance(Key, P)`（可复现：同一时刻同一个 Key 结果一样）。
+**时间和随机**：`now(T)`、`day_length(L)`、`day(T, D)`（第几天，从 0 起，午夜换天）、`hour(H)`（现在几点）、`in_part(P)`（现在是不是这个时段：`night`、`morning`…，表在 `agent/dayparts.py`）、`every(P)`、`chance(Key, P)`（可复现：同一时刻同一个 Key 结果一样）。
 
 **推演**：`if_done(Event, Goal)` 先收集 `after(Event, E)` 的全部效果当作假设，再证明 Goal，然后撤掉——
 所以「做了会怎样」不需要另写规则，`forecast` 里直接用它。

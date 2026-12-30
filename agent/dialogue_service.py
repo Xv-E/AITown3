@@ -1221,7 +1221,7 @@ def earlier_block(speaker: str, listener: str, world=None) -> str:
 _TIME_TALK = re.compile(
     r"\b(when|what time|today|tonight|tomorrow|morning|afternoon|evening|noon|midnight|o'clock|"
     r"\d{1,2}(:\d{2})?\s*(am|pm)|\d{1,2}:\d{2}|day\s*\d+|free|busy|schedule|shift)\b|"
-    r"今天|今晚|明天|后天|几点|点钟|第\s*\d+\s*[天日]", re.I)
+    r"[今明][天早晚]|后天|早上|上午|中午|下午|傍晚|晚上|几点|点钟|\d\s*点|(小时|钟头|分钟)[之以]?后|第\s*\d+\s*[天日]", re.I)
 
 
 def schedule_brief(world, name: str, topic: str, now: float) -> List[str]:
