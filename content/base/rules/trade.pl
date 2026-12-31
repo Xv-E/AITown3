@@ -36,6 +36,12 @@ own_price(S, I, P) :-
     (   relies(S, I) -> const(relies_markup, K) ; has_use(S, I) -> const(use_markup, K) ; K = 1 ), P is P0 * K.
 
 const(help_rate, 2).   % 请人帮忙没谈价钱：每个条件几张
+% 托没在卖的人去弄一类东西：跟委托板一个价（contract_types.errand_price），这里不管
+
+% own_duty(H, C)：替 C 办事本来就是 H 分内的，不收钱。内容包可以接着加（仆人对主人……）
+:- multifile own_duty/2.
+:- dynamic own_duty/2.
+:- discontiguous own_duty/2.
 
 trade_kind(I, K) :-
     member(Key, [item_kind, archetype]), prop(I, Key, K0), atom(K0), K0 \== '', downcase_atom(K0, K).
@@ -107,6 +113,7 @@ deal_ok(C, H, G, P, L) :-
     \+ one_want(G, C, kind(_), _),          % 要东西：找卖的人（上面），不白找人帮
     length(G, N), N >= 1,
     (   nonvar(P) -> true
+    ;   own_duty(H, C) -> P = 0
     ;   one_want(G, C, item(I), _), owner(I, H), rel('HAS_ITEM', H, I), own_price(H, I, P0) -> P = P0   % 买他自己的东西
     ;   const(help_rate, R), P is R * N ).
 

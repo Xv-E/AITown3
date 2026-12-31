@@ -544,6 +544,9 @@ def test_asking_someone_is_a_way_the_planner_takes_only_when_told(kitchen, monke
     goal = [{"op": "has_item", "person": "Oskar", "item": "kind:bowl_of_stew"}]
     text = '[{"item":"kind:bowl_of_stew","op":"has_item","person":"Oskar"}]'
     assert not goal_planner._plan_compiled(Here(), "Oskar", goal, {}).success  # 没让她托人
+    broke = goal_planner._plan_compiled(Here(), "Oskar", goal, {}, {"method": "ask_help", "ask_from": "Marta"})
+    assert not broke.success and "short" in broke.error, "she would ask to be paid, and he has nothing"
+    monkeypatch.setattr("contract_types.quote", lambda *a, **k: 0)
     res = goal_planner._plan_compiled(Here(), "Oskar", goal, {}, {"method": "ask_help", "ask_from": "Marta"})
     assert res.success, res.error
     assert res.plan == [("move", ["Oskar", "Square", "Diner"]), ("ask_help", ["Oskar", "Marta", text]),

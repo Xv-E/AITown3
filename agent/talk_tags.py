@@ -397,7 +397,8 @@ def decide_meet(world: Any, client: str, helper: str, place: str, want: Dict[str
 
 def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, need: Optional[float] = None,
            want: Optional[Dict[str, Any]] = None) -> Msg:
-    """client 当面托 helper 办一件事，helper 答不答应：规则成交的照规则；要东西又没有卖的，看他办不办得到、忙不忙。
+    """client 当面托 helper 办一件事，helper 答不答应：规则成交的照规则；要东西又没有卖的，看他办不办得到、忙不忙，
+    价钱跟委托板一样（contract_types.errand_price），付不起就不成。
     need：最晚什么时候要；赶不上就不答应。want：client 说了要在什么时候（when.book），答应就是那个时候。只读，不成交。"""
     import contract_types
     import worth
@@ -427,8 +428,12 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
     if any(c.get("op") != "has_item" for c in goal):
         return {**say, "act": "refuse", "why": contract_types.why_not(world, client, helper, goal, at=now)}
     import decision_model
+    import money
     from survival import survival_goal_candidates
 
+    price = contract_types.errand_price(world, client, helper, goal, at=now)
+    if money.have(world, client) < price:
+        return {**say, "act": "refuse", "why": f"{client} can't pay the {price} cash"}
     with decision_model.switched_off():
         needy = survival_goal_candidates(world, helper)
     if needy:
@@ -440,7 +445,7 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
                                                                  for a, _ in plan.plan or []):
         return {**say, "act": "refuse", "why": "I can't get that myself"}
     if len(plan.plan or []) <= 1 and not contract_types.later(want, now):  # 手上就有，递过去就是了：不用约时间
-        return {**say, "act": "agree", "price": 0, "deal": False}
+        return {**say, "act": "agree", "price": price, "deal": False}
     import when
 
     booked = when.offer(world, helper, now, when.window(want)[1] if want else need, _takes(world, helper, plan))
@@ -450,7 +455,20 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
         if not _can_then(world, helper, want, now=now):
             return {**say, "act": "refuse", "why": BUSY_THEN}
         booked = want
-    return {**say, "act": "agree", "price": 0, "deal": False, "booked": booked}
+    return {**say, "act": "agree", "price": price, "deal": False, "booked": booked}
+
+
+def _offered(world: Any, client: str, player: str, goal_json: str, *, now: float) -> Dict[str, int]:
+    """NPC 托玩家弄东西：开口就说给多少（跟委托板一样，不超过她手上的钱）；托 NPC 的由对方报价。"""
+    import contract_types
+    import money
+    from inner_life import is_player_name
+
+    if not is_player_name(world, player):
+        return {}
+    price = min(money.have(world, client),
+                contract_types.errand_price(world, client, player, contract_types.parse_goal(goal_json), at=now))
+    return {"price": price} if price > 0 else {}
 
 
 def _takes(world: Any, who: str, res: Any) -> Optional[float]:
@@ -514,7 +532,8 @@ def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
                                           booked=m.get("booked"))
         return "" if deal else said
     goal = contract_types.absolute(world, contract_types.parse_goal(m["goal"]))
-    deal, said = deals.make(world, [client, helper], [deals.goal(helper, client, goal)], now=now, memory=memory,
+    pay = [deals.term("pay", client, helper, cash=int(m["price"]))] if m.get("price") else []
+    deal, said = deals.make(world, [client, helper], pay + [deals.goal(helper, client, goal)], now=now, memory=memory,
                             deadline=now + contract_types.patience(world, helper))
     if deal:
         if not contract_types.later(m.get("booked"), now):
@@ -656,7 +675,7 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
             item = _own_item(world, contract_types.parse_goal(topic["ask"]) or [], a, b)
             need = float(topic["need"]) if topic.get("need") is not None else None
             out.append({"act": "request", "by": a, "to": b, "about": str(topic.get("kind") or ""), "goal": topic["ask"],
-                        **({"buy": item} if item else {}), **({"need": need} if need is not None else {})})
+                        **({"buy": item} if item else _offered(world, a, b, topic["ask"], now=now)), **({"need": need} if need is not None else {})})
             if listener_speaks:
                 out.append({**decide(world, a, b, topic["ask"], now=now, need=need), "about": str(topic.get("kind") or "")})
         elif topic.get("about"):
@@ -861,7 +880,8 @@ def line_of(m: Msg, now: float) -> str:
     if act == "request" and m.get("buy"):
         return f"Can I buy {about} from you?"
     if act == "request":
-        return f"Could you help me with {about}?" + (f" I need it {my_time(m)}." if m.get("need") is not None else "")
+        return f"Could you help me with {about}?" + (f" I need it {my_time(m)}." if m.get("need") is not None else "") + \
+            (f" I will pay you {m['price']} cash." if m.get("price") else "")
     if act == "agree":
         if m.get("meet"):
             return f"All right, I will meet you at {_word(m['meet'])} {my_time(m)}."

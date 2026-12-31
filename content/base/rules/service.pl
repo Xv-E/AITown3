@@ -30,6 +30,10 @@ service_place(P, L) :- serves(P, _, D), place_of(D, L).
 place_of(D, L) :- get_dict(place, D, kind(K)), !, node('Item', I), prop(I, item_kind, K), once(rel('LOCATED_AT', I, L)).
 place_of(D, L) :- get_dict(place, D, L), atom(L).
 
+% 在同一处干活的人互相搭手（服务员托厨师出一份菜）：分内的事，不收钱（trade.pl）
+:- multifile own_duty/2.
+own_duty(H, C) :- serves(H, _, D1), serves(C, _, D2), place_of(D1, L), place_of(D2, L), !.
+
 on_duty(D) :- ( get_dict(hours, D, From-Until) -> hour(H), H >= From, H < Until ; true ).
 
 % 同岗、上着班、人在岗位上的几个人：X 归谁（按 X 的散列分，稳定，谁都不用知道别人在做什么）

@@ -40,6 +40,7 @@ class MoneyAction:
     fixed: float = 0.0  # 不按价格时每次多少
     others: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # 别的人参数 -> 他得满足的属性（trader = true）
     cash_arg: int = -1  # 计划里这一步的第几个参数就是她净付多少（deal 动作；负的是收钱）
+    quoted: bool = False  # 托人（ask_help）：付多少是规划时问好的价（asking.quoted）
     at: str = ""  # 交易：要到哪去做（挣钱的交易）
     gives: str = ""  # 交易：她交出去的那件（卖的东西）
 
@@ -49,6 +50,7 @@ class MoneyAction:
 
 def money_actions(content: Any) -> Tuple[Dict[str, MoneyAction], Dict[str, MoneyAction]]:
     """(花钱的, 挣钱的)：效果里有 pay、本人（第一个参数）付出 / 收到钞票的动作。"""
+    from asking import ASK
     from contract_types import DEAL
 
     spend: Dict[str, MoneyAction] = {}
@@ -60,6 +62,9 @@ def money_actions(content: Any) -> Tuple[Dict[str, MoneyAction], Dict[str, Money
         if spec.get("name") == DEAL and "cash" in params:
             # 规划出来的交易（contract_types.planning_deals）：这一步她净付多少写在 cash 参数里
             spend[DEAL] = MoneyAction(DEAL, params, cash_arg=params.index("cash"))
+            continue
+        if spec.get("name") == ASK:
+            spend[ASK] = MoneyAction(ASK, params, cash_arg=len(params) - 1, quoted=True)
             continue
         actor = f"@{params[0]}"
         # 合约（买、卖、点菜）不在这里认：规划用规则翻译的交易，钱数在计划那一步的 cash 参数里
@@ -168,6 +173,10 @@ def earning_deals(deals: Iterable[Dict[str, Any]]) -> Dict[str, MoneyAction]:
 
 
 def _cash_arg(act: MoneyAction, args: List[str]) -> float:
+    if act.quoted:
+        from asking import quoted
+
+        return quoted(args)
     try:
         return float(args[act.cash_arg])
     except (IndexError, TypeError, ValueError):

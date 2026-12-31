@@ -86,6 +86,31 @@ def _terms(world: Any, client: str, contractor: str, goal: List[Dict[str, Any]],
     return out
 
 
+def own_duty(world: Any, helper: str, client: str, *, at: Optional[float] = None) -> bool:
+    """替 client 办事本来就是 helper 分内的（仆人对主人、同一处干活的人）：不收钱（trade.pl 的 own_duty/2）。"""
+    from prolog_engine import atom
+    from rulebook import ask
+
+    return bool(ask(world, "yes", f"once(own_duty({atom(helper)}, {atom(client)}))", at=at))
+
+
+def errand_price(world: Any, client: str, helper: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None) -> int:
+    """托没在卖的人去弄一类东西要付多少：跟挂委托板一个价（job_board.fair_reward）；分内的事不收。"""
+    import job_board
+
+    wants = [(str(c.get("item") or "").removeprefix("kind:"), int(c.get("count") or 1))
+             for c in goal if c.get("op") == "has_item"]
+    if not wants or own_duty(world, helper, client, at=at):
+        return 0
+    return sum(job_board.fair_reward(world, kind) * n for kind, n in wants)
+
+
+def quote(world: Any, client: str, helper: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None) -> int:
+    """当面托 helper 办，client 得付多少（规划时算账用，和 talk_tags.decide 报的是同一个价）。"""
+    got = _terms(world, client, helper, goal, at=at)
+    return int(got["price"]) if got is not None else errand_price(world, client, helper, goal, at=at)
+
+
 def why_not(world: Any, client: str, contractor: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None) -> str:
     from prolog_engine import atom
     from rulebook import ask

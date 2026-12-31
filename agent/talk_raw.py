@@ -162,7 +162,7 @@ def text_of(m: Dict[str, Any], now: float) -> str:
     elif act == "yield":
         cells = [_w("yours to take"), _t(m["node"]), about]
     elif act == "request":
-        cells = [_w("buy" if m.get("buy") else "request"), about, _time(m)]
+        cells = [_w("buy" if m.get("buy") else "request"), about, _pair("price", str(m["price"])) if m.get("price") else "", _time(m)]
     elif act == "agree":
         cells = [_w("agree"), _pair("meet", m["meet"]) if m.get("meet") else "", _pair("price", str(m["price"])) if m.get("price") else "", _time(m)]
     elif act in ("delay", "allow", "insist"):

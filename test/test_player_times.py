@@ -51,6 +51,8 @@ def _terms(say, by):
 def test_a_favour_is_booked_for_the_time_the_player_said(say):
     out = say("Oskar", "明天上午帮我打点水来", {"act": "get", "about": "water", "at": "明天上午"})
     assert "water," in out["prompt"]  # 水是采得出来的东西：世界里还没有也说得上
+    assert out["tags"][0]["act"] == "offer" and out["tags"][0]["price"] > 0 and not _terms(say, "Oskar")
+    say("Oskar", "好", {"act": "yes"})  # 要钱的先报价，说了好才算
     [t] = _terms(say, "Oskar")
     assert when.window(t) == (sim_time_of(2, 6), sim_time_of(2, 12))
     assert "Day 2, morning" in out["lines"][1]["text"]
@@ -58,7 +60,7 @@ def test_a_favour_is_booked_for_the_time_the_player_said(say):
 
 def test_asking_for_the_tap_is_asking_for_water(say):
     out = say("Oskar", "帮我打点水来", {"act": "get", "about": "water_tap"})
-    assert [(m["act"], m["about"]) for m in out["tags"]] == [("agree", "water")]
+    assert [(m["act"], m["about"]) for m in out["tags"]] == [("offer", "water")]
 
 
 def test_a_meeting_is_on_both_lists_at_that_time(say):
@@ -89,12 +91,14 @@ def test_a_bowl_bought_for_tonight_is_handed_over_tonight(say):
 
 def test_every_morning_is_not_one_time(say):
     say("Oskar", "以后每天早上给我送水", {"act": "get", "about": "water", "at": "每天早上"})
+    say("Oskar", "好", {"act": "yes"})  # 要钱的先报价，说了好才算
     [t] = _terms(say, "Oskar")
     assert sim_time_of(1, 10) < when.window(t)[1] < sim_time_of(1, 24)  # 照旧：自己说个时间，先送一回
 
 
 def test_a_time_the_model_forgot_to_copy_still_counts(say):
     say("Oskar", "Could you bring me some water before dark?", {"act": "get", "about": "water"})
+    say("Oskar", "好", {"act": "yes"})  # 要钱的先报价，说了好才算
     [t] = _terms(say, "Oskar")
     assert t["when"]["k"] == "before" and when.window(t)[1] == sim_time_of(1, 21)
 

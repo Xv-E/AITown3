@@ -250,6 +250,7 @@ def _told(world: Any, player: str, npc: str, a: Dict[str, str], *, now: float) -
 
 def _answered(world: Any, player: str, npc: str, held: Dict[str, Any], *, now: float) -> List[Msg]:
     """玩家对悬着的那件事说了好。"""
+    import money
     import talk_tags
 
     if held["helper"] == npc:
@@ -261,7 +262,7 @@ def _answered(world: Any, player: str, npc: str, held: Dict[str, Any], *, now: f
             return [{**got, "by": npc, "to": player}]
         # 办不办得到是玩家自己的事，规则不替他推：答应了就记下
         got = {"act": "agree", "by": player, "to": npc, "goal": held["goal"], "about": held["about"],
-               "price": 0, "deal": False}
+               "price": min(int(held["price"]), money.have(world, npc)), "deal": False}
     return [got, {"act": "thanks", "by": npc, "to": player, "about": held["about"]}]
 
 

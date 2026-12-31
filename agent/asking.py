@@ -29,11 +29,19 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ASK = "ask_help"
 POST = "post_request"
-ASK_COST = 4.0  # 托人：除了走过去，还欠人情、要等（比自己做几步路贵）
+ASK_COST = 4.0  # 托人：除了走过去，还要付钱、要等（比自己做几步路贵）
 POST_COST = 5.0  # 挂委托：不知道多久才有人接
 MAX_LOOKED_AT = 50  # 跟要的东西没关系的人，最多看这么多个
 MAX_ASKABLE = 5
 TALK_TRIES = 2
+
+
+_quotes: Dict[Tuple[str, str], int] = {}  # (托谁, 目标) → 这次规划问好的价
+
+
+def quoted(args: Any) -> float:
+    """计划里 ask_help 这一步 [她, 对方, 目标] 她要付多少（planning_specs 时按规则算好的）。"""
+    return float(_quotes.get((str(args[1]), str(args[-1])), 0)) if len(args) >= 3 else 0.0
 
 
 def _hours(h: float) -> float:
@@ -350,7 +358,7 @@ def planning_specs(world: Any, who: str, conditions: List[Dict[str, Any]], *, no
     ask_from：只托这个人（"" = 只挂委托板，None = 都行）。todo_key：在替清单上哪一条办（托回给委托人、托得太深的不给）。"""
     import deps
 
-    from contract_types import AWAIT, FREE_STEP, _promised, goal_text, thing_goal
+    from contract_types import AWAIT, FREE_STEP, _promised, goal_text, quote, thing_goal
     from content import get_content
 
     actions = get_content().actions
@@ -361,6 +369,8 @@ def planning_specs(world: Any, who: str, conditions: List[Dict[str, Any]], *, no
     def add(name: str, how: Dict[str, Any], requires: List[Dict[str, Any]], goal: List[Dict[str, Any]],
             other: str, cost: float) -> None:
         text = goal_text(goal)
+        if other:
+            _quotes[(other, text)] = quote(world, who, other, goal, at=now)
         mine = [dict(c, person="@c") if c.get("person") == who else c for c in goal]
         specs.append({"name": name, "params": me, "requires": requires, "effects": [_promised(name, True)],
                       "decode_as": {"action": how["action"], "args": how["args"] + [text]}})

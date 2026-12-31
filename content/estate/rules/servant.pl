@@ -18,6 +18,9 @@ reads(rel('ADJACENT_TO')).
 
 serves(S, M) :- prop(S, serves, M), M \== ''.
 
+:- multifile own_duty/2.
+own_duty(S, M) :- serves(S, M).   % 主人吩咐的事不收钱（trade.pl）
+
 % ---------- 说话、拿主意 ----------
 
 context(S, M, T) :-
