@@ -62,7 +62,8 @@ _env_saved: Dict[str, Optional[str]] = {}
 
 
 def _scrub_debugpy_for_planner_child() -> None:
-    """临时去掉会让 debugpy 附着到 Fast Downward 子进程的环境变量（引用计数，线程安全）。"""
+    """临时去掉会碍着 Fast Downward 子进程的环境变量（引用计数，线程安全）：让 debugpy 附着上去的；
+    还有 PYTHONPATH（原因见 _solve_fast_downward_direct）。"""
     global _env_users, _env_saved
     keys = (
         "PYDEVD_USE_CYTHON",
@@ -71,6 +72,7 @@ def _scrub_debugpy_for_planner_child() -> None:
         "DEBUGPY_LOG_DIR",
         "DEBUGPY_ADAPTER_ENDPOINTS",
         "PYDEVD_DISABLE_FILE_VALIDATION",
+        "PYTHONPATH",
     )
     with _env_lock:
         _env_users += 1
@@ -350,11 +352,15 @@ def _fd_translator_modules() -> Any:
         try:
             import importlib
             import pkgutil
-            import fast_downward.translate as pkg
-            from fast_downward.translate import main as fd_main
-            from fast_downward.translate import options as fd_options
-
             import builtins
+
+            try:
+                pkg = importlib.import_module("fast_downward.translate")
+            except ImportError:  # up-fast-downward 1.0 以前没有这个包：翻译器是 downward 旁边的顶层包 translate
+                sys.path.append(os.path.dirname(_fd_search_binary()))
+                pkg = importlib.import_module("translate")
+            fd_main = importlib.import_module(pkg.__name__ + ".main")
+            fd_options = importlib.import_module(pkg.__name__ + ".options")
 
             def quiet(*a: Any, **k: Any) -> None:
                 """翻译器到处 print 进度：往控制台的不打；写文件（SAS 就是 print(..., file=f) 写的）照常。"""
@@ -393,7 +399,8 @@ def _solve_classical_inprocess(domain_str: str, problem_str: str) -> Optional[Di
 def _fd_search_binary() -> str:
     import up_fast_downward
 
-    return os.path.join(os.path.dirname(up_fast_downward.__file__), "downward", "builds", "release", "bin", "downward")
+    return os.path.join(os.path.dirname(up_fast_downward.__file__), "downward", "builds", "release", "bin",
+                        "downward.exe" if os.name == "nt" else "downward")
 
 
 def _solve_fast_downward_inprocess(domain_str: str, problem_str: str, *, search: str,

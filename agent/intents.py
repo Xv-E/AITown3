@@ -152,9 +152,9 @@ def find(world: Any, who: str, goal: Dict[str, Any]) -> str:
     return todos.key(hit) if hit else ""
 
 
-def ensure(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> str:
+def ensure(world: Any, who: str, goal: Dict[str, Any], *, now: float, when_free: bool = False) -> str:
     """把 goal 记成清单上的一条（已经在就用那条），返回它的 key；不该记的返回 ""。
-    念头太多（MAX_WISHES 的两倍）：最久的那件替她先放下，不丢。"""
+    念头太多（MAX_WISHES 的两倍）：最久的那件替她先放下，不丢。when_free：没有急事、没有答应别人的事要办时才接着做。"""
     import deps
     import todos
 
@@ -175,7 +175,8 @@ def ensure(world: Any, who: str, goal: Dict[str, Any], *, now: float) -> str:
 
     aim = purpose.aim_of(world, who, goal, todos.load(world, who))  # 为了哪件卡住的事：那边不卡了，这件就不用办了
     t = todos.add_self_task(world, who, goal, now=now, why=str(goal.get("reason") or ""),
-                            extra={"own": True, "source": "own", **({"so_that": aim} if aim else {})})
+                            extra={"own": True, "source": "own", **({"so_that": aim} if aim else {}),
+                                   **({"when_free": True} if when_free else {})})
     return todos.key(t) if t else ""
 
 
@@ -295,15 +296,17 @@ def _in_circles(world: Any, who: str, todo: Dict[str, Any], place: str) -> bool:
 
 
 def resume(world: Any, who: str, assess: Callable[[Dict[str, Any]], Any], *,
-           now: float) -> Tuple[Optional[Dict[str, Any]], Any, List[Dict[str, Any]]]:
+           now: float, free: bool = True) -> Tuple[Optional[Dict[str, Any]], Any, List[Dict[str, Any]]]:
     """按记下的先后把能展开的重新规划一遍：返回 (能接着做的那件, 它的评估, 要告诉她的)。
-    要告诉她的每件带 outcome：done 已经成了；circles 又要去刚去过、什么都没变的地方（不接着做了，她自己定）。"""
+    要告诉她的每件带 outcome：done 已经成了；circles 又要去刚去过、什么都没变的地方（不接着做了，她自己定）。
+    free=False（有急事、有答应别人的事要办）：记着「有空再办」的先不看。"""
     import deps
     import todos
 
     said: List[Dict[str, Any]] = []
     for t in todos.load(world, who):
-        if not (todos.is_own(t) or t.get("blocked_by")) or t.get("source") == "leg" or not todos.doable_now(t, now):
+        if not (todos.is_own(t) or t.get("blocked_by")) or t.get("source") == "leg" or not todos.doable_now(t, now) \
+                or (t.get("when_free") and not free):
             continue
         it, k = _view(t), todos.key(t)
         try:

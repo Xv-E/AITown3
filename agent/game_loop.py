@@ -364,6 +364,9 @@ class GameLoop:
         self._conflict_lock = threading.Lock()
         # 物品最近被谁动过：item -> (agent, action, sim_time)
         self._touched: Dict[str, Tuple[str, str, float]] = {}
+        self._owed_lock = threading.Lock()  # 记账、清账一笔一笔来
+        self._amends: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []  # 后台想好的补救 (哪一笔, 条件)，主线程放上清单
+        self._taken_at: Dict[str, Optional[str]] = {}  # 物品 -> 最后一次被人动时那人在哪（算亏了谁多少用）
         # 预生成的对话：发起人 -> {"key": converse 参数, "future", "t0": 提交时刻, "timed_out"}
         # （不挂在 PendingAction 上：存档会 asdict 它，Future 拷不了）
         self._talk_pool: Optional[ThreadPoolExecutor] = None
@@ -565,8 +568,8 @@ class GameLoop:
             if normalize_brain(row.get("brain")) == "routine":
                 self._escalate(state, f"stuck on {what}")
 
-    def _resume_intent(self, state: AgentState) -> Any:
-        """记着的打算里第一件现在能展开的（评估结果）；顺手划掉已经成了的。"""
+    def _resume_intent(self, state: AgentState, *, free: bool = True) -> Any:
+        """记着的打算里第一件现在能展开的（评估结果）；顺手划掉已经成了的。free=False：「有空再办」的先不看。"""
         import intents
         from goal_feasibility import assess_goal
 
@@ -581,7 +584,7 @@ class GameLoop:
             return res
 
         try:
-            it, res, gone = intents.resume(self.world, name, assess, now=self.sim_time)
+            it, res, gone = intents.resume(self.world, name, assess, now=self.sim_time, free=free)
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] intents {name}: {e}")
@@ -3680,7 +3683,13 @@ class GameLoop:
 
         for item in items:
             self._touched[item] = (actor, action_name, self.sim_time)
+            taker = self.get_agent_state(actor)
+            self._taken_at[item] = taker.agent.location if taker is not None else None
             holder = item_holder(self.world, item)
+            for c in self.conflicts:  # 拿走过别人要的，现在还了 / 赔了：看账清了多少（owed：None = 还在算，0 = 清了）
+                if c["culprit"] == actor and c.get("owed", 0) != 0 and holder != actor and (
+                        c["item"] == item or c["loser"] == holder):
+                    self._think_owed(self._settle_owed, c, item, holder, self.sim_time)
             if holder == actor or (holder is None and not item_exists(self.world, item)):
                 with self._conflict_lock:
                     self._conflict_queue.append(
@@ -3717,6 +3726,9 @@ class GameLoop:
         """主线程：让排队的冲突生效（打断落空的计划、触发器、记矛盾）。"""
         with self._conflict_lock:
             queue, self._conflict_queue = self._conflict_queue, []
+            amends, self._amends = self._amends, []
+        for c, cond in amends:
+            self._plan_amends(c, cond)
         for c in queue:
             if c["type"] == "taken":
                 for other in self.agents:
@@ -3766,16 +3778,13 @@ class GameLoop:
             "culprit": culprit,
             "item": item,
             "how": how,
+            "owed": None,  # 亏了多少，后台算好填上
         }
         self.conflicts.append(entry)
         del self.conflicts[:-HISTORY_LIMIT]
-        try:  # 记进他的关系档案（took_needed，见 content/base/rules/dossier.pl）
-            import dossier
-
-            dossier.record(self.world, name, culprit, "took_needed", "to_me",
-                           text=f"{culprit} took the {item} I needed", at=self.sim_time)
-        except Exception:  # noqa: BLE001
-            pass
+        taker = self.get_agent_state(culprit)
+        self._think_owed(self._record_owed, entry, dict(loser.last_goal or {}), self._taken_at.get(item),
+                         dict(taker.last_goal or {}) if taker is not None and not self._is_player(taker) else None)
         self._push_triggers(loser, [Trigger(
             "event", "conflict",
             f"{culprit} took {item}, which you needed ({how}).",
@@ -3791,6 +3800,92 @@ class GameLoop:
             self._log(rival, "conflict", f"Took {item} that {name} wanted")
         if self.verbose:
             print(f"[CONFLICT] {culprit} took {item} from {name}")
+
+    def _think_owed(self, fn: Any, *args: Any) -> None:
+        """记账、清账都要规划一两次：放后台，别卡住这一拍。"""
+        def run() -> None:
+            with self._owed_lock:
+                try:
+                    fn(*args)
+                except Exception as e:  # noqa: BLE001
+                    if self.verbose:
+                        print(f"[WARN] {fn.__name__}: {e}")
+
+        if self.plan_workers > 1:
+            self._thinkers().submit(run)
+        else:
+            run()
+
+    def _record_owed(self, c: Dict[str, Any], goal: Dict[str, Any], place: Optional[str],
+                     own: Optional[Dict[str, Any]] = None) -> None:
+        """谁亏谁：让他的事难了多少就记多少（conflicts.harm），双方各记一笔；不碍事就不记，说不准的照记 1。
+        own：拿走的人自己在办的事（玩家是 None，补不补由玩家自己）；想得出补救的，排队放上他的清单。"""
+        import dossier
+        from conflicts import amends, harm, wants
+
+        loser, culprit, item = c["loser"], c["culprit"], c["item"]
+        got = None
+        try:
+            want = wants(self.world, loser, goal)
+            got = harm(self.world, loser, culprit, item, want, place)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] how much {culprit} set {loser} back: {e}")
+        if got is not None:
+            c.update(want=want, was=got[1])
+        amount = c["owed"] = 1.0 if got is None else got[0]
+        if amount <= 0:
+            return
+        dossier.record(self.world, loser, culprit, "took_needed", "to_me",
+                       text=f"{culprit} took the {item} I needed", amount=amount, at=c["t"])
+        dossier.record(self.world, culprit, loser, "took_needed", "by_me",
+                       text=f"I took the {item} {loser} needed", amount=amount, at=c["t"])
+        cond = [] if own is None else amends(self.world, culprit, loser, item, c.get("want") or [], amount, own)
+        if cond:
+            with self._conflict_lock:
+                self._amends.append((c, cond))
+
+    def _plan_amends(self, c: Dict[str, Any], cond: List[Dict[str, Any]]) -> None:
+        """补救记成他自己的一个念头：怎么办交给规划器，有空才办。cond 空 = 账清了，那个念头拿掉。"""
+        import intents
+        import todos
+
+        who = c["culprit"]
+        try:
+            if not cond:
+                todos.close(self.world, who, c.pop("amends", ""), status="done")
+            elif c.get("owed"):
+                c["amends"] = intents.ensure(self.world, who, {
+                    "goal": "Achieve", "conditions": cond, "reason": f"I took the {c['item']} {c['loser']} needed",
+                }, now=self.sim_time, when_free=True)
+                state = self.get_agent_state(who)
+                if c["amends"] and state is not None:
+                    self._log(state, "intent", f"Wants to make it up to {c['loser']}", reason=f"took {c['item']}")
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] amends {who}: {e}")
+
+    def _settle_owed(self, c: Dict[str, Any], item: str, holder: Optional[str], at: float) -> None:
+        """拿走东西的人后来还了、赔了：那件事不比本来难了，账就清；还差一点就清一部分。
+        当时说不准亏多少的，原物回到他手上才算。"""
+        import dossier
+        from conflicts import still_harder
+
+        owed = c.get("owed")
+        if not owed:
+            return
+        if "want" in c:
+            left = min(owed, still_harder(self.world, c["loser"], c["item"], c["want"], c["was"]))
+        else:
+            left = 0.0 if item == c["item"] and holder == c["loser"] else owed
+        if left >= owed:
+            return
+        for a, b, role in ((c["loser"], c["culprit"], "to_me"), (c["culprit"], c["loser"], "by_me")):
+            dossier.settle(self.world, a, b, "took_needed", role, owed - left, since=c["t"], at=at)
+        c["owed"] = left
+        if not left and c.get("amends"):
+            with self._conflict_lock:
+                self._amends.append((c, []))
 
     # ----- 剧情 -----
 
@@ -4461,7 +4556,9 @@ class GameLoop:
         if self.mode == "voice" and not routine_only and not self._is_player(state):
             self._big_goal(state, triggers)
         if not routine_only and not in_plan and not self._is_player(state):
-            resumed = self._resume_intent(state)
+            resumed = self._resume_intent(state, free=not any(
+                (c or {}).get("source") in ("survival", "item_script", "fire_emergency", "todo", "promise")
+                for c in routine_cands))
         # 不用大模型的：自己清单上有卡着的事，先顺着线索想办法；一条路都走不了才随便找事做
         pursuing = self._rule_based(state) and resumed is None and bool(self._stuck_before(state, []))
         if pursuing:
