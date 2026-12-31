@@ -549,8 +549,8 @@ def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
     return []
 
 
-def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
-    """答应了的真的成交；没成返回为什么。"""
+def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> Tuple[str, str]:
+    """答应了的真的成交：(约定的 id, "")；没成是 ("", 为什么)。"""
     import contract_types
     import deals
 
@@ -558,12 +558,12 @@ def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
     if m.get("meet"):
         deal, said = deals.make(world, [client, helper], [deals.term("do", helper, client, do={
             "do": "meet", "what": m["meet"], "booked": m["booked"]})], now=now, memory=memory)
-        return "" if deal else said
+        return (str(deal["id"]), "") if deal else ("", said)
     if m.get("deal"):
         deal, said = contract_types.place(world, client, helper, m["goal"], now=now, memory=memory,
                                           price=m["price"] if m.get("own") else None,  # 说好多少就多少
                                           booked=m.get("booked"))
-        return "" if deal else said
+        return (str(deal["id"]), "") if deal else ("", said)
     goal = contract_types.absolute(world, contract_types.parse_goal(m["goal"]))
     pay = [deals.term("pay", client, helper, cash=int(m["price"]))] if m.get("price") else []
     deal, said = deals.make(world, [client, helper], pay + [deals.goal(helper, client, goal)], now=now, memory=memory,
@@ -575,7 +575,7 @@ def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
         deals.both_sides(world, deals.load(world, deal["id"]) or deal, str(here[0].get("l") or "") if here else "", now=now)
         if m.get("booked"):
             deals.set_time(world, deals.load(world, deal["id"]) or deal, helper, m["booked"])
-    return "" if deal else said
+    return (str(deal["id"]), "") if deal else ("", said)
 
 
 # ---------- 挑要说的 ----------
@@ -1168,7 +1168,9 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
 
             excuses.tell(world, m, now=now, allowed=any(x["act"] == "allow" for x in tags[i + 1:i + 2]))
         elif m["act"] == "agree":
-            why = _strike(world, m, now=now, memory=memory)
+            made, why = _strike(world, m, now=now, memory=memory)
+            if made:
+                dlg.setdefault("deals", []).append(made)
             if why:  # 说了答应、当场却没成（钱不够、东西刚没了）：改口，谁都不会干等
                 dlg["no_deal"] = why
                 if m["by"] == dlg.get("player"):  # 不替玩家说话：由对方说没成

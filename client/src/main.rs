@@ -194,7 +194,7 @@ fn auto_screenshot(
     mut world: ResMut<net::WorldSnapshot>,
     mut items: ResMut<container::ItemWindows>,
     mut camera: Query<&mut Projection, With<Camera2d>>,
-    mut tags: Query<&mut Interaction, With<chat_window::SourceTag>>,
+    mut tags: Query<(&mut Interaction, &chat_window::SourceTag)>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let Ok(path) = std::env::var("AITOWN_SCREENSHOT") else { return };
@@ -204,15 +204,16 @@ fn auto_screenshot(
         container::screenshot_bag(&mut world, &mut ui, &mut items, t > 5.5);
     }
     // AITOWN_SCREENSHOT_CHAT=1 (offline): a sample chat; "hover" points at its sources tag
-    // (AITOWN_SCREENSHOT_CURSOR says where the mouse is), "click" clicks it once.
+    // (AITOWN_SCREENSHOT_CURSOR says where the mouse is), "click" clicks it once,
+    // "card" clicks the deal's card.
     if let (true, Ok(how)) = (t > 5.0, std::env::var("AITOWN_SCREENSHOT_CHAT")) {
         if ui.dialogue.is_none() {
             chat_window::screenshot_chat(&mut ui);
         }
-        for mut tag in &mut tags {
+        for (mut tag, about) in &mut tags {
             if how == "hover" {
                 *tag = Interaction::Hovered;
-            } else if how == "click" && t > 6.0 && !*menu_opened {
+            } else if t > 6.0 && !*menu_opened && how == if about.is_card() { "card" } else { "click" } {
                 *menu_opened = true;
                 *tag = Interaction::Pressed;
             }

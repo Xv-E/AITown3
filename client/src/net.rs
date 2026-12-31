@@ -444,7 +444,7 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::ExecuteAction { action, params, message, history } => {
             let history: Vec<_> = history
                 .iter()
-                .filter(|(who, _)| !who.is_empty() && who != crate::ui::ASIDE && who != crate::ui::SOURCES)
+                .filter(|(who, _)| !who.is_empty() && who != crate::ui::ASIDE && who != crate::ui::DEAL && who != crate::ui::SOURCES)
                 .map(|(who, text)| json!({ "speaker": who, "text": text }))
                 .collect();
             let body = json!({ "action": action, "params": params, "message": message, "history": history });
@@ -815,7 +815,7 @@ impl ActionResult {
                     .filter_map(|line| {
                         let speaker = line.get("speaker").and_then(Value::as_str)?.to_string();
                         let text = line.get("text").and_then(Value::as_str)?.to_string();
-                        (!text.trim().is_empty()).then(|| std::iter::once((speaker, text)).chain(sources_of(line)))
+                        (!text.trim().is_empty()).then(|| std::iter::once((speaker, text)).chain(sources_of(line)).chain(deals_of(line)))
                     })
                     .flatten()
                     .collect::<Vec<_>>()
@@ -2334,6 +2334,19 @@ mod tests {
     }
 
     #[test]
+    fn a_deal_shows_under_the_line_now_and_in_the_log() {
+        let lines = serde_json::json!([{"speaker": "Mia", "text": "Yes", "deals": ["New commission\nMia will meet Bo at Kitchen"]}]);
+        let want = vec![
+            ("Mia".to_string(), "Yes".to_string()),
+            (crate::ui::DEAL.to_string(), "New commission\nMia will meet Bo at Kitchen".to_string()),
+        ];
+        let now = super::ActionResult::from_json("talk", &serde_json::json!({"dialogue": {"lines": lines}}));
+        assert_eq!(now.lines, want);
+        let log = super::chat_log_lines(&serde_json::json!({"conversations": [{"clock": "Day 1", "lines": lines}]}));
+        assert_eq!(log[1..], want);
+    }
+
+    #[test]
     fn other_events_are_ignored() {
         let mut buf = SseBuffer::default();
         assert!(buf.push(b"event: ping\ndata: x\n\n").is_empty());
@@ -2544,6 +2557,12 @@ pub fn read_sources(text: &str) -> (String, Vec<Source>) {
     serde_json::from_str(text).unwrap_or_default()
 }
 
+/// The deals made in this exchange, one entry each: a heading, then a term or a time per line.
+fn deals_of(line: &Value) -> Vec<(String, String)> {
+    let deals = line.get("deals").and_then(Value::as_array).into_iter().flatten();
+    deals.filter_map(Value::as_str).map(|text| (crate::ui::DEAL.to_string(), text.to_string())).collect()
+}
+
 fn sources_of(line: &Value) -> Option<(String, String)> {
     let sources: Vec<Source> = line.get("sources").and_then(|s| Vec::deserialize(s).ok()).unwrap_or_default();
     let topic = line.get("topic").and_then(Value::as_str).unwrap_or("");
@@ -2574,6 +2593,7 @@ fn chat_log_lines(value: &Value) -> Vec<(String, String)> {
             if !text.is_empty() {
                 out.push((speaker.to_string(), text.to_string()));
                 out.extend(sources_of(line));
+                out.extend(deals_of(line));
             }
         }
     }
