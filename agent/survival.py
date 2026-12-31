@@ -555,6 +555,24 @@ def _decide_kind(world: "Neo4jWorld", name: str, need: str, s: Dict[str, Any],
         return None
 
 
+def _on_its_way(world: "Neo4jWorld", name: str, need: str) -> bool:
+    """已经有人答应给她一样主要补 need 的东西了（订的、托的），约定还开着。一碗饭也解点渴，可不当水算。"""
+    import contract_types
+    from content import get_content
+
+    try:
+        coming = {str(c.get("item") or "").removeprefix("kind:").lower() for _, goal in contract_types.awaiting(world, name)
+                  for c in goal if c.get("op") == "has_item" and c.get("person") == name}
+    except Exception:  # noqa: BLE001
+        return False
+    protos = get_content().archetypes
+    for body in (b for a, b in protos.items() if a in coming or str(b.get("item_kind") or "") in coming):
+        gains = {n: float((body.get("props") or {}).get(n) or 0) for n in NEEDS}
+        if gains.get(need, 0) > 0 and gains[need] == max(gains.values()):
+            return True
+    return False
+
+
 def survival_goal_candidates(world: "Neo4jWorld", name: str) -> List[Dict[str, Any]]:
     """需求低 / 生病时的 "Use item" 候选，按紧急程度排序；未启用或身体无碍时为空。"""
     s = person_survival(world, name)
@@ -571,6 +589,8 @@ def survival_goal_candidates(world: "Neo4jWorld", name: str) -> List[Dict[str, A
         d = need_def(need)
         critical = s[f"{need}_level"] in ("critical", "empty")
         kinds = _consumable_kinds(world, need, name)
+        if _on_its_way(world, name, need):
+            kinds = [k for k in kinds if k["held"]]  # 吃的订好了、在等人做：不守着等，先干别的（手上有的照吃）
         # 只补一点点的（浆果解渴、罐头解渴）不算正经来源，否则会把食物白白吃掉
         min_gain = float(d.get("min_gain", 10))
         if critical:

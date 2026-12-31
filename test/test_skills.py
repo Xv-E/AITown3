@@ -134,3 +134,18 @@ def test_a_meal_is_cooked_once_it_is_ordered(village):
     assert money.have(w, "Kai") == 10 and money.have(w, "Mira") == 15, "held until it is handed over"
     again, why = ct.place(w, "Kai", "Mira", ct.thing_goal("Kai", "meal"), now=11.0)
     assert again is None and "already has a meal coming" in why, why
+
+
+def test_nobody_stands_about_until_the_meal_is_ready(village):
+    """饭订好了还是饿：不守着等，先去干别的；等的人里就有要去拔菜的。"""
+    import contract_types as ct
+    from survival import survival_goal_candidates
+
+    w = village
+    w.run_query("MATCH (p:Person) SET p.satiety = 30.0, p.hydration = 90.0")
+    assert "kind:meal" in [g["target_entity"] for g in survival_goal_candidates(w, "Kai")]
+    deal, said = ct.place(w, "Kai", "Mira", ct.thing_goal("Kai", "meal"), now=10.0)
+    assert deal, said
+    assert not survival_goal_candidates(w, "Kai")
+    w.run_query("MATCH (p:Person {name: 'Kai'}) SET p.hydration = 10.0")
+    assert {g["survival_need"] for g in survival_goal_candidates(w, "Kai")} == {"hydration"}, "still thirsty"
