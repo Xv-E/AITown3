@@ -21,7 +21,7 @@ Source = Dict[str, Any]
 LOOKUP_CHARS = 400
 TOPIC_CHARS = 40
 MAX_TOPICS = 3
-LINE_KEYS = ("sources", "topic")  # 挂在台词上的这几样，跟着台词进聊天记录
+LINE_KEYS = ("sources", "topic", "deals")  # 挂在台词上的这几样，跟着台词进聊天记录
 # 没有内容可看的标签：招呼、应一声
 _SMALL_TALK = ("greet", "noted", "thanks", "unclear")
 _LABELS = {"Recipe": "recipe", "Method": "way", "Contract": "deal", "Location": "place"}

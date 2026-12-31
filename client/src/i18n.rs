@@ -435,6 +435,9 @@ mod tests {
         assert_eq!(s.translate("Ada will tell Bo about the ruin"), "艾达去告诉波关于the ruin的事");
         assert_eq!(s.translate("Bo pays Ada 3 cash"), "波付给艾达 3 块钱");
         assert_eq!(s.translate("Ada will see that Bo has 2 bean"), "艾达会让波拿到 2 个bean");
+        assert_eq!(s.translate("New commission"), "新委托");
+        assert_eq!(s.translate("Ada will meet Bo at Cabin"), "艾达去小屋见波");
+        assert_eq!(s.translate("at Day 1 23:00"), "第 1 天 23:00");
     }
 
     #[test]

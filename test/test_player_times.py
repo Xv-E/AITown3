@@ -64,6 +64,8 @@ def test_asking_for_the_tap_is_asking_for_water(say):
 def test_a_meeting_is_on_both_lists_at_that_time(say):
     out = say("Oskar", "明天早上9点集市见", {"act": "meet", "place": "Market", "at": "明天早上9点"})
     assert "Market at Day 2 09:00" in out["lines"][1]["text"]
+    assert out["lines"][-1]["deals"] == [
+        f"New commission\nOskar will meet {ME} at Market\n{ME} will meet Oskar at Market\nat Day 2 09:00"]
     for who, other in (("Oskar", ME), (ME, "Oskar")):
         [t] = _terms(say, who)
         assert t["task"]["meet"] == other and when.window(t) == (sim_time_of(2, 9),) * 2
@@ -71,6 +73,7 @@ def test_a_meeting_is_on_both_lists_at_that_time(say):
 
 def test_no_time_is_asked_for_and_a_shift_is_a_no(say):
     assert [m["act"] for m in say("Oskar", "改天集市见", {"act": "meet", "place": "Market"})["tags"]] == ["ask_time"]
+    assert not any(ln.get("deals") for ln in say("Oskar", "改天集市见", {"act": "meet", "place": "Market"})["lines"])
     out = say("Bo", "明天上午10点来花园见我", {"act": "meet", "place": "Garden", "at": "明天上午10点"})
     assert out["tags"][0]["why"] == "I'm busy then"
     assert not deals.open_deals(say.world)

@@ -2242,6 +2242,8 @@ pub fn update_toast(ui: Res<UiState>, mut query: Query<(&mut Text, &mut Visibili
 pub const ASIDE: &str = "\u{1}aside";
 /// The "speaker" of a line in small print, shown as it is (a thing's id).
 pub const FINE_PRINT: &str = "\u{1}fine";
+/// The "speaker" of the terms of a deal just made (server `deals` on a line): small print in the middle.
+pub const DEAL: &str = "\u{1}deal";
 /// Speaker marker for what the line above was made from (server `sources`, from agent/sources.py),
 /// as JSON. Shown as a small tag under that bubble, see `chat_window`.
 pub const SOURCES: &str = "\u{1}sources";

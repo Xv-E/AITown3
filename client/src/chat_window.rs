@@ -12,7 +12,7 @@ use bevy::ui::FocusPolicy;
 
 use crate::net::{read_sources, Source, WorldSnapshot};
 use crate::skin;
-use crate::ui::{UiAction, UiButton, UiState, ASIDE, FINE_PRINT, SOURCES};
+use crate::ui::{UiAction, UiButton, UiState, ASIDE, DEAL, FINE_PRINT, SOURCES};
 
 const DEFAULT_SIZE: Vec2 = Vec2::new(720.0, 360.0);
 const MIN_SIZE: Vec2 = Vec2::new(380.0, 220.0);
@@ -411,6 +411,10 @@ pub fn update_chat_log(
                 source_tag(p, at, line, view.unfolded.contains(&at));
             } else if speaker == FINE_PRINT {
                 p.spawn((Text::new(line.to_string()), font(10.0), TextColor(NOTE), crate::i18n::Verbatim));
+            } else if speaker == DEAL {
+                // A text of its own per line: each is translated by itself.
+                p.spawn(Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(1), ..default() })
+                    .with_children(|c| line.lines().for_each(|row| note(c, row)));
             } else if speaker == ASIDE {
                 if line == "now" {
                     divider(p, "now");
@@ -683,6 +687,7 @@ pub fn screenshot_chat(ui: &mut UiState) {
     view.lines.push(("Traveller".into(), "Where is the iron key?".into()));
     view.lines.push(("Marta".into(), "On a hook in the mill, love. Bo told me so.".into()));
     view.lines.extend(crate::net::sources_line("the iron key", &sources));
+    view.lines.push((DEAL.into(), "New commission\nMarta will meet Traveller at Mill\nTraveller will meet Marta at Mill\nat Day 1 23:00".into()));
     ui.dialogue = Some(view);
 }
 

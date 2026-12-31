@@ -173,6 +173,21 @@ def summary(deal: Dict[str, Any]) -> str:
     return "; ".join(x for x in ["; ".join(head), body] if x)
 
 
+def shown(deal: Dict[str, Any]) -> List[str]:
+    """聊天框里的小字：一条条款一行，约了时间的另起一行写在后面（几条同一个时间只写一次）。"""
+    import when
+
+    out: List[str] = []
+    terms = deal.get("terms") or []
+    for n, t in enumerate(terms):
+        out.append(describe({k: v for k, v in t.items() if k not in ("when", "win", "at_t", "at_said")}))
+        at = when.say(t) or str(t.get("at_said") or "")
+        after = terms[n + 1] if n + 1 < len(terms) else {}
+        if at and at != (when.say(after) or str(after.get("at_said") or "")):
+            out.append(at)
+    return out
+
+
 def _goals(deal: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [t for t in deal.get("terms") or [] if t.get("kind") == "goal"]
 

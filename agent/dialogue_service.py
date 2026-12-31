@@ -2954,9 +2954,28 @@ def handle_talk_dialogue(
     )
     if history:
         dialogue["_history"] = list(history)[-6:]  # 约定可能是前几句谈下来的（_keep_agreements 用完就拿掉）
-    return apply_talk_dialogue(
+    dialogue = apply_talk_dialogue(
         world, dialogue, speaker_a, speaker_b, location, memory=memory, player_message=player_message
     )
+    _show_deals(world, dialogue)
+    return dialogue
+
+
+def _show_deals(world, dialogue: Dict[str, Any]) -> None:
+    """这次谈成的约定挂在最后一句台词上（deals: 每笔一段字）：聊天框在气泡下面用小字写出来，聊天记录里也留着。"""
+    lines = dialogue.get("lines") or []
+    if not lines or not dialogue.get("deals"):
+        return
+    import deals
+
+    try:
+        made = [deals.load(world, i) for i in dialogue["deals"]]
+        texts = ["\n".join(["New commission", *deals.shown(d)]) for d in made if d]
+    except Exception:  # noqa: BLE001
+        logger.debug("deals not shown", exc_info=True)
+        return
+    if texts:
+        lines[-1]["deals"] = texts
 
 
 def apply_talk_dialogue(
