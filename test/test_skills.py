@@ -108,9 +108,29 @@ def test_the_vegetable_rows_are_lias(village):
 
 
 def test_a_hungry_man_knows_whom_to_ask(village):
-    """菜地是 Lia 的、饭只有 Mira 会做：弄不到的人想得到去托她们。"""
+    """菜地是 Lia 的、饭只有 Mira 会做：她们没挂单，弄不到的人也想得到去托她们。"""
+    village.run_query("MATCH (p:Person) REMOVE p.to_order")
     asks = {}
     for thing in ("vegetable", "meal"):
         got = _plan(village, "Kai", thing)
         asks[thing] = [g["what"] for g in got.gaps or [] if g.get("kind") == "helper"]
     assert asks == {"vegetable": ["Lia"], "meal": ["Mira"]}, asks
+
+
+def test_a_meal_is_cooked_once_it_is_ordered(village):
+    """挂单不用有现货：Kai 饿了直接跟 Mira 订，Mira 再跟 Lia 订菜；钱先押着。"""
+    import contract_types as ct
+    import money
+
+    w = village
+    for who, thing, by in (("Kai", "meal", "Mira"), ("Mira", "vegetable", "Lia")):
+        got = _plan(w, who, thing)
+        assert got.success and [(s[0], s[1][1]) for s in got.plan if s[0] == "deal"] == [("deal", by)], got
+    whole = _plan(w, "Mira", "meal")
+    assert whole.success and [s[0] for s in whole.plan if s[0] != "move"] == ["deal", "await_deal", "use_on"], whole
+
+    deal, said = ct.place(w, "Kai", "Mira", ct.thing_goal("Kai", "meal"), now=10.0)
+    assert deal, said
+    assert money.have(w, "Kai") == 10 and money.have(w, "Mira") == 15, "held until it is handed over"
+    again, why = ct.place(w, "Kai", "Mira", ct.thing_goal("Kai", "meal"), now=11.0)
+    assert again is None and "already has a meal coming" in why, why

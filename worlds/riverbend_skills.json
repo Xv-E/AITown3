@@ -222,7 +222,8 @@
       "props": {
         "known_actions": [
           "gather_harvest_wheat"
-        ]
+        ],
+        "to_order": ["vegetable:2"]
       }
     },
     {
@@ -311,7 +312,8 @@
         "known_actions": [
           "cook_meals",
           "bake_bread"
-        ]
+        ],
+        "to_order": ["meal:5"]
       }
     }
   ],

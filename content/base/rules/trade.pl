@@ -139,6 +139,30 @@ deal_ok(C, S, G, P, L) :-
     one_want(G, C, item(I), 1), S \== C, \+ relies(S, I), goods(S, I), on_sale(S, I), living(S),
     trade_price(I, P0), P0 >= 1, sale_price(S, C, P0, P), goods_at(S, I, L).
 
+% ---- 接单现做：不用有现货，谁下单给谁做（Person.to_order = ["meal:5", "vegetable:2"]，每类带价钱）----
+% 下单就成交：钱押着，东西进他的待办，怎么弄来是他的事（自己采、自己做、再跟别人订）；太久没办成就撤单退钱。
+% 手上接着的单子满了、已经有人答应给她这一样了，就先不接
+const(order_max, 4).
+const(order_patience, 150.0).   % 模拟秒（半天）
+to_order(S, K, P) :-
+    prop(S, to_order, Raw), ( is_list(Raw) -> L = Raw ; atom_json_term(Raw, L, []) ), member(X, L),
+    split_string(X, ":", " ", [K0, P0]), string_lower(K0, K1), atom_string(K, K1), number_string(P, P0).
+orders_in_hand(S, N) :- aggregate_all(count, D, ( promised_thing(C, S, kind(D0)), D = C-D0 ), N).
+takes_order(S, C, K, P) :-
+    to_order(S, K, P), S \== C, living(S), \+ promised_thing(C, _, kind(K)),
+    orders_in_hand(S, N), const(order_max, M), N < M.
+deal_patience(S, T) :- once(to_order(S, _, _)), const(order_patience, T).
+
+deal_ok(C, S, G, P, L) :-
+    one_want(G, C, kind(K), N), takes_order(S, C, K, P1), P0 is P1 * N, off_price(S, C, P0, P), location(S, L).
+plan_contract(C, C, S, [_{op: has_item, person: C, item: KI}]) :-
+    takes_order(S, C, K, _), atom_concat('kind:', K, KI).
+cannot_contract(C, S, G, Why) :-
+    one_want(G, C, kind(K), _), to_order(S, K, _),
+    (   promised_thing(C, _, kind(K)) -> format(atom(Why), "~w already has a ~w coming", [C, K])
+    ;   format(atom(Why), "~w has too many orders to take another", [S])
+    ).
+
 % ---- 卖给商人：她让"商人手上有那一件"成立，商人付半价 ----
 deal_ok(B, C, G, P, L) :-
     one_want(G, B, item(I), 1), B \== C, prop(B, trader, true), living(B), rel('HAS_ITEM', C, I), his(C, I),
