@@ -129,9 +129,10 @@ def test_a_meal_is_cooked_once_it_is_ordered(village):
     whole = _plan(w, "Mira", "meal")
     assert whole.success and [s[0] for s in whole.plan if s[0] != "move"] == ["deal", "await_deal", "use_on"], whole
 
+    had = money.have(w, "Kai")
     deal, said = ct.place(w, "Kai", "Mira", ct.thing_goal("Kai", "meal"), now=10.0)
     assert deal, said
-    assert money.have(w, "Kai") == 10 and money.have(w, "Mira") == 15, "held until it is handed over"
+    assert money.have(w, "Kai") == had - 5 and money.have(w, "Mira") == had, "held until it is handed over"
     again, why = ct.place(w, "Kai", "Mira", ct.thing_goal("Kai", "meal"), now=11.0)
     assert again is None and "already has a meal coming" in why, why
 
