@@ -560,6 +560,11 @@ Respond with a JSON object:
             bag = fold((r.get("n"), r.get("k"), r.get("c")) for r in held)  # 钞票一叠按 count
             bag = fold_alike(bag, alike)
             lines.append(f"Inventory: {', '.join(bag) if bag else '(empty)'}")
+            import ownership
+
+            kept = ownership.held_for_others(self.world, name)
+            if kept:
+                lines.append(f"Of these, not yours: {kept}. Hand them over, don't use or sell them.")
         except Exception:
             lines.append("Inventory: (unknown)")
 

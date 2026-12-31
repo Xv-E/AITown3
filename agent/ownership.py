@@ -27,6 +27,20 @@ def set_owner(world, item: str, person: str) -> None:
         )
 
 
+def others_in_hand(world, person: str) -> Dict[str, str]:
+    """person 手上拿着、却归别人的（替客人放着的、借来的）：{东西: 主人}。"""
+    rows = world.run_query(
+        "MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item)<-[:OWNS]-(o:Person) WHERE o.name <> $p "
+        "RETURN i.name AS i, o.name AS o ORDER BY i", p=person
+    ) or []
+    return {str(r["i"]): str(r["o"]) for r in rows if r.get("i") and r.get("o")}
+
+
+def held_for_others(world, person: str) -> str:
+    """同上，写给提示词："BowlOfStew (Oskar's)"；没有就是 ""。"""
+    return ", ".join(f"{i} ({o}'s)" for i, o in others_in_hand(world, person).items())
+
+
 def release_all(world, person: str) -> None:
     """人死了：他的东西都没主了。"""
     world.run_query("MATCH (:Person {name: $p})-[r:OWNS]->(:Item) DELETE r", p=person)

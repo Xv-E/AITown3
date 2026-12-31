@@ -628,7 +628,7 @@ def resolve_step_args(world: "Neo4jWorld", actor: str, args: List[str], action: 
         source = sources[idx] if idx < len(sources) else ""
         picks: List[Dict[str, Any]] = []
         for where in (("ground",) if source == "ground" else ("held",) if source == "held" else ("held", "ground")):
-            picks = _kind_items(world, actor, kind, where, used)
+            picks = _kind_items(world, actor, kind, where, used, handing=action == "give")
             if picks:
                 break
         name = str(picks[0]["name"]) if picks else a
@@ -639,14 +639,18 @@ def resolve_step_args(world: "Neo4jWorld", actor: str, args: List[str], action: 
     return out
 
 
-def _kind_items(world: "Neo4jWorld", actor: str, kind: str, where: str, skip: List[str]) -> List[Dict[str, Any]]:
-    """这个种类的一件：[{name, units}]（units = 一叠有几件，别的 1）。"""
+def _kind_items(world: "Neo4jWorld", actor: str, kind: str, where: str, skip: List[str], *,
+                handing: bool = False) -> List[Dict[str, Any]]:
+    """这个种类的一件：[{name, units}]（units = 一叠有几件，别的 1）。
+    手上替客人放着的（kept，deals._put_by）只有递东西（handing）时才算：没有自己的，宁可这一步做不成，也不吃他的。"""
     if where == "held":
         q = """
             MATCH (p:Person {name: $n})-[:HAS_ITEM]->(i:Item)
             WHERE (toLower(coalesce(i.item_kind, '')) = $k OR toLower(coalesce(i.archetype, '')) = $k)
               AND NOT i.name IN $skip
-            RETURN i.name AS name, coalesce(i.count, 1) AS units ORDER BY i.name LIMIT 1
+              AND ($handing OR NOT coalesce(i.kept, false) OR EXISTS { MATCH (p)-[:OWNS]->(i) })
+            RETURN i.name AS name, coalesce(i.count, 1) AS units
+            ORDER BY EXISTS { MATCH (o:Person)-[:OWNS]->(i) WHERE o.name <> $n }, i.name LIMIT 1  // 自己的先用
             """
     else:
         q = """
@@ -655,7 +659,7 @@ def _kind_items(world: "Neo4jWorld", actor: str, kind: str, where: str, skip: Li
               AND NOT ()-[:HAS_ITEM]->(i) AND NOT i.name IN $skip
             RETURN i.name AS name, coalesce(i.count, 1) AS units ORDER BY i.name LIMIT 1
             """
-    rows = world.run_query(q, n=actor, k=kind, skip=list(skip)) or []
+    rows = world.run_query(q, n=actor, k=kind, skip=list(skip), **({"handing": handing} if where == "held" else {})) or []
     return [r for r in rows if r.get("name")]
 
 

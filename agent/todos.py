@@ -139,6 +139,8 @@ def wanted_thing(goal: Dict[str, Any]) -> str:
 
 
 def key(todo: Dict[str, Any]) -> str:
+    if todo.get("same_as"):  # 目标改过的（update_goal）：还是原来那条
+        return str(todo["same_as"])
     if is_chore(todo):
         return f"chore|{todo.get('key')}"
     if is_own(todo):
@@ -436,6 +438,7 @@ def update_goal(world: Any, who: str, todo_key: str, goal: Dict[str, Any]) -> No
     for t in items:
         if key(t) == todo_key:
             t["goal"] = dict(goal)
+            t["same_as"] = todo_key
             save(world, who, items)
             return
 

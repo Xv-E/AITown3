@@ -62,7 +62,7 @@ STEW = "[_{op: has_item, person: 'Oskar', item: 'kind:bowl_of_stew'}]"
 
 
 # ---------------------------------------------------------------------
-# 规则：一单是怎样的一笔，什么时候点不了，店主去问
+# 规则：一单是怎样的一笔，什么时候点不了，客人自己点
 # ---------------------------------------------------------------------
 
 def test_why_she_cannot_order(diner):
@@ -92,21 +92,31 @@ def test_hungry_with_food_in_hand_he_eats_it(diner):
 
 
 def test_an_order_is_a_promise_like_any_other(diner):
-    """点了菜、别人许了菜：不再要一份，也不守着；欠着别的（钱、菜料）不耽误他饿了去吃，也不耽误店主招呼客人。"""
+    """点了菜、别人许了菜：不再要一份，也不守着；欠着别的（钱、菜料）不耽误他饿了去吃。"""
     def wants(who, facts):
         return [g.get("source") for g in ask(facts, "G", f"want('{who}', G)")]
 
-    def asked(facts):
-        return ask(facts, "C", "react('Marta', E), get_dict(goal, E, 'Take order'), get_dict(target, E, C)")
-
-    assert "diner" in wants("Oskar", cafe()) and asked(cafe()) == ["Oskar"]
-    facts = cafe(ordered=True)
-    assert wants("Oskar", facts) == [] and asked(facts) == [], "it's coming: neither asks again nor stands and waits"
+    assert "diner" in wants("Oskar", cafe())
+    assert wants("Oskar", cafe(ordered=True)) == [], "it's coming: neither asks again nor stands and waits"
     for kind in ("cash", "produce"):
-        facts = cafe() + owes("Oskar", kind)
-        assert "diner" in wants("Oskar", facts) and asked(facts) == ["Oskar"], kind
-    assert asked(cafe() + owes("Ren", "bowl_of_stew")) == ["Oskar"], "someone else's order doesn't hold her up"
+        assert "diner" in wants("Oskar", cafe() + owes("Oskar", kind)), kind
     assert "diner" in wants("Oskar", cafe() + owes("Oskar", "bowl_of_stew", state="done")), "that one was served"
+
+
+def test_the_owner_never_goes_round_asking(diner):
+    """跑出来的：Ren 没钱，Marta 每半小时过来问一次，问了 79 次，他走不开。点不点是客人自己的事。"""
+    for cash in (0, 3, 4, 9):
+        facts = cafe(cash=cash)
+        assert ask(facts, "E", "react('Marta', E)") == [], cash
+        assert ask(facts, "E", "after(converse('Marta', 'Oskar', 'Diner'), E), get_dict(name, E, make_deal)") == [], cash
+        wants = ask(facts, "C", "want('Oskar', G), get_dict(source, G, diner), get_dict(conditions, G, C)")
+        assert bool(wants) == (cash >= 4), "orders for himself, once he can pay"
+
+
+def test_carrying_someone_elses_dinner_doesnt_fill_him(diner):
+    bowl = node("Item", "Bowl1", item_kind="food", archetype="bowl_of_stew") + rel("HAS_ITEM", "Oskar", "Bowl1")
+    facts = cafe() + bowl + rel("OWNS", "Ren", "Bowl1")
+    assert ask(facts, "A", "want('Oskar', G), get_dict(source, G, diner), get_dict(goal, G, A)") == ["Achieve"], "Ren's: orders his own"
 
 
 # ---------------------------------------------------------------------

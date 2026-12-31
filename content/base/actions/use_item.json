@@ -22,6 +22,7 @@
         { "op": "prop_gte", "entity": "@i", "prop": "cure_power", "value": 1 }
       ] }
   ],
+  "plan_requires": [ { "op": "prop_neq", "entity": "@i", "prop": "theirs", "value": true } ],
   "effects": [
     { "op": "add_prop", "entity": "@c", "label": "Person", "prop": "hp", "delta": "@i.value", "max": 120,
       "when": [ { "op": "any", "of": [

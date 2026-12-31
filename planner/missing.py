@@ -26,7 +26,7 @@ OPTIONS = 6  # 一个参数最多试几样东西
 MAX_DEPTH = 14
 BUDGET = 0.25  # 秒；想不完就不说
 # 东西本来是什么、归谁：不是"让它变成那样"就行的，不算缺的前提（归到"她手上有这样东西"上说）
-FIXED = {"name", "item_kind", "archetype", "portable", "theirs", "usable"}
+FIXED = {"name", "item_kind", "archetype", "portable", "theirs", "usable", "kept"}
 PROP_OPS = {"prop_eq", "prop_neq", "prop_gte", "prop_lte"}
 
 

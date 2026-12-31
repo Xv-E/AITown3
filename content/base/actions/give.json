@@ -15,6 +15,12 @@
     { "op": "person_at", "person": "@giver", "location": "@l" },
     { "op": "person_at", "person": "@receiver", "location": "@l" }
   ],
+  "plan_requires": [
+    { "op": "any", "of": [
+      { "op": "prop_neq", "entity": "@i", "prop": "kept", "value": true },
+      { "op": "has_rel", "a": "@receiver", "a_label": "Person", "b": "@i", "b_label": "Item", "rel": "OWNS", "directed": true }
+    ] }
+  ],
   "effects": [
     { "op": "unlink", "a": "@giver", "a_label": "Person", "b": "@i", "b_label": "Item", "rel": "HAS_ITEM" },
     { "op": "link", "a": "@receiver", "a_label": "Person", "b": "@i", "b_label": "Item", "rel": "HAS_ITEM" }

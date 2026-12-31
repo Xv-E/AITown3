@@ -1,7 +1,7 @@
 """
 规则的扩展（效果 {"op": "extend", "name": ...}）：规则做不了、只能交给引擎的事。
 
-  make_deal         规则成交一笔约定（contract_types.make → deals.make）：如餐馆里店里的人问过客人、客人点了菜
+  make_deal         规则成交一笔约定（contract_types.place → deals.make）
   lapse / meet      说好了时间的契约：过了很久没办（失约）；约好见面的见着了 / 对方没来（规则 contracts.pl 判断）
   new_group_story   新群体出现（分裂 / 结盟另立门户 / 外来者）：LLM 按世界里的人和事写名字、目标、来历、特性。
                     规则先给一版模板故事（story/2），LLM 写得合格就逐项替换；

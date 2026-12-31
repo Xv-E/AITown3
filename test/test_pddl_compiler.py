@@ -167,9 +167,9 @@ PLANK = [{"op": "has_item", "person": "@self", "item": "kind:plank"}]
 
 def test_negative_needs_only_for_initially_true_facts():
     names = compile_pddl(_village(), "Kai", PLANK, config=PlanningConfig()).action_names()
-    assert "give" not in names and "use_on--log--site" not in names
+    assert not any(n.startswith("give") for n in names) and "use_on--log--site" not in names
     relaxed = compile_pddl(_village(), "Kai", PLANK, config=PlanningConfig.from_dict({"negative_needs": "all"}))
-    assert "give" in relaxed.action_names()
+    assert any(n.startswith("give") for n in relaxed.action_names())
 
 
 def test_max_per_kind_keeps_the_nearest():

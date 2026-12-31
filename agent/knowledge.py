@@ -448,6 +448,12 @@ def filter_snapshot(snap: Any, me: str, k: Knowledge) -> Any:
         kept = {(a, b) for a, b in pairs if a in out.objects and b in out.objects}
         if kept:
             out.edges[rel] = kept
+    # 主人不在她知道的范围里（不知道他在哪）：OWNS 边留不下，东西照样是别人的（同 compiler.mark_theirs）
+    lent = {i for i, p in snap.edges.get("ENTRUSTED", ()) if p == me}
+    for name, who in owner.items():
+        if who != me and who not in out.objects and name not in lent and out.objects.get(name, ("",))[0] == "Item" \
+                and snap.objects.get(who, ("Person",))[0] == "Person":
+            out.objects[name] = ("Item", {**(out.objects[name][1] or {}), "theirs": True})
     _believed_doors(snap, out, k)
     if k.hidden_rules:
         import rules_known

@@ -10,13 +10,14 @@
 %   客人自己     饿了想要手上有一碗（want：Achieve）；规划器里点菜是成交 + "等它办成"两步（plan_contract），
 %                用到菜的步骤排在等的后面
 %   大模型客人   处境里看得到菜单，自己选目标 Order（args=[菜名]）
-%   店主问       店里有饿着、还没人答应给他菜的客人，店主手上没事就过去问（react：talk）；
-%                问完客人照自己的口味选一样（pick_dish：买得起的里最便宜的），成交（after(converse(...))）
-% 客人：饿了、店开着就想要一碗；点完不用守着，照常办自己的事；菜做好了回店里来取（双方各有一条待办，deals.both_sides）。拿到吃的饿了自然会吃。
+%   店主不主动问：点不点、点什么是客人自己的事；买不起的就不点
+% 客人：饿了、店开着就想要一碗；点完不用守着，照常办自己的事；菜做好了回店里来取（双方各有一条待办，deals.both_sides）。
+%       菜做好那一刻就归客人，先放在店主身上（deals._put_by）：店主不会拿去卖、吃掉、端给别人。
+%       拿到吃的饿了自然会吃。
 %   等太久（deal_patience：店主接的单两个游戏小时）菜还没上，客人就不等了：撤单（contracts.pl 的 tick），钱退回。
 % =====================================================================
 
-:- discontiguous want/2, react/2, after/2, context/2.
+:- discontiguous want/2, context/2.
 
 const(diner_hungry_at, 60).        % 饱腹（satiety）不到这么多就想去餐馆吃
 
@@ -30,7 +31,7 @@ reads(rel('HAS_ITEM')).
 reads(rel('LOCATED_AT')).
 
 peckish(P) :- prop(P, satiety, S), number(S), const(diner_hungry_at, A), S < A.
-holds_food(P) :- rel('HAS_ITEM', P, I), prop(I, item_kind, food), !.
+holds_food(P) :- rel('HAS_ITEM', P, I), prop(I, item_kind, food), his(P, I), !.   % 替别人放着的不算
 owner(O) :- node('Person', O), prop(O, work, 'diner owner'), living(O), !.
 cash(P, N) :- aggregate_all(sum(K), ( rel('HAS_ITEM', P, I), prop(I, item_kind, cash),
                                      ( prop(I, count, K0) -> K = K0 ; K = 1 ) ), N).
@@ -57,23 +58,6 @@ plan_contract(C, C, O, G) :- owner(O), C \== O, \+ fed_soon(C), dish(Dish, _), d
 % 客人自己的口味：买得起的里最便宜的
 pick_dish(C, Dish) :-
     cash(C, N), findall(P-D, ( dish(D, P), P =< N ), Ps), msort(Ps, [_-Dish|_]).
-
-% ---------------------------------------------------------------------
-% 店主问：店里有饿着、还没点的客人，过去问；问完客人选一样、成交
-% ---------------------------------------------------------------------
-
-hungry_guest(C, L) :-
-    node('Person', C), \+ player(C), living(C), \+ owner(C), location(C, L), peckish(C), \+ holds_food(C).
-
-react(W, _{goal: 'Take order', target: C, why: "a customer is waiting to order", text: Text, source: work,
-           plan: [[converse, [W, C, L]]]}) :-
-    owner(W), \+ busy_since(W, _), \+ player(W), location(W, L), diner_place(L),
-    findall(S-C0, ( hungry_guest(C0, L), \+ fed_soon(C0), prop(C0, satiety, S) ), Gs), msort(Gs, [_-C|_]), !,  % 最饿的先问
-    format(atom(Text), "Goes over to take ~w's order", [C]).
-
-after(converse(W, C, L), _{op: extend, name: make_deal, client: C, contractor: W, goal: G, at: T}) :-
-    owner(W), hungry_guest(C, L), \+ fed_soon(C),
-    pick_dish(C, Dish), dish_goal(C, Dish, G), now(T).
 
 % ---------------------------------------------------------------------
 % 客人

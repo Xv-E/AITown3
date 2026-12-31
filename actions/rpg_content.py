@@ -167,6 +167,8 @@ def expand_recipe(spec: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
         "duration": float(spec.get("duration", 3.0)),
         "params": params,
         "requires": requires,
+        # 规划时不拿别人的当材料（替客人放着的、借来的）
+        "plan_requires": [{"op": "prop_neq", "entity": f"@{n}", "prop": "theirs", "value": True} for n in names],
         "effects": effects,
         "narrative": str(spec.get("narrative") or f"@c makes {label.lower()}."),
         "rpg": {"system": "craft", "id": rid, "inputs": kinds, "station": station, "output": dict(out),

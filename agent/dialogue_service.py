@@ -1591,7 +1591,12 @@ def surroundings_brief(world, name: str, topic: str = "") -> str:
         k = str(r.get("k") or "").replace("_", " ")
         return f"{r['n']} ({k})" if k and k.lower() != str(r["n"]).lower() else str(r["n"])
 
+    import ownership
+
     lines = ["You hold: " + (", ".join(_thing(r) for r in held) if held else "nothing")]
+    kept = ownership.held_for_others(world, name) if held else ""
+    if kept:
+        lines.append(f"Of these, not yours to give away or sell: {kept}")
     by_place: Dict[str, List[str]] = {}
     for r in near[:SURROUNDINGS_LIMIT]:
         by_place.setdefault(str(r["l"]), []).append(_thing(r))

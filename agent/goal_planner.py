@@ -1990,10 +1990,17 @@ def _plan_for_goal_impl(
         ref = target or (kind_ref(goal_data["item_kind"]) if goal_data.get("item_kind") else "")
         if not ref:
             return PlanResult(success=False, error="Use item requires an item or item_kind")
-        steps, err = plan_use_self(
-            load_world_view(world, viewer=character, wants=str(ref)), character, str(ref), craft=bool(goal_data.get("craft"))
-        )
+        view = load_world_view(world, viewer=character, wants=str(ref))
         kind = parse_kind_ref(str(ref))
+        others = 0
+        if kind:  # 只说了哪一类：手上替别人放着的不算她的（点名要用那一件的随她）
+            import deals
+            import ownership
+
+            for n in ownership.others_in_hand(world, character):
+                view.items.pop(n, None)
+            others = deals._others_held(world, character, kind)  # noqa: SLF001
+        steps, err = plan_use_self(view, character, str(ref), craft=bool(goal_data.get("craft")))
         if steps is None:
             # 规则链只认地上现成的物品和交互配方；箱子里的、采集来的（打水、摘浆果……）要靠编译 PDDL
             # 先弄到手再用。采集一直这样；其余看 planning.json 的 fallback 有没有 Use item
@@ -2002,7 +2009,8 @@ def _plan_for_goal_impl(
 
             gather = bool(goal_data.get("craft") and kind and kind in gather_yield_kinds())
             if gather or goal_term in load_config().fallback:
-                got = _plan_compiled(world, character, [{"op": "has_item", "person": "@self", "item": str(ref)}], buf)
+                want = {"op": "has_item", "person": "@self", "item": str(ref), **({"count": others + 1} if others else {})}
+                got = _plan_compiled(world, character, [want], buf)
                 if got.success:
                     if not got.engine.endswith(LOOK):  # 先去远处看看的那段：到了再规划，吃 / 用那步不接
                         got.plan = list(got.plan) + [(act("consume"), [character, str(ref)])]

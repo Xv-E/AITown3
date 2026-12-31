@@ -220,9 +220,13 @@ def hand_now(world: Any, deal: Dict[str, Any], *, now: float = 0.0) -> List[str]
                 kind = item[5:].lower()
                 need = int(c.get("count") or 1) - deals._held(world, to, kind)
                 rows = world.run_query(
-                    f"MATCH (:Person {{name: $b}})-[:HAS_ITEM]->(i:Item) WHERE {IS_KIND} RETURN i.name AS n, 'held' AS w "
+                    f"MATCH (:Person {{name: $b}})-[:HAS_ITEM]->(i:Item) WHERE {IS_KIND} RETURN i.name AS n, 'held' AS w, "
+                    f"head([(o:Person)-[:OWNS]->(i) | o.name]) AS o "
                     f"UNION MATCH (:Person {{name: $b}})-[:OWNS]->(s:Item {{shop: true}})-[:CONTAINS]->(i:Item) "
-                    f"WHERE {IS_KIND} RETURN i.name AS n, s.name AS w", b=by, k=kind) or []
+                    f"WHERE {IS_KIND} RETURN i.name AS n, s.name AS w, head([(o:Person)-[:OWNS]->(i) | o.name]) AS o",
+                    b=by, k=kind) or []
+                rows = [r for r in rows if not r.get("o") or r["o"] in (by, to)]  # 替别人放着的不给他
+                rows.sort(key=lambda r: r.get("o") != to)  # 先给早就归他的那件
                 rows = [r for r in rows if _near(world, to, by if r["w"] == "held" else str(r["w"]))]
                 for r in rows[:max(0, need)]:
                     _give(world, by, to, str(r["n"]), str(r["w"]))
@@ -435,6 +439,7 @@ def await_specs(world: Any, who: str, *, besides: str = "") -> List[Dict[str, An
     """已经成交、还在等的约定 → 给规划器看的"等它办成"：没有前提，效果就是约定的目标（东西到手、力量到 6……）。
     用到它的步骤排在它后面，不用的照常先做；比再下一单省（WAIT_COST），所以不会重复下单。还原成 await_deal。
     她清单上别的一条已经指望着的那笔不再给（同一份东西不排两件事；besides：正在规划的那条）。"""
+    import deals
     import deps
 
     taken = deps.claimed(world, who, besides=besides)
@@ -442,9 +447,10 @@ def await_specs(world: Any, who: str, *, besides: str = "") -> List[Dict[str, An
     for deal, conds in awaiting(world, who):
         if str(deal["id"]) in taken:
             continue
+        there = deals.pick_up_at(deal, who)  # 备好了：不是干等，走过去就拿到
         out.append({"name": f"await--{_ident(str(deal['id']))}", "cost": wait_cost(world, deal, who),
                     "params": [{"name": "c", "type": "Person", "source": "self"}],
-                    "requires": [], "effects": [{"op": "achieve", "conditions": conds}],
+                    "requires": [{"op": "person_at", "person": "@c", "location": there}] if there else [], "effects": [{"op": "achieve", "conditions": conds}],
                     "decode_as": {"action": AWAIT, "args": ["@c", str(deal["id"])]},
                     "awaits": str(deal["id"])})
     return out
@@ -542,6 +548,7 @@ def _fulfil_spec(give: Dict[str, Any], poster: str, kind: str, reward: int) -> O
             "requires": fix(copy.deepcopy(give.get("requires") or []))
             + [{"op": "any", "of": [{"op": "prop_eq", "entity": f"@{item}", "prop": "item_kind", "value": kind},
                                      {"op": "prop_eq", "entity": f"@{item}", "prop": "archetype", "value": kind}]}],
+            "plan_requires": fix(copy.deepcopy(give.get("plan_requires") or [])),
             "effects": fix(copy.deepcopy(give.get("effects") or [])),
             "decode_as": {"action": str(give["name"]), "args": [f"@{n}" if n != receiver else poster for n in names]}}
     if reward > 0:

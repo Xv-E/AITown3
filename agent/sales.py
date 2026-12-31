@@ -75,7 +75,8 @@ def offers(world: Any, seller: Optional[str] = None) -> List[Dict[str, str]]:
 ON_SALE_CYPHER = (
     "EXISTS { MATCH (sale:Contract {kind: 'sale', status: 'open'}) "
     "WHERE sale.item IN [toLower(coalesce(i.item_kind, '')), toLower(coalesce(i.archetype, ''))] "
-    "AND (EXISTS { MATCH (:Person {name: sale.to})-[:HAS_ITEM]->(i) } "
+    "AND (EXISTS { MATCH (:Person {name: sale.to})-[:HAS_ITEM]->(i) "
+    "WHERE NOT EXISTS { MATCH (own:Person)-[:OWNS]->(i) WHERE own.name <> sale.to } } "
     "OR EXISTS { MATCH (:Person {name: sale.to})-[:OWNS]->(sb:Item)-[:CONTAINS]->(i) WHERE coalesce(sb.shop, false) }) }"
 )
 

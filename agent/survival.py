@@ -347,6 +347,7 @@ def _consumable_kinds(world: "Neo4jWorld", prop: str, person: str) -> List[Dict[
         MATCH (i:Item)
         WHERE coalesce(i.`{prop}`, 0) > 0 AND coalesce(i.item_kind, '') <> ''
         OPTIONAL MATCH (h:Person {{name: $n}})-[:HAS_ITEM]->(i)
+        WHERE NOT EXISTS {{ MATCH (o:Person)-[:OWNS]->(i) WHERE o.name <> $n }}  // 替别人放着的不算他有
         OPTIONAL MATCH (me:Person {{name: $n}})-[:LOCATED_AT]->(l:Location)<-[:LOCATED_AT]-(i)
         RETURN i.item_kind AS kind,
                avg(coalesce(i.`{prop}`, 0)) AS gain,

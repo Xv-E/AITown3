@@ -36,6 +36,8 @@ class _Store:
         mp.setattr(deals, "_transfer", lambda world, t: None)
         mp.setattr(deals, "_use_up", lambda world, d: None)
         mp.setattr(deals, "_holds", self._holds)
+        mp.setattr(deals, "_others_held", lambda world, who, kind: 0)
+        mp.setattr(deals, "_keep_for", lambda world, by, to, item, n: [])  # 归谁见 test_deal_graph.py
         mp.setattr(money, "have", lambda world, who: self.cash.get(who, 0))
         mp.setattr(money, "hold", self._hold)
         mp.setattr(money, "release", self._release)
@@ -143,6 +145,10 @@ def test_getting_it_elsewhere_means_he_still_owes_one(store):
     deals.check(None, "Bea")  # Bea 送了她一碗：不是 Ren 办的
     cond = store.todo("Ren", 1)["goal"]["conditions"][0]
     assert cond["count"] == 2 and store.deal()["status"] == "open", "the bar moves up: he still owes her one"
+    store.give("Traveller", "bowl_of_stew", 1)
+    deals.check(None, "Bea")
+    cond = store.todo("Ren", 1)["goal"]["conditions"][0]
+    assert (cond["count"], cond["base"]) == (3, 2), "still one, however often she finds her own"
     store.give("Traveller", "bowl_of_stew")
     deals.check(None, "Ren")
     assert store.cash["Ren"] == 3
