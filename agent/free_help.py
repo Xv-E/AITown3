@@ -2,7 +2,7 @@
 
   duty    分内的事（own_duty：仆人对主人、同一处干活的）
   gain    对他也有好处：他清单上的事正缺这一条，或者她要这个就是为了办答应他的事
-  bond    看关系减免（trade.pl 的 discount/3：一家人、老交情、拿过她要用的东西），减到一分不剩
+  bond    看关系减免（trade.pl 的 discount/3：一家人、她帮过他的忙、拿过她要用的东西），减到一分不剩
 没减完的收剩下的钱。
 当面托人（talk_tags.decide）、规划时估价（contract_types.quote）、委托板（board）共用。
 """

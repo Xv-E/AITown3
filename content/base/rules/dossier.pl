@@ -39,6 +39,7 @@ halflife(late_word, 5).
 halflife(broke_word, 20).
 halflife(dropped_word, 8).
 halflife(took_needed, 3).
+halflife(helped, 10).       % 帮了多大的忙（agent/helping.py）：1 = 本来办不成的办成了
 halflife(held_up, 3).
 halflife(left_us, 10).
 halflife(met, 2).
@@ -65,6 +66,8 @@ say(broke_word, to_me, "broke their word to you").
 say(dropped_word, to_me, "backed out of a promise to you").
 say(took_needed, to_me, "took something you needed").
 say(took_needed, by_me, "you took something they needed").
+say(helped, to_me, "helped you out").
+say(helped, by_me, "you helped them out").
 say(held_up, to_me, "held up something promised to you").
 say(met, with, "").                    % 见过面说过话（talk 动作）：只算认识
 say(left_us, seen, "walked out on your group").

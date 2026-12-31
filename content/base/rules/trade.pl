@@ -50,12 +50,12 @@ free_help(H, C, F, gain) :- \+ memberchk(sale, F), memberchk(gain, F), \+ grudge
 
 % ---- 看关系减免：discount(H, C, D)，H 给 C 减百分之 D。只看真发生过的事（关系档案），没有好感分 ----
 %   一家人                                     family_off
-%   老交情：跟他做过买卖、送过他东西、答应他的办到了   每一次（按近来的分量）custom_off，最多 custom_max
+%   她帮过他的忙（helped，agent/helping.py 按帮了多大算，1 = 没她就办不成）  帮了 1 减 helped_off；
+%     先扣掉他帮回去的、她拿走过他要的。做买卖、收了钱办的不算：两清了
 %   他拿过她要用的东西、还没补上                    amends_off
 % 几样加起来，减满 100 就是白帮。在卖的货最多减 sale_max（再低，转手半价卖给商人就能白赚）；有过节的一分不减
 const(family_off, 60).
-const(custom_off, 10).
-const(custom_max, 50).
+const(helped_off, 50).
 const(amends_off, 50).
 const(sale_max, 50).
 const(amends_min, 0.2).     % 拿了她要用的东西，还剩这么多没补上（took_needed）
@@ -69,9 +69,11 @@ discount(H, C, D) :-
 
 off(H, C, X) :- once(( in_group(H, G), has(G, kin), in_group(C, G) )), const(family_off, X).
 off(H, C, X) :-
-    findall(W, ( member(K-R, [trade-with, gift-to_me, delivered-to_me, kept_word-to_me]), heat(H, C, K, R, W) ), Ws),
-    sum_list(Ws, W), const(custom_off, U), const(custom_max, M), X is min(M, U * W).
+    weight(H, C, helped, to_me, A), weight(H, C, helped, by_me, B), weight(H, C, took_needed, to_me, T),
+    W is A - B - T, W > 0, const(helped_off, U), X is U * W.
 off(H, C, X) :- heat(H, C, took_needed, by_me, W), const(amends_min, M), W >= M, const(amends_off, X).
+
+weight(A, B, K, R, W) :- findall(H, heat(A, B, K, R, H), Hs), sum_list(Hs, W).
 
 % 减完四舍五入，减到 0 就不要钱了；在卖的货至少一张
 off_price(H, C, P0, P) :- discount(H, C, D), P is round(P0 * (100 - D) / 100).

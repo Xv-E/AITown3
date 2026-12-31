@@ -364,6 +364,7 @@ class GameLoop:
         self._conflict_lock = threading.Lock()
         # 物品最近被谁动过：item -> (agent, action, sim_time)
         self._touched: Dict[str, Tuple[str, str, float]] = {}
+        self._did: Dict[Any, Tuple[str, Any, Any]] = {}  # 哪个状态最后是谁改的：(谁, 旧值, 新值)（_note_help）
         self._owed_lock = threading.Lock()  # 记账、清账一笔一笔来
         self._amends: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []  # 后台想好的补救 (哪一笔, 条件)，主线程放上清单
         self._ripples: List[Tuple[str, str, bool]] = []  # 等的东西要晚了：(谁, 待办 key, 有没有别的办法)（agent/ripple.py）
@@ -2783,6 +2784,7 @@ class GameLoop:
         from conflicts import item_names
 
         item_args = item_names(self.world, args)
+        looked = self._look_before(state, action_name, item_args)
         try:
             action_result = self._execute_plan_step(agent, action_name, args)
         except Exception as e:
@@ -2828,6 +2830,7 @@ class GameLoop:
         if action_result.success:
             if action_name not in (act("travel"), act("idle")):  # 办了点别的事：不算光走路
                 state.pacing = {}
+            self._note_help(state, action_name, item_args, looked)
             self._note_items_taken(agent.name, action_name, item_args)
             if not self._is_player(state):
                 self._settle_done_todos(state)
@@ -3703,6 +3706,49 @@ class GameLoop:
             return []
 
     # ----- 计划冲突 -----
+
+    def _look_before(self, state: AgentState, action_name: str, items: Any) -> Any:
+        """动手之前记下东西的样子和在场的人各想办什么（helping.py）；没动东西、没有别人在场就是 None。"""
+        if not items or action_name in (act("travel"), act("idle"), act("converse")):
+            return None
+        here = state.agent.location
+        others = {s.agent.name: (dict(s.last_goal or {}) if s.current_plan else {}, (s.current_plan or [])[s.plan_index:])
+                  for s in self.agents
+                  if s is not state and s.agent.location == here and not self._is_player(s) and not self._is_dead(s)}
+        if not others:
+            return None
+        import helping
+
+        try:
+            return here, helping.look(self.world, state.agent.name, others)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] look before {state.agent.name}: {e}")
+            return None
+
+    def _note_help(self, state: AgentState, action_name: str, items: Any, looked: Any) -> None:
+        """做完了：帮到了在场的谁，后台量一量、记进档案（helping.py）。要在 _note_items_taken 清账之前。"""
+        if looked is None:
+            return
+        import helping
+
+        me = state.agent.name
+
+        def undone(e: Any) -> List[Any]:  # 他自己改过、现在又改回去的
+            return [k for k, (old, new) in e.changes.items() if self._did.get(k) == (me, new, old)]
+
+        try:
+            owes = {c["loser"] for c in self.conflicts if c["culprit"] == me and c.get("owed", 0) != 0}
+            e, found = helping.done(self.world, looked[1], me, set(items), here=looked[0], action=action_name,
+                                    undone=undone, owes=owes)
+        except Exception as err:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] help {me}: {err}")
+            return
+        if e is not None:
+            self._did.update({k: (me, old, new) for k, (old, new) in e.changes.items()})
+        for h in found:
+            self._think_owed(helping.note, self.world, h, self.sim_time)
 
     def _note_items_taken(self, actor: str, action_name: str, items: Any) -> None:
         """actor 刚成功动了这些物品；被拿走 / 用掉的，排队检查谁的计划因此落空。"""

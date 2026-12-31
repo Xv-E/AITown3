@@ -1,0 +1,126 @@
+"""帮了多大的忙（agent/helping.py，算法在 planner/owing.py）：没有刚才那件事，他的事会难多少。
+在 Neo4j 测试库上跑（lab_star_room 世界），动作走游戏循环的 _complete_pending。"""
+
+from __future__ import annotations
+
+import pytest
+
+import free_help
+import todos
+from test_conflict_owed import LAMP, _hold, _put, _scene, _take
+from test_purpose import loop, town  # noqa: F401
+from test_star_room import bp  # noqa: F401
+
+
+def _helped(world, a="Nora", b="Tess", role="to_me"):
+    rows = world.run_query("MATCH (:Person {name: $a})-[r:REGARD]->(:Person {name: $b}) RETURN properties(r) AS p", a=a, b=b)
+    return (rows[0]["p"] if rows else {}).get(f"h__helped__{role}", 0)
+
+
+def _do(lp, who, action, args):
+    from game_loop import PendingAction
+
+    st = lp.get_agent_state(who)
+    st.pending_action = PendingAction(name=action, args=args, started_at=lp.sim_time, duration=0.0, completes_at=lp.sim_time)
+    got = lp._complete_pending(st)
+    assert got["success"], got
+    lp._flush_conflicts()
+
+
+def _give(lp, item, by="Tess", to="Nora"):
+    _do(lp, by, "give", [by, item, to, lp.get_agent_state(by).agent.location])
+
+
+@pytest.fixture
+def room(loop):  # noqa: F811
+    """Nora 要一盏灯，哪儿都没有；Tess 在旁边。"""
+    _scene(loop)
+    loop.world.run_query("MATCH (i:Item {name: 'Lantern1'}) DETACH DELETE i")
+    return loop
+
+
+def test_what_she_could_not_do_without_it_is_help_in_full(room):
+    _hold(room.world, "Lantern9")
+    _give(room, "Lantern9")
+    assert _helped(room.world) == _helped(room.world, "Tess", "Nora", "by_me") == 1.0
+    assert free_help.off_price(room.world, "Nora", "Tess", 100, at=room.sim_time) == 50
+    assert free_help.off_price(room.world, "Tess", "Nora", 100, at=room.sim_time) == 100, "not the other way round"
+
+
+def test_sparing_her_a_few_steps_is_little(room):
+    here = room.get_agent_state("Nora").agent.location
+    _put(room.world, "Lantern2", here)
+    _hold(room.world, "Lantern9")
+    _give(room, "Lantern9")
+    assert 0 < _helped(room.world) < 0.1
+
+
+def test_what_she_has_no_use_for_is_no_help(room):
+    _hold(room.world, "Spoon1", "spoon")
+    _give(room, "Spoon1")
+    assert _helped(room.world) == 0
+
+
+@pytest.mark.parametrize("pay", [0, 3])
+def test_what_was_paid_for_is_settled(room, pay):
+    todos.save(room.world, "Tess", [])
+    _hold(room.world, "Lantern9")
+    assert todos.add(room.world, "Tess", "Nora", "lantern", now=0.0, pay=pay)
+    _give(room, "Lantern9")
+    assert _helped(room.world) == (0 if pay else 1.0)
+
+
+def test_giving_back_what_she_took_is_no_favour(loop):  # noqa: F811
+    _scene(loop)
+    _take(loop, "Lantern1")
+    _give(loop, "Lantern1")
+    assert _helped(loop.world) == 0 and loop.conflicts[-1]["owed"] == 0
+
+
+def test_giving_her_her_own_is_no_favour(room):
+    _hold(room.world, "Lantern9")
+    room.world.run_query("MATCH (p:Person {name: 'Nora'}), (i:Item {name: 'Lantern9'}) CREATE (p)-[:OWNS]->(i)")
+    _give(room, "Lantern9")
+    assert _helped(room.world) == 0
+
+
+def test_nobody_asked_and_it_is_not_a_thing_but_a_door(loop, monkeypatch):  # noqa: F811
+    """门开了：没人请，也没给谁东西，照样是帮忙。自己锁上再打开不算；不在场的不知道是谁开的。"""
+    import registry
+
+    w, tess, nora = loop.world, "Tess", loop.get_agent_state("Nora")
+    here = _scene(loop)
+    w.run_query("MATCH (l:Location {name: $l}) CREATE (:Item {name: 'Chest', item_kind: 'chest', portable: false, locked: true, "
+                "container: true})-[:LOCATED_AT]->(l)", l=here)
+    w.run_query("MATCH (i:Item {name: 'Lantern1'})-[r:LOCATED_AT]->() DELETE r WITH i MATCH (c:Item {name: 'Chest'}) "
+                "CREATE (c)-[:CONTAINS]->(i)")
+    w.run_query("MATCH (p:Person {name: 'Nora'})-[k:KNOWS]->(i:Item {name: 'Lantern1'}) DELETE k")
+    w.run_query("MATCH (p:Person {name: 'Nora'}), (c:Item {name: 'Chest'}) "
+                "MERGE (p)-[k:KNOWS]->(c) SET k.loc = $l, k.locked = true, k.t = 1.0", l=here)
+    nora.last_goal, nora.current_plan = dict(LAMP), [("take_out", ["Nora", "Lantern1", "Chest", here])]
+    real = registry.get_registry().execute
+
+    def execute(world, name, **kw):  # 开锁、上锁各世界写法不同：这里只改那一个状态
+        if name in ("pick_up", "drop") and kw.get("i") == "Chest":
+            world.run_query("MATCH (c:Item {name: 'Chest'}) SET c.locked = $v", v=name == "drop")
+            return True, "done"
+        return real(world, name, **kw)
+
+    monkeypatch.setattr(registry.get_registry(), "execute", execute)
+    _do(loop, tess, "drop", [tess, "Chest", here])  # 本来就锁着：什么都没变
+    _do(loop, tess, "pick_up", [tess, "Chest", here])
+    first = _helped(w)
+    assert first == 1.0
+    _do(loop, tess, "drop", [tess, "Chest", here])
+    _do(loop, tess, "pick_up", [tess, "Chest", here])
+    assert _helped(w) == pytest.approx(first), "locking it and opening it again earns nothing"
+
+
+def test_who_was_not_there_does_not_know(room):
+    here = room.get_agent_state("Tess").agent.location
+    away = room.world.run_query("MATCH (:Location {name: $l})-[:ADJACENT_TO]->(x) RETURN x.name AS x ORDER BY x LIMIT 1", l=here)[0]["x"]
+    room.world.run_query("MATCH (p:Person {name: 'Nora'})-[r:LOCATED_AT]->() DELETE r WITH p MATCH (l:Location {name: $l}) "
+                         "CREATE (p)-[:LOCATED_AT]->(l)", l=away)
+    _hold(room.world, "Lantern9")
+    _do(room, "Tess", "drop", ["Tess", "Lantern9", here])
+    assert _helped(room.world) == 0

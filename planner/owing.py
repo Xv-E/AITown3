@@ -1,4 +1,4 @@
-"""谁亏谁：从发生过的事推出来的一笔账。（验证用，还没接进游戏循环）
+"""谁亏谁：从发生过的事推出来的一笔账。（游戏里用在 agent/helping.py：谁帮了谁多大的忙）
 
     e = event("Ada", "pick_up", before, after)       一件事 = 谁、做了什么、改了哪些状态（旧值 → 新值）
     owed(now, [e, ...], "Bob", "Ada", goals)         > 0 她亏我，< 0 我亏她（欠她人情也是负的），0 两清
@@ -64,6 +64,17 @@ def undo(snap: Snapshot, e: Event) -> Snapshot:
                 flat.pop(k, None)
             else:
                 flat[k] = old
+    return _snap(flat)
+
+
+def redo(snap: Snapshot, e: Event) -> Snapshot:
+    """他看见了这件事之后以为的样子：改过的状态都是新的。"""
+    flat = _flat(snap)
+    for k, (_, new) in e.changes.items():
+        if new is None:
+            flat.pop(k, None)
+        else:
+            flat[k] = new
     return _snap(flat)
 
 

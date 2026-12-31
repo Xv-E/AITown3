@@ -69,11 +69,11 @@ def test_what_they_have_been_through_adds_up_to_free(place):
     assert _off(place) == 0
     place.run_query("MATCH (g:Faction {name: 'House'}) SET g.kind = 'family'")
     assert _off(place) == 60
-    _been(place, "trade", "with", 2)
+    _been(place, "helped", n=0.4)
     assert _off(place) == 80 and _ask(place).get("off")
     _cash(place, "Lia", 0)
     assert "can't pay" in _ask(place)["why"], "what is left has to be paid"
-    _been(place, "delivered", n=2)
+    _been(place, "helped", n=0.5)
     m = _ask(place)
     assert (m["act"], m["price"], m["free"]) == ("agree", 0, "bond")
     assert "won't take your money" in talk_tags.line_of({**m, "about": "stone"}, NOW)
@@ -81,15 +81,19 @@ def test_what_they_have_been_through_adds_up_to_free(place):
     assert contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 0
 
 
-def test_old_customers_pay_less_up_to_a_point(place):
-    _been(place, "trade", "with", 2)
-    assert _off(place) == 20
-    _been(place, "trade", "with", 20)
-    assert _off(place) == 50
-    _been(place, "talk", "with", 20)
-    assert _off(place) == 50, "chatting is no reason"
-    _took(place)
-    assert _off(place) == 100, "and he took what she needed"
+def test_it_goes_by_how_much_she_helped_not_how_often(place):
+    for kind, role in (("trade", "with"), ("delivered", "to_me"), ("gift", "to_me"), ("talk", "with")):
+        _been(place, kind, role, 5)
+    assert _off(place) == 0, "paid for, or no use to him: nothing is owed"
+    for _ in range(5):
+        _been(place, "helped", n=0.02)
+    assert _off(place) == 5
+    _been(place, "helped", n=1)
+    assert _off(place) == 55
+    _been(place, "helped", "by_me", n=0.5)
+    assert _off(place) == 30, "he has helped her back"
+    _been(place, "took_needed", n=1)
+    assert _off(place) == 0, "and she took what he needed"
 
 
 def test_nothing_off_for_someone_who_hit_him(place):
