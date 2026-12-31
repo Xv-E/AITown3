@@ -100,6 +100,20 @@ def glossary(lang: str | None = None) -> Dict[str, str]:
     return {k: v for k, v in table.items() if "{}" not in k and len(k) <= 24 and _ID_RE.match(k) and k[0].isupper()}
 
 
+_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+def id_of(said: str) -> str:
+    """The id behind a display name in the language being played ("水" -> "water", "广场的水龙头" -> "water_tap").
+    An exact name wins, then the longest one mentioned. Anything else comes back as it was."""
+    word = str(said or "").strip()
+    if not _CJK.search(word):
+        return word
+    ids = [(v, k) for k, v in tables().items() if v and len(k) <= 24 and _ID_RE.match(k)]
+    hits = [(v == word, len(v), k[:1].islower(), k) for v, k in ids if v in word]
+    return max(hits)[3] if hits else word
+
+
 def display_names(*ids: str) -> set[str]:
     """What people call these things in the language being played (empty in English)."""
     table = tables()

@@ -164,7 +164,7 @@ def text_of(m: Dict[str, Any], now: float) -> str:
     elif act == "request":
         cells = [_w("buy" if m.get("buy") else "request"), about, _time(m)]
     elif act == "agree":
-        cells = [_w("agree"), _pair("price", str(m["price"])) if m.get("price") else "", _time(m)]
+        cells = [_w("agree"), _pair("meet", m["meet"]) if m.get("meet") else "", _pair("price", str(m["price"])) if m.get("price") else "", _time(m)]
     elif act in ("delay", "allow", "insist"):
         cells = [_w(act), about, _time(m) if act == "delay" else ""]
     elif act == "refuse":
@@ -172,7 +172,11 @@ def text_of(m: Dict[str, Any], now: float) -> str:
     elif act == "say":
         cells = [_w("say"), _t(m["topic"])]
     elif act == "offer":
-        cells = [_w("offer"), about, _pair("price", str(m["price"]))]
+        cells = [_w("offer"), about, _pair("price", str(m["price"])), _time(m)]
+    elif act == "ask_place":
+        cells = [_w("meet where")]
+    elif act == "ask_time":
+        cells = [_w("what time"), about]
     elif act in ("noted", "thanks"):
         cells = [_w(act)]
     elif act == "unclear":

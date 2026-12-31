@@ -91,3 +91,28 @@ def test_it_looks_things_up_but_hands_nothing_over(star, monkeypatch):
                                     "Nora", "Pell", "Quay", player_message="Where is Milo?")
     assert lines[0]["text"] == "Milo was at the Mill." and calls
     assert "recent_history" in seen[0] and not any(t.startswith(("give_", "do_")) for t in seen[0])
+
+
+def test_a_time_may_be_said_the_way_people_do(world):
+    """真模型跑出来的：「下午4点前」被当成漏了 16:00，中文里就只好摆标签。"""
+    import when
+    from routine import sim_time_of
+
+    now = sim_time_of(1, 10)
+    m = {"act": "agree", "booked": when.by_time(sim_time_of(1, 16), now)}
+    time = when.say(m["booked"])
+    k = dict(time=time, same_time=talk_agent._same_time(world, m, "Milo", "Vera", now), me="Milo", other="Vera")
+    content = f"All right, I will do it {time}."
+    for said in ("行，下午4点前给你弄好。", "Sure, before 4 this afternoon.", f"Sure, {time}."):
+        assert not _wrong(content, said, **k), said
+    assert "time" in _wrong(content, "行，下午5点前给你弄好。", **k)
+    assert "time" in _wrong(content, "Sure, I'll do it.", **k)
+    assert "7" in _wrong(content, "行，下午4点前给你7份。", **k)
+
+
+def test_a_second_time_that_does_not_fit_is_caught():
+    from routine import sim_time_of
+
+    m = {"booked": {"when": {"k": "after", "of": {"k": "shift", "who": "Lin", "day": 1}}, "win": [sim_time_of(1, 11), sim_time_of(1, 14)]}}
+    odd = talk_agent._other_time(m, sim_time_of(1, 10))
+    assert odd("All right, after my shift today at 16:00.") and not odd("After my shift today at 12:00.") and not odd("After my shift.")

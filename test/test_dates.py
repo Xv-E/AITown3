@@ -366,3 +366,30 @@ def test_an_old_save_with_a_single_moment_reads_as_an_exact_time():
 
     t = {"type": "task", "for": "Bea", "goal": {"goal": "Go to location"}, "at_t": sim_time_of(2, 9)}
     assert todos.exact(t) and todos.when_text(t, sim_time_of(2, 8)) == "at Day 2 09:00, in 1 h"
+
+
+@pytest.mark.parametrize("said, day, hour", [
+    ("8 tonight", 1, 20), ("9 tomorrow", 2, 9), ("9 tomorrow morning", 2, 9), ("8 o'clock tonight", 1, 20),
+    ("2 stews at 8 tonight", 1, 20), ("bring 2 stews, 7pm", 1, 19)])
+def test_a_bare_number_next_to_the_day_is_the_hour(said, day, hour):
+    from routine import parse_when
+
+    assert parse_when(said, sim_time_of(1, 10)) == pytest.approx(sim_time_of(day, hour))
+
+
+def test_the_day_is_said_as_today_or_tomorrow():
+    import when
+
+    now = sim_time_of(1, 10)
+    sh = lambda _w, d: (sim_time_of(d, 9), sim_time_of(d, 20))
+
+    def spoken(text):
+        tag = when.parse(text, now, shifts=sh, by="Ren")
+        return when.spoken({"when": tag, "win": list(when.span(tag, sh))}, now)
+
+    assert spoken("by 4pm") == "by 16:00 today"
+    assert spoken("tomorrow at 9") == "at 09:00 tomorrow"
+    assert spoken("tomorrow morning") == "tomorrow, in the morning"
+    assert spoken("after work") == "after Ren's shift today (20:00)"
+    assert spoken("day 5 9am") == "at 09:00 on Day 5"
+    assert "between 14:00 and 16:00 tomorrow" == spoken("tomorrow between 2pm and 4pm")

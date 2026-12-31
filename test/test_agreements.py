@@ -178,3 +178,87 @@ def test_dodging_the_question_is_still_not_a_yes(monkeypatch):
     monkeypatch.setattr(decision_model, "available", lambda: True)
     monkeypatch.setattr(decision_model, "yes_prob", lambda talk, q: 0.01)
     assert not agreements.need_extract(HANDED, "Nora", "Hanna", asked="silver_key")
+
+
+# ---------- 约的时间：以说过的话为准 ----------
+
+def _gives(at):
+    return {"kind": "give", "by": "Ren", "for": "Traveller", "what": "water", "step": 1, "at": at}
+
+
+def _right(monkeypatch, at, *said, hour=10.0):
+    import combat
+    from routine import sim_time_of
+
+    monkeypatch.setattr(combat, "now", lambda _w: sim_time_of(1, hour))
+    talk = _talk(*[(who, s) for who, s in zip(("Traveller", "Ren"), said)])
+    return agreements.right_times(None, [_gives(at)], talk)[0]["at"]
+
+
+def test_a_day_nobody_named_is_not_believed(monkeypatch):
+    """真模型跑出来的：「明天早上9点」写成 day 1 09:00，「今晚八点」写成 day 0 20:00，都已经过去了。"""
+    from routine import parse_when, sim_time_of
+
+    now = sim_time_of(1, 10)
+    at = _right(monkeypatch, "day 1 09:00", "明天早上9点我们在集市见，好吗？", "行，明天早上九点，集市见。我不会迟到。")
+    assert parse_when(at, now) == sim_time_of(2, 9)
+    at = _right(monkeypatch, "day 0 20:00", "今晚八点给我留一碗炖菜，我来取，行吗？", "八点我正忙，不过可以给你留一碗。")
+    assert parse_when(at, now) == sim_time_of(1, 20)
+    assert parse_when(_right(monkeypatch, "day 5 20:00", "Come at 8pm.", "Fine."), now) == sim_time_of(1, 20)  # 去掉瞎猜的那天
+
+
+def test_a_day_that_was_named_or_words_that_say_it_all_stay(monkeypatch):
+    assert _right(monkeypatch, "day 3 09:00", "Day 3 at 9?", "Sure.") == "day 3 09:00"
+    assert _right(monkeypatch, "第3天 9点", "第三天九点行吗", "行") == "第3天 9点"
+    assert _right(monkeypatch, "after work", "After work?", "Sure.") == "after work"
+    assert _right(monkeypatch, "09:00", "明天早上9点", "好", hour=8.0) == "明天早上9点"  # 漏了哪天的补上
+
+
+def test_the_time_on_the_going_is_the_time_of_the_bringing():
+    """真模型爱写成一条：去水龙头（after work）+ 给水，时间在去上。"""
+    raw = json.dumps({"deals": [{"terms": [
+        {"step": 1, "by": "Ren", "does": {"do": "go", "what": "WaterTap", "at": "after work"}, "gives": "water"}]}]})
+    [[t]] = agreements.parse(raw, "Traveller", "Ren")
+    assert (t["kind"], t["at"]) == ("give", "after work")
+    go = {"kind": "do", "by": "Ren", "for": "Traveller", "step": 1, "do": {"do": "go", "what": "WaterTap", "at": "after work"}}
+    bare = {k: v for k, v in _gives("").items() if k != "at"}
+    assert agreements.share_times([go, dict(bare, step=2)])[1]["at"] == "after work"
+    walk = dict(go, do={"do": "go", "what": "Market"})
+    assert agreements.share_times([walk, _gives("before dark")])[0]["do"]["at"] == "before dark"
+    late = dict(go, do={"do": "go", "what": "Market", "at": "at 9"})  # 去集市是另一件事
+    assert "at" not in agreements.share_times([late, dict(bare, step=2)])[1]
+    assert ds.with_reply(_World(), [go], [bare], "Traveller", "Ren")[0].get("at") == "after work"
+
+
+def test_a_time_in_the_talk_makes_a_shaky_yes_worth_asking(monkeypatch):
+    monkeypatch.setattr(agreements, "decided_agreed", lambda *a: 0.6)
+    assert agreements.need_extract(_talk(("A", "Meet me tomorrow at 9?"), ("B", "I'll be there.")), "A", "B")
+    assert not agreements.need_extract(_talk(("A", "Nice bread."), ("B", "Two cash.")), "A", "B")
+
+
+def test_eight_o_clock_is_the_evening_that_was_said(monkeypatch):
+    at = _right(monkeypatch, "8 o'clock", "今晚八点给我留一碗炖菜，行吗？", "八点我正忙，不过可以给你留一碗。")
+    from routine import parse_when, sim_time_of
+
+    assert parse_when(at, sim_time_of(1, 10)) == sim_time_of(1, 20)
+
+
+def test_things_named_in_chinese_are_still_things(monkeypatch):
+    import game_lang
+
+    zh = game_lang.tables("zh")
+    monkeypatch.setattr(game_lang, "tables", lambda *_a: zh)
+    assert game_lang.id_of("水") == "water" and game_lang.id_of("广场的水龙头").lower().replace("_", "") == "watertap"
+    assert game_lang.id_of("water") == "water" and game_lang.id_of("独角兽") == "独角兽"
+    [[t]] = agreements.parse('{"deals":[{"terms":[{"step":1,"by":"Ren","gives":"水","at":"下班后"}]}]}', "Traveller", "Ren")
+    assert (t["what"], t["at"]) == ("water", "下班后")
+
+
+def test_a_meeting_with_a_person_for_a_place_takes_the_place_they_named():
+    class Town:
+        def run_query(self, q, **_k):
+            return [{"n": "Garden"}, {"n": "Market"}]
+
+    meet = {"kind": "do", "by": "Oskar", "for": "Lin", "step": 1, "do": {"do": "meet", "what": "Lin", "at": "tomorrow at 9"}}
+    talk = _talk(("Lin", "Meet me at the market tomorrow at 9?"), ("Oskar", "I'll be there."))
+    assert agreements.right_places(Town(), [meet], talk, ("Lin", "Oskar"))[0]["do"]["what"] == "Market"

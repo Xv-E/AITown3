@@ -13,6 +13,7 @@
            托人时说得出最晚什么时候要（need）；白帮忙的答应时说好什么时候办完（booked：when.offer）
   delay    答应你的赶不上了，想拖到 booked       allow / insist   行 / 不行（规则 allows_delay）
   greet    没有要紧的话
+           meet：约在那儿见（时间是 booked）    ask_time / ask_place   约见面没说几点、不知道在哪：问一声（跟玩家说话时有）
   offer    报价：要这么多钱，玩家说好才成交    decline / noted / thanks   不要 / 记下了 / 多谢（player_talk.py，只跟玩家说话时有）
 
 compose() 只读：从两人的记忆、手上的计划、来说的话题里挑；render() 写成台词：规则模式直接摆标签
@@ -39,6 +40,7 @@ MAX_NEWS = 2          # 一次最多告诉对方几条见闻
 MAX_PROMISES = 2      # 手上已经答应了这么多件，就不再答应别人
 MAX_ASKS = 4          # 一次见面最多接着问几样
 MAX_HELP_STEPS = 8    # 比这还费事的忙不帮
+BUSY_THEN = "I'm busy then"
 
 Msg = Dict[str, Any]
 
@@ -351,9 +353,43 @@ def _own_item(world: Any, goal: List[Dict[str, Any]], client: str, helper: str) 
     return str(rows[0]["n"]) if rows else ""
 
 
-def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, need: Optional[float] = None) -> Msg:
+def can_name_a_time(text: str) -> bool:
+    """这句里像是说了将来什么时候；说的是过去的（「昨天」「since this morning」）不算。"""
+    from dialogue_service import _TIME_TALK
+
+    return bool(_TIME_TALK.search(text)) and not re.search(r"\b(since|ago|last|yesterday)\b|昨|前天|刚才|以来", text, re.I)
+
+
+def _can_then(world: Any, who: str, want: Dict[str, Any], *, now: float, place: str = "") -> bool:
+    """约的那时候 who 腾得出空来吗（人就在 place 忙着的不碍事）。"""
+    import todos
+    import when
+
+    at, end = when.window(want)
+    if end - at < todos._hours(todos.BOOKED_HOURS) and at >= now:  # noqa: SLF001
+        end = at + todos._hours(todos.BOOKED_HOURS)  # noqa: SLF001
+    mine = todos.commitments(world, who, now=min(now, at), until=end)
+    return todos.free_hour(mine, max(at, now), end, place) is not None
+
+
+def decide_meet(world: Any, client: str, helper: str, place: str, want: Dict[str, Any], *, now: float) -> Msg:
+    """client 约 helper 什么时候在 place 见，去不去。只读。"""
+    import when
+    from prolog_engine import atom
+    from rulebook import ask
+
+    say = {"by": helper, "to": client, "about": place}
+    want = when.pin(want)
+    why = ask(world, "W", f"once(unwilling({atom(helper)}, {atom(client)}, W))", at=now)
+    if why or not _can_then(world, helper, want, now=now, place=place):
+        return {**say, "act": "refuse", "why": str(why[0]) if why else BUSY_THEN}
+    return {**say, "act": "agree", "price": 0, "deal": False, "meet": place, "booked": want}
+
+
+def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, need: Optional[float] = None,
+           want: Optional[Dict[str, Any]] = None) -> Msg:
     """client 当面托 helper 办一件事，helper 答不答应：规则成交的照规则；要东西又没有卖的，看他办不办得到、忙不忙。
-    need：最晚什么时候要；赶不上就不答应。只读，不成交。"""
+    need：最晚什么时候要；赶不上就不答应。want：client 说了要在什么时候（when.book），答应就是那个时候。只读，不成交。"""
     import contract_types
     import worth
     from goal_feasibility import assess_goal
@@ -373,7 +409,9 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
         price = int(got["price"])
         if money.have(world, client) < price:
             return {**say, "act": "refuse", "why": f"{client} can't pay the {price} cash"}
-        return {**say, "act": "agree", "price": price, "deal": True, "own": bool(item)}
+        if want and not _can_then(world, helper, want, now=now, place=str(got.get("at") or "")):
+            return {**say, "act": "refuse", "why": BUSY_THEN}
+        return {**say, "act": "agree", "price": price, "deal": True, "own": bool(item), **({"booked": want} if want else {})}
     why = ask(world, "W", f"once(unwilling({atom(helper)}, {atom(client)}, W))", at=now)
     if why:
         return {**say, "act": "refuse", "why": str(why[0])}
@@ -392,13 +430,17 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
     if not plan.ok or len(plan.plan or []) > MAX_HELP_STEPS or any(a in ("deal", "ask_help", "post_request")
                                                                  for a, _ in plan.plan or []):
         return {**say, "act": "refuse", "why": "I can't get that myself"}
-    if len(plan.plan or []) <= 1:  # 手上就有，递过去就是了：不用约时间
+    if len(plan.plan or []) <= 1 and not contract_types.later(want, now):  # 手上就有，递过去就是了：不用约时间
         return {**say, "act": "agree", "price": 0, "deal": False}
     import when
 
-    booked = when.offer(world, helper, now, need)
+    booked = when.offer(world, helper, now, when.window(want)[1] if want else need)
     if booked is None:
         return {**say, "act": "refuse", "why": "I can't do it in time"}
+    if want:
+        if not _can_then(world, helper, want, now=now):
+            return {**say, "act": "refuse", "why": BUSY_THEN}
+        booked = want
     return {**say, "act": "agree", "price": 0, "deal": False, "booked": booked}
 
 
@@ -436,15 +478,21 @@ def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
     import deals
 
     client, helper = m["to"], m["by"]
+    if m.get("meet"):
+        deal, said = deals.make(world, [client, helper], [deals.term("do", helper, client, do={
+            "do": "meet", "what": m["meet"], "booked": m["booked"]})], now=now, memory=memory)
+        return "" if deal else said
     if m.get("deal"):
         deal, said = contract_types.place(world, client, helper, m["goal"], now=now, memory=memory,
-                                          price=m["price"] if m.get("own") else None)  # 说好多少就多少
+                                          price=m["price"] if m.get("own") else None,  # 说好多少就多少
+                                          booked=m.get("booked"))
         return "" if deal else said
     goal = contract_types.absolute(world, contract_types.parse_goal(m["goal"]))
     deal, said = deals.make(world, [client, helper], [deals.goal(helper, client, goal)], now=now, memory=memory,
                             deadline=now + contract_types.patience(world, helper))
     if deal:
-        contract_types.hand_now(world, deal, now=now)
+        if not contract_types.later(m.get("booked"), now):
+            contract_types.hand_now(world, deal, now=now)
         here = world.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l", n=client) or []
         deals.both_sides(world, deals.load(world, deal["id"]) or deal, str(here[0].get("l") or "") if here else "", now=now)
         if m.get("booked"):
@@ -754,6 +802,11 @@ def _time_of(m: Msg) -> str:
     return when.say(m["booked"]) if m.get("booked") else when.say(when.by_time(float(m["need"]), 0.0))
 
 
+def my_time(m: Msg) -> str:
+    """同 _time_of，说话的人自己的班说「my shift」。"""
+    return _time_of(m).replace(f"{m['by']}'s shift", "my shift") if m.get("by") else _time_of(m)
+
+
 def line_of(m: Msg, now: float) -> str:
     import leads
 
@@ -774,13 +827,17 @@ def line_of(m: Msg, now: float) -> str:
     if act == "request" and m.get("buy"):
         return f"Can I buy {about} from you?"
     if act == "request":
-        return f"Could you help me with {about}?" + (f" I need it {_time_of(m)}." if m.get("need") is not None else "")
+        return f"Could you help me with {about}?" + (f" I need it {my_time(m)}." if m.get("need") is not None else "")
     if act == "agree":
+        if m.get("meet"):
+            return f"All right, I will meet you at {_word(m['meet'])} {my_time(m)}."
+        if m.get("booked") and m.get("price"):
+            return f"All right, for {m['price']} cash: you get it {my_time(m)}."
         if m.get("booked"):
-            return f"All right, I will do it {_time_of(m)}."
+            return f"All right, I will do it {my_time(m)}."
         return "All right, I will." if not m.get("price") else f"All right, for {m['price']} cash."
     if act == "delay":
-        return f"I'm late with {about}. Can you wait? I can do it {_time_of(m)}."
+        return f"I'm late with {about}. Can you wait? I can do it {my_time(m)}."
     if act == "allow":
         return "All right, I can wait."
     if act == "insist":
@@ -790,7 +847,12 @@ def line_of(m: Msg, now: float) -> str:
     if act == "say":
         return f"I came to talk to you about this: {m['topic']}"
     if act == "offer":
-        return f"{about[:1].upper()}{about[1:]} will cost you {m['price']} cash. Do you want it?"
+        return f"{about[:1].upper()}{about[1:]} will cost you {m['price']} cash" + \
+            (f", for you {my_time(m)}" if m.get("booked") else "") + ". Do you want it?"
+    if act == "ask_place":
+        return "Where should we meet?"
+    if act == "ask_time":
+        return f"What time should we meet at {about}?"
     if act == "noted":
         return "All right, I'll keep that in mind."
     if act == "thanks":

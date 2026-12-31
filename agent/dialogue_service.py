@@ -340,7 +340,8 @@ def will_do_note() -> str:
         '{"do":"tell","what":"<their name>","about":"what the letter says"}]. '
         f"Verbs: {deed_verbs()}. "
         'If they want a deed done at a set time ("meet me at the market tomorrow at 9", "after work", "before dark"), '
-        'add "at": the time as they said it, e.g. {"do":"meet","what":"market","at":"day 3 09:00"}; '
+        'add "at": the time in their own words, e.g. {"do":"meet","what":"market","at":"tomorrow at 9"} '
+        "(don't work out a day number yourself); "
         'a thing to hand over at a set time goes here too: {"do":"give","what":"bread","at":"before dark"}; '
         "leave it out when any time will do. "
         "Only list what you mean to do yourself; something you do right now in this reply needs no will_do. "
@@ -2736,6 +2737,7 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
     - 她答应的、旁人那份里没有的：排在她回话里前一件之后（后面的往后挪一步）；
       旁人转述成「去某处弄 X」而她答应给 X 的，就换成给 X；
     - 漏了价钱的补上。对不上世界的那几件不往里加（deals.make 本来也会丢）。"""
+    import agreements
     import deals
 
     def ok(t):
@@ -2745,7 +2747,8 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
             return False
 
     mine = [t for t in own if t["by"] == speaker_b and t["kind"] in ("give", "do")]
-    out = [dict(t) for t in found]
+    own = agreements.share_times(own)
+    out = [dict(t) for t in agreements.share_times(found)]
     for t in out:  # 记错了人
         if t["by"] == speaker_a and t["kind"] == "do" and any(_same_deed(t, m) for m in mine):
             t["by"], t["for"] = speaker_b, speaker_a
@@ -2766,8 +2769,9 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
                 _same_term(t, x, world) for x in mine)), None)
             if stand_in is not None:
                 step = int(stand_in.get("step") or 1)
+                at = m.get("at") or (stand_in.get("do") or {}).get("at")
                 stand_in.clear()
-                stand_in.update(dict(m, step=step))
+                stand_in.update(dict(m, step=step), **({"at": at} if at else {}))
                 hit = stand_in
         if hit is None and ok(m):
             steps = [int(t.get("step") or 1) for t in hers()]
@@ -2778,6 +2782,8 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
             out.append(hit)
         if hit is not None:
             anchor = int(hit.get("step") or 1)
+            if m["kind"] == "give" and m.get("at") and not hit.get("at"):
+                hit["at"] = m["at"]
     price = next((t for t in own if t["kind"] == "pay"), None)
     if price:  # 她说了价钱：是对方付她。旁人记成她付对方的同一笔，记反了
         out = [t for t in out if not (t["kind"] == "pay" and t["by"] == speaker_b
@@ -2785,6 +2791,7 @@ def with_reply(world, found: List[Dict[str, Any]], own: List[Dict[str, Any]], sp
         if not any(t["kind"] == "pay" and t["by"] == speaker_a for t in out):
             out.insert(0, dict(price, step=1))
     # 「去水龙头弄水」跟「给他水」是一件事：弄水的路规划器自己找，去那儿这一步不另算
+    out = agreements.share_times(out)
     gives = [t for t in out if t["by"] == speaker_b and t["kind"] == "give"]
     out = [t for t in out if not (t["by"] == speaker_b and t["kind"] == "do" and (t.get("do") or {}).get("do") == "go"
                                   and any(_fetches(t, g.get("what")) for g in gives))]
@@ -2811,13 +2818,17 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     history = dialogue.pop("_history", None)
     talk = {**dialogue, "_history": history or []}
     found: List[List[Dict[str, Any]]] = []
+
+    def settled(terms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:  # 时间、见面的地方照说过的话改正
+        return agreements.right_times(world, agreements.right_places(world, terms, talk, (speaker_a, speaker_b)), talk)
+
     own = reply_terms(world, dialogue, speaker_a, speaker_b)
     serving = _serves(world, speaker_b, speaker_a)
     # 侍从对主人：自己列了要办的事就照那份，不从台词里再抠——"这就去采茶、烧水"会被当成另外几件事；
     # 清单里有办不到的（要苹果写成了苹果树）才再去话里找
     if own and serving and not _cant_keep(world, dialogue, speaker_a, speaker_b):
         _make_deal(world, memory, dialogue, speaker_a, speaker_b, location,
-                   _keep_keys_needed_later(world, own, speaker_b))
+                   settled(_keep_keys_needed_later(world, own, speaker_b)))
         return
     if (dialogue.get("source") == "llm" and os.getenv("AGREEMENT_EXTRACT", "1").strip().lower() not in ("0", "false", "no")
             and agreements.need_extract(talk, speaker_a, speaker_b,
@@ -2830,7 +2841,7 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     for terms in found:
         if serving:
             terms = _keep_keys_needed_later(world, terms, speaker_b)
-        _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, terms)
+        _make_deal(world, memory, dialogue, speaker_a, speaker_b, location, settled(terms))
 
 
 def _posted_for(world, giver: str, item: str) -> Optional[Dict[str, Any]]:

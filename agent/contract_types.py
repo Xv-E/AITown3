@@ -125,9 +125,9 @@ def absolute(world: Any, goal: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def place(world: Any, client: str, contractor: str, goal: Any, *, now: float, memory: Any = None,
-          price: Optional[int] = None, why: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
+          price: Optional[int] = None, why: str = "", booked: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
     """client 把 goal 交给 contractor：规则同意就成交（钱押出来，能当场交的当场交），返回 (约定, 一句话)；
-    不同意返回 (None, 为什么)。contractor 是 "" 的挂上委托板（谁送来都行，job_board）。"""
+    不同意返回 (None, 为什么)。booked：说好什么时候交（when.book），没到时候不当场交。contractor 是 "" 的挂上委托板（谁送来都行，job_board）。"""
     import deals
 
     goal = parse_goal(goal)
@@ -144,14 +144,14 @@ def place(world: Any, client: str, contractor: str, goal: Any, *, now: float, me
     if where and not _at(world, client, where):  # 说话的工夫他走开了，或者她自己不在成交的地方：不成交，也不收钱
         return None, f"{contractor} isn't here any more" if _at(world, contractor, where) else \
             f"That deal is made at {where}, and you aren't there"
-    terms = [deals.goal(contractor, client, absolute(world, goal))] + plan_rights(world, client, contractor, goal)
+    terms = [dict(deals.goal(contractor, client, absolute(world, goal)), **(booked or {}))] + plan_rights(world, client, contractor, goal)
     if got["price"] > 0:
         terms.insert(0, deals.term("pay", client, contractor, cash=got["price"]))
     deal, said = deals.make(world, [client, contractor], terms, now=now, location=str(got.get("at") or ""),
                             memory=memory, deadline=now + patience(world, contractor))
     if deal is None:
         return None, said
-    notes = hand_now(world, deal, now=now)
+    notes = [] if later(booked, now) else hand_now(world, deal, now=now)
     deal = deals.load(world, deal["id"]) or deal
     both = deals.both_sides(world, deal, where, now=now)
     if both:
@@ -200,6 +200,14 @@ def plan_rights(world: Any, client: str, contractor: str, goal: List[Dict[str, A
 def just_made(who: str) -> str:
     """她刚成交的那笔（读了就清）：计划里后面"等它办成"的那一步（await_deal）按它找约定。"""
     return _just_made.pop(who, "")
+
+
+def later(booked: Optional[Dict[str, Any]], now: float) -> bool:
+    """约的是以后（「今晚八点」「明天上午」），不是从现在起就行的（「天黑前」）。"""
+    import when
+
+    win = when.window(booked or {})
+    return win is not None and win[0] > float(now)
 
 
 def hand_now(world: Any, deal: Dict[str, Any], *, now: float = 0.0) -> List[str]:

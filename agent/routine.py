@@ -478,8 +478,13 @@ def read_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) 
     part, typical = next(((p, h) for word, p, h in _WORDS if re.search(word, rest)), ("", None))
     hour: Optional[float] = None
     # re.A：汉字不算 \w，「下午3点」的 3 前面才有词边界
-    m = re.search(r"\b(\d{1,2})(?:[:：](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|[点时](?:\s*(半|\d{1,2}(?=\s*分)))?)?", rest, re.A)
-    if m and (m.group(2) or m.group(3) or re.search(r"\bat\s+\d", rest) or re.fullmatch(r"\s*\d{1,2}\s*", rest)):
+    clock = r"(\d{1,2})(?:[:：](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|o'?clock|[点时](?:\s*(半|\d{1,2}(?=\s*分)))?)?"
+    # 哪个数是钟点：带 : / am / 点的；「at 8」；「8 tonight」「9 tomorrow」；整句就一个数。「2 stews at 8」里的 2 不是
+    m = next((x for x in re.finditer(rf"\b{clock}", rest, re.A) if x.group(2) or x.group(3)), None) \
+        or re.search(rf"\bat\s+{clock}", rest, re.A) \
+        or re.search(rf"\b{clock}(?=\s+(?:tonight|tomorrow|today|(?:in\s+the|this)\s+(?:morning|afternoon|evening))\b)", rest, re.A) \
+        or re.fullmatch(rf"\s*{clock}\s*", rest, re.A)
+    if m:
         h, mins = int(m.group(1)), int(m.group(2) or 0)
         if m.group(4):
             mins = 30 if m.group(4) == "半" else int(m.group(4))

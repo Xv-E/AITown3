@@ -294,7 +294,7 @@ def _translate(world: Any, t: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return None
         g = goal(by, to, [], step=step)
         g.update(task=task, said=said)
-        booked = _book(world, by, to, d.get("at"))
+        booked = dict(d.get("booked") or {}) or _book(world, by, to, d.get("at"))
         if task.get("meet"):
             import when
 

@@ -36,8 +36,11 @@ def _turns(msgs: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
 
 
 def problems(content: str, said: str, names: List[str], gloss: Dict[str, str], ground: str, *, idle: bool = False,
-             me: str = "", other: str = "") -> str:
-    """说出来的这句哪里不对；没有就是 ""。说自己、说对方可以用「我」「你」，不用点名。"""
+             me: str = "", other: str = "", time: str = "", same_time: Any = None,
+             other_time: Any = None) -> str:
+    """说出来的这句哪里不对；没有就是 ""。说自己、说对方可以用「我」「你」，不用点名。
+    time：content 里说时间的那截（"by Day 1 16:00"）；换个说法（「下午4点前」）由 same_time(said) 认：
+    是同一个时间就返回说它用得上的那些数字，不是返回 None。other_time(said)：另外说出的一个对不上的钟点，没有是 ""。"""
     from talk_tags import mentions
 
     def numbers(text: str) -> set:
@@ -49,18 +52,68 @@ def problems(content: str, said: str, names: List[str], gloss: Dict[str, str], g
         return "it only read the notes out loud: put it in your own words"
     if me and re.match(rf"{re.escape(me)}\b(?!\s*(here|,))", said.strip()):
         return f"you ARE {me}: say I, not {me}"
+    clock: set = set()
+    if time and time in content and not numbers(time) <= numbers(said):
+        got = same_time(said) if same_time else None
+        if got is None:
+            return f"it left out or changed the time ({time})"
+        clock, content = got, content.replace(time, " ")
+    if other_time is not None and (odd := other_time(said)):
+        return f"it named another time ({odd}); the time is {time}"
     lost = [] if idle else [n for n in names if n not in (me, other) and mentions(n, content, gloss) and not mentions(n, said, gloss)]
     lost += [] if idle else sorted(numbers(content) - numbers(said))
     if lost:
         return f"it left out {', '.join(lost)}"
     known = f"{content}\n{ground}"
     made_up = [n for n in names if mentions(n, said, gloss) and not mentions(n, known, gloss)]
-    made_up += sorted(numbers(said) - numbers(known))
+    made_up += sorted(numbers(said) - numbers(known) - clock)
     return f"it brought up {', '.join(made_up)}, which nobody told you" if made_up else ""
 
 
+def _same_time(world: Any, m: Dict[str, Any], me: str, other: str, now: float) -> Any:
+    """said → 说的是不是 m 约的那个时间（problems 用）。"""
+    import when
+    from routine import day_index, hour_of_day
+
+    win = when.window(m.get("booked") or when.by_time(float(m["need"]), now))
+
+    def check(said: str) -> Optional[set]:
+        pieces = [said, *re.split(r"[,，。;；!！?？]|\.\s", said)]  # 后面又提到别的钟点的，分开看
+        for piece, by, to in ((p, *w) for p in pieces for w in ((me, other), (other, me))):  # 「我下班后」：说话的是 me
+            got = when.window(when.book(world, piece, now, by=by, to=to))
+            if got and abs(got[1] - win[1]) < 0.3 and (abs(got[0] - win[0]) < 0.3 or max(got[0], win[0]) <= now + 0.3):
+                out = set()
+                for t in win:
+                    h, mins = divmod(round(hour_of_day(t + 1e-6) * 60), 60)
+                    out |= {str(h), f"{h:02d}", str(h % 12 or 12), str(mins), f"{mins:02d}", str(day_index(t + 1e-6))}
+                return out
+        return None
+
+    return check
+
+
+def _other_time(m: Dict[str, Any], now: float) -> Any:
+    """said → 句子里说了一个不在约定那段时间里的今明两天的钟点（「下班后，今天 16:00」，可她 11 点就下班了）。"""
+    import when
+    from routine import parse_when, read_when
+
+    win = when.window(m["booked"]) if m.get("booked") else None
+
+    def check(said: str) -> str:
+        for piece in re.split(r"[,，。;；!！?？]|\.\s", said) if win else []:
+            got = read_when(piece, now)
+            if got is None or got.hour is None or got.day is None:
+                continue
+            t = parse_when(piece, now)
+            if t is not None and not win[0] - 0.3 <= t <= win[1] + 0.3:
+                return piece.strip()
+        return ""
+
+    return check
+
+
 def _prompt(world: Any, me: str, other: str, location: str, content: str, idle: bool, talk: List[Line],
-            past: str) -> str:
+            past: str, now: Optional[float] = None) -> str:
     from dialogue_service import _speech_language
     from dossier import _persona
 
@@ -75,6 +128,7 @@ def _prompt(world: Any, me: str, other: str, location: str, content: str, idle: 
         f"Put the notes into your own words. Where they speak of {me}, that is you: say I. Where they speak of {other}, say you. "
         f"If they are a question, ask {other} that question the way a person would, and don't answer it yourself.\n"
         "Leave out nothing the notes say and keep their meaning: a no stays a no, a guess stays a guess.\n"
+        + ("The time is settled too: say that same day and hour, the way people do.\n" if now is not None else "") +
         "You may add how you feel, your manner, and a detail you looked up. Promise and offer nothing beyond the notes.\n")
     return (f"You are {me}, talking face to face with {other} at {location}.\n"
             f"Who you are: {_persona(world, me) or '-'}\n{style}{past}"
@@ -91,7 +145,8 @@ def _text(raw: Any) -> str:
 
 
 def _one(world: Any, me: str, other: str, location: str, content: str, idle: bool, talk: List[Line],
-         names: List[str], gloss: Dict[str, str], *, opening: bool, memory: Any, loop: Any) -> Tuple[str, List[Dict[str, Any]]]:
+         names: List[str], gloss: Dict[str, str], *, opening: bool, memory: Any, loop: Any,
+         timed: Optional[Dict[str, Any]] = None) -> Tuple[str, List[Dict[str, Any]]]:
     """me 的一句：(说的话, 用过的工具)；说不好是 ("", …)。"""
     import dossier
     from dialogue_service import _shared_history
@@ -102,7 +157,18 @@ def _one(world: Any, me: str, other: str, location: str, content: str, idle: boo
     shared = _shared_history(memory, me, other)
     past = (f"What {other} is to you: {feel}\n" if feel else "") + \
         ("What you remember of them:\n" + "\n".join(f"- {x}" for x in shared) + "\n" if shared else "")
-    prompt = _prompt(world, me, other, location, content, idle, talk, past)
+    now = None
+    if timed:
+        from combat import now as world_now
+
+        import when
+        from talk_tags import my_time
+
+        now = float(loop.sim_time) if loop is not None else world_now(world)
+        booked = timed.get("booked") or when.by_time(float(timed["need"]), now)
+        time = when.spoken(booked, now).replace(f"{me}'s shift", "my shift")
+        content = content.replace(my_time(timed), time)
+    prompt = _prompt(world, me, other, location, content, idle, talk, past, now)
     kw = dict(max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")), timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")))
     calls: List[Dict[str, Any]] = []
     said = ""
@@ -112,7 +178,10 @@ def _one(world: Any, me: str, other: str, location: str, content: str, idle: boo
                             final_note="Now say your line. What is settled above is the main thing; what you looked up only colours it.", **kw)
         calls, said = run.calls, _text(run.final)
     ground = "\n".join([prompt.split("WHAT YOU SAY NOW")[0], json.dumps([c.get("result") for c in calls], ensure_ascii=False, default=str)])
-    who = dict(idle=idle, me=me, other=other)
+    who: Dict[str, Any] = dict(idle=idle, me=me, other=other)
+    if timed:
+        who.update(time=time, same_time=_same_time(world, timed, me, other, now),
+                   other_time=_other_time(timed, now))
     wrong = problems(content, said, names, gloss, ground, **who)
     for _ in range(1 if said else 2):  # 一共说两次：没用成工具的，头一次也在这里
         if not wrong:
@@ -144,7 +213,8 @@ def speak(world: Any, plain: List[Line], msgs: List[Dict[str, Any]], a: str, b: 
         said = ""
         try:
             said, calls = _one(world, me, b if me == a else a, location, line["text"], all(m["act"] in IDLE for m in tags),
-                               talk, names, gloss, opening=i == 0 and not player_message, memory=memory, loop=loop)
+                               talk, names, gloss, opening=i == 0 and not player_message, memory=memory, loop=loop,
+                               timed=next((m for m in tags if m.get("booked") or m.get("need") is not None), None))
         except Exception:  # noqa: BLE001
             logger.warning("guided line failed for %s", me, exc_info=True)
         got = dict(line, text=said) if said else translate(world, [line])[0]

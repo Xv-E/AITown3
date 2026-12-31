@@ -154,6 +154,22 @@ def _say(tag: Tag, win: Span) -> str:
     return f"at {stamp(win[0])}"
 
 
+def spoken(t: Dict[str, Any], now: float) -> str:
+    """同 say，哪天说成今天、明天：「by 16:00 today」「tomorrow morning」。给大模型照着说的，免得它自己算错日子。"""
+    today = day_index(now)
+
+    def day(n: str) -> str:
+        return {today: "today", today + 1: "tomorrow"}.get(int(n), f"on Day {n}")
+
+    out = re.sub(r"\b(?:some time )?on Day (\d+), (\w+) \(.*?\)", lambda m: f"{day(m[1])}, in the {m[2]}", say(t))
+    out = re.sub(r"\bDay (\d+) (\d\d:\d\d(?: and \d\d:\d\d)?)", lambda m: f"{m[2]} {day(m[1])}", out)
+    out = re.sub(r"\b(?:on )?Day (\d+)\b", lambda m: day(m[1]), out)
+    if on_shift(t.get("when")):  # 说清几点下班，免得它自己编一个
+        win = window(t)
+        out += f" ({_clock(win[0] if t['when']['k'] == 'after' else win[1])})"
+    return out
+
+
 def when_text(t: Dict[str, Any], now: Optional[float]) -> str:
     """约的什么时候，和离那时还有多久：「at Day 3 14:00, in 3 h」「…, any time now, 2 h left」。"""
     win = window(t)
