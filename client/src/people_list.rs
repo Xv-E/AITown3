@@ -185,14 +185,13 @@ pub fn update_people_list(
     }
 
     // What can be done with the picked person.
-    let foot_key = format!("{name}|{}|{:?}|{}", ui.history.is_some(), ui.follow, world.player.invisible);
+    let foot_key = format!("{name}|{}|{:?}", ui.history.is_some(), ui.follow);
     if shown.foot != foot_key {
         shown.foot = foot_key;
         commands.entity(foot).despawn_related::<Children>();
         commands.entity(foot).with_children(|p| {
             if ui.follow.is_none() {
-                let label = if world.player.invisible { "Follow with the camera" } else { "Go invisible and follow" };
-                button(p, label, UiAction::Follow(name.to_string()), 14.0, false, true);
+                button(p, "Follow with the camera", UiAction::Follow(name.to_string()), 14.0, false, true);
             } else if ui.history.is_none() {
                 button(p, "Details", UiAction::FollowDetails, 14.0, false, true);
             }

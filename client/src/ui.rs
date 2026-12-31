@@ -2372,7 +2372,7 @@ pub enum UiAction {
     ZoomCard(Option<PlanCard>),
     /// A card in the people list: show them in the People panel, or move the camera to them.
     PickPerson(String),
-    /// Debug: the camera follows this person (the player turns invisible first).
+    /// Debug: the camera follows this person (being invisible is a separate switch).
     Follow(String),
     /// The People panel on whoever the camera follows.
     FollowDetails,
@@ -2569,9 +2569,6 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
         }
         UiAction::Invisible(on) => {
             if ensure_online(world, ui) {
-                if !on {
-                    ui.follow = None;
-                }
                 net.set_invisible(on);
                 net.refresh_now();
             }
@@ -2645,10 +2642,6 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
         UiAction::PickPerson(name) => ui.pick_person(name),
         UiAction::Follow(name) => {
             if ensure_online(world, ui) {
-                if !world.player.invisible {
-                    net.set_invisible(true);
-                    net.refresh_now();
-                }
                 ui.cancel_travel();
                 ui.look = None;
                 ui.follow = Some(name);

@@ -44,8 +44,8 @@ owes money", with the dossier summary and the key events; `GET /api/relations`).
 **Debug** menu one level down: NPC minds (People), run / pause the NPCs, +1 hour, switch world,
 become invisible (NPCs don't see you, come to you or fight you, and talking to them gets no answer; you are drawn
 see-through; `POST /api/player/invisible`, `agent/stealth.py`), the debug overlay and refresh. People has a strip of
-cards on the left, one click to switch person; its **Follow** button turns you invisible and puts the camera on that
-person (click another card or person to switch, Esc / right-click / walking to stop; the people around them are
+cards on the left, one click to switch person; its **Follow with the camera** button puts the camera on that
+person, invisible or not (click another card or person to switch, Esc / right-click / walking to stop; the people around them are
 simulated too, however far from you: `POST /api/player/watch`, `agent/lod.py`). The panel lies along the bottom (drag its
 top edge to make it higher or lower), so the
 game stays in view above it: the camera keeps its subject in the middle of the free part, clicking someone there turns the
