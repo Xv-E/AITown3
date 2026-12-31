@@ -462,6 +462,7 @@
     },
     {
       "name": "VegetableRows",
+      "owned_by": "Lia",
       "value": 0,
       "located_at": "Field",
       "item_kind": "vegetable_patch",

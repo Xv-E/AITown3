@@ -98,6 +98,8 @@ def expand_gather(spec: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
         "duration": float(spec.get("duration", 2.0)),
         "params": params,
         "requires": requires,
+        # 别人的地：规划器不替她去摘（同拿东西）；她自己硬要摘照样能摘，算偷（social.pl 的 picking）
+        "plan_requires": [{"op": "prop_neq", "entity": "@node", "prop": "theirs", "value": True}],
         "effects": effects,
         "narrative": str(spec.get("narrative") or f"@c: {label.lower()}."),
         "rpg": {"system": "gather", "id": gid, "node": node, "tool": tool, "stock": stock,

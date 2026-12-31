@@ -80,3 +80,37 @@ def test_the_other_worlds_are_as_they_were(world):
 
     build_from_blueprint(world, load_world("riverbend"), clear=True)
     assert not learnable_actions()
+
+
+def test_the_vegetable_rows_are_lias(village):
+    from ownership import owner_of
+    from registry import get_registry
+
+    w = village
+    assert owner_of(w, "VegetableRows") == "Lia"
+    mine, theirs = _plan(w, "Lia", "vegetable"), _plan(w, "Kai", "vegetable")
+    assert mine.success and "gather_pick_vegetables" in [s[0] for s in mine.plan]
+    assert "gather_pick_vegetables" not in [s[0] for s in theirs.plan or []], "he does not plan to steal"
+
+    for who in ("Lia", "Kai"):
+        w.run_query("MATCH (p:Person {name: $p})-[r:LOCATED_AT]->() DELETE r WITH DISTINCT p "
+                    "MATCH (l:Location {name: 'Field'}) MERGE (p)-[:LOCATED_AT]->(l)", p=who)
+        ok, why = get_registry().execute(w, "gather_pick_vegetables", c=who, node="VegetableRows", l="Field")
+        assert ok, why
+        from rulebook import after
+
+        after(w, "gather_pick_vegetables", {"c": who, "node": "VegetableRows", "l": "Field"}, at=10.0)
+        got = w.run_query("MATCH (:Person {name: $p})-[:HAS_ITEM]->(i:Item {archetype: 'vegetable'}) RETURN i.name AS i", p=who)
+        assert len(got) == 1 and owner_of(w, got[0]["i"]) == "Lia", (who, got)
+    crimes = w.run_query("MATCH (p:Person) WHERE coalesce(p.crimes, 0) > 0 RETURN p.name AS n") or []
+    assert {r["n"] for r in crimes} <= {"Kai"}
+    assert w.run_query("MATCH (:Person {name: 'Lia'})-[r:WITNESSED {crime: 'theft'}]->(:Person {name: 'Kai'}) RETURN r")
+
+
+def test_a_hungry_man_knows_whom_to_ask(village):
+    """菜地是 Lia 的、饭只有 Mira 会做：弄不到的人想得到去托她们。"""
+    asks = {}
+    for thing in ("vegetable", "meal"):
+        got = _plan(village, "Kai", thing)
+        asks[thing] = [g["what"] for g in got.gaps or [] if g.get("kind") == "helper"]
+    assert asks == {"vegetable": ["Lia"], "meal": ["Mira"]}, asks

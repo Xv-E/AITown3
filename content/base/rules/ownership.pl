@@ -9,7 +9,9 @@ reads(rel('HAS_ITEM')).
 
 % 不管做了什么动作：手上没主的东西归做的人（捡到、采集、做出来、一开始就拿着）
 after(Event, _{op: link, a: A, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :-
-    compound(Event), arg(1, Event, A), rel('HAS_ITEM', A, I), \+ owner(I, _).
+    compound(Event), arg(1, Event, A), rel('HAS_ITEM', A, I), \+ owner(I, _), \+ poached(Event, A, I, _).
+% 从别人地里偷采的：归地的主人
+after(Event, _{op: link, a: V, a_label: 'Person', b: I, b_label: 'Item', rel: 'OWNS'}) :- poached(Event, _, I, V).
 
 % 送东西：是自己的才转给对方（借出的不转）；双方各记一笔（还给失主是 returned）
 after(give(G, I, R, _), E) :- now(T), given(G, I, R, T, E).

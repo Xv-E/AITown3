@@ -172,6 +172,24 @@ def _made_with(skill: str, content: Any) -> List[str]:
     return out
 
 
+def _made_on_fixture(skill: str, content: Any) -> List[str]:
+    """effects_on 里写的一项技能（cook_meals……）做得出什么。"""
+    return [op.get("archetype") or op.get("item_kind") for body in content.archetypes.values()
+            for e in body.get("effects_on") or [] if isinstance(e, dict) and e.get("skill") == skill
+            for op in e.get("ops") or [] if op.get("op") == "spawn_item"]
+
+
+def _grows(kind: str, content: Any) -> List[str]:
+    """这种采集点（菜地、果树）产什么：地是谁的，就跟谁要。"""
+    out = []
+    for spec in content.actions.values():
+        rpg = spec.get("rpg") or {}
+        if rpg.get("system") == "gather" and rpg.get("node") == kind:
+            made = rpg.get("yield") or {}
+            out.append(made.get("archetype") or made.get("item_kind"))
+    return [k for k in out if k]
+
+
 def _can_make(person: Dict[str, Any], content: Any) -> List[str]:
     """这个人的手艺、学会的动作做得出哪几类东西。"""
     from knowledge import _as_list
@@ -186,6 +204,7 @@ def _can_make(person: Dict[str, Any], content: Any) -> List[str]:
         rpg = (content.actions.get(a) or {}).get("rpg") or {}
         made = rpg.get("yield") or rpg.get("output") or {}
         out.append(made.get("archetype") or made.get("item_kind"))
+        out += _made_on_fixture(a, content)
     out += [k for k in person.get("recipes") or [] if k not in out]  # 学过做法的（什么都会做的人没有 acts）
     return [k for k in out if k]
 
@@ -450,6 +469,7 @@ def _people(world: Any, me: str, names: Optional[List[str]]) -> List[Dict[str, A
         if not r.get("who"):
             continue
         got = [("has", k) for k in r.get("held") or []] + [("owns", k) for k in r.get("owned") or []]
+        got += [("owns", g) for k in r.get("owned") or [] for g in _grows(k, content)]
         got += [("sells", k) for k in r.get("sells") or []] + [("skill", k) for k in _can_make(r, content)]
         got += [("knows", k) for f in r.get("facts") or [] for k in _fact_kinds(f)]
         got += [("knows", k) for f in r.get("facts") or [] for k in _fact_nodes(f) if k != node(r["who"])]

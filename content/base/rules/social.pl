@@ -19,6 +19,7 @@ reads(label('Person')).
 reads(rel('MEMBER_OF')).
 reads(rel('WITNESSED')).
 reads(rel('OWNS')).
+reads(rel('HAS_ITEM')).
 reads(rel('ENTRUSTED')).
 
 % ---------------------------------------------------------------------
@@ -96,8 +97,13 @@ taking(take(A, I, _), A, I).
 taking(take_out(A, I, _, _), A, I).
 taking(loot(A, I, _, _), A, I).
 
+% 在别人的地里采（菜地、果树有主人）：采到手的那一件算偷，东西归地的主人（ownership.pl）。准他用这块地的不算
+picking(Ev, A, N) :- compound(Ev), compound_name_arity(Ev, F, _), sub_atom(F, 0, _, _, 'gather_'), arg(1, Ev, A), arg(2, Ev, N).
+poached(Ev, A, I, V) :- picking(Ev, A, N), theft(A, N, V), rel('HAS_ITEM', A, I), \+ owner(I, _).
+
 % 拿走之后：看见的人记下来（罪行 + 关系档案）、告诉做的人
 after(Ev, E) :- taking(Ev, A, I), theft(A, I, V), now(T), stolen(A, I, V, T, E).
+after(Ev, E) :- poached(Ev, A, I, V), now(T), stolen(A, I, V, T, E).
 
 stolen(A, I, V, T, _{op: link, a: W, a_label: 'Person', b: A, b_label: 'Person', rel: 'WITNESSED',
                      props: _{crime: theft, victim: V, item: I, at: T}}) :-
@@ -119,6 +125,7 @@ stolen(A, _, V, _, _{op: note, text: Text}) :-
 
 % 拿之前：算不算偷、谁会因此翻脸
 forecast(Ev, "taking it is stealing") :- taking(Ev, A, I), theft(A, I, _).
+forecast(Ev, "it is not yours: picking there is stealing") :- picking(Ev, A, N), theft(A, N, _).
 forecast(Ev, "you may take it (not stealing)") :- taking(Ev, A, I), owner(I, O), O \== A, \+ theft(A, I, _).
 forecast(Ev, Text) :-
     taking(Ev, A, I), theft(A, I, _), sees(W, A), \+ hostile(W, A, _),
