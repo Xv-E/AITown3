@@ -561,7 +561,7 @@ class Neo4jWorld:
         # 使用更简单的查询，直接获取关系和节点信息
         query = f"""
         MATCH (start:{label} {{name: $name}})-[r]-(related)
-        WHERE coalesce(related.item_kind, '') <> 'cash'
+        WHERE coalesce(related.item_kind, '') <> 'cash' AND NOT related:Deed
         RETURN start.name as start_name, 
                type(r) as rel_type, 
                related.name as related_name,

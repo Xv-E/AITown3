@@ -4,7 +4,8 @@
     pre = look(world, "Kai")             做之前东西什么样
     ...                                  Kai 做了一件事
     for h in done(world, pre, "Kai", ..) 1. 改了什么 → 谁的事提到它（affected：一条查询反过来找，不管人在哪）
-                                         2. 他知不知道是 Kai 做的：在场看见的，或者就是他托 Kai 办的；不知道就不记
+                                         2. 他知不知道是 Kai 做的：在场看见的，或者就是他托 Kai 办的；不知道的
+                                         （known=False）量好了先挂着，问到是谁再入账（deeds.py）
         weigh(world, h, now)             3. 更容易了多少（> 0）还是更难了多少（< 0），尺度同 conflicts.harm
 帮了的 thank 记进双方档案的 helped；碍了的交给游戏循环当一次冲突：记账、想补救、还清、迟到时说得出原因（conflicts.py）。
 
@@ -44,6 +45,8 @@ class Effect:
     named: str = ""                                 # 动的是哪样东西
     credit: bool = True                             # 要是帮了，算不算数
     blame: bool = True                              # 要是碍了，算不算数
+    known: bool = True                              # 他知不知道是 by 做的
+    deed: str = ""                                  # 不知道的：哪件事（deeds.py）
 
 
 def _items(world: Any) -> "Snapshot":
@@ -127,10 +130,33 @@ def _thing(k: Any) -> str:
     return k[3] if k[0] == "edge" else k[1]
 
 
+def in_sight(n: str, args: Iterable[str], here: str, was: "Snapshot", now: "Snapshot") -> bool:
+    """在场（here）的人看得见 n 变了：别处跟着变的看不见。"""
+    return n in args or here in (now.location.get(n), was.location.get(n))
+
+
+def main_thing(e: "Event", args: Iterable[str]) -> str:
+    """这件事说的是哪样东西：先看拿走 / 用掉了的，再看点名的。"""
+    from conflicts import took
+
+    things = sorted({_thing(k) for k in e.changes})
+    return next((n for n in things if took(e, n)), None) or next((n for n in things if n in set(args)), things[0])
+
+
+def words_of(world: Any, e: "Event") -> List[str]:
+    """问起什么的时候会想到这件事：东西的名字和种类。"""
+    things = {_thing(k) for k in e.changes}
+    kinds = {str(old if new is None else new) for k, (old, new) in e.changes.items()
+             if k[0] == "prop" and k[2] in ("item_kind", "archetype")}
+    for r in world.run_query("MATCH (i:Item) WHERE i.name IN $ns RETURN i.item_kind AS k, i.archetype AS a", ns=sorted(things)) or []:
+        kinds |= {str(v) for v in (r.get("k"), r.get("a")) if v}
+    return sorted(things | kinds)
+
+
 def done(world: Any, pre: Before, by: str, args: Set[str], doing: Dict[str, Tuple[Dict[str, Any], Any]], *,
          present: Iterable[str], here: str, action: str = "", undone: Any = None,
-         owes: Iterable[str] = ()) -> Tuple[Optional["Event"], List[Effect]]:
-    """by 做完了：(改了什么, 帮到了谁——待量)。doing：别的人 -> (手上的目标, 剩下的计划)；present：其中在场的。
+         owes: Iterable[str] = ()) -> Tuple[Optional["Event"], List[Effect], Optional["Event"]]:
+    """by 做完了：(改了什么, 帮到了谁、碍了谁——待量, 其中别人会问起的——数目少了一点的不算；没有是 None)。doing：别的人 -> (手上的目标, 剩下的计划)；present：其中在场的。
     args：动作点名的东西；undone(e)：他把自己刚改过的又改回去的那几条状态；owes：他拿走过这些人要的东西、还没清账。"""
     import contract_types
     from owing import Event, event
@@ -138,7 +164,7 @@ def done(world: Any, pre: Before, by: str, args: Set[str], doing: Dict[str, Tupl
     now = _items(world)
     e = event(by, action, pre.items, now)
     if not e.changes:
-        return None, []
+        return None, [], None
     again = set(undone(e)) if undone else set()
 
     def number(x: Any) -> bool:
@@ -149,15 +175,17 @@ def done(world: Any, pre: Before, by: str, args: Set[str], doing: Dict[str, Tupl
              and not (_thing(k) in pre.mine and (_thing(k) not in now.objects or now.holder.get(_thing(k)) == by))}
     things = {n: (now.objects.get(n) or pre.items.objects[n])[1] for n in map(_thing, fresh)}
     out: List[Effect] = []
+    present = set(present)
     for to in affected(world, [w for n in sorted(things) for w in _words(n, things[n])], doing) if fresh else []:
         saw = {n for n in things if to in present and (
-            n in args or now.holder.get(n) == to or here in (now.location.get(n), pre.items.location.get(n)))}
-        # 别处跟着变的，在场的人也看不见
+            now.holder.get(n) == to or in_sight(n, args, here, pre.items, now))}
         job = _asked(world, by, to, pre.jobs, things)
-        names = set(things) if job else saw
-        mine = {k: v for k, v in fresh.items() if _thing(k) in names}
-        if not mine:
+        known = bool(job or saw)
+        # 不知情的人：刚造出来、采出来的，他还不知道有，谈不上帮了他还是碍了他
+        names = set(things) if job else saw or {n for n in things if n in pre.items.objects}
+        if not names:
             continue
+        mine = {k: v for k, v in fresh.items() if _thing(k) in names}
         his = _owned(pre.items, to)
         credit = not (to in owes or set(mine) <= again or names <= his
                       or (job and _paid(world, job)) or contract_types.own_duty(world, by, to))
@@ -165,8 +193,8 @@ def done(world: Any, pre: Before, by: str, args: Set[str], doing: Dict[str, Tupl
         goals = _goals(world, to, doing[to][0]) if credit or blame else []
         if goals:
             out.append(Effect(by, to, Event(by, action, mine), goals,
-                              [n for n in sorted(names) if now.holder.get(n) == to], sorted(names)[0], credit, blame))
-    return e, out
+                              [n for n in sorted(names) if now.holder.get(n) == to], sorted(names)[0], credit, blame, known))
+    return e, out, Event(by, action, fresh) if fresh else None
 
 
 def weigh(world: Any, h: Effect, now: float) -> Tuple[float, Dict[str, Any]]:

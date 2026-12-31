@@ -365,6 +365,7 @@ class GameLoop:
         # 物品最近被谁动过：item -> (agent, action, sim_time)
         self._touched: Dict[str, Tuple[str, str, float]] = {}
         self._events: Dict[str, Tuple[Any, bool]] = {}  # 每样东西最后动它的人改了什么（owing.Event，几下合成一件）、是不是他自己的
+        self._puzzled: Optional[set] = None  # 谁的事被动过、还不知道是谁做的（deeds.py）；None = 还没从库里读
         self._did: Dict[Any, Tuple[str, Any, Any]] = {}  # 哪个状态最后是谁改的：(谁, 旧值, 新值)（_note_help）
         self._owed_lock = threading.Lock()  # 记账、清账一笔一笔来
         self._amends: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []  # 后台想好的补救 (哪一笔, 条件)，主线程放上清单
@@ -3312,6 +3313,10 @@ class GameLoop:
                 self.world, name, loc, t=self.sim_time, places=places or loc != state.seen_loc, doors=doors
             )
             state.seen_loc = loc
+            if name in self._wondering():
+                import deeds
+
+                deeds.notice(self.world, name, loc)
         except Exception as e:
             if self.verbose:
                 print(f"[KNOW] [{name}] observe failed: {e}")
@@ -3737,9 +3742,20 @@ class GameLoop:
             others = [s for s in self.agents if s is not state and not self._is_player(s) and not self._is_dead(s)]
             doing = {s.agent.name: (dict(s.last_goal or {}), (s.current_plan or [])[s.plan_index:]) if s.current_plan else ({}, [])
                      for s in others}
-            e, found = helping.done(self.world, looked[1], me, set(items), doing, here=looked[0], action=action_name,
-                                    present={s.agent.name for s in others if s.agent.location == looked[0]},
-                                    undone=undone, owes=owes)
+            hidden = self.world.run_query("MATCH (p:Person {name: $n}) RETURN coalesce(p.invisible, false) AS h", n=me) or [{}]
+            from knowledge import knowledge_mode
+
+            all_know = knowledge_mode() == "omniscient"
+            present = {s.agent.name for s in others if all_know or (s.agent.location == looked[0] and not hidden[0].get("h"))}
+            e, found, seen = helping.done(self.world, looked[1], me, set(items), doing, here=looked[0], action=action_name,
+                                          present=present, undone=undone, owes=owes)
+            if seen is not None and (present or any(not h.known for h in found)):  # 没人看见、也没碍着谁的不用记
+                import deeds
+
+                thing = helping.main_thing(seen, items)
+                deed = deeds.note(self.world, seen, thing, helping.words_of(self.world, seen), looked[0] or "", present, t=self.sim_time)
+                for h in found:
+                    h.deed = deed
         except Exception as err:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] help {me}: {err}")
@@ -3769,7 +3785,13 @@ class GameLoop:
         from conflicts import took
 
         amount, goal = helping.weigh(self.world, h, at)
-        if amount > 0:
+        if not h.known:  # 不知道是谁：先挂着，问到了再说
+            if amount and h.deed:
+                import deeds
+
+                deeds.wonder(self.world, h.to, h.deed, amount, goal)
+                self._wondering().add(h.to)
+        elif amount > 0:
             helping.thank(self.world, h, amount, at)
         elif amount < 0:
             things = sorted({k[1] for k in h.event.changes if k[0] != "edge"})
@@ -3778,6 +3800,38 @@ class GameLoop:
                 self._conflict_queue.append({
                     "type": "set_back", "loser": h.to, "culprit": h.by, "item": thing, "goal": goal,
                     "how": f"{h.by} took it" if took(h.event, thing) else helping.how(h.event, thing)})
+
+    def _wondering(self) -> set:
+        """心里有事不知道是谁做的那些人。"""
+        if self._puzzled is None:
+            import deeds
+
+            self._puzzled = set(deeds.puzzled(self.world))
+        return self._puzzled
+
+    def _found_out(self, name: str) -> None:
+        """name 刚听说（看见）了是谁做的：帮了的谢，碍了的、到现在还没改回去的，当一次冲突记。"""
+        if name not in self._wondering():
+            return
+        import deeds
+        import helping
+        from conflicts import took
+
+        try:
+            for d in deeds.told(self.world, name):
+                e, thing = d["event"], d["thing"]
+                if d["amount"] > 0:
+                    helping.thank(self.world, helping.Effect(d["by"], name, e, [], named=thing), d["amount"], self.sim_time)
+                elif deeds.stands(self.world, e):
+                    with self._conflict_lock:
+                        self._conflict_queue.append({
+                            "type": "set_back", "loser": name, "culprit": d["by"], "item": thing, "goal": d["goal"], "event": e,
+                            "how": f"{d['by']} took it" if took(e, thing) else helping.how(e, thing)})
+            if name not in deeds.puzzled(self.world):
+                self._wondering().discard(name)
+        except Exception as err:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] found out {name}: {err}")
 
     def _note_items_taken(self, actor: str, action_name: str, items: Any) -> None:
         """actor 刚成功动了这些物品；被拿走 / 用掉的，排队检查谁的计划因此落空。"""
@@ -3817,12 +3871,25 @@ class GameLoop:
             holder = item_holder(self.world, item)
             taken = holder == who or (holder is None and not item_exists(self.world, item))
             culprit = who if taken else None
+            if culprit and not self._knows_who(state, culprit, item, holder):
+                continue  # 只知道东西没了，不知道是谁：问到了再怪他（deeds.py）
             if culprit:
                 with self._conflict_lock:
                     self._conflict_queue.append({
                         "type": "failed", "loser": me, "culprit": culprit, "item": item,
                         "how": f"{action_name} failed: {reason}",
                     })
+
+    def _knows_who(self, state: AgentState, culprit: str, item: str, holder: Optional[str]) -> bool:
+        """东西没了，她知不知道是 culprit：当时看见的、听说的，或者眼下就看见在他手里。"""
+        import deeds
+
+        me, taker = state.agent.name, self.get_agent_state(culprit)
+        if holder == culprit and taker is not None and taker.agent.location == state.agent.location:
+            deeds.saw_with(self.world, me, culprit, item, t=self.sim_time)
+            deeds.told(self.world, me)  # 这就当场记了，不用再入一次账
+            return True
+        return deeds.knows(self.world, me, culprit, item)
 
     def _flush_conflicts(self) -> None:
         """主线程：让排队的冲突生效（打断落空的计划、触发器、记矛盾）。"""
@@ -3858,15 +3925,16 @@ class GameLoop:
             else:
                 state = self.get_agent_state(c["loser"])
                 if state is not None:
-                    self._record_conflict(state, c["culprit"], c["item"], c["how"], goal=c.get("goal"))
+                    self._record_conflict(state, c["culprit"], c["item"], c["how"], goal=c.get("goal"), event=c.get("event"))
 
     def _plan_mentions(self, state: AgentState, item: str) -> bool:
         steps = (state.current_plan or [])[state.plan_index:]
         return any(item in (args or []) for _, args in steps)
 
     def _record_conflict(self, loser: AgentState, culprit: str, item: str, how: str, *,
-                         goal: Optional[Dict[str, Any]] = None) -> None:
-        """culprit 碍了 loser 的事：拿走了 item，或者把它弄成了别的样子（back：改回去的条件）。goal：碍的是哪件；不给就是手上这件。"""
+                         goal: Optional[Dict[str, Any]] = None, event: Any = None) -> None:
+        """culprit 碍了 loser 的事：拿走了 item，或者把它弄成了别的样子（back：改回去的条件）。goal：碍的是哪件；不给就是手上这件。
+        event：是哪件事（事后才知道的）；不给就是最后动它的那次。"""
         import helping
         from conflicts import CONFLICT_PRIORITY, RIVAL_PRIORITY, take_event
         from routine import format_clock
@@ -3890,7 +3958,7 @@ class GameLoop:
             "place": self._taken_at.get(item) or "",
             "owed": None,  # 亏了多少，后台算好填上
         }
-        event, mine = self._events.get(item, (None, False))
+        event, mine = (event, False) if event is not None else self._events.get(item, (None, False))
         if event is None or event.who != culprit:
             event, mine = take_event(culprit, item, self._taken_at.get(item)), False
         back = helping.put_right(event, item)
@@ -4314,6 +4382,7 @@ class GameLoop:
         """name 刚和 other 说完话：推一个「要不要因此改主意」的触发器（带上说了什么）。"""
         from triggers import Trigger
 
+        self._found_out(name)
         state = self.get_agent_state(name)
         if state is None or self._is_player(state) or self._routine_only(state):
             return False  # 玩家自己拿主意；背景 NPC 只照日程，聊什么都不改主意

@@ -8,12 +8,14 @@
            （state）；地方 → 怎么去；知识 → 就是它；配方 → 教会他；别的 → 有这么个。t：什么时候的事，src：听谁说的。
            听的人连到同一个节点（hear），所以能原样再转告别人
            深浅（depth）、又提起（again）：闲聊时主动说的（small_talk.py）
+           是谁做的（Deed，agent/deeds.py）→ 谁把那样东西怎么了；听的人这才谢他、怪他
            做法（Method，agent/methods.py）→ 靠什么、结果是什么；知识说到做法、位置的，摆的就是那些关系
   plan     正要去 node 弄 about（n 件）            yield   那点不够两个人分：让给你
   request  托你弄（goal）；要的是你自己的东西就是买（buy），当场付钱交货                          agree / refuse（why）
            托人时说得出最晚什么时候要（need）；白帮忙的答应时说好什么时候办完（booked：when.offer）
   delay    答应你的赶不上了，想拖到 booked       allow / insist   行 / 不行（规则 allows_delay）
   excuse   误了你的事，是 who 拿走了 about 害的（excuses.py）    accept / doubt   信 / 不信（规则 believes_excuse）
+  who      about 变了样 / 不见了，问是谁做的    dunno   不知道是谁（知道的就 tell 那件 Deed）
   greet    没有要紧的话
            meet：约在那儿见（时间是 booked）    ask_time / ask_place   约见面没说几点、不知道在哪：问一声（跟玩家说话时有）
   offer    报价：要这么多钱，玩家说好才成交    decline / noted / thanks   不要 / 记下了 / 多谢（player_talk.py，只跟玩家说话时有）
@@ -284,6 +286,9 @@ def answers(world: Any, by: str, to: str, subject: str) -> List[Msg]:
                 continue
         if sum(m.get("label") == "Fact" for m in out) < MAX_NEWS:
             out.append({**say, "act": "tell", **f})
+    import deeds
+
+    out += [{**say, "act": "tell", **d} for d in deeds.known(world, by, words=kinds[:1], besides=to) if d["who"] != to]
     if out:
         return out
     return [{**say, "act": "answer", "about": subject, "tips": _tips(world, by, to, subject)}]
@@ -295,6 +300,10 @@ def hear(world: Any, to: str, m: Msg, *, now: float) -> bool:
     from knowledge import hear_state, know_places, learn, learn_actions, learn_facts, load_knowledge
 
     name, src, label = m["about"], f"told:{m['by']}", m.get("label") or "Item"
+    if label == "Deed":
+        import deeds
+
+        return deeds.learn(world, to, m["deed"], src=src, t=now)
     if m.get("state"):
         return hear_state(world, to, name, m["loc"], m["state"], t=m["t"], source=src)
     if label == "Fact":
@@ -720,6 +729,12 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
 
         out += _delays(world, a, b, now=now) + _delays(world, b, a, now=now)
         out += excuses.waiting(world, a, b, now=now) + excuses.waiting(world, b, a, now=now)
+        import deeds
+
+        said = {m.get("deed") for m in out if m["act"] == "tell"}
+        for x, y in ((a, b), (b, a)):
+            got = deeds.question(world, x, y)
+            out += [] if got and got[0]["deed"] in said else got
         ka, kb = load_knowledge(world, a), load_knowledge(world, b)
         mine, theirs = (_headed(world, *plans[w]) if w in plans else None for w in (a, b))
         told = {m["about"] for m in out if m["act"] == "tell"}
@@ -736,7 +751,7 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
                 fix = _fixtures(world, [theirs["node"]])[theirs["node"]]
                 left = _num(_guess(theirs["node"], fix, kb).get(fix["stock"])) - mine["n"]
             out.append({"act": "plan" if left is None or left >= 1 else "yield", "by": b, "to": a, **theirs, "off": False})
-        if not any(m["act"] in ("request", "ask", "say") for m in out):  # 不是专为别的事来的：正事说完，顺便聊聊
+        if not any(m["act"] in ("request", "ask", "say", "who") for m in out):  # 不是专为别的事来的：正事说完，顺便聊聊
             import small_talk
 
             out += small_talk.exchange(world, a, b, now)
@@ -822,6 +837,10 @@ def _tell_line(m: Msg, now: float) -> str:
     if m.get("state"):
         return _state_line(m, now)
     name, label = _word(m["about"]), m.get("label")
+    if label == "Deed":
+        import deeds
+
+        return deeds.line(m, _ago(m["t"], now))
     if label == "Fact":
         text = f"They say: {m['text']}" if m.get("rumor") else m["text"]
         return f"I still think about it: {text}" if m.get("again") else text
@@ -939,6 +958,12 @@ def line_of(m: Msg, now: float) -> str:
         return f"{'You' if m['who'] == m['to'] else m['who']} got in my way: {m['how']}."
     if act == "excuse":
         return f"{'You' if m['who'] == m['to'] else m['who']} took the {about} I needed for it."
+    if act == "who":
+        import deeds
+
+        return deeds.ask_line(m)
+    if act == "dunno":
+        return "I don't know who it was."
     if act == "accept":
         return "I see. Then it wasn't your fault."
     if act == "doubt":
@@ -1120,7 +1145,12 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
         if m["act"] == "tell":
             if hear(world, to, m, now=now):
                 notes = [_tell_line(m, now)]
-            circles.shared(world, by, to, str(m["about"]), str(m.get("label") or "Item"), t=now)  # 早知道的也算说起过
+            if m.get("label") != "Deed":
+                circles.shared(world, by, to, str(m["about"]), str(m.get("label") or "Item"), t=now)  # 早知道的也算说起过
+        elif m["act"] == "who":
+            import deeds
+
+            deeds.asked(world, by, m["deed"], to)
         elif m["act"] == "plan" and not m.get("off"):
             hear_plan(world, to, m["node"], m["loc"], by, m["n"], t=now)
         elif m["act"] == "answer":

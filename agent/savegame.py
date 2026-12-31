@@ -212,6 +212,7 @@ def restore_loop(loop: "GameLoop", snap: Dict[str, Any]) -> None:
     loop.chronicle = list(snap.get("chronicle") or [])
     loop.conflicts = list(snap.get("conflicts") or [])
     loop.conversations = list(snap.get("conversations") or [])
+    loop._puzzled = None  # noqa: SLF001  （谁还不知道是谁做的：照读回来的图重新认）
     loop._conversation_seq = int(snap.get("conversation_seq") or 0)  # noqa: SLF001
     loop.chat_logs = {str(k): list(v) for k, v in (snap.get("chat_logs") or {}).items()}
     loop._touched = {k: tuple(v) for k, v in (snap.get("touched") or {}).items()}  # noqa: SLF001

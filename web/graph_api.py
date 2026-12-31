@@ -169,7 +169,7 @@ def inspect_entity(world, label: str, name: str) -> Dict[str, Any]:
 
     rel_rows = world.run_query(
         f"""
-        MATCH (n:{label} {{name: $name}})-[r]-(other)
+        MATCH (n:{label} {{name: $name}})-[r]-(other) WHERE other.name IS NOT NULL
         RETURN type(r) AS rel, other.name AS other_name, labels(other) AS other_labels,
                properties(r) AS rprops,
                startNode(r).name = $name AS out_from_self

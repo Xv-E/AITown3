@@ -87,6 +87,10 @@ def _tell(m: Dict[str, Any], now: float) -> List[str]:
     if label == "Recipe":
         needs = [f"{'/'.join(_t(k) for k in kind.split('/'))} {n}" for kind, n in Counter(m.get("needs") or []).items()]
         return [_w("recipe"), _t(m["makes"]), _pair("needs", *needs), _pair("made at", m.get("station"))]
+    if label == "Deed":
+        did = _t(m["how"]) if m["did"] == "how" else _pair("given to", m["to_whom"]) if m["did"] == "gave" else \
+            _pair("put at", m["loc"]) if m["did"] == "put" else _w("taken" if m["did"] == "took" else "used up")
+        return [_w("who did it"), name, _pair("by", m["who"]), did, *_seen(m, now)]
     if label == "Contract":
         return [_w("deal"), _t(m["text"])]
     if label == "Location":
@@ -171,6 +175,10 @@ def text_of(m: Dict[str, Any], now: float) -> str:
         cells = [_w(act), about, *([_pair("waiting for", *(m.get("waiting_on") or [])), _time(m)] if act == "delay" else [])]
     elif act == "excuse":
         cells = [_w("excuse"), about, _pair("because of" if m.get("how") else "taken by", m["who"])]
+    elif act == "who":
+        cells = [_w("who was it"), about, _t(m["how"]) if m.get("how") else _w("gone")]
+    elif act == "dunno":
+        cells = [_w("don't know who")]
     elif act in ("accept", "doubt"):
         cells = [_w(act)]
     elif act == "refuse":

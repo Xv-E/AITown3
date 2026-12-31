@@ -739,6 +739,12 @@ class NpcToolbox:
             out.append({"kind": f["kind"], "text": f["text"]})
             if len(out) >= 10:
                 break
+        import deeds  # 看见、听说过是谁做的
+
+        for d in deeds.known(self.world, self.me, limit=20):
+            text = deeds.line({**d, "by": self.me})
+            if len(out) < 10 and relevant(text):
+                out.append({"kind": "who did it", "text": text})
         if not out:
             return {"known": [], "note": f"You don't know anything about {topic or 'that'}."}
         return {"known": out}
