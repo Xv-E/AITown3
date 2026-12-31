@@ -323,6 +323,12 @@ def pick_social_target(
     ]
     if not others:
         return None
+    import dossier
+    import small_talk
+
+    picked = small_talk.pick(world, character, [n for n in others if not is_player_name(world, n)], dossier._now(world))  # noqa: SLF001
+    if picked is not None:
+        return picked or None
     recent = set(recent_talk_targets or [])
     for name in others:
         if name not in recent:

@@ -12,7 +12,7 @@ use crate::ui::{RelationsView, UiAction, UiButton, UiState};
 
 const WINDOW: Vec2 = Vec2::new(900.0, 600.0);
 const CARD: Vec2 = Vec2::new(164.0, 244.0);
-const PORTRAIT_BG: Color = Color::srgba(0.10, 0.07, 0.06, 0.55);
+pub const PORTRAIT_BG: Color = Color::srgba(0.10, 0.07, 0.06, 0.55);
 
 #[derive(Component)]
 pub struct RelationsOverlay;
@@ -28,15 +28,34 @@ pub struct RelationsBody;
 #[derive(Component)]
 pub struct RelationsTile;
 
-fn font(size: f32) -> TextFont {
+pub fn font(size: f32) -> TextFont {
     TextFont { font_size: size, ..default() }
 }
 
-fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+pub fn text(value: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (Text::new(value), font(size), TextColor(color))
 }
 
 pub fn setup_relations_window(mut commands: Commands) {
+    spawn_window(&mut commands, UiAction::CloseRelations, RelationsOverlay, RelationsBody, |t| {
+        t.spawn((
+            Node { padding: UiRect::axes(px(12), px(3)), display: Display::None, ..default() },
+            skin::get().button_node(false),
+            Button,
+            UiButton(UiAction::RelationsBack),
+            RelationsBackButton,
+        ))
+        .with_children(|b| {
+            b.spawn(text("Back", 14.0, skin::TEXT));
+        });
+        t.spawn((text("", 22.0, skin::TITLE), skin::text_shadow(), RelationsTitle));
+        t.spawn((text("", 12.0, skin::MUTED), Node { flex_grow: 1.0, ..default() }, RelationsSubtitle));
+    });
+}
+
+/// A hidden window of cards over the darkened game: a title bar (`title` fills it, Close comes
+/// last) and a body that scrolls. A click beside it does what Close does.
+pub fn spawn_window(commands: &mut Commands, close: UiAction, overlay: impl Bundle, body: impl Bundle, title: impl FnOnce(&mut ChildSpawnerCommands)) {
     let skin = skin::get();
     commands
         .spawn((
@@ -50,10 +69,10 @@ pub fn setup_relations_window(mut commands: Commands) {
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
             Button,
-            UiButton(UiAction::CloseRelations),
+            UiButton(close.clone()),
             GlobalZIndex(9),
             Visibility::Hidden,
-            RelationsOverlay,
+            overlay,
         ))
         .with_children(|o| {
             o.spawn((
@@ -85,23 +104,12 @@ pub fn setup_relations_window(mut commands: Commands) {
                     skin.title_node(),
                 ))
                 .with_children(|t| {
-                    t.spawn((
-                        Node { padding: UiRect::axes(px(12), px(3)), display: Display::None, ..default() },
-                        skin.button_node(false),
-                        Button,
-                        UiButton(UiAction::RelationsBack),
-                        RelationsBackButton,
-                    ))
-                    .with_children(|b| {
-                        b.spawn(text("Back", 14.0, skin::TEXT));
-                    });
-                    t.spawn((text("", 22.0, skin::TITLE), skin::text_shadow(), RelationsTitle));
-                    t.spawn((text("", 12.0, skin::MUTED), Node { flex_grow: 1.0, ..default() }, RelationsSubtitle));
+                    title(t);
                     t.spawn((
                         Node { padding: UiRect::axes(px(12), px(3)), ..default() },
                         skin.button_node(false),
                         Button,
-                        UiButton(UiAction::CloseRelations),
+                        UiButton(close),
                     ))
                     .with_children(|b| {
                         b.spawn(text("Close", 14.0, skin::TEXT));
@@ -116,10 +124,19 @@ pub fn setup_relations_window(mut commands: Commands) {
                         ..default()
                     },
                     ScrollPosition::default(),
-                    RelationsBody,
+                    body,
                 ));
             });
         });
+}
+
+/// Scroll a window's body by the pixels the wheel `asked` for (then cleared), kept inside the content.
+pub fn scroll_body(asked: &mut f32, scroll: &mut ScrollPosition, node: &ComputedNode) {
+    if *asked != 0.0 {
+        let max = ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);
+        scroll.0.y = (scroll.0.y + *asked).clamp(0.0, max);
+        *asked = 0.0;
+    }
 }
 
 /// Show / hide the window, set its title, and rebuild the cards when what they show changed.
@@ -145,13 +162,7 @@ pub fn update_relations_window(
     };
     vis.set_if_neq(Visibility::Inherited);
 
-    // Wheel scrolling, kept inside the content.
-    if view.scroll != 0.0 {
-        let scale = computed.inverse_scale_factor();
-        let max = ((computed.content_size().y - computed.size().y) * scale).max(0.0);
-        scroll.0.y = (scroll.0.y + view.scroll).clamp(0.0, max);
-        view.scroll = 0.0;
-    }
+    scroll_body(&mut view.scroll, &mut scroll, computed);
 
     let key = (view.rev, crate::i18n::language());
     if shown.as_ref() == Some(&key) {

@@ -265,14 +265,16 @@ def transfer_facts_from_dialogue(
         fname = (clue.name or "").strip()
         if not fname:
             continue
-        if person_knows_fact(world, listener, fname):
-            continue
         if fname not in named and not fact_reflected_in_dialogue(clue, spoken):
             continue
         try:
+            import circles
+            import dossier
             from knowledge import learn_facts
 
-            gained += learn_facts(world, listener, [fname], source=f"told:{npc_name}")
+            if not person_knows_fact(world, listener, fname):
+                gained += learn_facts(world, listener, [fname], source=f"told:{npc_name}")
+            circles.shared(world, npc_name, listener, fname, "Fact", t=dossier._now(world))  # noqa: SLF001  早知道的也算说起过
         except Exception:
             continue
     return gained

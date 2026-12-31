@@ -319,6 +319,7 @@ def ensure_cast_quality(
                 faction=f.faction,
                 tags=f.tags,
                 rules=f.rules,
+                depth=f.depth,
             )
         )
     cleaned_rumors = []

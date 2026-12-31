@@ -9,7 +9,8 @@ use std::{
 use crate::adapter::thought_line;
 use crate::icons::{Icon, IconAtlas};
 use crate::container::{open_container, ContainerView, Other};
-use crate::net::{trim_line, Blueprint, CommissionOffer, CommissionsView, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, History, HistoryEntry, NetBridge, WorldSnapshot};
+use crate::circle_cards::{circles_of, face_of, small_cards, CirclesView};
+use crate::net::{trim_line, Blueprint, CommissionOffer, CommissionsView, MindData, RecipeView, RequestView, QuestView, SaveInfo, WorldInfo, CirclesData, FactionInfo, FactionsData, RelationsData, TradeGood, TradeView, History, HistoryEntry, NetBridge, WorldSnapshot};
 use crate::scene::{cell_at, cell_center, Interactive, PlayerAvatar, TargetKind, WalkGrid, ZoneGrid, TILE};
 
 const TOAST_DURATION: Duration = Duration::from_secs(4);
@@ -66,6 +67,10 @@ pub struct UiState {
     pub look: Option<Vec2>,
     /// The Relations cards (crate::relation_cards), while open.
     pub relations: Option<RelationsView>,
+    /// The Circles window (crate::circle_cards), while open.
+    pub circles_view: Option<CirclesView>,
+    /// The circles as last fetched (that window, and the People panel's Knows page).
+    pub circles: Option<CirclesData>,
     pub sim_running: bool,
     /// Blueprint being placed: the ghost follows the player until E / Esc.
     pub build: Option<BuildPlacement>,
@@ -113,6 +118,8 @@ impl Default for UiState {
             follow: None,
             look: None,
             relations: None,
+            circles_view: None,
+            circles: None,
             sim_running: false,
             build: None,
             world_map: None,
@@ -263,7 +270,7 @@ impl UiState {
 
     /// Something is open that takes the mouse from the world (the People panel leaves it in view).
     pub fn covers_world(&self) -> bool {
-        self.menu.is_some() || self.container.is_some() || self.dialogue.is_some() || self.world_map.is_some()
+        self.menu.is_some() || self.container.is_some() || self.dialogue.is_some() || self.world_map.is_some() || self.circles_view.is_some()
     }
 
     /// A people card was clicked: the People panel turns to them (same page), and so does the
@@ -548,6 +555,7 @@ impl UiState {
             menu.add("Run NPCs (rules)  [P]", Command::Ui(UiAction::Sim { mode: "rules" }));
             menu.add("Run NPCs (LLM)  [Shift+P]", Command::Ui(UiAction::Sim { mode: "voice" }));
         }
+        menu.add("Circles (who shares what)", Command::Ui(UiAction::Circles));
         menu.add("+1 hour  [T]", Command::Ui(UiAction::AdvanceTime));
         menu.add("Switch world", Command::Ui(UiAction::Worlds));
         menu.add(
@@ -1188,6 +1196,13 @@ pub fn interaction_input(
         return;
     }
 
+    if ui.circles_view.is_some() {
+        if keys.just_pressed(KeyCode::Escape) || right {
+            ui.circles_view = None;
+        }
+        return;
+    }
+
     if ui.dialogue.is_some() {
         let key = [KeyCode::Escape, KeyCode::Space, KeyCode::KeyE, KeyCode::Enter]
             .iter()
@@ -1537,6 +1552,10 @@ pub fn history_wheel(
         return;
     }
     if let Some(view) = ui.relations.as_mut() {
+        view.scroll -= notches * 60.0;
+        return;
+    }
+    if let Some(view) = ui.circles_view.as_mut() {
         view.scroll -= notches * 60.0;
         return;
     }
@@ -2329,6 +2348,12 @@ pub enum UiAction {
     SaveMenu,
     Worlds,
     Factions,
+    Circles,
+    /// The Circles window on one circle (its members), from the People panel.
+    Circle(Vec<String>),
+    CloseCircles,
+    /// The People panel on this person's Knows page (where their circles are), from a circle.
+    Person(String),
     Relations,
     /// The Debug menu (NPC minds, clock, worlds).
     DebugMenu,
@@ -2486,6 +2511,26 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
         UiAction::SaveMenu => {
             if ensure_online(world, ui) {
                 net.fetch_saves();
+            }
+        }
+        UiAction::Circles => {
+            if ensure_online(world, ui) {
+                ui.circles_view = Some(CirclesView::default());
+                net.fetch_circles();
+            }
+        }
+        UiAction::Circle(members) => {
+            ui.history = None;
+            ui.circles_view = Some(CirclesView { picked: Some(members), ..default() });
+            net.fetch_circles();
+        }
+        UiAction::CloseCircles => ui.circles_view = None,
+        UiAction::Person(name) => {
+            if name == world.player.name {
+                ui.toast("That's you.");
+            } else {
+                ui.circles_view = None;
+                ui.open_people(&name, "knows");
             }
         }
         UiAction::Factions => {
@@ -2957,6 +3002,8 @@ pub fn update_history_panel(
     mut ui: ResMut<UiState>,
     world: Res<WorldSnapshot>,
     icons: Res<IconAtlas>,
+    mut people: ResMut<crate::icons::PersonIcons>,
+    mut images: ResMut<Assets<Image>>,
     mut panel: Query<(Entity, &mut Visibility), With<HistoryPanel>>,
     page_frame: Query<&ComputedNode, With<PageFrame>>,
     page_content: Query<&ComputedNode, With<PageContent>>,
@@ -2965,6 +3012,8 @@ pub fn update_history_panel(
     let Ok((entity, mut vis)) = panel.single_mut() else {
         return;
     };
+    let ui = &mut *ui;
+    let circles = ui.circles.as_ref();
     let Some(view) = ui.history.as_mut() else {
         set_visible(&mut vis, false);
         if !shown.is_empty() {
@@ -2990,8 +3039,9 @@ pub fn update_history_panel(
         let clock = &world.simulation.clock;
         let hour = (view.page == NpcPage::Schedule && !clock.text.is_empty()).then(|| (clock.hour * 12.0).floor() / 12.0);
         let signature = format!(
-            "{}|{hour:?}|{}|{}",
+            "{}|{hour:?}|{:?}|{}|{}",
             mind_signature(view),
+            (view.page == NpcPage::Knows).then(|| circles_of(circles, &view.name)),
             body.as_ref().map(body_signature).unwrap_or_default(),
             plan.unwrap_or_default()
         );
@@ -3010,7 +3060,7 @@ pub fn update_history_panel(
                 NpcPage::Todo => scrolled(p, view, |p| todo_page(p, view)),
                 NpcPage::Contracts => scrolled(p, view, |p| contracts_page(p, view)),
                 NpcPage::Memories => scrolled(p, view, |p| memories_page(p, view)),
-                _ => scrolled(p, view, |p| knows_page(p, view)),
+                _ => scrolled(p, view, |p| knows_page(p, view, circles, &mut |name: &str| face_of(name, &world, &mut people, &mut images))),
             }
             if let Some(card) = &view.zoom {
                 zoomed_card(p, card);
@@ -3425,6 +3475,9 @@ pub fn poll_mind(net: Res<NetBridge>, mut ui: ResMut<UiState>) {
     view.mind_in_flight = true;
     view.mind_fetch = Some(Instant::now());
     net.fetch_mind(&view.name, &view.mind_query, &view.mind_kind);
+    if view.page == NpcPage::Knows {
+        net.fetch_circles();
+    }
 }
 
 /// Typing into the memory search box (letters, IME, Backspace; Enter / Esc finishes).
@@ -3606,7 +3659,7 @@ fn dossier_card(p: &mut ChildSpawnerCommands, d: &crate::net::DossierCard) {
         });
 }
 
-fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
+fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView, circles: Option<&CirclesData>, face: &mut impl FnMut(&str) -> Handle<Image>) {
     let Some(data) = view.mind.as_ref() else {
         let text = if view.mind_error.is_empty() { "Loading...".to_string() } else { format!("Error: {}", view.mind_error) };
         line(p, text, MUTED, 15.0);
@@ -3627,6 +3680,13 @@ fn knows_page(p: &mut ChildSpawnerCommands, view: &HistoryView) {
         for s in &k.stuck {
             line(p, format!("  {} - {}", s.goal, s.missing), TEXT, 14.0);
         }
+    }
+    section(p, "Circles");
+    let mine = circles_of(circles, &view.name);
+    if mine.is_empty() {
+        line(p, if circles.is_some() { "  (in no circle)" } else { "Loading..." }.into(), MUTED, 14.0);
+    } else {
+        small_cards(p, &mine, face);
     }
     section(p, "People");
     if k.dossiers.is_empty() && k.relations.is_empty() {

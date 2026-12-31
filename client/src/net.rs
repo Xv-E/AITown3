@@ -233,6 +233,11 @@ impl NetBridge {
         self.send(NetRequestKind::LoadGame { slot: slot.to_string() });
     }
 
+    /// Who shares what with whom, for the Circles window and the People panel's Knows page.
+    pub fn fetch_circles(&self) {
+        self.send(NetRequestKind::FetchCircles);
+    }
+
     /// Every faction: members, turf, relations, and where the player stands with each.
     pub fn fetch_factions(&self) {
         self.send(NetRequestKind::FetchFactions);
@@ -339,6 +344,7 @@ enum NetRequestKind {
         id: String,
     },
     FetchFactions,
+    FetchCircles,
     FetchArt,
     FetchRelations,
     FactionOp {
@@ -419,6 +425,7 @@ enum NetResponse {
     Language(String, Result<HashMap<String, String>, String>),
     Worlds(Result<Vec<WorldInfo>, String>),
     Factions(Result<FactionsData, String>),
+    Circles(Result<CirclesData, String>),
     Art(Result<crate::art::ArtView, String>),
     Relations(Result<RelationsData, String>),
     FactionDone(Result<String, String>),
@@ -574,6 +581,10 @@ fn handle_request(request: NetRequest) -> NetResponse {
         NetRequestKind::FetchArt => NetResponse::Art(
             http_json(server, "GET", "/api/art", None)
                 .and_then(|v| serde_json::from_value::<crate::art::ArtView>(v).map_err(|err| format!("Bad art JSON: {err}"))),
+        ),
+        NetRequestKind::FetchCircles => NetResponse::Circles(
+            http_json(server, "GET", "/api/circles", None)
+                .and_then(|v| serde_json::from_value::<CirclesData>(v).map_err(|err| format!("Bad circles JSON: {err}"))),
         ),
         NetRequestKind::FetchFactions => NetResponse::Factions(
             http_json(server, "GET", "/api/factions", None)
@@ -956,6 +967,13 @@ pub fn receive_network_messages(
             NetResponse::Art(Err(err)) => {
                 art.requested.clear(); // try again with the next state
                 net.last_message = format!("Can't load the map's tiles: {err}");
+            }
+            NetResponse::Circles(Ok(data)) => ui.circles = Some(data),
+            NetResponse::Circles(Err(err)) => {
+                // The People panel just asks again in a moment.
+                if ui.circles_view.take().is_some() {
+                    ui.toast(format!("Can't load circles: {err}"));
+                }
             }
             NetResponse::Factions(Ok(data)) => ui.open_factions_menu(data),
             NetResponse::Factions(Err(err)) => ui.toast(format!("Can't load factions: {err}")),
@@ -2360,6 +2378,50 @@ pub struct PersonCard {
     /// Who you are to them (None: they have not dealt with you).
     #[serde(default)]
     pub to_you: Option<DossierCard>,
+}
+
+/// GET /api/circles (Debug, Circles): who has grown into a circle through what they told each other.
+#[derive(Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct CirclesData {
+    pub circles: Vec<CircleInfo>,
+    /// Close to each other, but without enough that is only theirs.
+    pub almost: Vec<CircleInfo>,
+    /// The closest pairs, closest first.
+    pub pairs: Vec<ClosePair>,
+    pub people: usize,
+    /// How many things somebody has told somebody.
+    pub shared: usize,
+    /// How many times closer than usual counts as close; how many things of their own a circle needs.
+    pub link: f64,
+    pub own: usize,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct CircleInfo {
+    pub members: Vec<String>,
+    pub ours: Vec<CircleThing>,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct CircleThing {
+    pub name: String,
+    pub text: String,
+    /// How many outside the circle know it too.
+    pub outside: usize,
+}
+
+#[derive(Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct ClosePair {
+    pub a: String,
+    pub b: String,
+    /// How many times closer than usual `a` feels to `b`, and the other way round.
+    pub ab: f64,
+    pub ba: f64,
+    pub linked: bool,
 }
 
 /// GET /api/factions (the Factions menu).

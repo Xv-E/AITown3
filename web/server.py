@@ -459,6 +459,17 @@ def api_factions():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
+@app.get("/api/circles")
+def api_circles():
+    """调试：眼下看得出哪些圈子、各自的事、谁跟谁最熟（agent/circles.py）。"""
+    try:
+        import circles
+
+        return circles.view(get_world(), float(get_world_simulator().sim_time))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
 @app.get("/api/relations")
 def api_relations():
     """客户端 Relations 面板：每个和玩家打过交道的人对玩家的档案卡（最近来往的在前）。"""

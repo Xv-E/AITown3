@@ -516,6 +516,8 @@ rpg 的 `buy` / `sell`、base 的 `buy_from`（店面容器里的）和规划出
 - `-> (Item)` `{loc, holder, t, source, locked}`：最后一次看到或听说某个物品在哪（门还记着锁没锁）；
 - `-> (Fact)`：知道的事。传言也是 Fact（`rumor: true`，未必是真的，可以 `ABOUT_FACT` 它说的那件真事）。
   世界文件里照旧写 `facts` / `rumors`，建世界时都变成 Fact。
+  写了 `"depth"`（1 谁都能听 / 2 跟自己有关 / 3 不轻易说）的，人们闲聊时会主动说起，跟谁熟才说得深
+  （`agent/small_talk.py`）；没写的从不主动说，线索、公告就别写。
 
 地点、物品是信念，会过时，看一眼就更新；事实只会多。规则里用 `reads(rel('KNOWS', 'Fact'))` 只读指向 Fact 的那些。
 旧世界 / 旧存档里的 `KNOWS_PLACE`、`SAW`、`KNOWS_FACT`、`BELIEVES` 和 `:Rumor` 在读档、服务器启动时换成这套（`knowledge.migrate`）。

@@ -7,6 +7,7 @@
                    门（item_kind = door）还带 locked：上次看到时锁没锁
   -> (:Fact)       知道这件事 {source}。传言（Fact.rumor = true）也是 Fact：说的未必是真的，
                    可以 -[:ABOUT_FACT]-> 它说的那件真事
+哪一条都可以带 {shared_with, shared_t}：我有根据以为谁也知道它（说起过），见 circles.py。
 地点、物品是信念，可能过时（看一眼就更新：observe）；事实不会过时，只会多（听人说、读到、偷听到）。
 
 规划时用信念代替真相（filter_view / filter_snapshot）：
@@ -1232,7 +1233,7 @@ def knowers(world: Any, fact: str, *, besides: str = "") -> List[Dict[str, str]]
 def add_fact(world: Any, name: str, text: str, *, rumor: bool = False,
              faction: Optional[str] = None, about: Optional[str] = None,
              known_by: Iterable[str] = (), tags: Iterable[str] = (),
-             rules: Iterable[Dict[str, Any]] = ()) -> None:
+             rules: Iterable[Dict[str, Any]] = (), depth: int = 0) -> None:
     """往世界里放一件事（建世界、剧情补丁用）；known_by 的人一开始就知道。
     kinds：它说的是哪几类东西（tags 写明的 + 话里提到的）：懂这件事的人就跟这几类有关（leads.py）。"""
     import leads
@@ -1240,6 +1241,8 @@ def add_fact(world: Any, name: str, text: str, *, rumor: bool = False,
     kinds = {leads.canon(t) for t in tags or () if str(t or "").strip()} | set(leads.kinds_in(text))
     props: Dict[str, Any] = {"text": text, "rumor": bool(rumor),
                              "kinds": sorted(kinds), "mentions": leads.mentions(world, text)}
+    if depth:  # 闲聊时会主动说起，多深（small_talk.py）
+        props["depth"] = int(depth)
     if faction:
         props["faction"] = faction
     if rules:  # 这件事说明的规则（rules_known.py）：知道了它才知道

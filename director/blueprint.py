@@ -330,6 +330,8 @@ class FactSpec:
     tags: List[str] = field(default_factory=list)
     # 它说明的规则（什么开什么锁、哪个机关弄动什么）：知道这件事才知道（agent/rules_known.py）
     rules: List[Dict[str, Any]] = field(default_factory=list)
+    # 闲聊时会主动说起，多深：1 谁都能听 / 2 跟自己有关 / 3 不轻易说；0 = 从不主动说（agent/small_talk.py）
+    depth: int = 0
 
     def normalized(self) -> "FactSpec":
         return FactSpec(
@@ -339,6 +341,7 @@ class FactSpec:
             faction=_clean_name(self.faction) if self.faction else None,
             tags=_tags(self.tags),
             rules=[dict(r) for r in self.rules or [] if isinstance(r, dict)],
+            depth=min(max(int(self.depth or 0), 0), 3),
         )
 
 
@@ -1132,6 +1135,7 @@ class EventBlueprint:
                 faction=x.get("faction") or None,
                 tags=_tags(x.get("tags")),
                 rules=list(x.get("rules") or []),
+                depth=int(x.get("depth") or 0),
             )
             for x in (data.get("facts") or [])
             if isinstance(x, dict)
