@@ -1,0 +1,13 @@
+{
+  "archetype": "harvest_book",
+  "name": "HarvestBook",
+  "item_kind": "book",
+  "portable": true,
+  "value": 12,
+  "description": "When to cut wheat, and how to bind it.",
+  "teaches": {
+    "actions": [
+      "gather_harvest_wheat"
+    ]
+  }
+}

@@ -18,7 +18,7 @@
       ]
     },
     {
-      "target": "kind:workbench",
+      "target": "kind:workbench", "skill": "saw_planks",
       "consume": true,
       "ops": [
         { "op": "spawn_item", "archetype": "plank", "held_by": "@actor" }

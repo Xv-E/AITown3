@@ -7,7 +7,7 @@
   "description": "Fresh vegetables. Cook them on a stove.",
   "effects_on": [
     {
-      "target": "kind:stove",
+      "target": "kind:stove", "skill": "cook_meals",
       "consume": true,
       "ops": [
         {

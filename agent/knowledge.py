@@ -307,6 +307,24 @@ def knows_action(props: Optional[Dict[str, Any]], action: str, content: Any = No
     return known is None or action in known or action not in learnable_actions(content)
 
 
+def cannot_yet(world: Any, who: str, skill: str) -> str:
+    """who 还没学会 skill（动作名，或 effects_on 里写的 skill）：为什么做不了的一句话；做得了是 ""。"""
+    if skill not in learnable_actions():
+        return ""
+    rows = world.run_query("MATCH (p:Person {name: $n}) RETURN p.known_actions AS a", n=who) or []
+    if not rows or knows_action({"known_actions": rows[0].get("a")}, skill):
+        return ""
+    return f"{who} hasn't learned how to {skill_text(skill)}"
+
+
+def skill_text(skill: str) -> str:
+    """一项技能说成人话：saw planks、haul a fallen log。"""
+    from content import get_content
+
+    label = str((get_content().actions.get(skill) or {}).get("label") or skill.replace("_", " "))
+    return label[:1].lower() + label[1:]
+
+
 def news_for(item_props: Optional[Dict[str, Any]], person_props: Optional[Dict[str, Any]], *,
              places: Iterable[str] = (), facts: Iterable[str] = (), content: Any = None) -> Dict[str, List[str]]:
     """这件东西里她还没学到的（动作 / 地点 / 事实）。空的就是读了也白读。"""

@@ -1,0 +1,13 @@
+{
+  "archetype": "baking_book",
+  "name": "BakingBook",
+  "item_kind": "book",
+  "portable": true,
+  "value": 12,
+  "description": "From sheaf to loaf: how to bake bread.",
+  "teaches": {
+    "actions": [
+      "bake_bread"
+    ]
+  }
+}

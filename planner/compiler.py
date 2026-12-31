@@ -339,6 +339,7 @@ class Schema:
     pre: List[Lit]
     eff: List[Eff]
     goal: bool = False
+    skill: str = ""  # 要学会这一项才做得了（effects_on 的 skill）；空的就看 source
 
 
 @dataclass
@@ -1387,6 +1388,10 @@ class Compiler:
 
         over = self.cfg.actions.get("use_on") or {}
         for n, (effect, tools) in enumerate(self.entries.values(), 1):
+            skill = str(effect.get("skill") or "")
+            if skill and self._excluded(skill):
+                self.report.add(skill, "", "not learned")
+                continue
             target = str(effect.get("target") or "").strip()
             actor, tool, here = Term("?actor", "person"), Term("?tool", "item"), Term("?here", "location")
             params = [("?actor", "person"), ("?tool", "item")]
@@ -1435,7 +1440,10 @@ class Compiler:
                 {"op": "person_at", "person": "@actor", "location": "@here"},
             ] + list(effect.get("preconditions") or [])
             decode = ["?actor", "?tool", tgt.text, "?here", "?here"]
+            had = len(self.schemas)
             self._build(name, "use_on", env, params, decode, requires, list(effect.get("ops") or []), over, extra)
+            for s in self.schemas[had:]:
+                s.skill = skill
 
     # ----- 目标 -----
 

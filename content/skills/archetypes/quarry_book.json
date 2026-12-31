@@ -1,0 +1,13 @@
+{
+  "archetype": "quarry_book",
+  "name": "QuarryBook",
+  "item_kind": "book",
+  "portable": true,
+  "value": 12,
+  "description": "Where to strike a rock face so that it gives good building stone.",
+  "teaches": {
+    "actions": [
+      "gather_collect_stone"
+    ]
+  }
+}

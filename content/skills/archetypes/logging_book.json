@@ -1,0 +1,13 @@
+{
+  "archetype": "logging_book",
+  "name": "LoggingBook",
+  "item_kind": "book",
+  "portable": true,
+  "value": 12,
+  "description": "How to bring a fallen log out of the forest in one piece.",
+  "teaches": {
+    "actions": [
+      "gather_haul_deadwood"
+    ]
+  }
+}

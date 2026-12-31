@@ -1,0 +1,8 @@
+{
+  "name": "skills",
+  "description": "Skill books: some work can only be done by those who have learned it, by starting out with the skill (known_actions) or by reading the book that teaches it.",
+  "requires": [
+    "base",
+    "rpg"
+  ]
+}

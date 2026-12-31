@@ -307,8 +307,11 @@ def _require_learning(reg: "ContentRegistry") -> None:
     规划器不编译这条（学没学会由 knowledge.unknown_actions 先把动作拿掉）。"""
     from knowledge import learnable_actions
 
+    skills = {str(e.get("skill")) for body in reg.archetypes.values() for e in body.get("effects_on") or [] if isinstance(e, dict)}
     for name in sorted(learnable_actions(reg)):
         spec = reg.actions.get(name)
+        if spec is None and name in skills:  # 把东西用在设备上的一项手艺：world_interactions.can_use_on 自己查
+            continue
         if spec is None:
             reg.errors.append(f"an archetype teaches unknown action {name}")
             continue

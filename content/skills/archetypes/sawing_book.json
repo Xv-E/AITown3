@@ -1,0 +1,13 @@
+{
+  "archetype": "sawing_book",
+  "name": "SawingBook",
+  "item_kind": "book",
+  "portable": true,
+  "value": 12,
+  "description": "How to saw a log into straight planks.",
+  "teaches": {
+    "actions": [
+      "saw_planks"
+    ]
+  }
+}

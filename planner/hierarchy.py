@@ -209,6 +209,7 @@ class _Abstract:
     opens_way: Set[str] = field(default_factory=set)  # 会开出路来的动作（开锁：效果里有 adjacent-to；排除用的名字）
     travel: Dict[Tuple[str, str], int] = field(default_factory=dict)  # 两地的代价表：(地点 id, 地点 id) -> 步数
     orig: Dict[str, str] = field(default_factory=dict)  # 上层 schema 名（小写）-> 编译器里的 schema 名
+    skill: Dict[str, str] = field(default_factory=dict)  # 上层 schema 名（小写）-> 要学会哪一项（没写 skill 的就是动作名）
     skipped: Set[str] = field(default_factory=set)  # 上层没带的动作（UPPER_TRY_WITHOUT，上层不带它们也排出来了）
 
 
@@ -267,6 +268,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     site: Dict[str, Tuple[int, str]] = {}
     source: Dict[str, str] = {}
     base: Dict[str, str] = {}
+    skill: Dict[str, str] = {}
     spatial_only: Set[str] = set()
     upper_params: Dict[str, List[str]] = {}
     orig: Dict[str, str] = {}  # 上层 schema 名（小写）-> 编译器里的 schema 名（拆出来的 --here 对回原来那个）
@@ -305,7 +307,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
         pos, const = -1, ""
         args: List[Tuple[str, str, str]] = []  # (变量, 类型, 用途 from / site / pay)
         # 另加的代价按动作名找（临时加的交易 deal--buy--…：每一笔不一样），没有再按还原成的动作名
-        fixed = float(LEARN_COST if s.source in hidden else 0) + float(extra.get(_exclude_name(s), extra.get(s.source, 0.0)))
+        fixed = float(LEARN_COST if (s.skill or s.source) in hidden else 0) + float(extra.get(_exclude_name(s), extra.get(s.source, 0.0)))
         # ENHSP 先加后删（同一个事实又删又加，结果是删掉）：原地做的时候 (located-at 她 ?from) 被删掉、她就"不在哪"了。
         # 交给它时拆成两个：原地做（--here，不动、代价 1），从别处来（?from 不等于这里、代价查表）
         jump = TRAVEL == "jump"
@@ -405,6 +407,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
             key = name.lower()
             orig[key] = s.name
             site[key], source[key], base[key] = (pos, const), s.source, _exclude_name(s)
+            skill[key] = s.skill or s.source
             upper_params[key] = names
             schemas.append(replace(s, name=name, params=params, pre=pre, eff=eff))
 
@@ -444,7 +447,7 @@ def _abstract(compiled: Compiled, snap: Snapshot, character: str, hidden: Set[st
     prob = "\n".join(lines).replace("  (:init\n", f"  (:init\n    {init}\n", 1)
     prob = prob.replace("  (:goal (goal-reached)))", "  (:goal (goal-reached))\n  (:metric minimize (total-cost)))")
     return _Abstract(dom, prob, site, source, base, spatial_only, dist, loc_name, upper_params, behind_lock, opens_way,
-                     travel, orig)
+                     travel, orig, skill)
 
 
 def _method_gap(ab: "_Abstract", upper: List[PlanStep], progress: Optional[Tuple[int, int]] = None) -> Gap:
@@ -527,7 +530,11 @@ def _num(v: float) -> str:
 def _made_by(compiled: Compiled, action: str) -> str:
     """一个动作做出什么（报告"你不会做 X"用）：配方的 output，没有就用动作名。"""
     spec = (compiled.compiler.content.actions or {}).get(action) or {}
-    out = (spec.get("rpg") or {}).get("output") or {}
+    rpg = spec.get("rpg") or {}
+    out = rpg.get("output") or rpg.get("yield") or {}
+    if not spec:  # effects_on 里写的 skill：看它做出什么
+        out = next((op for e, _ in compiled.compiler.entries.values() if e.get("skill") == action
+                    for op in e.get("ops") or [] if op.get("op") == "spawn_item"), {})
     what = out.get("archetype") or out.get("item_kind") or (spec.get("rpg") or {}).get("label")
     return str(what or re.sub(r"^craft_", "", action)).replace("_", " ")
 
@@ -541,7 +548,7 @@ def _gaps(compiled: Compiled, ab: _Abstract, upper: List[PlanStep], hidden: Set[
         key = name.lower()
         if key not in ab.source:
             continue
-        src = ab.source[key]
+        src = ab.skill.get(key) or ab.source[key]
         if src in hidden:
             gap = Gap("learn", _made_by(compiled, src), src)
             if all(g.action != gap.action for g in out):

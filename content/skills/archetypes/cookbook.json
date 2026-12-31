@@ -1,0 +1,13 @@
+{
+  "archetype": "cookbook",
+  "name": "Cookbook",
+  "item_kind": "book",
+  "portable": true,
+  "value": 12,
+  "description": "Plain hot meals from whatever the garden gives.",
+  "teaches": {
+    "actions": [
+      "cook_meals"
+    ]
+  }
+}

@@ -23,6 +23,7 @@ class WorldInteraction:
     consume: Optional[bool] = None  # True/False 来自配置；None 表示仅看 ops
     label: str = ""  # 给玩家看的说法（effects_on.label；没写就从 ops 看出来，见 use_label）
     tool_kind: str = ""
+    skill: str = ""  # 要学会这一项才做得了（effects_on.skill）
 
     def key(self) -> str:
         return f"{self.tool}|{self.target}"
@@ -209,6 +210,7 @@ def _interaction(tool: str, target: str, effect: Dict[str, Any], *, tool_kind: s
         consume=None if consume is None else bool(consume),
         label=str(effect.get("label") or "").strip(),
         tool_kind=str(tool_kind or "").strip().lower(),
+        skill=str(effect.get("skill") or ""),
     )
 
 
@@ -262,6 +264,12 @@ def can_use_on(world, actor: str, tool: str, target: str) -> Tuple[bool, str, Op
         inter = find_interaction(tool, target)
     if inter is None:
         return False, f"{tool} cannot be used on {target} (no world interaction configured)", None
+    if inter.skill:
+        from knowledge import cannot_yet
+
+        why = cannot_yet(world, actor, inter.skill)
+        if why:
+            return False, why, inter
     target_loc = target_location(world, target) or ""
     ctx = make_ctx(actor=actor, tool=tool, target=target, target_loc=target_loc)
     ok, reason = check_all(world, inter.preconditions, ctx)

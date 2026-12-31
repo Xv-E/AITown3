@@ -1,0 +1,841 @@
+{
+  "id": "riverbend_skills",
+  "packs": [
+    "base",
+    "rpg",
+    "skills"
+  ],
+  "survival": true,
+  "title": "Riverbend (skills)",
+  "premise": "The same five settlers and the same plan board as Riverbend, but nobody can do everything: hauling logs, quarrying stone, harvesting wheat, sawing planks, cooking and baking each have to be learned. Everyone starts out knowing one or two of them and owns the book that teaches it. Nobody has a trade; they buy, ask, or learn.",
+  "locations": [
+    {
+      "name": "Village",
+      "description": "Flat ground by a stream, staked out for the new village. Everything gets built here.",
+      "tags": "hub,home,build,social",
+      "map": [
+        0,
+        0
+      ],
+      "grid": [
+        24,
+        13
+      ]
+    },
+    {
+      "name": "Forest",
+      "description": "Dense pine forest west of the village. Fallen and felled logs lie everywhere.",
+      "tags": "work,wild",
+      "map": [
+        -3,
+        1
+      ],
+      "grid": [
+        16,
+        10
+      ]
+    },
+    {
+      "name": "Quarry",
+      "description": "A rocky outcrop in the hills, where stone can be split and carried away.",
+      "tags": "work,wild",
+      "map": [
+        3,
+        2
+      ],
+      "grid": [
+        16,
+        10
+      ]
+    },
+    {
+      "name": "Field",
+      "description": "A small wheat field south of the village, planted in spring.",
+      "tags": "work,food",
+      "map": [
+        2,
+        -2
+      ],
+      "grid": [
+        18,
+        10
+      ]
+    }
+  ],
+  "adjacencies": [
+    {
+      "a": "Village",
+      "b": "Forest"
+    },
+    {
+      "a": "Village",
+      "b": "Quarry"
+    },
+    {
+      "a": "Village",
+      "b": "Field"
+    },
+    {
+      "a": "Quarry",
+      "b": "Field"
+    }
+  ],
+  "persons": [
+    {
+      "name": "Traveler",
+      "located_at": "Village",
+      "role": "player",
+      "personality": "curious, helpful",
+      "background": "A wanderer who came upon the settlement.",
+      "goal": "Help the settlement grow",
+      "mood": "curious",
+      "hp": 100,
+      "coins": 15,
+      "speech_style": "friendly"
+    },
+    {
+      "name": "Oren",
+      "located_at": "Village",
+      "hp": 100,
+      "coins": 15,
+      "mood": "calm",
+      "personality": "patient, methodical, stubborn about doing things twice",
+      "background": "Led the settlers here and keeps the plan board.",
+      "goal": "Turn the camp into a real village",
+      "speech_style": "slow and warm",
+      "routine": [
+        {
+          "start": 6,
+          "end": 8,
+          "location": "Village",
+          "activity": "wake up and have breakfast"
+        },
+        {
+          "start": 8,
+          "end": 18,
+          "location": "Village",
+          "activity": "work on the village"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Village",
+          "activity": "supper by the fire",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ],
+      "props": {
+        "known_actions": [
+          "saw_planks"
+        ]
+      }
+    },
+    {
+      "name": "Kai",
+      "located_at": "Village",
+      "hp": 100,
+      "coins": 15,
+      "mood": "calm",
+      "personality": "energetic, strong, a little impatient",
+      "background": "Came along for the road and stayed for the company.",
+      "goal": "Carry more than anyone",
+      "speech_style": "quick, joking",
+      "routine": [
+        {
+          "start": 6,
+          "end": 8,
+          "location": "Village",
+          "activity": "wake up and have breakfast"
+        },
+        {
+          "start": 8,
+          "end": 18,
+          "location": "Village",
+          "activity": "work on the village"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Village",
+          "activity": "supper by the fire",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ],
+      "props": {
+        "known_actions": [
+          "gather_haul_deadwood"
+        ]
+      }
+    },
+    {
+      "name": "Lia",
+      "located_at": "Village",
+      "hp": 100,
+      "coins": 15,
+      "mood": "calm",
+      "personality": "warm, practical, worries about food",
+      "background": "Joined the settlers after a hard winter.",
+      "goal": "Make sure nobody goes hungry",
+      "speech_style": "gentle, plain",
+      "routine": [
+        {
+          "start": 6,
+          "end": 8,
+          "location": "Village",
+          "activity": "wake up and have breakfast"
+        },
+        {
+          "start": 8,
+          "end": 18,
+          "location": "Village",
+          "activity": "work on the village"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Village",
+          "activity": "supper by the fire",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ],
+      "props": {
+        "known_actions": [
+          "gather_harvest_wheat"
+        ]
+      }
+    },
+    {
+      "name": "Tove",
+      "located_at": "Village",
+      "hp": 100,
+      "coins": 15,
+      "mood": "calm",
+      "personality": "quiet, stubborn, focused",
+      "background": "Came from the old mining country and says little about it.",
+      "goal": "See the first stone house stand",
+      "speech_style": "few words",
+      "routine": [
+        {
+          "start": 6,
+          "end": 8,
+          "location": "Village",
+          "activity": "wake up and have breakfast"
+        },
+        {
+          "start": 8,
+          "end": 18,
+          "location": "Village",
+          "activity": "work on the village"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Village",
+          "activity": "supper by the fire",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ],
+      "props": {
+        "known_actions": [
+          "gather_collect_stone"
+        ]
+      }
+    },
+    {
+      "name": "Mira",
+      "located_at": "Village",
+      "hp": 100,
+      "coins": 15,
+      "mood": "calm",
+      "personality": "friendly, quick with numbers",
+      "background": "Has lived in more towns than the others put together.",
+      "goal": "See to it that nobody eats alone",
+      "speech_style": "brisk and cheerful",
+      "routine": [
+        {
+          "start": 6,
+          "end": 8,
+          "location": "Village",
+          "activity": "wake up and have breakfast"
+        },
+        {
+          "start": 8,
+          "end": 18,
+          "location": "Village",
+          "activity": "work on the village"
+        },
+        {
+          "start": 18,
+          "end": 21,
+          "location": "Village",
+          "activity": "supper by the fire",
+          "social": true
+        },
+        {
+          "start": 21,
+          "end": 6,
+          "location": "Village",
+          "activity": "sleep",
+          "action": "sleep"
+        }
+      ],
+      "props": {
+        "known_actions": [
+          "cook_meals",
+          "bake_bread"
+        ]
+      }
+    }
+  ],
+  "items": [
+    {
+      "name": "VillagePlan",
+      "archetype": "village_plan",
+      "located_at": "Village",
+      "pos": [
+        11,
+        1
+      ]
+    },
+    {
+      "name": "Tents",
+      "archetype": "tents",
+      "located_at": "Village",
+      "pos": [
+        2,
+        9
+      ]
+    },
+    {
+      "name": "Campfire",
+      "archetype": "campfire",
+      "located_at": "Village",
+      "pos": [
+        6,
+        9
+      ]
+    },
+    {
+      "name": "Well",
+      "archetype": "water_tap",
+      "located_at": "Village",
+      "pos": [
+        8,
+        11
+      ]
+    },
+    {
+      "name": "Stove",
+      "archetype": "stove",
+      "located_at": "Village",
+      "pos": [
+        5,
+        11
+      ]
+    },
+    {
+      "name": "Woodlot",
+      "value": 0,
+      "located_at": "Forest",
+      "item_kind": "woodlot",
+      "portable": false,
+      "footprint": [
+        3,
+        2
+      ],
+      "pos": [
+        6,
+        4
+      ],
+      "description": "Storm-felled trees. Logs can be hauled out.",
+      "script": {
+        "lore": "Fallen trees. Haul logs out; storms bring more down.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "Deadfall",
+      "value": 0,
+      "located_at": "Forest",
+      "item_kind": "deadwood",
+      "portable": false,
+      "footprint": [
+        2,
+        2
+      ],
+      "pos": [
+        11,
+        5
+      ],
+      "description": "Dry branches under the pines, good for burning.",
+      "script": {
+        "lore": "Gather dry sticks here; more fall every day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 6
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.03,
+            "max": 6
+          }
+        ]
+      }
+    },
+    {
+      "name": "StoneFace",
+      "value": 0,
+      "located_at": "Quarry",
+      "item_kind": "rock",
+      "portable": false,
+      "footprint": [
+        4,
+        2
+      ],
+      "pos": [
+        6,
+        2
+      ],
+      "description": "A cliff of good building stone. Loose blocks can be gathered.",
+      "script": {
+        "lore": "Gather building stone here; it cracks off slowly.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 6
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.015,
+            "max": 6
+          }
+        ]
+      }
+    },
+    {
+      "name": "VegetableRows",
+      "value": 0,
+      "located_at": "Field",
+      "item_kind": "vegetable_patch",
+      "portable": false,
+      "footprint": [
+        4,
+        2
+      ],
+      "pos": [
+        2,
+        6
+      ],
+      "description": "Rows of cabbages and carrots.",
+      "script": {
+        "lore": "Pick vegetables here; they grow back over a day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 10
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.04,
+            "max": 10
+          }
+        ]
+      }
+    },
+    {
+      "name": "WheatRows",
+      "value": 0,
+      "located_at": "Field",
+      "item_kind": "wheat_field",
+      "portable": false,
+      "footprint": [
+        6,
+        3
+      ],
+      "pos": [
+        6,
+        3
+      ],
+      "description": "Rows of ripening wheat ready to harvest.",
+      "script": {
+        "lore": "Harvest wheat here; it grows back over a day.",
+        "state_props": [
+          "stock"
+        ],
+        "initial_state": {
+          "stock": 4
+        },
+        "on_tick": [
+          {
+            "op": "add_prop",
+            "prop": "stock",
+            "delta_per_sec": 0.01,
+            "max": 4
+          }
+        ]
+      }
+    },
+    {
+      "name": "LoggingBook",
+      "archetype": "logging_book",
+      "held_by": "Kai"
+    },
+    {
+      "name": "QuarryBook",
+      "archetype": "quarry_book",
+      "held_by": "Tove"
+    },
+    {
+      "name": "HarvestBook",
+      "archetype": "harvest_book",
+      "held_by": "Lia"
+    },
+    {
+      "name": "SawingBook",
+      "archetype": "sawing_book",
+      "held_by": "Oren"
+    },
+    {
+      "name": "Cookbook",
+      "archetype": "cookbook",
+      "held_by": "Mira"
+    },
+    {
+      "name": "BakingBook",
+      "archetype": "baking_book",
+      "held_by": "Mira"
+    }
+  ],
+  "quests": [],
+  "facts": [
+    {
+      "name": "BuildOrder",
+      "text": "Oren's plan board: first a Workshop (logs and stone), then a Bakery (planks and stone), then a Village Hall (planks and bread for the feast).",
+      "known_by": [
+        "Oren",
+        "Kai",
+        "Lia",
+        "Tove",
+        "Mira",
+        "Traveler"
+      ]
+    },
+    {
+      "name": "Materials",
+      "text": "Logs come from the Forest, stone from the Quarry, wheat from the Field. The Workshop turns logs into planks; the Bakery turns wheat into bread.",
+      "known_by": [
+        "Oren",
+        "Kai",
+        "Lia",
+        "Tove",
+        "Mira",
+        "Traveler"
+      ]
+    },
+    {
+      "name": "OrenHands",
+      "depth": 1,
+      "text": "Oren learned joinery on river barges, not in a workshop.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenOwl",
+      "depth": 1,
+      "text": "An owl nests right above Oren's tent and keeps him up.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenBrother",
+      "depth": 2,
+      "text": "Oren built his last village with his brother, and they no longer write to each other.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenEyes",
+      "depth": 2,
+      "text": "Oren's eyes are getting worse, and he measures everything twice now.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenRoof",
+      "depth": 3,
+      "text": "A roof Oren built fell in years ago, and a man was hurt. He never told the settlers.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "KaiRace",
+      "depth": 1,
+      "text": "Kai once won a footrace carrying a sack on each shoulder.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiFox",
+      "depth": 1,
+      "text": "Kai keeps seeing the same white fox at dawn.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiSea",
+      "depth": 2,
+      "text": "Kai wants to see the ocean before turning thirty.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiLetters",
+      "depth": 2,
+      "text": "Kai cannot read well and guesses at the plan board.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiRanAway",
+      "depth": 3,
+      "text": "Kai ran away from an apprenticeship and still owes the master money.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "LiaSong",
+      "depth": 1,
+      "text": "Lia sings to the seedlings and swears it helps.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaRain",
+      "depth": 1,
+      "text": "Lia can tell a day ahead when it is going to rain.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaHunger",
+      "depth": 2,
+      "text": "Lia went hungry for a whole winter as a child.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaSister",
+      "depth": 2,
+      "text": "Lia has a sister in the city who keeps asking her to come back.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaLeaving",
+      "depth": 3,
+      "text": "Lia has promised herself to leave if a second harvest fails.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "ToveEcho",
+      "depth": 1,
+      "text": "Tove found a spot in the hills where every word comes back three times.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveCarving",
+      "depth": 1,
+      "text": "Tove carves small animals in the evenings.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveCough",
+      "depth": 2,
+      "text": "Tove has had a cough since the old mines and hides it.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveHouse",
+      "depth": 2,
+      "text": "Tove wants the first house because there has never been one to call home.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveBrokenSeal",
+      "depth": 3,
+      "text": "Tove broke a seal in the old mines, and people were blamed for it who had done nothing.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "MiraCoins",
+      "depth": 1,
+      "text": "Mira collects foreign coins and knows a story for each.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraDice",
+      "depth": 1,
+      "text": "Mira has never lost a game of dice to a traveller.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraBooks",
+      "depth": 2,
+      "text": "Mira's books have not balanced for a week, and she cannot find out why.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraMarriage",
+      "depth": 2,
+      "text": "Mira was engaged once and called it off the night before.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraDebt",
+      "depth": 3,
+      "text": "Mira set up the store with borrowed money, and the lender wants it back by autumn.",
+      "known_by": [
+        "Mira"
+      ]
+    }
+  ],
+  "rumors": [],
+  "social": [
+    {
+      "a": "Oren",
+      "rel": "KNOWS",
+      "b": "Kai"
+    },
+    {
+      "a": "Oren",
+      "rel": "KNOWS",
+      "b": "Lia"
+    },
+    {
+      "a": "Oren",
+      "rel": "KNOWS",
+      "b": "Tove"
+    },
+    {
+      "a": "Oren",
+      "rel": "KNOWS",
+      "b": "Mira"
+    },
+    {
+      "a": "Kai",
+      "rel": "KNOWS",
+      "b": "Lia"
+    },
+    {
+      "a": "Kai",
+      "rel": "KNOWS",
+      "b": "Tove"
+    },
+    {
+      "a": "Kai",
+      "rel": "KNOWS",
+      "b": "Mira"
+    },
+    {
+      "a": "Lia",
+      "rel": "KNOWS",
+      "b": "Tove"
+    },
+    {
+      "a": "Lia",
+      "rel": "KNOWS",
+      "b": "Mira"
+    },
+    {
+      "a": "Tove",
+      "rel": "KNOWS",
+      "b": "Mira"
+    }
+  ],
+  "factions": []
+}

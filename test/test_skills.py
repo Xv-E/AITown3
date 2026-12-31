@@ -1,0 +1,82 @@
+"""技能书（content/skills、worlds/riverbend_skills.json）：活要学过才做得了，开局会的写在人身上，别的读书学。"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+SKILLS = {"gather_haul_deadwood": "Kai", "gather_collect_stone": "Tove", "gather_harvest_wheat": "Lia",
+          "saw_planks": "Oren", "cook_meals": "Mira", "bake_bread": "Mira"}
+
+
+@pytest.fixture
+def village(world):
+    from director import build_from_blueprint, load_world
+
+    build_from_blueprint(world, load_world("riverbend_skills"), clear=True)
+    return world
+
+
+def _have(world, who, item, archetype):
+    from content import get_content
+
+    a = get_content().archetype(archetype)
+    world.run_query("MATCH (p:Person {name: $p}) CREATE (p)-[:HAS_ITEM]->(i:Item {name: $i, archetype: $a, item_kind: $k, "
+                    "portable: true, effects_on: $e}) CREATE (p)-[:OWNS]->(i)",
+                    p=who, i=item, a=archetype, k=a["item_kind"], e=json.dumps(a.get("effects_on") or []))
+
+
+def _plan(world, who, thing):
+    from goal_planner import plan_for_goal
+
+    return plan_for_goal(world, who, {"goal": "Achieve", "conditions": [
+        {"op": "has_item", "person": who, "item": f"kind:{thing}", "count": 1}]})
+
+
+def test_everyone_has_what_the_world_says_and_no_trade(village):
+    from content import get_content
+    from knowledge import learnable_actions, unknown_actions
+
+    assert learnable_actions() == set(SKILLS) and not [e for e in get_content().errors if "teaches" in e]
+    for r in village.run_query("MATCH (p:Person) WHERE NOT coalesce(p.is_player, false) RETURN properties(p) AS p"):
+        p = r["p"]
+        assert set(SKILLS) - unknown_actions(p) == {s for s, who in SKILLS.items() if who == p["name"]}, p["name"]
+        assert not p.get("work") and not p.get("trader")
+
+
+@pytest.mark.parametrize("who, able", [("Mira", True), ("Kai", False)])
+def test_using_a_thing_on_a_fixture_can_be_a_skill_too(village, who, able):
+    from registry import get_registry
+
+    _have(village, who, "Cabbage", "vegetable")
+    ok, why = get_registry().execute(village, "use_on", c=who, i="Cabbage", target="Stove", **{"from": "Village", "to": "Village"})
+    assert ok is able, why
+    if not able:
+        assert "hasn't learned how to cook meals" in why
+    got = _plan(village, who, "meal")
+    assert not able or got.success
+
+
+def test_reading_the_book_is_learning_it(village):
+    from graph_ops import learn_from
+    from registry import get_registry
+
+    w = village
+    _have(w, "Kai", "Cabbage", "vegetable")
+    _have(w, "Kai", "Carrot", "vegetable")
+    before = _plan(w, "Kai", "meal")
+    assert not any(s[0] == "use_on" for s in before.plan or []), "he does not know how"
+    assert learn_from(w, "Kai", "Cookbook")["actions"] == ["cook_meals"]
+    after = _plan(w, "Kai", "meal")
+    assert after.success and [s[0] for s in after.plan] == ["use_on"], after
+    ok, why = get_registry().execute(w, "use_on", c="Kai", i="Carrot", target="Stove", **{"from": "Village", "to": "Village"})
+    assert ok, why
+
+
+def test_the_other_worlds_are_as_they_were(world):
+    from director import build_from_blueprint, load_world
+    from knowledge import learnable_actions
+
+    build_from_blueprint(world, load_world("riverbend"), clear=True)
+    assert not learnable_actions()

@@ -7,7 +7,7 @@
   "description": "A sheaf of wheat. An oven bakes it into bread.",
   "effects_on": [
     {
-      "target": "kind:oven",
+      "target": "kind:oven", "skill": "bake_bread",
       "consume": true,
       "ops": [
         { "op": "spawn_item", "archetype": "loaf", "held_by": "@actor" }
