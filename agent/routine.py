@@ -426,6 +426,67 @@ def cn_numbers(s: str) -> str:
                   r"(?=\s*(?:点|时|分|天|日|个?半?小时|个?半?钟头))", num, s)
 
 
+_EN_HOURS = {w: i for i, w in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+_EN_TEENS = {w: i for i, w in enumerate(
+    "ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), 10)}
+_EN_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
+
+
+def en_clock(s: str) -> str:
+    """英文单词写的钟点换成数字（s 是小写的）：「seven thirty」「half past seven」→「7点30分」，「at eight」→「at 8」。
+    写成「7点30分」而不是「7:30」：上午还是下午要看上下文，带冒号的 03:30 是凌晨。
+    「two bowls」「bring me one tomorrow」「at one point」不是钟点，不换。"""
+    import re
+
+    hour = "(" + "|".join(_EN_HOURS) + ")"
+    ones = "|".join(list(_EN_HOURS)[:9])
+    mins = rf"((?:{'|'.join(_EN_TENS)})(?:[\s-]+(?:{ones}))?|{'|'.join(_EN_TEENS)}|(?:oh|o)[\s-]+(?:{ones}))"
+    ap = r"(?:\s*(am|pm|a\.m\.|p\.m\.)(?!\w))?"
+    begin = r"(?<![\w-])"
+
+    def h_of(w: str) -> int:
+        return _EN_HOURS.get(w) or int(w)
+
+    def m_of(w: str) -> int:
+        return sum(_EN_TENS.get(x) or _EN_TEENS.get(x) or _EN_HOURS.get(x, 0) for x in re.split(r"[\s-]+", w))
+
+    def clock(h: int, m: int, half: Optional[str]) -> str:
+        return f"{h}:{m:02d}{half.replace('.', '')}" if half else f"{h}点{m}分"
+
+    def past(x: Any) -> str:  # half past seven / a quarter to eight / twenty past 7
+        m = {"half": 30, "quarter": 15}.get(x.group(1)) or m_of(x.group(1))
+        h = h_of(x.group(3))
+        if not 1 <= h <= 12:
+            return x.group(0)
+        if x.group(2) in ("to", "til", "till"):
+            h, m = (h - 1) or 12, 60 - m
+        return clock(h, m, x.group(4))
+
+    s = s.replace("’", "'")
+    any_hour = rf"({'|'.join(_EN_HOURS)}|\d{{1,2}}(?![\d:]))"
+    s = re.sub(rf"{begin}(?<!from )(?<!between )(?:a\s+)?(half|quarter|twenty[\s-]+five|twenty|ten|five)(?:\s+minutes)?\s+"
+               rf"(past|to|till?)\s+{any_hour}(?![\w-]){ap}",
+               lambda x: x.group(0) if x.group(1) == "half" and x.group(2) != "past" else past(x), s)
+    s = re.sub(rf"{begin}{hour}[\s-]+{mins}(?![\w-])(?!\s+(?:cash|notes?|coins?|hours?|minutes?|days?)\b){ap}",
+               lambda x: clock(h_of(x.group(1)), m_of(x.group(2)), x.group(3)), s)
+    # 整点：单独一个词、跟着 o'clock / am，或者在 at / by 这些词后面而且后面不是一样东西（「at one point」）
+    day = r"(?:tonight|tomorrow|today|(?:in\s+the|this)\s+(?:morning|afternoon|evening)|at\s+night)\b"
+    end = rf"(?=\s*(?:$|[,.;!?，。；！？-]|{day}|on\s+day\b|(?:sharp|then|please|and|or|to|until|till|at\s+the\s+latest)\b))"
+    s = re.sub(rf"{begin}{hour}(?=\s*(?:o'?clock\b|(?:am|pm)\b|[ap]\.m\.))", lambda x: str(h_of(x.group(1))), s)
+    s = re.sub(rf"\b(between|from)\s+{hour}\s+(and|to|until|till)\s+{hour}{end}",
+               lambda x: f"{x.group(1)} {h_of(x.group(2))} {x.group(3)} {h_of(x.group(4))}", s)
+    s = re.sub(rf"\b(?<!one )(at|by|before|after|until|till|than)\s+{hour}{end}",
+               lambda x: f"{x.group(1)} {h_of(x.group(2))}", s)
+    return re.sub(rf"(^\s*|[,.;!?]\s*){hour}(?=\s*$|\s+{day})", lambda x: x.group(1) + str(h_of(x.group(2))), s) \
+        if re.fullmatch(rf"\s*{hour}\s*", s) or re.search(day, s) else s
+
+
+def clock_digits(s: str) -> str:
+    """话里用字写的钟点都换成数字，中文英文都认（s 是小写的）。"""
+    return en_clock(cn_numbers(s))
+
+
 def _span_from_now(s: str) -> Optional[float]:
     """「in 2 hours」「两个半小时后」「半小时后」「20分钟后」→ 几小时；不是这种说法返回 None。"""
     import re
@@ -455,6 +516,7 @@ class Said(NamedTuple):
     part: str = ""                 # 哪个时段（_WORDS）
     typical: Optional[float] = None  # 只说时段时当作几点
     ahead: Optional[float] = None  # 从现在起几小时后
+    vague: bool = False            # 钟点没说上午还是下午（「七点半」；「07:30」是说清了的）
 
 
 def read_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) -> Optional[Said]:
@@ -464,7 +526,7 @@ def read_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) 
     s = str(text or "").strip().lower()
     if not s or repeats(s):
         return None
-    s = cn_numbers(s)
+    s = clock_digits(s)
     ahead = _span_from_now(s)
     if ahead is not None:
         return Said(ahead=ahead)
@@ -483,6 +545,7 @@ def read_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) 
     rest = re.sub(r"\bday\s*\d+\b|第\s*\d+\s*[天日]", " ", s)
     part, typical = next(((p, h) for word, p, h in _WORDS if re.search(word, rest)), ("", None))
     hour: Optional[float] = None
+    vague = False
     # re.A：汉字不算 \w，「下午3点」的 3 前面才有词边界
     clock = r"(\d{1,2})(?:[:：](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|o'?clock|[点时](?:\s*(半|\d{1,2}(?=\s*分)))?)?"
     # 哪个数是钟点：带 : / am / 点的；「at 8」；「8 tonight」「9 tomorrow」；整句就一个数。「2 stews at 8」里的 2 不是
@@ -504,6 +567,7 @@ def read_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) 
             h = next((x for x in (h, (h + 12) % 24) if in_span(x, span)), h)
         elif not part and ap not in ("am", "pm") and not m.group(2) and 1 <= h < 6 <= hour_now:
             h += 12  # 光说「3 点」「at 5」是下午；要后半夜的会说「凌晨」「am」「03:00」（现在就是后半夜的除外）
+        vague = not part and not ap.startswith(("am", "pm")) and not m.group(2) and 1 <= h < 12
         if 0 <= h <= 24 and 0 <= mins < 60:
             hour = (h % 24) + mins / 60.0
             # 「今晚12点」「明晚1点」：那天夜里过了午夜，算到第二天凌晨（现在就是凌晨时，「今晚1点」是眼下这一夜）
@@ -511,12 +575,13 @@ def read_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) 
                 hour += 24.0
     if hour is None and day is None and not part:
         return None
-    return Said(day, hour, part, typical)
+    return Said(day, hour, part, typical, vague=vague)
 
 
 def parse_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS) -> Optional[float]:
     """嘴上说的时间 → 模拟时间：「day 3 14:00」「Day 3 at 2pm」「14:00」「3pm」「tomorrow morning」「tonight」
-    「in 2 hours」「noon」「明天下午3点」「今晚八点半」「两小时后」。没说哪天：今天还没到那个钟点就是今天，过了就是明天。
+    「in 2 hours」「noon」「明天下午3点」「今晚八点半」「两小时后」。没说哪天：今天还没到那个钟点就是今天，过了就是明天
+    （没说上午下午的「七点半」，早上的过了先看今晚的）。
     说了时段又说钟点的，钟点按时段认（「下午3点」是 15 点）；光说「3点」是下午。认不得返回 None；「每天早上」不是一个时刻，也是 None。"""
     if isinstance(text, (int, float)) and text:
         return float(text)
@@ -531,6 +596,8 @@ def parse_when(text: Any, now: float, *, day_length: float = DAY_LENGTH_SECONDS)
         hour = 9.0 if got.day != today else hour_of_day(now, day_length=day_length)
     if got.day is None:
         t = sim_time_of(today, hour, day_length=day_length)
+        if t <= float(now) < t + day_length / 2.0 and got.vague and hour < 12:  # 上午 10 点说「七点半见」：是今晚，不是明早
+            t += day_length / 2.0
         return t if t > float(now) else t + day_length
     return sim_time_of(got.day, hour, day_length=day_length)
 

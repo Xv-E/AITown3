@@ -2819,8 +2819,9 @@ def _keep_agreements(world, memory, dialogue: Dict[str, Any], speaker_a: str, sp
     talk = {**dialogue, "_history": history or []}
     found: List[List[Dict[str, Any]]] = []
 
-    def settled(terms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:  # 时间、见面的地方照说过的话改正
-        return agreements.right_times(world, agreements.right_places(world, terms, talk, (speaker_a, speaker_b)), talk)
+    def settled(terms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:  # 时间、见面的地方照说过的话改正；还价的先不记
+        terms = agreements.right_places(world, terms, talk, (speaker_a, speaker_b))
+        return agreements.without_counter_offers(world, agreements.right_times(world, terms, talk), talk)
 
     own = reply_terms(world, dialogue, speaker_a, speaker_b)
     serving = _serves(world, speaker_b, speaker_a)

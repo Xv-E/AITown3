@@ -119,6 +119,8 @@ Several deeds asked for one after another are separate terms with growing steps,
 A deed or a hand-over set for some time ("meet me at the market tomorrow at 9", "bring me bread before dark",
 "come by after work") keeps it in "at": copy their own words for the time ("tomorrow at 9", "after work").
 Never work out a day number or a date yourself. Put it on every term it was said for.
+Another time proposed instead is not agreed until the other one says yes to it: "8 tonight?" - "I can't at 8.
+How about half past seven?" = nothing agreed yet.
 Only steps that were actually said. For "meet", "what" is the place, never a person. Names of things and places are in English.
 Return ONLY JSON: {{"deals": [{{"terms": [...]}}]}}  ({{"deals": []}} if nothing was agreed)
 JSON:"""
@@ -259,9 +261,68 @@ def right_times(world: Any, terms: List[Dict[str, Any]], talk: Dict[str, Any]) -
             if x and x.day is not None and (same_hour(x.hour, got) if got.hour is not None else
                                             bool(got.part) and x.hour is None and x.part == got.part):
                 return p
+        # 「七点半」转述成了「7:30」：话里没说上午下午，就不是早上 7 点半；接着前面在谈的「今晚八点」「明晚八点」说的
+        same = [p for p in pieces if (x := read_when(p, now)) and x.vague and got.hour is not None and same_hour(x.hour, got)]
+        if got.hour is not None and (got.vague or same):
+            about = next((x for x in (read_when(p, now) for p in pieces) if x and x.day is not None), None)
+            near = (about.hour if about.hour is not None else about.typical) if about else None
+            if near is not None:
+                h = min((got.hour + n for n in (0, 12, 24)), key=lambda v: abs(v - near))
+                if abs(h - near) <= 4:
+                    mins = round(h * 60)
+                    return f"day {about.day + mins // 1440} {mins // 60 % 24:02d}:{mins % 60:02d}"
+            if same:
+                return min(same, key=len)
         return _DAY_NUMBER.sub(" ", cn_numbers(at.lower())).strip() or at if guessed else at
 
     return [_with_at(t, right(_at_of(t))) if _at_of(t) else t for t in terms]
+
+
+_PIECES = re.compile(r"[,，。;；!！?？]|\.\s|或者?|还是|\bor\b", re.I)
+
+
+def without_counter_offers(world: Any, terms: List[Dict[str, Any]], talk: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """还价还不是约定：「今晚八点留碗菜？」「八点不行，要不七点半？」——最后说话的人提了另一个时间，跟对方刚说的
+    对不上，对方还没回话：那几条先不记（没有别的约了时间的，整笔都不记）。对方没提过时间的不算还价；
+    「明天上午」「行，八点左右」是往细里说，也不算。"""
+    import when
+    from combat import now as world_now
+
+    lines = [(str(ln.get("speaker") or ""), str(ln.get("text") or ""))
+             for ln in list(talk.get("_history") or []) + list(talk.get("lines") or []) if isinstance(ln, dict)]
+    if not lines or not any(_at_of(t) for t in terms):
+        return terms
+    last = lines[-1][0]
+    cut = next((i for i in range(len(lines) - 1, -1, -1) if lines[i][0] != last), -1)
+    if cut < 0:
+        return terms
+    asker = lines[cut][0]
+    start = cut
+    while start > 0 and lines[start - 1][0] == asker:
+        start -= 1
+    now, slack = world_now(world), 0.25 * when.HOUR  # 差一刻钟以内算同一个时间
+
+    def named(said: List[Tuple[str, str]], other: str) -> List[Any]:
+        got = [when.window(when.book(world, p, now, by=other, to=who))
+               for who, text in said for p in [text, *_PIECES.split(text)] if p.strip()]
+        return [w for w in got if w]
+
+    def fits(win: Any, spans: List[Any]) -> bool:
+        return any(win[0] <= w[1] + slack and w[0] <= win[1] + slack for w in spans)
+
+    asked = named(lines[start:cut + 1], last)
+    if not asked:
+        return terms
+    answered = named(lines[cut + 1:], asker)
+
+    def is_open(t: Dict[str, Any]) -> bool:
+        win = when.window(when.book(world, _at_of(t), now, by=t["by"], to=t["for"])) if _at_of(t) else None
+        return bool(win) and not fits(win, asked) and fits(win, answered)
+
+    left = [t for t in terms if not is_open(t)]
+    if len(left) == len(terms):
+        return terms
+    return left if any(_at_of(t) for t in left) else []
 
 
 def right_places(world: Any, terms: List[Dict[str, Any]], talk: Dict[str, Any], people: Tuple[str, ...]) -> List[Dict[str, Any]]:
