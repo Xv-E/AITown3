@@ -43,24 +43,39 @@ const(help_rate, 2).   % 请人帮忙没谈价钱：每个条件几张
 :- dynamic own_duty/2.
 :- discontiguous own_duty/2.
 
-% ---- 白帮忙：free_help(H, C, Known, Why)。Known 是引擎收集的事实（agent/free_help.py）：
-%   sale（本来就在卖的货）、broke（C 付不起）、urgent（C 快倒下了、要的能救急）、gain（对 H 自己的事也有用）、
-%   takes(秒)、price(值几张)。前面的理由先算；在卖的货只有救急才白给；有过节的只有分内、一家人、赔不是的才帮
-const(trifle_time, 6.25).   % 举手之劳：半个游戏小时里办得完
-const(trifle_price, 2).     % 而且东西最多值这么多
+% ---- 不要钱：free_help(H, C, Known, Why)。Known 是引擎收集的事实（agent/free_help.py）：
+%   sale（本来就在卖的货）、gain（对 H 自己的事也有用）。只有分内的事，和对他自己也有好处的（有过节的不算）
+free_help(H, C, F, duty) :- \+ memberchk(sale, F), own_duty(H, C).
+free_help(H, C, F, gain) :- \+ memberchk(sale, F), memberchk(gain, F), \+ grudge(H, C).
+
+% ---- 看关系减免：discount(H, C, D)，H 给 C 减百分之 D。只看真发生过的事（关系档案），没有好感分 ----
+%   一家人                                     family_off
+%   老交情：跟他做过买卖、送过他东西、答应他的办到了   每一次（按近来的分量）custom_off，最多 custom_max
+%   他拿过她要用的东西、还没补上                    amends_off
+% 几样加起来最多 discount_max（一半：再低，转手半价卖给商人就能白赚）；有过节的一分不减
+const(family_off, 40).
+const(custom_off, 5).
+const(custom_max, 25).
+const(amends_off, 25).
+const(discount_max, 50).
 const(amends_min, 0.2).     % 拿了她要用的东西，还剩这么多没补上（took_needed）
 const(grudge_min, 0.3).     % 打过、偷过他的，近来的分量还有这么多就算有过节
 
-free_help(H, C, F, duty) :- \+ memberchk(sale, F), own_duty(H, C).
-free_help(H, C, F, kin) :- \+ memberchk(sale, F), in_group(H, G), has(G, kin), in_group(C, G).
-free_help(H, C, F, amends) :-
-    \+ memberchk(sale, F), heat(H, C, took_needed, by_me, X), const(amends_min, M), X >= M.
-free_help(H, C, F, rescue) :- memberchk(urgent, F), memberchk(broke, F), \+ grudge(H, C).
-free_help(H, C, F, gain) :- \+ memberchk(sale, F), memberchk(gain, F), \+ grudge(H, C).
-free_help(H, C, F, trifle) :-
-    \+ memberchk(sale, F), memberchk(takes(T), F), memberchk(price(P), F), trifle(T, P), \+ grudge(H, C).
+:- dynamic no_discount/0.   % 引擎问「不减免是多少」时给（agent/talk_tags.py 的 _off）
+discount(_, _, 0) :- no_discount, !.
+discount(H, C, 0) :- grudge(H, C), !.
+discount(H, C, D) :-
+    findall(X, off(H, C, X), Xs), sum_list(Xs, D0), const(discount_max, M), D is min(M, integer(D0)).
 
-trifle(T, P) :- const(trifle_time, T0), const(trifle_price, P0), T =< T0, P =< P0.
+off(H, C, X) :- once(( in_group(H, G), has(G, kin), in_group(C, G) )), const(family_off, X).
+off(H, C, X) :-
+    findall(W, ( member(K-R, [trade-with, gift-to_me, delivered-to_me, kept_word-to_me]), heat(H, C, K, R, W) ), Ws),
+    sum_list(Ws, W), const(custom_off, U), const(custom_max, M), X is min(M, U * W).
+off(H, C, X) :- heat(H, C, took_needed, by_me, W), const(amends_min, M), W >= M, const(amends_off, X).
+
+% 减完四舍五入，要钱的至少一张
+off_price(H, C, P0, P) :- P0 > 0, !, discount(H, C, D), P is max(1, round(P0 * (100 - D) / 100)).
+off_price(_, _, P, P).
 
 grudge(H, C) :- member(K, [assault, theft]), heat(H, C, K, to_me, X), const(grudge_min, M), X >= M, !.
 grudge(H, C) :- hostile(H, C, _), !.
@@ -114,10 +129,10 @@ after(_, _{op: withdraw_offer, seller: S, kind: K, why: "sold out"}) :-
 % ---- 买 ----
 deal_ok(C, S, G, P, L) :-
     one_want(G, C, kind(K), N), S \== C, offering(S, K), living(S), kind_goods(S, K, I),
-    trade_price(I, P1), P is P1 * N, goods_at(S, I, L).
+    trade_price(I, P1), P0 is P1 * N, off_price(S, C, P0, P), goods_at(S, I, L).
 deal_ok(C, S, G, P, L) :-
     one_want(G, C, item(I), 1), S \== C, \+ relies(S, I), goods(S, I), on_sale(S, I), living(S),
-    trade_price(I, P), P >= 1, goods_at(S, I, L).
+    trade_price(I, P0), P0 >= 1, off_price(S, C, P0, P), goods_at(S, I, L).
 
 % ---- 卖给商人：她让"商人手上有那一件"成立，商人付半价 ----
 deal_ok(B, C, G, P, L) :-
@@ -136,8 +151,8 @@ deal_ok(C, H, G, P, L) :-
     length(G, N), N >= 1,
     (   nonvar(P) -> true
     ;   own_duty(H, C) -> P = 0
-    ;   one_want(G, C, item(I), _), owner(I, H), rel('HAS_ITEM', H, I), own_price(H, I, P0) -> P = P0   % 买他自己的东西
-    ;   const(help_rate, R), P is R * N ).
+    ;   one_want(G, C, item(I), _), owner(I, H), rel('HAS_ITEM', H, I), own_price(H, I, P0) -> off_price(H, C, P0, P)   % 买他自己的东西
+    ;   const(help_rate, R), P0 is R * N, off_price(H, C, P0, P) ).
 
 cannot_contract(C, C, _, "You can't make a deal with yourself").
 cannot_contract(C, H, G, Why) :-

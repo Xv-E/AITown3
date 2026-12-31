@@ -94,27 +94,29 @@ def own_duty(world: Any, helper: str, client: str, *, at: Optional[float] = None
     return bool(ask(world, "yes", f"once(own_duty({atom(helper)}, {atom(client)}))", at=at))
 
 
-def errand_price(world: Any, client: str, helper: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None) -> int:
-    """托没在卖的人去弄一类东西要付多少：跟挂委托板一个价（job_board.fair_reward）；分内的事不收。"""
+def errand_price(world: Any, client: str, helper: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None,
+                 full: bool = False) -> int:
+    """托没在卖的人去弄一类东西要付多少：跟挂委托板一个价（job_board.fair_reward），看关系减免（full：不减免是多少）；分内的事不收。"""
+    import free_help
     import job_board
 
     wants = [(str(c.get("item") or "").removeprefix("kind:"), int(c.get("count") or 1))
              for c in goal if c.get("op") == "has_item"]
     if not wants or own_duty(world, helper, client, at=at):
         return 0
-    return sum(job_board.fair_reward(world, kind) * n for kind, n in wants)
+    price = sum(job_board.fair_reward(world, kind) * n for kind, n in wants)
+    return price if full else free_help.off_price(world, helper, client, price, at=at)
 
 
 def quote(world: Any, client: str, helper: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None,
           sake: str = "") -> int:
     """当面托 helper 办，client 得付多少（规划时算账用，和 talk_tags.decide 报的是同一个价）。"""
     import free_help
-    import money
 
     got = _terms(world, client, helper, goal, at=at)
     price = int(got["price"]) if got is not None else errand_price(world, client, helper, goal, at=at)
-    if price <= 0 or free_help.why(world, helper, client, goal, price=price, sale=free_help.is_sale(world, helper, goal, at=at),
-                                   broke=money.have(world, client) < price, takes=0.0, sake=sake, guess=True, at=at):
+    if price <= 0 or free_help.why(world, helper, client, goal, sale=free_help.is_sale(world, helper, goal, at=at),
+                                   sake=sake, guess=True, at=at):
         return 0
     return price
 

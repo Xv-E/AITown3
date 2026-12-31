@@ -165,6 +165,7 @@ def text_of(m: Dict[str, Any], now: float) -> str:
         cells = [_w("buy" if m.get("buy") else "request"), about, _pair("price", str(m["price"])) if m.get("price") else "", _time(m)]
     elif act == "agree":
         cells = [_w("agree"), _pair("meet", m["meet"]) if m.get("meet") else "", _pair("price", str(m["price"])) if m.get("price") else "",
+                 _pair("discount", f"{m['off']}%") if m.get("off") else "",
                  _pair("no pay", _w(f"free {m['free']}")) if m.get("free") and m["free"] != "duty" else "", _time(m)]
     elif act in ("delay", "allow", "insist"):
         cells = [_w(act), about, *([_pair("waiting for", *(m.get("waiting_on") or [])), _time(m)] if act == "delay" else [])]
@@ -177,7 +178,8 @@ def text_of(m: Dict[str, Any], now: float) -> str:
     elif act == "say":
         cells = [_w("say"), _t(m["topic"])]
     elif act == "offer":
-        cells = [_w("offer"), about, _pair("price", str(m["price"])), _time(m)]
+        cells = [_w("offer"), about, _pair("price", str(m["price"])),
+                 _pair("discount", f"{m['off']}%") if m.get("off") else "", _time(m)]
     elif act == "ask_place":
         cells = [_w("meet where")]
     elif act == "ask_time":

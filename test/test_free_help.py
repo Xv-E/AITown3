@@ -1,11 +1,10 @@
-"""什么情况下白帮忙（agent/free_help.py，规则在 trade.pl 的 free_help/4）：当面托人和委托板同一套。"""
+"""什么情况下不要钱、看关系减多少（agent/free_help.py，规则在 trade.pl 的 free_help/4、discount/3）。"""
 
 from __future__ import annotations
 
 import pytest
 
 import contract_types
-import deals
 import dossier
 import free_help
 import job_board
@@ -40,77 +39,85 @@ def _hit(world):
     dossier.record(world, "Kai", "Lia", "assault", "to_me", amount=1.0, at=NOW, text="Lia hit me")
 
 
-def _bread(world, holder="Kai", price=6):
-    world.run_query("MATCH (p:Person {name: $h}) CREATE (p)-[:HAS_ITEM]->(i:Item {name: 'Loaf', item_kind: 'loaf', "
-                    "archetype: 'loaf', portable: true, satiety: 40, price: $p, value: $p})<-[:OWNS]-(p)", h=holder, p=price)
-
-
-def _starving(world, level=2.0):
-    world.run_query("MATCH (p:Person {name: 'Lia'}) SET p.satiety = $v, p.hydration = 80", v=level)
-
-
 @pytest.fixture
 def place(village):  # noqa: F811
     _clock(village, NOW)
     village.run_query("MATCH (p:Person) SET p.satiety = 90, p.hydration = 90")
+    _cash(village, "Lia", 50)
     return village
 
 
-def test_nobody_in_particular_pays(place):
+FULL = 100
+
+
+def _off(world, helper="Kai", client="Lia"):
+    return FULL - free_help.off_price(world, helper, client, FULL, at=NOW)
+
+
+def _been(world, kind, role="to_me", n=1):
+    dossier.record(world, "Kai", "Lia", kind, role, amount=float(n), at=NOW, text=kind)
+
+
+def test_a_stranger_pays_in_full(place):
     m = _ask(place)
-    assert m["act"] == "refuse" or m["price"] > 0 and not m.get("free"), m
+    assert (m["act"], m["price"], m.get("free")) == ("agree", job_board.fair_reward(place, "stone"), None)
+    assert _off(place) == 0
 
 
-def test_family_is_not_charged_but_the_same_town_is(place):
-    _cash(place, "Lia", 0)
+def test_family_pays_less_but_pays(place):
     _kin(place, "guild")
-    assert "can't pay" in _ask(place)["why"]
+    assert _off(place) == 0
     place.run_query("MATCH (g:Faction {name: 'House'}) SET g.kind = 'family'")
-    m = _ask(place)
-    assert (m["act"], m["price"], m["free"]) == ("agree", 0, "kin"), m
-    assert "family" in talk_tags.line_of({**m, "about": "stone"}, NOW)
+    assert _off(place) == 40
 
 
-def test_who_took_what_she_needed_makes_up_for_it_once(place):
-    _cash(place, "Lia", 0)
+def test_old_customers_pay_less_up_to_a_point(place):
+    _been(place, "trade", "with", 2)
+    assert _off(place) == 10
+    _been(place, "delivered")
+    assert _off(place) == 15
+    _been(place, "trade", "with", 20)
+    assert _off(place) == 25
+    _been(place, "talk", "with", 20)
+    assert _off(place) == 25, "chatting is no reason"
+
+
+def test_taking_what_she_needed_is_a_discount_and_all_of_it_stops_at_half(place):
     _took(place)
-    m = _ask(place)
-    assert m["free"] == "amends", m
-    assert talk_tags._strike(place, m, now=NOW) == ""
-    assert free_help.why(place, "Kai", "Lia", [], price=5) == "amends", "not made up for until it is done"
-    place.run_query("CREATE (i:Item {name: 'S1', item_kind: 'stone', archetype: 'stone', portable: true}) WITH i "
-                   "MATCH (p:Person {name: 'Lia'}) CREATE (p)-[:HAS_ITEM]->(i)")
-    deals.check(place, "Kai", now=NOW)
-    assert not deals.open_deals(place) and "can't pay" in _ask(place)["why"]
+    assert _off(place) == 25
+    _kin(place)
+    assert _off(place) == 50
 
 
-@pytest.mark.parametrize("change", ["", "not hungry", "has money", "hit him"])
-def test_the_starving_are_fed_if_they_cannot_pay(place, change):
-    _bread(place)
-    _starving(place, 60.0 if change == "not hungry" else 2.0)
-    _cash(place, "Lia", 50 if change == "has money" else 0)
-    if change == "hit him":
-        _hit(place)
-    m = _ask(place, "loaf")
-    if change:
-        assert not m.get("free"), m
-    else:
-        assert m["free"] == "rescue" and talk_tags._strike(place, m, now=NOW) == ""
-        assert place.run_query("MATCH (:Person {name: 'Lia'})-[:HAS_ITEM]->(i {name: 'Loaf'}) RETURN i.name AS n")
+def test_nothing_off_for_someone_who_hit_him(place):
+    _kin(place)
+    _hit(place)
+    assert _off(place) == 0
 
 
-def test_goods_for_sale_are_given_only_to_the_starving(place):
-    _bread(place)
+def test_a_price_never_rounds_down_to_nothing(place):
+    _kin(place)
+    assert [free_help.off_price(place, "Kai", "Lia", p, at=NOW) for p in (0, 1, 2, 5)] == [0, 1, 1, 3]
+
+
+def test_goods_for_sale_and_what_the_planner_expects_are_discounted_alike(place):
+    place.run_query("MATCH (p:Person {name: 'Kai'}) CREATE (p)-[:HAS_ITEM]->(:Item {name: 'Loaf', item_kind: 'loaf', "
+                    "archetype: 'loaf', portable: true, price: 10, value: 10})<-[:OWNS]-(p)")
     assert sales.offer(place, "Kai", "loaf", at=NOW)
     goal = contract_types.thing_goal("Lia", "loaf")
-    assert free_help.is_sale(place, "Kai", goal)
+    assert _ask(place, "loaf")["price"] == contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 10
     _kin(place)
-    _cash(place, "Lia", 0)
-    assert "can't pay" in _ask(place, "loaf")["why"], "family pays in the shop"
-    _starving(place)
     m = _ask(place, "loaf")
-    assert m["free"] == "rescue" and talk_tags._strike(place, m, now=NOW) == ""
-    assert place.run_query("MATCH (:Person {name: 'Lia'})-[:HAS_ITEM]->(i {name: 'Loaf'}) RETURN i.name AS n")
+    assert m["price"] == contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 6 and m["off"] == 40
+    assert "40% off" in talk_tags.line_of({**m, "about": "loaf"}, NOW)
+    before = money.have(place, "Kai")
+    assert talk_tags._strike(place, m, now=NOW) == "" and money.have(place, "Kai") == before + 6
+
+
+def test_the_poor_are_refused_even_by_family(place):
+    _cash(place, "Lia", 0)
+    _kin(place)
+    assert "can't pay" in _ask(place)["why"]
 
 
 def test_what_helps_him_too_is_free(place):
@@ -122,55 +129,25 @@ def test_what_helps_him_too_is_free(place):
     assert not free_help.gains(place, "Kai", door)
     assert todos.add_self_task(place, "Kai", {"goal": "Achieve", "conditions": door}, now=NOW, extra={"own": True})
     assert free_help.gains(place, "Kai", door)
-    assert free_help.why(place, "Kai", "Lia", door, price=2) == "gain"
-    assert free_help.why(place, "Kai", "Lia", door, price=2, guess=True) == "", "she can't know what he is after"
+    assert free_help.why(place, "Kai", "Lia", door) == "gain"
+    assert free_help.why(place, "Kai", "Lia", door, guess=True) == "", "she can't know what he is after"
 
 
-def test_no_trouble_is_quick_and_cheap(place):
-    def free(takes, price):
-        return free_help.why(place, "Kai", "Lia", [], price=price, takes=takes)
-
-    assert free(3.0, 1) == "trifle" and not free(20.0, 1) and not free(3.0, 9) and not free(None, 1)
-    _hit(place)
-    assert not free(3.0, 1)
-
-
-def test_the_planner_expects_what_he_will_say(place):
-    goal = contract_types.thing_goal("Lia", "stone")
-    _cash(place, "Lia", 0)
-    assert contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == job_board.fair_reward(place, "stone")
-    _kin(place)
-    assert contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 0
-
-
-def test_an_unpaid_request_is_for_those_with_a_reason(place):
+def test_an_unpaid_request_is_for_those_it_helps_too(place):
     import encounter
 
     _cash(place, "Lia", 0)
     assert job_board.post(place, "Lia", "stone", at=NOW)["reward"] == 0
+    _took(place)
     assert "Lia needs stone" not in job_board.prompt_text(place, "Kai")
     assert "no reason to do it for nothing" in free_help.unpaid_for_nothing(place, "Kai", "Lia", "stone")
     assert not encounter._board_wants(place, "Kai")
-    _took(place)
-    assert "no pay, but you took something" in job_board.prompt_text(place, "Kai")
+    place.run_query("MATCH (c:Contract {status: 'open'}) DETACH DELETE c")
+    assert job_board.post(place, "Lia", "stone", at=NOW, sake="Kai")["reward"] == 0
+    assert "no pay, but it helps you too" in job_board.prompt_text(place, "Kai")
     assert free_help.unpaid_for_nothing(place, "Kai", "Lia", "stone") == ""
     (w,) = encounter._board_wants(place, "Kai")
-    assert w.goal["free"] == "amends"
-    t = todos.add_goal(place, "Kai", {"goal": "Fulfil request", "target_entity": "Lia", "args": ["kind:stone"]}, now=NOW)
-    assert t["source"] == "board"
-    todos.settle(place, "Kai", dict(t, given="S1"), "kept")
-    assert not free_help.why(place, "Kai", "Lia", [], price=5), "made up for"
-
-
-def test_a_request_says_it_is_urgent_and_whom_it_is_for(place):
-    _cash(place, "Lia", 0)
-    _bread(place)
-    _starving(place)
-    job_board.post(place, "Lia", "loaf", at=NOW)
-    job_board.post(place, "Lia", "stone", at=NOW, sake="Kai")
-    got = {r["kind"]: free_help.board(place, "Kai", r) for r in job_board.open_requests(place)}
-    assert got == {"loaf": "rescue", "stone": "gain"}
-    assert money.have(place, "Lia") == 0
+    assert w.goal["free"] == "gain"
 
 
 def test_the_game_stops_a_model_that_works_for_nothing(loop):  # noqa: F811
@@ -180,5 +157,6 @@ def test_the_game_stops_a_model_that_works_for_nothing(loop):  # noqa: F811
     pick = {"goal": "Fulfil request", "target_entity": "Milo", "args": ["kind:lantern"]}
     nora = loop.get_agent_state("Nora")
     assert "no reason to do it for nothing" in loop._unasked(nora, pick)
-    dossier.record(w, "Nora", "Milo", "took_needed", "by_me", amount=1.0, at=0.0, text="I took it")
+    w.run_query("MATCH (c:Contract {status: 'open'}) DETACH DELETE c")
+    job_board.post(w, "Milo", "lantern", at=0.0, sake="Nora")
     assert loop._unasked(nora, pick) == ""

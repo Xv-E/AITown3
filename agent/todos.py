@@ -1494,11 +1494,6 @@ def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str
     earned = outcome == "kept" and (todo.get("given") or not is_deliver(todo)) and todo.get("paid") is None
     if earned and int(todo.get("pay") or 0) > 0:
         notes.append(_pay(world, str(todo["for"]), who, int(todo["pay"]), todo))
-    if outcome == "kept" and todo.get("source") == "board" and is_deliver(todo) and not int(todo.get("pay") or 0):
-        import free_help
-        from combat import now as _now
-
-        free_help.made_up(world, who, str(todo["for"]), at=_now(world))  # 白替她弄来了：亏过她的就算补上
     if todo.get("deal"):  # 约定里的一条：付该付的、轮到下一条，或者整笔作废（deals.py）
         import deals
 

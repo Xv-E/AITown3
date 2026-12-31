@@ -419,19 +419,18 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
     if got is not None:
         price, broke = int(got["price"]), money.have(world, client) < int(got["price"])
         if price > 0 and not any(str(f).startswith("relies(") for f in dear):  # 自己正靠它的不白给
-            sale, takes = free_help.is_sale(world, helper, goal, at=now), 0.0 if item else None
-            if takes is None and not sale and free_help._maybe_trifle(world, price, at=now):  # noqa: SLF001
-                takes = _takes(world, helper, assess_goal(world, helper, {"goal": "Achieve", "conditions": goal}))
-            free = free_help.why(world, helper, client, goal, price=price, sale=sale, broke=broke, takes=takes,
+            free = free_help.why(world, helper, client, goal, sale=free_help.is_sale(world, helper, goal, at=now),
                                  sake=sake, at=now)
             if free and not (want and not _can_then(world, helper, want, now=now, place=str(got.get("at") or ""))):
-                return {**say, "act": "agree", "price": 0, "free": free, "deal": not sale, "own": True,
+                return {**say, "act": "agree", "price": 0, "free": free, "deal": True, "own": True,
                         **({"booked": want} if want else {})}
         if broke:
             return {**say, "act": "refuse", "why": f"{client} can't pay the {price} cash"}
         if want and not _can_then(world, helper, want, now=now, place=str(got.get("at") or "")):
             return {**say, "act": "refuse", "why": BUSY_THEN}
-        return {**say, "act": "agree", "price": price, "deal": True, "own": bool(item), **({"booked": want} if want else {})}
+        full = contract_types._terms(world, client, helper, goal, at=now, extra=[*dear, "no_discount"])  # noqa: SLF001
+        return {**say, "act": "agree", "price": price, "deal": True, "own": bool(item), **_off(price, (full or got)["price"]),
+                **({"booked": want} if want else {})}
     why = ask(world, "W", f"once(unwilling({atom(helper)}, {atom(client)}, W))", at=now)
     if why:
         return {**say, "act": "refuse", "why": str(why[0])}
@@ -451,13 +450,13 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
                                                                  for a, _ in plan.plan or []):
         return {**say, "act": "refuse", "why": "I can't get that myself"}
     price, takes = contract_types.errand_price(world, client, helper, goal, at=now), _takes(world, helper, plan)
-    broke = money.have(world, client) < price
-    free = free_help.why(world, helper, client, goal, price=price, broke=broke, takes=takes, sake=sake, at=now) \
-        if price > 0 else ""
+    free = free_help.why(world, helper, client, goal, sake=sake, at=now) if price > 0 else ""
     if free:
         price, say = 0, {**say, "free": free}
-    elif broke:
+    elif money.have(world, client) < price:
         return {**say, "act": "refuse", "why": f"{client} can't pay the {price} cash"}
+    if price > 0:
+        say = {**say, **_off(price, contract_types.errand_price(world, client, helper, goal, at=now, full=True))}
     if len(plan.plan or []) <= 1 and not contract_types.later(want, now):  # 手上就有，递过去就是了：不用约时间
         return {**say, "act": "agree", "price": price, "deal": False}
     import when
@@ -470,6 +469,11 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
             return {**say, "act": "refuse", "why": BUSY_THEN}
         booked = want
     return {**say, "act": "agree", "price": price, "deal": False, "booked": booked}
+
+
+def _off(price: int, full: int) -> Dict[str, int]:
+    """看关系便宜了百分之几（trade.pl 的 discount/3，按真少收的算）；没便宜就是 {}。"""
+    return {"off": round(100 * (int(full) - price) / int(full))} if 0 < price < int(full) else {}
 
 
 def _offered(world: Any, client: str, player: str, goal_json: str, *, now: float) -> Dict[str, int]:
@@ -535,24 +539,7 @@ def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
 
 
 def _strike(world: Any, m: Msg, *, now: float, memory: Any = None) -> str:
-    """答应了的真的成交；没成返回为什么。拿白帮忙赔不是的：办成了，亏她的那笔就清（deals._finish）。"""
-    done: List[str] = []
-    said = _make_deal(world, m, done, now=now, memory=memory)
-    if done and m.get("free") == "amends":
-        import deals
-        import free_help
-
-        deal = deals.load(world, done[0])
-        if deal and deal["status"] == deals.OPEN:
-            deal["free"] = "amends"
-            deals.save(world, deal)
-        elif deal and deal["status"] == deals.DONE:  # 当场就给了
-            free_help.made_up(world, m["by"], m["to"], at=now)
-    return said
-
-
-def _make_deal(world: Any, m: Msg, done: List[str], *, now: float, memory: Any = None) -> str:
-    """成交；done 里记上约定的 id。"""
+    """答应了的真的成交；没成返回为什么。"""
     import contract_types
     import deals
 
@@ -565,14 +552,12 @@ def _make_deal(world: Any, m: Msg, done: List[str], *, now: float, memory: Any =
         deal, said = contract_types.place(world, client, helper, m["goal"], now=now, memory=memory,
                                           price=m["price"] if m.get("own") else None,  # 说好多少就多少
                                           booked=m.get("booked"))
-        done += [str(deal["id"])] if deal else []
         return "" if deal else said
     goal = contract_types.absolute(world, contract_types.parse_goal(m["goal"]))
     pay = [deals.term("pay", client, helper, cash=int(m["price"]))] if m.get("price") else []
     deal, said = deals.make(world, [client, helper], pay + [deals.goal(helper, client, goal)], now=now, memory=memory,
                             deadline=now + contract_types.patience(world, helper))
     if deal:
-        done.append(str(deal["id"]))
         if not contract_types.later(m.get("booked"), now):
             contract_types.hand_now(world, deal, now=now)
         here = world.run_query("MATCH (:Person {name: $n})-[:LOCATED_AT]->(l:Location) RETURN l.name AS l", n=client) or []
@@ -899,9 +884,11 @@ def my_time(m: Msg) -> str:
 
 
 # 不要钱的理由（free_help.py），说给对方听的；分内的事（duty）不用说
-FREE_WORDS = {"kin": "You are family, I don't want your money.", "amends": "I took what you needed, so I owe you this.",
-              "rescue": "You are in a bad way, never mind the money.", "gain": "That helps me too, so no need to pay.",
-              "trifle": "It's no trouble, no need to pay."}
+FREE_WORDS = {"gain": "That helps me too, so no need to pay."}
+
+
+def _less(m: Msg) -> str:
+    return f", {m['off']}% off for you" if m.get("off") else ""
 
 
 def line_of(m: Msg, now: float) -> str:
@@ -932,10 +919,10 @@ def line_of(m: Msg, now: float) -> str:
         if m.get("meet"):
             return f"All right, I will meet you at {_word(m['meet'])} {my_time(m)}."
         if m.get("booked") and m.get("price"):
-            return f"All right, for {m['price']} cash: you get it {my_time(m)}."
+            return f"All right, for {m['price']} cash{_less(m)}: you get it {my_time(m)}."
         if m.get("booked"):
             return f"All right, I will do it {my_time(m)}."
-        return "All right, I will." if not m.get("price") else f"All right, for {m['price']} cash."
+        return "All right, I will." if not m.get("price") else f"All right, for {m['price']} cash{_less(m)}."
     if act == "delay" and m.get("waiting_on"):
         return f"The {about} will be late: I am still waiting for {' and '.join(m['waiting_on'])}. " \
                f"Can you wait? I can do it {my_time(m)}."
@@ -956,7 +943,7 @@ def line_of(m: Msg, now: float) -> str:
     if act == "say":
         return f"I came to talk to you about this: {m['topic']}"
     if act == "offer":
-        return f"{about[:1].upper()}{about[1:]} will cost you {m['price']} cash" + \
+        return f"{about[:1].upper()}{about[1:]} will cost you {m['price']} cash{_less(m)}" + \
             (f", for you {my_time(m)}" if m.get("booked") else "") + ". Do you want it?"
     if act == "ask_place":
         return "Where should we meet?"

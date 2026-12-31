@@ -57,7 +57,7 @@ def _view(c: Dict[str, Any]) -> Dict[str, Any]:
             "reward": int(c.get("pay") or 0), "reason": c.get("why") or "", "created": float(c.get("since") or 0),
             "taker": c.get("owed_by") or "", "status": "cancelled" if status == "withdrawn" else status,
             "note": c.get("note") or "", "paid": c.get("paid"),
-            "urgent": bool(c.get("urgent")), "sake": c.get("sake") or ""}
+            "sake": c.get("sake") or ""}
 
 
 def open_requests(world, *, exclude: str = "") -> List[Dict[str, Any]]:
@@ -143,11 +143,7 @@ def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "",
     if not kind or open_request(world, poster, kind) or helping_with(world, poster, kind):
         return None
     reward = reward_for(world, poster, kind) if reward is None else max(0, min(int(reward), _coins(world, poster)))
-    import free_help
-    from contract_types import thing_goal
-
-    more = {"urgent": True} if reward <= 0 and free_help.urgent(world, poster, thing_goal(poster, kind)) else {}
-    more.update({"sake": sake} if sake else {})  # 没有酬劳的，看的人凭这些决定白不白帮（free_help.board）
+    more = {"sake": sake} if sake else {}  # 为了替谁办事才要的：没有酬劳，那个人也肯帮（free_help.board）
     todo = {"type": "deliver", "for": poster, "kind": kind, "what": kind, "why": str(reason or "")[:200],
             "since": float(at), "source": "board", "pay": int(reward), "had": _held(world, poster, kind),
             "contract": contract, **more}
