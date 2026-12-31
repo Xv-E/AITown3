@@ -836,6 +836,13 @@ def _finish(world: Any, deal: Dict[str, Any], *, status: str, breaker: str = "",
             if t.get("todo") and t["todo"] != settled:  # 违约的人剩下的几条也撤掉，免得一直挂着
                 todos.close(world, t["by"], t["todo"], status="cancelled")
     deal["status"] = status
+    if status == DONE and deal.get("free") == "amends":  # 拿白帮忙赔不是的：补上了
+        import free_help
+        from combat import now as _now
+
+        for t in _goals(deal):
+            if not t.get("prep") and t.get("state") == DONE:
+                free_help.made_up(world, t["by"], t["for"], at=_now(world))
     if breaker:
         deal["broken_by"] = breaker
     if why:

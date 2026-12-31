@@ -1241,6 +1241,19 @@ class GameLoop:
             return taken
         args = goal.get("args") or []
         target = str(goal.get("target_entity") or "")
+        if target:
+            import free_help
+
+            try:
+                unpaid = free_help.unpaid_for_nothing(
+                    self.world, state.agent.name, target, str(args[0]).lower().removeprefix("kind:") if args else "",
+                    at=self.sim_time)
+            except Exception as e:  # noqa: BLE001  查不了就不拦
+                unpaid = ""
+                if self.verbose:
+                    print(f"[WARN] unpaid {state.agent.name}: {e}")
+            if unpaid:
+                return unpaid
         if not args or not target:
             return ""  # 没点名东西：照委托板上他的委托办（没有委托规划器会说办不了）
         import todos
@@ -1312,7 +1325,8 @@ class GameLoop:
 
             why = str((state.last_goal or {}).get("reason") or "")
             try:
-                posted, said = contract_types.place(self.world, name, "", goal_json, now=self.sim_time, why=why)
+                posted, said = contract_types.place(self.world, name, "", goal_json, now=self.sim_time, why=why,
+                                                   sake=self._for_whom(state))
             except Exception as e:  # noqa: BLE001
                 posted, said = None, f"Can't post a request: {e}"
             self._log(state, "todo" if posted else "decision", said)
@@ -1337,9 +1351,20 @@ class GameLoop:
             return None
         words = f"get me {kind or 'something'}" if asking.is_thing(goal_json) else f"help with {kind}"
         asking.set_topic(self.world, name, other, words, now=self.sim_time,
-                         ask=goal_json, kind=kind, need=self._needed_by(state))
+                         ask=goal_json, kind=kind, need=self._needed_by(state), sake=self._for_whom(state))
         state.current_plan[state.plan_index] = (act("converse"), [name, other, here])
         return self._start_next_step(state, instant=instant)
+
+    def _for_whom(self, state: AgentState) -> str:
+        """她手上这件事是为了替谁办的（deps.sake）。"""
+        import deps
+
+        try:
+            return deps.sake(self.world, state.agent.name, _todo_key_of(state.last_goal))
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] for whom {state.agent.name}: {e}")
+            return ""
 
     def _needed_by(self, state: AgentState) -> Optional[float]:
         """她手上这件事是答应了别人、说好了时间的：托人弄的东西最晚什么时候得到手（留一个钟头自己去办）。"""
@@ -1971,7 +1996,7 @@ class GameLoop:
         from job_board import post
 
         try:
-            req = post(self.world, state.agent.name, kind, at=self.sim_time, reason=why)
+            req = post(self.world, state.agent.name, kind, at=self.sim_time, reason=why, sake=self._for_whom(state))
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] request {state.agent.name}: {e}")
@@ -3394,7 +3419,8 @@ class GameLoop:
             return False
         led = getattr(res, "ledger", None)
         net = hit.want.reward + (float(led.net) if led is not None else 0.0)
-        if net <= 0:
+        free = bool(hit.want.goal.get("free"))  # 白帮也肯的（free_help.py）：不算赚不赚
+        if net <= 0 and not free:
             self._log(state, "event", f"Not worth it: {hit.want.why}", reason=f"net {net:+g}")
             return False
         poster = str(hit.want.goal.get("target_entity") or "")
@@ -3402,7 +3428,7 @@ class GameLoop:
         self._log(state, "event", hit.text(), reason=f"net {net:+g}")
         self._push_triggers(state, [Trigger(
             "event", "encounter",
-            f"You came across {hit.thing} here, and {hit.want.why} (about +{net:g} for you{cost}). "
+            f"You came across {hit.thing} here, and {hit.want.why}{'' if free else f' (about +{net:g} for you{cost})'}. "
             f"Take it on? (goal Fulfil request, target {poster})",
             ENCOUNTER_PRIORITY, self.sim_time, {"item": hit.thing, "poster": poster})])
         return True

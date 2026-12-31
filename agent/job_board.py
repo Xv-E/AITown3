@@ -56,7 +56,8 @@ def _view(c: Dict[str, Any]) -> Dict[str, Any]:
     return {"id": c.get("cid") or "", "poster": c.get("for") or "", "kind": c.get("kind") or "",
             "reward": int(c.get("pay") or 0), "reason": c.get("why") or "", "created": float(c.get("since") or 0),
             "taker": c.get("owed_by") or "", "status": "cancelled" if status == "withdrawn" else status,
-            "note": c.get("note") or "", "paid": c.get("paid")}
+            "note": c.get("note") or "", "paid": c.get("paid"),
+            "urgent": bool(c.get("urgent")), "sake": c.get("sake") or ""}
 
 
 def open_requests(world, *, exclude: str = "") -> List[Dict[str, Any]]:
@@ -131,7 +132,8 @@ def reward_for(world, poster: str, kind: str) -> int:
 
 
 def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "",
-         reward: Optional[int] = None, contract: str = "request") -> Optional[Dict[str, Any]]:
+         reward: Optional[int] = None, contract: str = "request",
+         sake: str = "") -> Optional[Dict[str, Any]]:
     """挂一张委托（同一人同一类已经有就不再挂）：一份还没人接的 deliver 契约。返回新挂的（或 None）。
     这是一种合约（agent/contract_types.py 的 request：谁送来、他付酬劳），由 contract_types.make 调来；
     reward 不给就按 reward_for 算。正在替别人弄这类东西的不挂：那只是把别人的委托原样再挂一遍。"""
@@ -141,9 +143,14 @@ def post(world, poster: str, kind: str, *, at: float = 0.0, reason: str = "",
     if not kind or open_request(world, poster, kind) or helping_with(world, poster, kind):
         return None
     reward = reward_for(world, poster, kind) if reward is None else max(0, min(int(reward), _coins(world, poster)))
+    import free_help
+    from contract_types import thing_goal
+
+    more = {"urgent": True} if reward <= 0 and free_help.urgent(world, poster, thing_goal(poster, kind)) else {}
+    more.update({"sake": sake} if sake else {})  # 没有酬劳的，看的人凭这些决定白不白帮（free_help.board）
     todo = {"type": "deliver", "for": poster, "kind": kind, "what": kind, "why": str(reason or "")[:200],
             "since": float(at), "source": "board", "pay": int(reward), "had": _held(world, poster, kind),
-            "contract": contract}
+            "contract": contract, **more}
     contracts.put(world, contracts.OFFER, todo, key=f"{poster}|{kind}")
     return {"id": todo["cid"], "poster": poster, "kind": kind, "reward": reward, "reason": reason}
 
@@ -275,7 +282,12 @@ def prompt_text(world, me: str) -> str:
             can = min(promised, _coins(world, r["poster"]))
             pay = f"pays {promised} cash" + (f", but has only {can}" if can < promised else "")
         else:
-            pay = "no pay"
+            import free_help
+
+            free = free_help.board(world, me, r)
+            if not free:
+                continue  # 没有酬劳，他也没有白帮的道理
+            pay = f"no pay, but {free_help.WHY[free]}"
         worth = f"; one is worth about {_price(world, r['kind'])}"
         mine = f"; you have {_held(world, me, r['kind'])}" if _held(world, me, r["kind"]) else ""
         lines.append(f"- {r['poster']} needs {r['kind']} ({pay}{worth}{mine}). "

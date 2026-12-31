@@ -43,6 +43,28 @@ const(help_rate, 2).   % 请人帮忙没谈价钱：每个条件几张
 :- dynamic own_duty/2.
 :- discontiguous own_duty/2.
 
+% ---- 白帮忙：free_help(H, C, Known, Why)。Known 是引擎收集的事实（agent/free_help.py）：
+%   sale（本来就在卖的货）、broke（C 付不起）、urgent（C 快倒下了、要的能救急）、gain（对 H 自己的事也有用）、
+%   takes(秒)、price(值几张)。前面的理由先算；在卖的货只有救急才白给；有过节的只有分内、一家人、赔不是的才帮
+const(trifle_time, 6.25).   % 举手之劳：半个游戏小时里办得完
+const(trifle_price, 2).     % 而且东西最多值这么多
+const(amends_min, 0.2).     % 拿了她要用的东西，还剩这么多没补上（took_needed）
+const(grudge_min, 0.3).     % 打过、偷过他的，近来的分量还有这么多就算有过节
+
+free_help(H, C, F, duty) :- \+ memberchk(sale, F), own_duty(H, C).
+free_help(H, C, F, kin) :- \+ memberchk(sale, F), in_group(H, G), has(G, kin), in_group(C, G).
+free_help(H, C, F, amends) :-
+    \+ memberchk(sale, F), heat(H, C, took_needed, by_me, X), const(amends_min, M), X >= M.
+free_help(H, C, F, rescue) :- memberchk(urgent, F), memberchk(broke, F), \+ grudge(H, C).
+free_help(H, C, F, gain) :- \+ memberchk(sale, F), memberchk(gain, F), \+ grudge(H, C).
+free_help(H, C, F, trifle) :-
+    \+ memberchk(sale, F), memberchk(takes(T), F), memberchk(price(P), F), trifle(T, P), \+ grudge(H, C).
+
+trifle(T, P) :- const(trifle_time, T0), const(trifle_price, P0), T =< T0, P =< P0.
+
+grudge(H, C) :- member(K, [assault, theft]), heat(H, C, K, to_me, X), const(grudge_min, M), X >= M, !.
+grudge(H, C) :- hostile(H, C, _), !.
+
 trade_kind(I, K) :-
     member(Key, [item_kind, archetype]), prop(I, Key, K0), atom(K0), K0 \== '', downcase_atom(K0, K).
 % 价钱：市场定的 price；还没定价（刚做出来的一碗）就按 value

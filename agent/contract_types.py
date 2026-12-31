@@ -105,10 +105,18 @@ def errand_price(world: Any, client: str, helper: str, goal: List[Dict[str, Any]
     return sum(job_board.fair_reward(world, kind) * n for kind, n in wants)
 
 
-def quote(world: Any, client: str, helper: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None) -> int:
+def quote(world: Any, client: str, helper: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None,
+          sake: str = "") -> int:
     """当面托 helper 办，client 得付多少（规划时算账用，和 talk_tags.decide 报的是同一个价）。"""
+    import free_help
+    import money
+
     got = _terms(world, client, helper, goal, at=at)
-    return int(got["price"]) if got is not None else errand_price(world, client, helper, goal, at=at)
+    price = int(got["price"]) if got is not None else errand_price(world, client, helper, goal, at=at)
+    if price <= 0 or free_help.why(world, helper, client, goal, price=price, sale=free_help.is_sale(world, helper, goal, at=at),
+                                   broke=money.have(world, client) < price, takes=0.0, sake=sake, guess=True, at=at):
+        return 0
+    return price
 
 
 def why_not(world: Any, client: str, contractor: str, goal: List[Dict[str, Any]], *, at: Optional[float] = None) -> str:
@@ -150,7 +158,8 @@ def absolute(world: Any, goal: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def place(world: Any, client: str, contractor: str, goal: Any, *, now: float, memory: Any = None,
-          price: Optional[int] = None, why: str = "", booked: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
+          price: Optional[int] = None, why: str = "", booked: Optional[Dict[str, Any]] = None,
+          sake: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
     """client 把 goal 交给 contractor：规则同意就成交（钱押出来，能当场交的当场交），返回 (约定, 一句话)；
     不同意返回 (None, 为什么)。booked：说好什么时候交（when.book），没到时候不当场交。contractor 是 "" 的挂上委托板（谁送来都行，job_board）。"""
     import deals
@@ -159,7 +168,7 @@ def place(world: Any, client: str, contractor: str, goal: Any, *, now: float, me
     if not goal:
         return None, "Say what should be done"
     if not contractor:
-        return _post(world, client, goal, now=now, price=price, why=why)
+        return _post(world, client, goal, now=now, price=price, why=why, sake=sake)
     if client == contractor:
         return None, "You can't make a deal with yourself"
     got = _terms(world, client, contractor, goal, price=price, at=now)
@@ -301,7 +310,7 @@ def _give(world: Any, by: str, to: str, item: str, where: str) -> None:
 
 
 def _post(world: Any, client: str, goal: List[Dict[str, Any]], *, now: float,
-          price: Optional[int], why: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
+          price: Optional[int], why: str = "", sake: str = "") -> Tuple[Optional[Dict[str, Any]], str]:
     """还不知道谁来办：挂上委托板（job_board.post）——现在只收"她手上再多一件某一类的"。"""
     import job_board
 
@@ -316,7 +325,7 @@ def _post(world: Any, client: str, goal: List[Dict[str, Any]], *, now: float,
     if helped:
         return None, (f"{kind} is what {helped} asked for; putting it back on the board won't get it. "
                       f"Get {kind} yourself, or drop the to-do")
-    got = job_board.post(world, client, kind, at=now, reason=why, reward=price, contract=DEAL)
+    got = job_board.post(world, client, kind, at=now, reason=why, reward=price, contract=DEAL, sake=sake)
     if got is None:
         return None, f"Your request for {kind} is already on the board"
     paying = f", paying {got['reward']}" if got.get("reward") else ", no pay"

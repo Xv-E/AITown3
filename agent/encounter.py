@@ -115,9 +115,16 @@ def _board_wants(world: Any, me: str) -> List[Want]:
             continue
         promised = int(r.get("reward") or 0)
         pay = min(promised, money.have(world, r["poster"]))
-        if pay <= 0:
-            continue
         kind = str(r["kind"]).lower()
+        if pay <= 0:
+            import free_help
+
+            free = "" if promised else free_help.board(world, me, r)
+            if free:
+                because = f"{r['poster']} needs {kind} and can't pay, but {free_help.WHY[free]}"
+                out.append(Want(BOARD, {"goal": "Fulfil request", "target_entity": r["poster"], "args": [f"kind:{kind}"],
+                                        "source": "board", "free": free, "reason": because}, because, kind=kind))
+            continue
         goal = {"goal": "Fulfil request", "target_entity": r["poster"], "args": [f"kind:{kind}"],
                 "reward": pay, "source": "board", "reason": f"{r['poster']} pays {pay} cash for {kind}"}
         out.append(Want(BOARD, goal, f"{r['poster']} pays {pay} cash for {kind} on the board", kind=kind, reward=pay))

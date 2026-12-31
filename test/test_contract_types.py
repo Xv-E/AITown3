@@ -197,7 +197,7 @@ def test_posting_goes_on_the_board(monkeypatch):
     goal = contract_types.thing_goal("Lin", "fish")
     deal, said = contract_types.place(None, "Lin", "", goal, now=5.0, why="for supper")
     assert said == "Posted a request on the board: fish, paying 4" and deal["status"] == "open"
-    assert posted == [("Lin", "fish", {"at": 5.0, "reason": "for supper", "reward": None, "contract": "deal"})]
+    assert posted == [("Lin", "fish", {"at": 5.0, "reason": "for supper", "reward": None, "contract": "deal", "sake": ""})]
     assert contract_types.place(None, "Lin", "", goal, now=6.0)[1] == "Your request for fish is already on the board"
     assert contract_types.place(None, "Lin", "", contract_types.thing_goal("Lin", "unicorn"), now=6.0)[1] == \
         "There is no such thing as unicorn here to ask for"

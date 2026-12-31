@@ -71,7 +71,7 @@ def _set_prop(world: Any, who: str, prop: str, value: Any) -> None:
 # ---------- 话题 ----------
 
 def set_topic(world: Any, who: str, to: str, topic: str, *, now: float, ask: str = "", kind: str = "",
-              about: str = "", need: Optional[float] = None) -> None:
+              about: str = "", need: Optional[float] = None, sake: str = "") -> None:
     """她要去找 to 说 topic（ask：托他办的那件事的目标 JSON；kind：那类东西；about：来打听的是哪类东西，leads.py）。"""
     topic = str(topic or "").strip()
     if not to or not topic or to == who:
@@ -80,7 +80,8 @@ def set_topic(world: Any, who: str, to: str, topic: str, *, now: float, ask: str
     tries = int(old.get("tries") or 0) if old.get("to") == to and old.get("topic") == topic else 0
     note = {"to": to, "topic": topic[:200], "since": float(now), "tries": tries}
     if ask:
-        note.update(ask=ask, kind=kind, **({"need": float(need)} if need is not None else {}))  # need：最晚什么时候要
+        note.update(ask=ask, kind=kind, **({"need": float(need)} if need is not None else {}),
+                    **({"sake": sake} if sake else {}))  # need：最晚什么时候要；sake：为了替谁办事
     if about:
         import leads
 
@@ -370,7 +371,7 @@ def planning_specs(world: Any, who: str, conditions: List[Dict[str, Any]], *, no
             other: str, cost: float) -> None:
         text = goal_text(goal)
         if other:
-            _quotes[(other, text)] = quote(world, who, other, goal, at=now)
+            _quotes[(other, text)] = quote(world, who, other, goal, at=now, sake=deps.sake(world, who, todo_key))
         mine = [dict(c, person="@c") if c.get("person") == who else c for c in goal]
         specs.append({"name": name, "params": me, "requires": requires, "effects": [_promised(name, True)],
                       "decode_as": {"action": how["action"], "args": how["args"] + [text]}})

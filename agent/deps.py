@@ -151,6 +151,19 @@ def _parent_of(world: Any, who: str, todo_key: str) -> Dict[str, Any]:
     return out
 
 
+def sake(world: Any, who: str, todo_key: str) -> str:
+    """她办这条是为了替谁办事（补的那一步顺着往上找）；自己的事是 ""。"""
+    import todos
+
+    items = {todos.key(t): t for t in todos.load(world, who)} if todo_key else {}
+    for _ in range(MAX_DEPTH + 1):
+        t = items.get(todo_key) or {}
+        if t.get("for") and t["for"] != who:
+            return str(t["for"])
+        todo_key = str(t.get("parent_todo") or "")
+    return ""
+
+
 def chain(world: Any, deal_id: str) -> List[Dict[str, Any]]:
     """这笔约定往上的一串父约定（近的在前）。"""
     import deals
