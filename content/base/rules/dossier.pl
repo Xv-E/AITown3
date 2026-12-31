@@ -39,6 +39,7 @@ halflife(late_word, 5).
 halflife(broke_word, 20).
 halflife(dropped_word, 8).
 halflife(took_needed, 3).
+halflife(held_up, 3).
 halflife(left_us, 10).
 halflife(met, 2).
 halflife(history, 0).       % 开局前的往事（世界文件写的），不淡
@@ -64,6 +65,7 @@ say(broke_word, to_me, "broke their word to you").
 say(dropped_word, to_me, "backed out of a promise to you").
 say(took_needed, to_me, "took something you needed").
 say(took_needed, by_me, "you took something they needed").
+say(held_up, to_me, "held up something promised to you").
 say(met, with, "").                    % 见过面说过话（talk 动作）：只算认识
 say(left_us, seen, "walked out on your group").
 say(history, with, "").                % 开局前的往事：不进统计（总结里已经写着）

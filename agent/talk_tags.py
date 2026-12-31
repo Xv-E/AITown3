@@ -13,6 +13,7 @@
   request  托你弄（goal）；要的是你自己的东西就是买（buy），当场付钱交货                          agree / refuse（why）
            托人时说得出最晚什么时候要（need）；白帮忙的答应时说好什么时候办完（booked：when.offer）
   delay    答应你的赶不上了，想拖到 booked       allow / insist   行 / 不行（规则 allows_delay）
+  excuse   误了你的事，是 who 拿走了 about 害的（excuses.py）    accept / doubt   信 / 不信（规则 believes_excuse）
   greet    没有要紧的话
            meet：约在那儿见（时间是 booked）    ask_time / ask_place   约见面没说几点、不知道在哪：问一声（跟玩家说话时有）
   offer    报价：要这么多钱，玩家说好才成交    decline / noted / thanks   不要 / 记下了 / 多谢（player_talk.py，只跟玩家说话时有）
@@ -467,6 +468,7 @@ def _takes(world: Any, who: str, res: Any) -> Optional[float]:
 def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
     """by 答应 to 的事赶不上了：当面说一声，想拖到什么时候；to 肯不肯。东西已经在手上的不用说，递过去就是了。只读。"""
     import deals
+    import excuses
     import todos
     import when
     from goal_feasibility import assess_goal
@@ -487,9 +489,12 @@ def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
         booked = when.offer(world, by, now, takes=_takes(world, by, assess_goal(world, by, todos.goal_of(t))))
         if booked is None or booked["win"][1] <= win[1]:
             continue
-        ok = ask(world, "yes", f"once(allows_delay({atom(to)}, {atom(by)}, {int(t.get('delays') or 0)}))", at=now)
+        why = excuses.for_delay(world, by, to, t, now=now)
+        excused = "yes" if why and why["believed"] else "no"
+        ok = ask(world, "yes", f"once(allows_delay({atom(to)}, {atom(by)}, {int(t.get('delays') or 0)}, {excused}))", at=now)
         about = {"about": kind, "booked": booked, "deal_id": str(t["deal"])}
-        return [{"act": "delay", "by": by, "to": to, **about}, {"act": "allow" if ok else "insist", "by": to, "to": by, **about}]
+        return [{"act": "delay", "by": by, "to": to, **about}, *([why] if why else []),
+                {"act": "allow" if ok else "insist", "by": to, "to": by, **about}]
     return []
 
 
@@ -667,7 +672,10 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
         else:
             out.append({"act": "say", "by": a, "to": b, "about": "", "topic": str(topic["topic"])})
     if listener_speaks:
+        import excuses
+
         out += _delays(world, a, b, now=now) + _delays(world, b, a, now=now)
+        out += excuses.waiting(world, a, b, now=now) + excuses.waiting(world, b, a, now=now)
         ka, kb = load_knowledge(world, a), load_knowledge(world, b)
         mine, theirs = (_headed(world, *plans[w]) if w in plans else None for w in (a, b))
         told = {m["about"] for m in out if m["act"] == "tell"}
@@ -868,6 +876,12 @@ def line_of(m: Msg, now: float) -> str:
         return "All right, I can wait."
     if act == "insist":
         return "No, I need it when you said."
+    if act == "excuse":
+        return f"{'You' if m['who'] == m['to'] else m['who']} took the {about} I needed for it."
+    if act == "accept":
+        return "I see. Then it wasn't your fault."
+    if act == "doubt":
+        return "I don't believe that."
     if act == "refuse":
         return f"I can't help with that: {m['why']}."
     if act == "say":
@@ -1056,6 +1070,10 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
             deal = deals.load(world, m["deal_id"])
             if deal:
                 deals.set_time(world, deal, to, m["booked"], delayed=True)
+        elif m["act"] == "excuse":
+            import excuses
+
+            excuses.tell(world, m, now=now, allowed=any(x["act"] == "allow" for x in tags[i + 1:i + 2]))
         elif m["act"] == "agree":
             why = _strike(world, m, now=now, memory=memory)
             if why:  # 说了答应、当场却没成（钱不够、东西刚没了）：改口，谁都不会干等

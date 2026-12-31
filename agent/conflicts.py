@@ -113,12 +113,13 @@ def _harder(plan: Optional[List[Any]], was: int) -> float:
 class Harm(NamedTuple):
     amount: float  # 亏了多少：难了多少（steps）和误了多少（late）里大的那个；0 = 不碍事，1 = 办不成了 / 迟到算失约的地步
     was: int       # 本来要几步
-    late: float    # 其中因为误了期限的
+    late: float    # 其中因为误了期限的；有期限、现在办不成了，算全误了
     late_was: float  # 就算没被拿走也要迟的那部分：不怪他
 
 
-def due_of(world: "Neo4jWorld", who: str, goal: Dict[str, Any]) -> Optional[float]:
-    """who 正在办的这件事最晚什么时候要办完；自己没约时间、是替别的事补的一步，就看那件事的。没有期限是 None。"""
+def due_of(world: "Neo4jWorld", who: str, goal: Dict[str, Any]) -> Tuple[Optional[float], str]:
+    """who 正在办的这件事最晚什么时候要办完，和约了这个时间的是清单上哪条（key）；自己没约时间、是替别的事补的一步，
+    就看那件事的。没有期限是 (None, "")。"""
     import todos
     import when
 
@@ -128,9 +129,9 @@ def due_of(world: "Neo4jWorld", who: str, goal: Dict[str, Any]) -> Optional[floa
         seen.add(k)
         win = when.window(items[k])
         if win:
-            return win[1]
+            return win[1], k
         k = str(items[k].get("parent_todo") or "")
-    return None
+    return None, ""
 
 
 def _late(world: "Neo4jWorld", who: str, plan: Optional[List[Any]], due: Optional[float], now: float,
@@ -179,13 +180,14 @@ def harm(world: "Neo4jWorld", loser: str, culprit: str, item: str, want: List[Di
         return None
     then = bearing.plan_of(after, loser, want, over)
     late_was = _late(world, loser, was, due, now, near=[item])
-    late = max(0.0, _late(world, loser, then, due, now) - late_was)
+    late = max(0.0, (1.0 if then is None and due is not None else _late(world, loser, then, due, now)) - late_was)
     return Harm(max(_harder(then, len(was)), late), len(was), late, late_was)
 
 
 def still_harder(world: "Neo4jWorld", loser: str, item: str, want: List[Dict[str, Any]], was: int, *,
-                 due: Optional[float] = None, now: float = 0.0, late_was: float = 0.0) -> float:
+                 due: Optional[float] = None, now: float = 0.0, late_was: float = 0.0) -> Tuple[float, float]:
     """那件事现在还比本来难多少（尺度同 harm）：东西还回来了、赔了一件同样能用的，又还来得及，就是 0；还晚了、误了期限的那部分还在。
+    返回 (还亏多少, 其中误了期限的)。
     item 被拿走他是知道的：还在别人手上，就别当它还在原来的地方（他的印象可能没更新）。"""
     import bearing
 
@@ -199,4 +201,5 @@ def still_harder(world: "Neo4jWorld", loser: str, item: str, want: List[Dict[str
         else:
             snap.objects.pop(item, None)
     plan = bearing.plan_of(snap, loser, want, over)
-    return max(_harder(plan, was), _late(world, loser, plan, due, now) - late_was)
+    late = max(0.0, (1.0 if plan is None and due is not None else _late(world, loser, plan, due, now)) - late_was)
+    return max(_harder(plan, was), late), late

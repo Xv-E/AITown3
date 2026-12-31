@@ -366,6 +366,7 @@ class GameLoop:
         self._touched: Dict[str, Tuple[str, str, float]] = {}
         self._owed_lock = threading.Lock()  # 记账、清账一笔一笔来
         self._amends: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []  # 后台想好的补救 (哪一笔, 条件)，主线程放上清单
+        self._held_up: List[Tuple[str, str, Dict[str, Any]]] = []  # 谁答应的哪条被人耽误了 (谁, 待办 key, excuses.note 的 held)
         self._taken_at: Dict[str, Optional[str]] = {}  # 物品 -> 最后一次被人动时那人在哪（算亏了谁多少用）
         # 预生成的对话：发起人 -> {"key": converse 参数, "future", "t0": 提交时刻, "timed_out"}
         # （不挂在 PendingAction 上：存档会 asdict 它，Future 拷不了）
@@ -3726,6 +3727,8 @@ class GameLoop:
         with self._conflict_lock:
             queue, self._conflict_queue = self._conflict_queue, []
             amends, self._amends = self._amends, []
+            held_up, self._held_up = self._held_up, []
+        self._note_held_up(held_up)
         for c, cond in amends:
             self._plan_amends(c, cond)
         for c in queue:
@@ -3826,13 +3829,18 @@ class GameLoop:
         got = None
         try:
             want = wants(self.world, loser, goal)
-            due = due_of(self.world, loser, goal)
+            due, promise = due_of(self.world, loser, goal)
             got = harm(self.world, loser, culprit, item, want, place, due=due, now=c["t"])
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] how much {culprit} set {loser} back: {e}")
         if got is not None:
             c.update(want=want, was=got.was, due=due, late_was=got.late_was)
+            if got.late > 0:
+                c["held"] = (loser, promise, {"by": culprit, "item": item, "place": place, "t": self._touched[item][2]
+                                              if item in self._touched else c["t"], "late": got.late, "late_was": got.late_was})
+                with self._conflict_lock:
+                    self._held_up.append(c["held"])
         amount = c["owed"] = 1.0 if got is None else got.amount
         if amount <= 0:
             return
@@ -3845,6 +3853,17 @@ class GameLoop:
         if cond:
             with self._conflict_lock:
                 self._amends.append((c, cond))
+
+    def _note_held_up(self, held_up: List[Tuple[str, str, Dict[str, Any]]]) -> None:
+        """答应别人的事被人耽误了（或者不碍事了）：记在那条待办上，见了面好说（excuses.py）。"""
+        import excuses
+
+        for who, key, held in held_up:
+            try:
+                excuses.note(self.world, who, key, held)
+            except Exception as e:  # noqa: BLE001
+                if self.verbose:
+                    print(f"[WARN] held up {who}: {e}")
 
     def _plan_amends(self, c: Dict[str, Any], cond: List[Dict[str, Any]]) -> None:
         """补救记成他自己的一个念头：怎么办交给规划器，有空才办。cond 空 = 账清了，那个念头拿掉。"""
@@ -3876,8 +3895,14 @@ class GameLoop:
         if not owed:
             return
         if "want" in c:
-            left = min(owed, still_harder(self.world, c["loser"], c["item"], c["want"], c["was"],
-                                          due=c.get("due"), now=at, late_was=c.get("late_was") or 0.0))
+            left, late = still_harder(self.world, c["loser"], c["item"], c["want"], c["was"],
+                                      due=c.get("due"), now=at, late_was=c.get("late_was") or 0.0)
+            left = min(owed, left)
+            if c.get("held"):  # 还了：来得及就不能拿它当理由；晚了的，误了多少按现在的算
+                name, promise, held = c["held"]
+                c["held"] = (name, promise, dict(held, late=min(held["late"], late), **({"back": at} if left < owed else {})))
+                with self._conflict_lock:
+                    self._held_up.append(c["held"])
         else:
             left = 0.0 if item == c["item"] and holder == c["loser"] else owed
         if left >= owed:

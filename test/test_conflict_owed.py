@@ -376,8 +376,8 @@ def test_a_step_on_the_way_has_the_time_of_what_it_is_for(loop):  # noqa: F811
     k = _promised(loop, 80.0)
     step = todos.add_self_task(loop.world, "Nora", {"goal": "Go to location", "target_entity": "Attic"}, now=0.0,
                                extra={"parent_todo": k})
-    assert due_of(loop.world, "Nora", {"todo_key": todos.key(step)}) == 80.0
-    assert due_of(loop.world, "Nora", dict(LAMP)) is None
+    assert due_of(loop.world, "Nora", {"todo_key": todos.key(step)}) == (80.0, k)
+    assert due_of(loop.world, "Nora", dict(LAMP)) == (None, "")
 
 
 @pytest.mark.parametrize("back_in_time", [True, False])

@@ -107,7 +107,31 @@ favour_due(Free, Takes, Need, Due) :-
     ;   const(favour_time, F), D0 is Free + F, Soonest = Free ),
     ( number(Need) -> Soonest < Need, Due is min(D0, Need) ; Due = D0 ).
 
-% 赶不上了，当面说要晚些：离最晚的时间不到一个钟头才说；一件事只准拖一回
+% 赶不上了，当面说要晚些：离最晚的时间不到一个钟头才说；一件事只准拖一回，是被人耽误的（Excused = yes）多准一回
 const(max_delays, 1).
 running_late(Due) :- now(N), N > Due - 12.5.
-allows_delay(O, P, Times) :- const(max_delays, M), Times < M, \+ unwilling(O, P, _).
+const(excused_delays, 1).
+allows_delay(O, P, Times, Excused) :-
+    const(max_delays, M0), ( Excused == yes -> const(excused_delays, X), M is M0 + X ; M = M0 ),
+    Times < M, \+ unwilling(O, P, _).
+
+% ---------------------------------------------------------------------
+% 误了事，说是谁害的（agent/excuses.py）
+%   信不信：他一向说话不算数（除了这回，Own），或者她亲眼见过东西还在原处（Seen = yes），就不信
+%   怪谁：害他的人误的（Late）占实际迟的（Actual）多少，就从怪他的那笔里减多少（Off）；本来就要迟的（Was）还是怪他。
+%     失约的最多减一半：至少该早点来说一声。害他的人不是冲着她来的，记到头上的（On）打对折。
+%     还没到了结就说了的（none）：没有哪笔可减，只记害他的人。
+% ---------------------------------------------------------------------
+const(distrust, 0.7).
+const(broken_excused, 0.5).
+const(indirect, 0.5).
+
+believes_excuse(O, P, Own, Seen) :-
+    Seen \== yes, const(distrust, D),
+    ( heat(O, P, broke_word, to_me, H) -> H - Own < D ; true ).
+
+shift_blame(none, Late, _, _, 0, On) :- !, const(indirect, I), On is Late * I.
+shift_blame(Kind, Late, Was, Actual, Off, On) :-
+    Actual > 0, Share is max(0.0, min(Late, Actual - Was)) / Actual,
+    ( Kind == broke_word -> const(broken_excused, B) ; B = 1.0 ), Off is Share * B,
+    const(indirect, I), On is Share * Actual * I.

@@ -1506,6 +1506,10 @@ def settle(world: Any, who: str, todo: Dict[str, Any], outcome: str) -> List[str
     if outcome == "kept" and was_late(world, todo):
         outcome = "late"
     got = happen(world, "contract", outcome, who, str(todo["for"]), str(todo.get("type")), what)
+    if todo.get("held_up"):
+        import excuses
+
+        excuses.settled(world, who, todo, outcome)
     return notes + [str(n) for n in got.get("notes") or [] if n]
 
 
