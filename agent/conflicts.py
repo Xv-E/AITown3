@@ -65,6 +65,34 @@ def wants(world: "Neo4jWorld", who: str, goal: Dict[str, Any]) -> List[Dict[str,
     return []
 
 
+def _own_want(world: "Neo4jWorld", who: str, goal: Dict[str, Any], item: str) -> List[Dict[str, Any]]:
+    """拿走 item 的人自己图什么：要的就是这类东西的，是「手上留得住」，不是「再弄一件」。"""
+    import purpose
+    import refer
+    from todos import wanted_thing
+
+    thing = wanted_thing(goal)
+    if not thing or not refer.same(world, thing, item):
+        return wants(world, who, goal)
+    want = {"op": "has_item", "person": who, "item": thing}
+    if thing.startswith("kind:"):
+        want["count"] = max(1, purpose.had(world, who, {"conditions": [want]})[0])
+    return [want]
+
+
+def amends(world: "Neo4jWorld", culprit: str, loser: str, item: str, want: List[Dict[str, Any]], owed: float,
+           goal: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """亏了 loser 的 culprit 能替他办成什么（条件），把账还上：还原物、赔一件、替他把事办了，哪样省事用哪样；
+    只按 culprit 知道的算，不耽误他自己的事（goal），费的事不比亏的多。没办法、不值得是 []。want 为空（当时说不准）只有还原物一条路。"""
+    import bearing
+
+    snap, over = _believed(world, culprit)
+    back = [{"op": "has_item", "person": loser, "item": item}]
+    got = bearing.mend(snap, culprit, loser, want or back, 0, 0, own=_own_want(world, culprit, goal, item),
+                       owe=owed * bearing.BLOCKED, also=[back], overrides=over)
+    return got.cond if got else []
+
+
 def _believed(world: "Neo4jWorld", who: str) -> Any:
     """(他以为的世界, 规划时的覆盖：他没学会的动作不算)。"""
     from content import get_content

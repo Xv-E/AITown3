@@ -1,4 +1,4 @@
-"""一件事对谁的目标有什么影响，和在意他的人会为此做什么。（bearing 的算法用在 agent/conflicts.py 的 harm；mend 还只是验证，没接进游戏循环）
+"""一件事对谁的目标有什么影响，和在意他的人会为此做什么。（游戏里用在 agent/conflicts.py 的 harm / amends）
 
     bearing(before, after, "Bob", goal)          > 0 更难了，< 0 更容易了，0 没影响
     mend(after, "Ada", "Bob", goal, harm, care)  Ada 会替他做什么：Mend(条件, 计划)；不值得、没办法就是 None
@@ -54,13 +54,14 @@ def bearing(before: Snapshot, after: Snapshot, who: str, goal: Any) -> int:
 
 
 def mend(snap: Snapshot, me: str, other: str, goal: Any, harm: float, care: float, own: Any = (),
-         owe: float = 0) -> Optional[Mend]:
+         owe: float = 0, also: Any = (), overrides: Optional[Dict[str, Any]] = None) -> Optional[Mend]:
     """own：我自己正要办的事。两件一起排，代价只算为他多花的步数；顾不过来就不做。
-    owe：我亏他多少（owing.owed 的负数取正）。不在意他，亏了他的也会还。"""
+    owe：我亏他多少（owing.owed 的负数取正）。不在意他，亏了他的也会还。
+    also：另外想到的办法（几组条件，如把原物还他），一样省事时先用。"""
     mine = _for(me, own)
-    base = len(plan_of(snap, me, mine) or []) if mine else 0
+    base = len(plan_of(snap, me, mine, overrides) or []) if mine else 0
     lacks = [lack.cond for lack in missing.explain(snap, other, goal)]  # 缺几样就得一起补上，只补一样他还是做不成
-    ways = [_for(other, goal)] + ([lacks] if lacks else [])
-    found = [Mend(w, p) for w in ways if (p := plan_of(snap, me, mine + w))]
+    ways = list(also) + [_for(other, goal)] + ([lacks] if lacks else [])
+    found = [Mend(w, p) for w in ways if (p := plan_of(snap, me, mine + w, overrides))]
     best = min(found, key=lambda m: len(m.plan), default=None)
     return best if best and care * harm + owe > len(best.plan) - base else None

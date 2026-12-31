@@ -1,5 +1,6 @@
 """东西被人拿走，亏了多少按"让他的事难了多少"记（conflicts.harm → 双方的关系档案 took_needed）。
-在 Neo4j 测试库上跑（lab_star_room 世界），拿东西走真的动作和游戏循环。"""
+在 Neo4j 测试库上跑（lab_star_room 世界），拿东西走真的动作和游戏循环。
+后面一段：亏了人的自己想到补救，没有哪条规则写着要还。"""
 
 from __future__ import annotations
 
@@ -191,3 +192,127 @@ def test_a_broken_planner_is_not_taken_for_a_lost_cause(loop, monkeypatch):  # n
     assert _both(loop.world) == (1.0, 1.0) and "want" not in loop.conflicts[-1]
     _give(loop, "Lantern1")
     assert _both(loop.world) == (0, 0)
+
+
+# ---------- 自己想到补救 ----------
+
+def _wishes(lp, who="Tess"):
+    import todos
+
+    return [t["goal"].get("conditions") for t in todos.load(lp.world, who) if t.get("when_free")]
+
+
+def _holder(world, item):
+    from conflicts import item_holder
+
+    return item_holder(world, item)
+
+
+def _tess(lp, goal=None):
+    """Tess 没有别的事：日程、原来的念头都拿掉。goal：她拿东西时在办的事。"""
+    import todos
+
+    lp.world.run_query("MATCH (p:Person {name: 'Tess'}) REMOVE p.routine")
+    todos.save(lp.world, "Tess", [])
+    st = lp.get_agent_state("Tess")
+    st.last_goal = goal or {}
+    return st
+
+
+def test_she_comes_back_and_returns_it_of_her_own_accord(loop):  # noqa: F811
+    here = _scene(loop)
+    _tess(loop)
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    assert _wishes(loop) == [[{"op": "has_item", "person": "Nora", "item": "Lantern1"}]]
+    away = loop.world.run_query("MATCH (:Location {name: $l})-[:ADJACENT_TO]->(x) RETURN x.name AS x ORDER BY x LIMIT 1", l=here)[0]["x"]
+    loop.world.run_query("MATCH (p:Person {name: 'Tess'})-[r:LOCATED_AT]->() DELETE r WITH p "
+                         "MATCH (l:Location {name: $l}) MERGE (p)-[:LOCATED_AT]->(l)", l=away)
+    for _ in range(60):
+        loop.tick(5.0, characters=["Tess"], instant=True)
+        if _holder(loop.world, "Lantern1") == "Nora":
+            break
+    loop.tick(5.0, characters=["Tess"], instant=True, auto_plan=False)
+    assert _holder(loop.world, "Lantern1") == "Nora"
+    assert _both(loop.world) == (0, 0) and _wishes(loop) == []
+
+
+def test_needing_it_as_much_herself_she_keeps_it(loop):  # noqa: F811
+    _scene(loop)
+    _tess(loop, dict(LAMP))
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    assert _wishes(loop) == [] and _both(loop.world) == (1.0, 1.0)
+
+
+def test_with_one_to_spare_she_gives_one(loop):  # noqa: F811
+    _scene(loop)
+    _tess(loop, {"goal": "Collect item", "target_entity": "Lantern1"})
+    _hold(loop.world, "Lantern9")
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    assert _wishes(loop) == [[{"op": "has_item", "person": "Nora", "item": "kind:lantern", "count": 1}]]
+
+
+def test_a_little_bother_is_not_worth_a_trip(loop):  # noqa: F811
+    here = _scene(loop)
+    _tess(loop)
+    _put(loop.world, "Lantern2", loop.world.run_query(
+        "MATCH (:Location {name: $l})-[:ADJACENT_TO]->(x) RETURN x.name AS x ORDER BY x LIMIT 1", l=here)[0]["x"])
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    assert _both(loop.world)[0] > 0 and _wishes(loop) == []
+
+
+def test_it_waits_while_there_is_something_pressing(loop):  # noqa: F811
+    import intents
+    from goal_feasibility import assess_goal
+
+    _scene(loop)
+    _tess(loop)
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    assess = lambda g: assess_goal(loop.world, "Tess", g)  # noqa: E731
+    assert intents.resume(loop.world, "Tess", assess, now=1.0, free=False)[0] is None
+    assert intents.resume(loop.world, "Tess", assess, now=1.0)[0] is not None
+
+
+def test_a_promise_comes_first(loop):  # noqa: F811
+    import todos
+
+    _scene(loop)
+    tess = _tess(loop)
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    asked = []
+    loop._resume_intent = lambda state, *, free=True: asked.append(free)
+    loop._decide_one(tess, instant=True, include_player=False)
+    assert todos.add(loop.world, "Tess", "Milo", "bread", now=1.0)
+    tess.current_plan, tess.pending_action, tess.status = None, None, "idle"
+    tess.decision_cooldown_until, tess.sim_busy_until = 0.0, 0.0
+    loop.sim_time += 500
+    from triggers import Trigger
+
+    loop._push_triggers(tess, [Trigger("event", "idle", "nothing to do", 0.9, loop.sim_time)])
+    got = loop._decide_one(tess, instant=True, include_player=False)
+    assert asked == [True, False], got
+
+
+def test_making_it_good_another_way_takes_it_off_her_mind(loop):  # noqa: F811
+    _scene(loop)
+    _tess(loop)
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    _hold(loop.world, "Lantern9")
+    _give(loop, "Lantern9")
+    loop._flush_conflicts()
+    assert _both(loop.world) == (0, 0) and _wishes(loop) == []
+
+
+def test_the_player_is_left_to_decide(loop):  # noqa: F811
+    _scene(loop)
+    _tess(loop)
+    loop._is_player = lambda state: state.agent.name == "Tess"
+    _take(loop, "Lantern1")
+    loop._flush_conflicts()
+    assert _wishes(loop) == []
