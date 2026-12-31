@@ -125,6 +125,7 @@ class _Engine:
             _memo.clear()
             try:
                 if tuple(files) != tuple(loaded):
+                    _drop_extras(prolog, current.values())
                     for path in loaded:
                         list(prolog.query(f"unload_file({atom(path)})"))
                     loaded, current = (), {}
@@ -133,10 +134,12 @@ class _Engine:
                     loaded = tuple(files)
                     list(prolog.query("load_facts([])"))
                 if parts is not None:
+                    before = list(current.values())
                     try:
                         _swap_parts(prolog, current, parts)
                     except BaseException:
                         current.clear()  # 换到一半出错：下次整个重灌
+                        _drop_extras(prolog, before)
                         list(prolog.query("load_facts([])"))
                         raise
                 reply.put((True, list(prolog.query(goal))))
@@ -158,6 +161,13 @@ class _Engine:
         return value
 
 
+def _drop_extras(prolog, parts: Iterable[Sequence[str]]) -> None:
+    """撤掉问话附带的事实（has_use、relies……）：load_facts 只清图里读来的那几种（g_ 开头的），不撤它们就一直留着。"""
+    extras = [f for v in parts for f in v if not f.startswith("g_")]
+    if extras:
+        list(prolog.query(f"retract_facts([{', '.join(extras)}])"))
+
+
 def _swap_parts(prolog, current: Dict[Any, tuple], parts: Dict[Any, tuple]) -> None:
     """已装的事实换成 parts：不要了的、内容变了的撤掉，新的装上；没有一份留下时整个清掉重灌。"""
     stale = [k for k, v in current.items() if k not in parts or not (parts[k] is v or parts[k] == v)]
@@ -165,6 +175,7 @@ def _swap_parts(prolog, current: Dict[Any, tuple], parts: Dict[Any, tuple]) -> N
     if not stale and not fresh:
         return
     if len(stale) == len(current):
+        _drop_extras(prolog, current.values())
         current.clear()
         list(prolog.query(f"load_facts([{', '.join(f for k in fresh for f in parts[k])}])"))
     else:
