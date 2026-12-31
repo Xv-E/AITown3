@@ -3708,26 +3708,20 @@ class GameLoop:
     # ----- 计划冲突 -----
 
     def _look_before(self, state: AgentState, action_name: str, items: Any) -> Any:
-        """动手之前记下东西的样子和在场的人各想办什么（helping.py）；没动东西、没有别人在场就是 None。"""
+        """动手之前记下东西的样子（helping.py）；没动东西就是 None。"""
         if not items or action_name in (act("travel"), act("idle"), act("converse")):
-            return None
-        here = state.agent.location
-        others = {s.agent.name: (dict(s.last_goal or {}) if s.current_plan else {}, (s.current_plan or [])[s.plan_index:])
-                  for s in self.agents
-                  if s is not state and s.agent.location == here and not self._is_player(s) and not self._is_dead(s)}
-        if not others:
             return None
         import helping
 
         try:
-            return here, helping.look(self.world, state.agent.name, others)
+            return state.agent.location, helping.look(self.world, state.agent.name)
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] look before {state.agent.name}: {e}")
             return None
 
     def _note_help(self, state: AgentState, action_name: str, items: Any, looked: Any) -> None:
-        """做完了：帮到了在场的谁，后台量一量、记进档案（helping.py）。要在 _note_items_taken 清账之前。"""
+        """做完了：从改变的东西找帮到了谁，后台量一量、记进档案（helping.py）。要在 _note_items_taken 清账之前。"""
         if looked is None:
             return
         import helping
@@ -3739,7 +3733,11 @@ class GameLoop:
 
         try:
             owes = {c["loser"] for c in self.conflicts if c["culprit"] == me and c.get("owed", 0) != 0}
-            e, found = helping.done(self.world, looked[1], me, set(items), here=looked[0], action=action_name,
+            others = [s for s in self.agents if s is not state and not self._is_player(s) and not self._is_dead(s)]
+            doing = {s.agent.name: (dict(s.last_goal or {}), (s.current_plan or [])[s.plan_index:]) if s.current_plan else ({}, [])
+                     for s in others}
+            e, found = helping.done(self.world, looked[1], me, set(items), doing, here=looked[0], action=action_name,
+                                    present={s.agent.name for s in others if s.agent.location == looked[0]},
                                     undone=undone, owes=owes)
         except Exception as err:  # noqa: BLE001
             if self.verbose:

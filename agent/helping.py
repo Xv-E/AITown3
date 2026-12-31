@@ -1,12 +1,14 @@
 """谁帮了谁多大的忙：没有刚才那件事，他想办的事会难多少（planner/owing.py）。不管有没有人开口，也不看做的是什么。
 
-    pre = look(world, "Kai", others, items)      做之前：东西什么样、在场的人各想办什么
-    ...                                          Kai 做了一件事
-    for one in done(world, pre, "Kai", ...):     做之后：改了什么、可能帮到谁
-        measure(world, one, now)                 帮了多少（0–1，尺度同 conflicts.harm），记进双方档案的 helped
+从改变的东西出发，三步：
+    pre = look(world, "Kai")             做之前东西什么样
+    ...                                  Kai 做了一件事
+    for h in done(world, pre, "Kai", ..) 1. 改了什么 → 谁的事提到它（affected：一条查询反过来找，不管人在哪）
+                                         2. 他知不知道是 Kai 做的：在场看见的，或者就是他托 Kai 办的；不知道就不记
+        note(world, h, now)              3. 帮了多少（0–1，尺度同 conflicts.harm），记进双方档案的 helped
 
 不算帮忙的：收了钱、拿东西换的（两清）；分内的事；还他自己的东西；拿走了他要的、还欠着的（那是 conflicts 的账）；
-把自己刚改过的又改回去（锁上再打开）。不在场的不知道是谁做的，不记。
+把自己刚改过的又改回去（锁上再打开）。
 要紧的是「本来办不成，现在办得成了」和「本来要误期，现在赶得上了」；省几步路只有一点点。
 """
 
@@ -26,9 +28,7 @@ Goals = List[Dict[str, Any]]
 @dataclass
 class Before:
     items: "Snapshot"
-    wants: Dict[str, Goals]          # 在场的人 -> 他想办的事
-    minds: Dict[str, str]            # 在场的人 -> 他的目标、计划、缺口写成的一段字（粗筛：提到这样东西没有）
-    jobs: List[Dict[str, Any]]       # 做事的人清单上替别人办的
+    jobs: List[Dict[str, Any]]  # 做事的人清单上替别人办的
 
 
 @dataclass
@@ -59,18 +59,34 @@ def _items(world: Any) -> "Snapshot":
     return snap
 
 
-def look(world: Any, by: str, others: Dict[str, Tuple[Dict[str, Any], Any]]) -> Before:
-    """others：在场的人 -> (他手上的目标, 剩下的计划)。"""
+def look(world: Any, by: str) -> Before:
     import todos
 
-    wants: Dict[str, Goals] = {}
-    minds: Dict[str, str] = {}
-    for who, (goal, plan) in others.items():
-        mine = [t for t in todos.load(world, who) if not t.get("done") and not t.get("aside")]
-        goals = ([dict(goal)] if goal else []) + [todos.goal_of(t) for t in mine if t.get("goal")]
-        wants[who] = [g for i, g in enumerate(goals) if todos.goal_key(g) not in {todos.goal_key(x) for x in goals[:i]}]
-        minds[who] = json.dumps([goal, plan, mine], ensure_ascii=False, default=str).lower()
-    return Before(_items(world), wants, minds, [t for t in todos.load(world, by) if t.get("for") and t["for"] != by])
+    return Before(_items(world), [t for t in todos.load(world, by) if t.get("for") and t["for"] != by])
+
+
+def _words(name: str, props: Dict[str, Any]) -> List[str]:
+    """清单、目标写成 JSON 之后，提到这样东西是什么样子（粗筛用，宁可多找）。"""
+    kinds = {str(props.get(x) or "").lower() for x in ("item_kind", "archetype")} - {""}
+    return [name.lower()] + [w for k in sorted(kinds) for w in (f'kind:{k}"', f': "{k}"', f'["{k}"', f', "{k}"')]
+
+
+def affected(world: Any, words: List[str], doing: Dict[str, Any]) -> List[str]:
+    """谁的事提到了它：清单上的（目标、卡在哪），和手上正办的（doing：人 -> 目标和剩下的计划）。"""
+    rows = world.run_query("MATCH (c:Contract {status: 'open'}) WHERE c.to <> '' AND "
+                           "any(w IN $ws WHERE toLower(c.data) CONTAINS w) RETURN DISTINCT c.to AS p", ws=words) or []
+    now = {who for who, x in doing.items() if any(
+        w in json.dumps(x, ensure_ascii=False, default=str).lower() for w in words)}
+    return sorted((now | {str(r["p"]) for r in rows}) & set(doing))
+
+
+def _goals(world: Any, who: str, now: Dict[str, Any]) -> Goals:
+    import todos
+
+    goals = ([dict(now)] if now else []) + [todos.goal_of(t) for t in todos.load(world, who)
+                                            if t.get("goal") and not t.get("done") and not t.get("aside")]
+    keys = [todos.goal_key(g) for g in goals]
+    return [g for i, g in enumerate(goals) if keys[i] not in keys[:i]]
 
 
 def _paid(world: Any, job: Dict[str, Any]) -> bool:
@@ -80,25 +96,29 @@ def _paid(world: Any, job: Dict[str, Any]) -> bool:
         job.get("deal") and deals.in_return(world, str(job["deal"]), str(job.get("owed_by") or ""), str(job["for"])))
 
 
-def _hired(world: Any, by: str, to: str, jobs: List[Dict[str, Any]], names: Iterable[str]) -> bool:
-    """这些东西正是 by 收了 to 的钱（或者拿东西换的）在办的。"""
+def _asked(world: Any, by: str, to: str, jobs: List[Dict[str, Any]], names: Iterable[str]) -> Optional[Dict[str, Any]]:
+    """这些东西正是 to 托 by 办的那件事：清单上那条；没托过是 None。"""
     import refer
     import todos
     from conflicts import wants
 
     for job in jobs:
-        if job["for"] != to:
-            continue
-        about = [str(c.get("item") or c.get("entity") or "") for c in wants(world, by, todos.goal_of(job))]
-        if any(refer.same(world, a, n) for a in about for n in names) and _paid(world, dict(job, owed_by=by)):
-            return True
-    return False
+        about = [str(c.get("item") or c.get("entity") or "") for c in wants(world, by, todos.goal_of(job))] \
+            if job["for"] == to else []
+        if any(refer.same(world, a, n) for a in about for n in names):
+            return dict(job, owed_by=by)
+    return None
 
 
-def done(world: Any, pre: Before, by: str, args: Set[str], *, here: str, action: str = "", undone: Any = (),
+def _thing(k: Any) -> str:
+    return k[3] if k[0] == "edge" else k[1]
+
+
+def done(world: Any, pre: Before, by: str, args: Set[str], doing: Dict[str, Tuple[Dict[str, Any], Any]], *,
+         present: Iterable[str], here: str, action: str = "", undone: Any = None,
          owes: Iterable[str] = ()) -> Tuple[Optional["Event"], List[Help]]:
-    """by 做完了：(改了什么, 可能帮到谁)。args：动作点名的东西；undone：他把自己刚改过的又改回去的那几条状态；
-    owes：他拿走过这些人要的东西、还没清账。"""
+    """by 做完了：(改了什么, 帮到了谁——待量)。doing：别的人 -> (手上的目标, 剩下的计划)；present：其中在场的。
+    args：动作点名的东西；undone(e)：他把自己刚改过的又改回去的那几条状态；owes：他拿走过这些人要的东西、还没清账。"""
     import contract_types
     from owing import Event, event
 
@@ -106,31 +126,28 @@ def done(world: Any, pre: Before, by: str, args: Set[str], *, here: str, action:
     e = event(by, action, pre.items, now)
     if not e.changes:
         return None, []
+    again = set(undone(e)) if undone else set()
+    # 用掉了、归了自己的帮不了别人（碍了别人的事归 conflicts）
+    fresh = {k: v for k, v in e.changes.items()
+             if k not in again and _thing(k) in now.objects and now.holder.get(_thing(k)) != by}
     out: List[Help] = []
-    fresh = {k: v for k, v in e.changes.items() if k not in set(undone(e) if callable(undone) else undone)}
-    for to, goals in pre.wants.items():
-        if to in owes or not goals:
+    for to in affected(world, [w for n in sorted({_thing(k) for k in fresh}) for w in _words(n, now.objects[n][1])],
+                       doing) if fresh else []:
+        if to in owes:
             continue
-        mine: Dict[Any, Any] = {}
-        for k, v in fresh.items():
-            n = k[3] if k[0] == "edge" else k[1]
-            if n not in now.objects or now.holder.get(n) == by:
-                continue  # 用掉了、归了自己：帮不了别人（碍了别人的事归 conflicts）
-            if n not in args and now.holder.get(n) != to and now.location.get(n) != here:
-                continue  # 别处跟着变的，在场的人也看不见
-            kinds = {str(now.objects[n][1].get(x) or "").lower() for x in ("item_kind", "archetype")} - {""}
-            if n.lower() not in pre.minds[to] and not any(x in pre.minds[to] for x in kinds):
-                continue
-            mine[k] = v
-        names = {k[3] if k[0] == "edge" else k[1] for k in mine}
+        saw = {n for n in map(_thing, fresh) if to in present and (
+            n in args or now.holder.get(n) == to or now.location.get(n) == here)}  # 别处跟着变的，在场的人也看不见
+        job = _asked(world, by, to, pre.jobs, {_thing(k) for k in fresh})
+        names = {_thing(k) for k in fresh} if job else saw
+        if not names or (job and _paid(world, job)) or contract_types.own_duty(world, by, to):
+            continue
         names -= {str(r["n"]) for r in world.run_query(
-            "MATCH (:Person {name: $p})-[:OWNS]->(i:Item) WHERE i.name IN $ns RETURN i.name AS n", p=to, ns=sorted(names)) or []} \
-            if names else set()
-        mine = {k: v for k, v in mine.items() if (k[3] if k[0] == "edge" else k[1]) in names}
-        if not mine or contract_types.own_duty(world, by, to) or _hired(world, by, to, pre.jobs, names):
-            continue
-        out.append(Help(by, to, Event(by, action, mine), goals,
-                        [n for n in sorted(names) if now.holder.get(n) == to], sorted(names)[0]))
+            "MATCH (:Person {name: $p})-[:OWNS]->(i:Item) WHERE i.name IN $ns RETURN i.name AS n", p=to, ns=sorted(names)) or []}
+        mine = {k: v for k, v in fresh.items() if _thing(k) in names}
+        goals = _goals(world, to, doing[to][0]) if mine else []
+        if goals:
+            out.append(Help(by, to, Event(by, action, mine), goals,
+                            [n for n in sorted(names) if now.holder.get(n) == to], sorted(names)[0]))
     return e, out
 
 

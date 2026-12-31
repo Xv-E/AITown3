@@ -116,11 +116,46 @@ def test_nobody_asked_and_it_is_not_a_thing_but_a_door(loop, monkeypatch):  # no
     assert _helped(w) == pytest.approx(first), "locking it and opening it again earns nothing"
 
 
-def test_who_was_not_there_does_not_know(room):
-    here = room.get_agent_state("Tess").agent.location
-    away = room.world.run_query("MATCH (:Location {name: $l})-[:ADJACENT_TO]->(x) RETURN x.name AS x ORDER BY x LIMIT 1", l=here)[0]["x"]
-    room.world.run_query("MATCH (p:Person {name: 'Nora'})-[r:LOCATED_AT]->() DELETE r WITH p MATCH (l:Location {name: $l}) "
-                         "CREATE (p)-[:LOCATED_AT]->(l)", l=away)
+def _send_away(lp, who="Nora"):
+    here = lp.get_agent_state(who).agent.location
+    away = lp.world.run_query("MATCH (:Location {name: $l})-[:ADJACENT_TO]->(x) RETURN x.name AS x ORDER BY x LIMIT 1", l=here)[0]["x"]
+    lp.world.run_query("MATCH (p:Person {name: $p})-[r:LOCATED_AT]->() DELETE r WITH p MATCH (l:Location {name: $l}) "
+                       "CREATE (p)-[:LOCATED_AT]->(l)", p=who, l=away)
+    return here
+
+
+@pytest.mark.parametrize("asked, pay", [(False, 0), (True, 0), (True, 3)])
+def test_who_was_not_there_knows_only_if_she_asked_for_it(room, monkeypatch, asked, pay):
+    """Nora 在别处等门开：是她托 Tess 的才知道是谁开的；付了钱的两清。"""
+    import contract_types
+    import helping
+
+    w, here = room.world, _send_away(room)
+    w.run_query("MATCH (l:Location {name: $l}) CREATE (:Item {name: 'Chest', item_kind: 'chest', portable: false, locked: true})"
+                "-[:LOCATED_AT]->(l)", l=here)
+    opened = [{"op": "prop_eq", "entity": "Chest", "label": "Item", "prop": "locked", "value": False}]
+    nora = room.get_agent_state("Nora")
+    nora.last_goal, nora.current_plan = {"goal": "Achieve", "conditions": opened}, [("wait", ["Nora"])]
+    todos.save(w, "Tess", [])
+    if asked:
+        assert todos.add_task(w, "Tess", "Nora", {"goal": "Achieve", "conditions": opened}, now=0.0,
+                              extra={"pay": pay} if pay else None)
+    pre = helping.look(w, "Tess")
+    w.run_query("MATCH (c:Item {name: 'Chest'}) SET c.locked = false")
+    room._note_help(room.get_agent_state("Tess"), "use", ["Chest"], (here, pre))
+    assert _helped(w) == (1.0 if asked and not pay else 0)
+    assert contract_types.own_duty(w, "Tess", "Nora") is False
+
+
+def test_only_those_whose_business_it_is_are_looked_at(room, monkeypatch):
+    """从改变的东西反过来找：没人的事提到它，就一次计划也不排。"""
+    import helping
+
+    asked = []
+    monkeypatch.setattr(helping, "measure", lambda w, h, now: asked.append(h.to) or 0.0)
+    _hold(room.world, "Spoon1", "spoon")
+    _give(room, "Spoon1")
+    assert asked == []
     _hold(room.world, "Lantern9")
-    _do(room, "Tess", "drop", ["Tess", "Lantern9", here])
-    assert _helped(room.world) == 0
+    _give(room, "Lantern9")
+    assert asked == ["Nora"]
