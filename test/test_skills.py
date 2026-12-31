@@ -149,3 +149,39 @@ def test_nobody_stands_about_until_the_meal_is_ready(village):
     assert not survival_goal_candidates(w, "Kai")
     w.run_query("MATCH (p:Person {name: 'Kai'}) SET p.hydration = 10.0")
     assert {g["survival_need"] for g in survival_goal_candidates(w, "Kai")} == {"hydration"}, "still thirsty"
+
+
+def test_a_paid_order_comes_before_the_common_work(village):
+    """收了菜钱的 Lia 先去拔菜，工地缺料先放一放；要命的（饿、着火）照旧在前。"""
+    from types import SimpleNamespace
+
+    import contract_types as ct
+    from game_loop import GameLoop
+
+    w = village
+    deal, said = ct.place(w, "Mira", "Lia", ct.thing_goal("Mira", "vegetable"), now=10.0)
+    assert deal, said
+    loop = SimpleNamespace(world=w)
+    hungry, fire = {"source": "survival"}, {"source": "item_script", "script_signal": "critical"}
+    site, home = {"source": "item_script", "script_signal": "urgent"}, {"source": "routine"}
+
+    def order(who):
+        got = GameLoop._with_todos(loop, SimpleNamespace(agent=SimpleNamespace(name=who)), [hungry, fire, site, home])
+        return ["paid" if c.get("paid") else c.get("script_signal") or c["source"] for c in got]
+
+    assert order("Lia")[:4] == ["survival", "critical", "paid", "urgent"] and order("Lia")[-1] == "routine"
+    assert "paid" not in order("Mira"), "she is the one who pays"
+
+
+def test_common_work_does_not_break_into_a_paid_order(village):
+    from types import SimpleNamespace
+
+    import contract_types as ct
+    import game_loop
+
+    w = village
+    loop = SimpleNamespace(world=w)
+    assert not game_loop.GameLoop._owes_paid(loop, "Lia")
+    assert ct.place(w, "Mira", "Lia", ct.thing_goal("Mira", "vegetable"), now=10.0)[0]
+    assert game_loop.GameLoop._owes_paid(loop, "Lia") and not game_loop.GameLoop._owes_paid(loop, "Mira")
+    assert game_loop._just_waits([("await_deal", ["Kai"]), ("use_on", [])]) and not game_loop._just_waits([("use_on", [])])

@@ -1089,8 +1089,19 @@ def candidates(world: Any, who: str) -> List[Dict[str, Any]]:
         else:
             why = f"I said I'd {text(t)}" + (f" {when_text(t, now)}" if due_at(t) is not None else "") \
                 + (f" ({t['why']})" if t.get("why") else "")
-        out.append(dict(goal_of(t), reason=why[:240], confidence=0.9, source="todo", todo_key=key(t)))
+        out.append(dict(goal_of(t), reason=why[:240], confidence=0.9, source="todo", todo_key=key(t),
+                        **({"paid": True} if is_paid(world, who, t) else {})))
     return out
+
+
+def is_paid(world: Any, who: str, todo: Dict[str, Any]) -> bool:
+    """收了钱替人办的（钱押着，办成了放给他）：有人付了钱在等。"""
+    if not todo.get("deal") or todo.get("for") == who:
+        return False
+    import deals
+
+    return any(t.get("kind") == "pay" and t.get("for") == who
+               for t in (deals.load(world, str(todo["deal"])) or {}).get("terms") or [])
 
 
 def _numbered(items: List[Dict[str, Any]], args: List[Any]) -> Optional[Dict[str, Any]]:

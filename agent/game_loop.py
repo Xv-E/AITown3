@@ -301,6 +301,16 @@ def _todo_key_of(goal: Optional[Dict[str, Any]]) -> str:
     return str((goal or {}).get("todo_key") or "")
 
 
+def _can_wait(goal: Dict[str, Any]) -> bool:
+    """物品告警里不要命的（工地缺料）：signal 是 urgent 不是 critical。"""
+    return goal.get("source") == "item_script" and goal.get("script_signal") != "critical"
+
+
+def _just_waits(plan: Optional[List[Any]]) -> bool:
+    """这份计划眼下只是等订的东西送来：没有现在能做的，别占着她。"""
+    return bool(plan) and plan[0][0] == "await_deal"
+
+
 def _idle_wait(goal_data: Optional[Dict[str, Any]]) -> bool:
     """干等（没事做时待在家附近）：比它好的事都可以顶掉它。"""
     g = goal_data or {}
@@ -1067,7 +1077,8 @@ class GameLoop:
 
     def _with_todos(self, state: AgentState, cands: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """待办排进候选（大模型这拍的选择之后，兜底用）：急事（吃喝、火情、物品告警）之后、日程之前，
-        按记下的先后。哪件先办由大模型看清单决定，这里不排轻重。"""
+        按记下的先后。哪件先办由大模型看清单决定，这里不排轻重。
+        只有一样例外：收了钱、人家在等的，排在大家的活（工地缺料这类不要命的告警）前面。"""
         import todos
 
         try:
@@ -1080,6 +1091,11 @@ class GameLoop:
         n = 0
         while n < len(cands) and (cands[n] or {}).get("source") in urgent:
             n += 1
+        paid = [c for c in mine if c.get("paid")]
+        if paid:
+            now_ = [c for c in cands[:n] if not _can_wait(c)]
+            cands = now_ + paid + [c for c in cands[:n] if _can_wait(c)] + list(cands[n:])
+            mine, n = [c for c in mine if not c.get("paid")], n + len(paid)
         rest = list(cands[n:])
         at = next((i for i, c in enumerate(rest) if (c or {}).get("source") == "routine"), len(rest))
         return list(cands[:n]) + rest[:at] + mine + rest[at:]
@@ -1090,6 +1106,15 @@ class GameLoop:
 
         try:
             return bool(todos.candidates(self.world, who))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _owes_paid(self, who: str) -> bool:
+        """她收了钱的活里有现在就能办的。"""
+        import todos
+
+        try:
+            return any(c.get("paid") for c in todos.candidates(self.world, who))
         except Exception:  # noqa: BLE001
             return False
 
@@ -3065,14 +3090,17 @@ class GameLoop:
                 return True
 
         # 1) 物品脚本告警（缺货 / 有订单 / 燃料不足…）；是否分内事由 alert.audience 决定
-        for alert_goal in self._alert_goals(state):
+        alerts = self._alert_goals(state)
+        if any(_can_wait(g) for g in alerts) and self._owes_paid(agent.name):
+            alerts = [g for g in alerts if not _can_wait(g)]  # 收了钱、人家在等的先办完
+        for alert_goal in alerts:
             last = state.last_goal or {}
             if (state.current_plan and last.get("goal") == alert_goal.get("goal")
                     and _alert_key(last) == _alert_key(alert_goal)):
                 break  # 正在办的就是这件
             assessed = assess_goal(self.world, agent.name, alert_goal, engines=self.plan_engines)
             self._note_alert_result(state, alert_goal, assessed)
-            if assessed.ok and not assessed.already_satisfied and assessed.plan:
+            if assessed.ok and not assessed.already_satisfied and assessed.plan and not _just_waits(assessed.plan):
                 if self.verbose:
                     print(f"[SCRIPT] [{agent.name}] {alert_goal.get('reason')}")
                 self._adopt_planned_goal(state, assessed, reason=alert_goal.get("reason") or "Item script alert")
@@ -5001,7 +5029,7 @@ class GameLoop:
 
         # 物品脚本告警 / 日程优先（规则模式，或 LLM 目标不可行时的兜底）
         for rc in ([] if picked is not None else routine_cands):
-            if rc.get("source") not in ("survival", "item_script", "fire_emergency"):
+            if rc.get("source") not in ("survival", "item_script", "fire_emergency") and not rc.get("paid"):
                 continue
             assessed = assess_goal(
                 self.world,
@@ -5013,6 +5041,8 @@ class GameLoop:
             self._note_alert_result(state, rc, assessed)
             key = _goal_key(assessed.goal_data)
             if key in exclude:
+                continue
+            if rc.get("source") == "item_script" and _just_waits(assessed.plan):
                 continue
             if assessed.ok and not assessed.already_satisfied and assessed.plan:
                 picked = assessed

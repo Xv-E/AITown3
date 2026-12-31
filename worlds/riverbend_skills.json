@@ -134,7 +134,8 @@
       "props": {
         "known_actions": [
           "saw_planks"
-        ]
+        ],
+        "to_order": ["plank:4"]
       }
     },
     {
@@ -178,7 +179,8 @@
       "props": {
         "known_actions": [
           "gather_haul_deadwood"
-        ]
+        ],
+        "to_order": ["log:3"]
       }
     },
     {
@@ -267,7 +269,8 @@
       "props": {
         "known_actions": [
           "gather_collect_stone"
-        ]
+        ],
+        "to_order": ["stone:3"]
       }
     },
     {
