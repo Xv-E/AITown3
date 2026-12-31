@@ -67,6 +67,12 @@ def undo(snap: Snapshot, e: Event) -> Snapshot:
     return _snap(flat)
 
 
+def then(a: Event, b: Event) -> Event:
+    """同一个人先后做的两件，合成一件：只剩头和尾；又改回去的就没了。"""
+    both = {k: (a.changes.get(k, b.changes.get(k))[0], b.changes.get(k, a.changes.get(k))[1]) for k in {**a.changes, **b.changes}}
+    return Event(b.who, b.action, {k: v for k, v in both.items() if v[0] != v[1]})
+
+
 def redo(snap: Snapshot, e: Event) -> Snapshot:
     """他看见了这件事之后以为的样子：改过的状态都是新的。"""
     flat = _flat(snap)

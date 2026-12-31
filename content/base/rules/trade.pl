@@ -52,7 +52,7 @@ free_help(H, C, F, gain) :- \+ memberchk(sale, F), memberchk(gain, F), \+ grudge
 %   一家人                                     family_off
 %   她帮过他的忙（helped，agent/helping.py 按帮了多大算，1 = 没她就办不成）  帮了 1 减 helped_off；
 %     先扣掉他帮回去的、她拿走过他要的。做买卖、收了钱办的不算：两清了
-%   他拿过她要用的东西、还没补上                    amends_off
+%   他碍过她的事（拿过她要用的东西、锁了她要过的门）、还没补上                    amends_off
 % 几样加起来，减满 100 就是白帮。在卖的货最多减 sale_max（再低，转手半价卖给商人就能白赚）；有过节的一分不减
 const(family_off, 60).
 const(helped_off, 50).
@@ -69,10 +69,12 @@ discount(H, C, D) :-
 
 off(H, C, X) :- once(( in_group(H, G), has(G, kin), in_group(C, G) )), const(family_off, X).
 off(H, C, X) :-
-    weight(H, C, helped, to_me, A), weight(H, C, helped, by_me, B), weight(H, C, took_needed, to_me, T),
+    weight(H, C, helped, to_me, A), weight(H, C, helped, by_me, B), wronged(H, C, to_me, T),
     W is A - B - T, W > 0, const(helped_off, U), X is U * W.
-off(H, C, X) :- heat(H, C, took_needed, by_me, W), const(amends_min, M), W >= M, const(amends_off, X).
+off(H, C, X) :- wronged(H, C, by_me, W), const(amends_min, M), W >= M, const(amends_off, X).
 
+% 碍了事的：拿走要用的东西、把东西弄成碍事的样子，一样算
+wronged(A, B, R, W) :- weight(A, B, took_needed, R, X), weight(A, B, set_back, R, Y), W is X + Y.
 weight(A, B, K, R, W) :- findall(H, heat(A, B, K, R, H), Hs), sum_list(Hs, W).
 
 % 减完四舍五入，减到 0 就不要钱了；在卖的货至少一张

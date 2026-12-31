@@ -1,7 +1,7 @@
 """误了事，是谁害的：答应别人的事被人耽误了，记在那条待办上；见到等他的人说出来，对方信了才改账。
 
   held_up = {"by": 拿走东西的人, "item", "place": 从哪拿的, "t": 什么时候拿的, "late": 误了多少（规则 lateness 的尺度）,
-             "late_was": 就算没被拿走也要迟的, "back": 晚了才还回来的时候}
+             "late_was": 就算没被拿走也要迟的, "how": 不是拿走、是弄成了什么样（"Chest is locked now"）, "back": 晚了才还回来的时候}
   excuse  = held_up + {"kind": 等的人记下的那笔（late_word / broke_word）, "at": 什么时候记的, "actual": 实际迟了多少}
 
   note     被人拿走了要用的东西，误了期限（conflicts.harm 的 late）：记上 held_up；还得及时就划掉（late = 0）
@@ -82,7 +82,7 @@ def _believed(world: Any, by: str, to: str, x: Dict[str, Any], *, now: float) ->
 
 def _msg(world: Any, by: str, to: str, t: Dict[str, Any], x: Dict[str, Any], *, now: float) -> Dict[str, Any]:
     return {"act": "excuse", "by": by, "to": to, "about": x["item"], "who": x["by"], "cid": str(t["cid"]),
-            "believed": _believed(world, by, to, x, now=now)}
+            "believed": _believed(world, by, to, x, now=now), **({"how": x["how"]} if x.get("how") else {})}
 
 
 def for_delay(world: Any, by: str, to: str, t: Dict[str, Any], *, now: float) -> Optional[Dict[str, Any]]:
@@ -128,4 +128,5 @@ def tell(world: Any, m: Dict[str, Any], *, now: float, allowed: bool = False) ->
         dossier.settle(world, m["to"], m["by"], kind, "to_me", off, since=float(x["at"]), at=now)
     if on > 0:  # 是她自己拿的：不记（dossier.record 不记自己）
         dossier.record(world, m["to"], x["by"], "held_up", "to_me", amount=on, at=now,
-                       text=f"{x['by']} took the {x['item']} {m['by']} needed, so what {m['by']} promised me came late")
+                       text=f"{x['by']} got in {m['by']}'s way ({x['how']}), so what {m['by']} promised me came late" if x.get("how")
+                       else f"{x['by']} took the {x['item']} {m['by']} needed, so what {m['by']} promised me came late")

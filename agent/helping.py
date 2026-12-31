@@ -1,15 +1,16 @@
-"""谁帮了谁多大的忙：没有刚才那件事，他想办的事会难多少（planner/owing.py）。不管有没有人开口，也不看做的是什么。
+"""一件事帮了谁、碍了谁：没有它，他想办的事会难多少（planner/owing.py）。不管有没有人开口，也不看做的是什么。
 
-从改变的东西出发，三步：
+从改变的东西出发：
     pre = look(world, "Kai")             做之前东西什么样
     ...                                  Kai 做了一件事
     for h in done(world, pre, "Kai", ..) 1. 改了什么 → 谁的事提到它（affected：一条查询反过来找，不管人在哪）
                                          2. 他知不知道是 Kai 做的：在场看见的，或者就是他托 Kai 办的；不知道就不记
-        note(world, h, now)              3. 帮了多少（0–1，尺度同 conflicts.harm），记进双方档案的 helped
+        weigh(world, h, now)             3. 更容易了多少（> 0）还是更难了多少（< 0），尺度同 conflicts.harm
+帮了的 thank 记进双方档案的 helped；碍了的交给游戏循环当一次冲突：记账、想补救、还清、迟到时说得出原因（conflicts.py）。
 
-不算帮忙的：收了钱、拿东西换的（两清）；分内的事；还他自己的东西；拿走了他要的、还欠着的（那是 conflicts 的账）；
-把自己刚改过的又改回去（锁上再打开）。
-要紧的是「本来办不成，现在办得成了」和「本来要误期，现在赶得上了」；省几步路只有一点点。
+不算帮忙（credit）：收了钱、拿东西换的（两清）；分内的事；还他自己的东西；还欠着他的；把自己刚改过的又改回去（锁上再打开）。
+不算碍事（blame）：用的是自己的东西；正是在替他办的；采了一份、用了一点（数目少了，东西还在）；差那么几步（LEAST）。
+要紧的是「本来办不成，现在办得成了」和「本来要误期，现在赶得上了」，反过来也一样。
 """
 
 from __future__ import annotations
@@ -20,25 +21,29 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set, Tupl
 
 if TYPE_CHECKING:
     from compiler import Snapshot
-    from owing import Event, Key
+    from owing import Event
 
 Goals = List[Dict[str, Any]]
+LEAST = 0.05  # 碍的事比这小（几步路）就不提了
 
 
 @dataclass
 class Before:
     items: "Snapshot"
     jobs: List[Dict[str, Any]]  # 做事的人清单上替别人办的
+    mine: Set[str]              # 本来就是他的东西
 
 
 @dataclass
-class Help:
+class Effect:
     by: str
     to: str
     event: "Event"
     goals: Goals
     given: List[str] = field(default_factory=list)  # 到了他手上的
     named: str = ""                                 # 动的是哪样东西
+    credit: bool = True                             # 要是帮了，算不算数
+    blame: bool = True                              # 要是碍了，算不算数
 
 
 def _items(world: Any) -> "Snapshot":
@@ -47,7 +52,8 @@ def _items(world: Any) -> "Snapshot":
     snap = Snapshot()
     for r in world.run_query(
             "MATCH (i:Item) RETURN i.name AS n, properties(i) AS p, head([(l:Location)<-[:LOCATED_AT]-(i) | l.name]) AS l, "
-            "head([(h:Person)-[:HAS_ITEM]->(i) | h.name]) AS h, [(b:Item)-[:CONTAINS]->(i) | b.name] AS b") or []:
+            "head([(h:Person)-[:HAS_ITEM]->(i) | h.name]) AS h, [(b:Item)-[:CONTAINS]->(i) | b.name] AS b, "
+            "[(o:Person)-[:OWNS]->(i) | o.name] AS o") or []:
         n = str(r["n"])
         snap.objects[n] = ("Item", dict(r["p"] or {}))
         if r.get("l"):
@@ -56,13 +62,20 @@ def _items(world: Any) -> "Snapshot":
             snap.holder[n] = r["h"]
         for box in r.get("b") or []:
             snap.edges.setdefault("CONTAINS", set()).add((box, n))
+        for who in r.get("o") or []:  # 捡起来就归他了：没这件事的话，还是没主的
+            snap.edges.setdefault("OWNS", set()).add((who, n))
     return snap
 
 
 def look(world: Any, by: str) -> Before:
     import todos
 
-    return Before(_items(world), [t for t in todos.load(world, by) if t.get("for") and t["for"] != by])
+    items = _items(world)
+    return Before(items, [t for t in todos.load(world, by) if t.get("for") and t["for"] != by], _owned(items, by))
+
+
+def _owned(items: "Snapshot", who: str) -> Set[str]:
+    return {n for p, n in items.edges.get("OWNS", ()) if p == who}
 
 
 def _words(name: str, props: Dict[str, Any]) -> List[str]:
@@ -116,7 +129,7 @@ def _thing(k: Any) -> str:
 
 def done(world: Any, pre: Before, by: str, args: Set[str], doing: Dict[str, Tuple[Dict[str, Any], Any]], *,
          present: Iterable[str], here: str, action: str = "", undone: Any = None,
-         owes: Iterable[str] = ()) -> Tuple[Optional["Event"], List[Help]]:
+         owes: Iterable[str] = ()) -> Tuple[Optional["Event"], List[Effect]]:
     """by 做完了：(改了什么, 帮到了谁——待量)。doing：别的人 -> (手上的目标, 剩下的计划)；present：其中在场的。
     args：动作点名的东西；undone(e)：他把自己刚改过的又改回去的那几条状态；owes：他拿走过这些人要的东西、还没清账。"""
     import contract_types
@@ -127,66 +140,82 @@ def done(world: Any, pre: Before, by: str, args: Set[str], doing: Dict[str, Tupl
     if not e.changes:
         return None, []
     again = set(undone(e)) if undone else set()
-    # 用掉了、归了自己的帮不了别人（碍了别人的事归 conflicts）
+
+    def number(x: Any) -> bool:
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+
     fresh = {k: v for k, v in e.changes.items()
-             if k not in again and _thing(k) in now.objects and now.holder.get(_thing(k)) != by}
-    out: List[Help] = []
-    for to in affected(world, [w for n in sorted({_thing(k) for k in fresh}) for w in _words(n, now.objects[n][1])],
-                       doing) if fresh else []:
-        if to in owes:
-            continue
-        saw = {n for n in map(_thing, fresh) if to in present and (
-            n in args or now.holder.get(n) == to or now.location.get(n) == here)}  # 别处跟着变的，在场的人也看不见
-        job = _asked(world, by, to, pre.jobs, {_thing(k) for k in fresh})
-        names = {_thing(k) for k in fresh} if job else saw
-        if not names or (job and _paid(world, job)) or contract_types.own_duty(world, by, to):
-            continue
-        names -= {str(r["n"]) for r in world.run_query(
-            "MATCH (:Person {name: $p})-[:OWNS]->(i:Item) WHERE i.name IN $ns RETURN i.name AS n", p=to, ns=sorted(names)) or []}
+             if not (_thing(k) in now.objects and k[0] == "prop" and number(v[0]) and number(v[1]) and v[1] < v[0])
+             and not (_thing(k) in pre.mine and (_thing(k) not in now.objects or now.holder.get(_thing(k)) == by))}
+    things = {n: (now.objects.get(n) or pre.items.objects[n])[1] for n in map(_thing, fresh)}
+    out: List[Effect] = []
+    for to in affected(world, [w for n in sorted(things) for w in _words(n, things[n])], doing) if fresh else []:
+        saw = {n for n in things if to in present and (
+            n in args or now.holder.get(n) == to or here in (now.location.get(n), pre.items.location.get(n)))}
+        # 别处跟着变的，在场的人也看不见
+        job = _asked(world, by, to, pre.jobs, things)
+        names = set(things) if job else saw
         mine = {k: v for k, v in fresh.items() if _thing(k) in names}
-        goals = _goals(world, to, doing[to][0]) if mine else []
+        if not mine:
+            continue
+        his = _owned(pre.items, to)
+        credit = not (to in owes or set(mine) <= again or names <= his
+                      or (job and _paid(world, job)) or contract_types.own_duty(world, by, to))
+        blame = not job and not names <= pre.mine
+        goals = _goals(world, to, doing[to][0]) if credit or blame else []
         if goals:
-            out.append(Help(by, to, Event(by, action, mine), goals,
-                            [n for n in sorted(names) if now.holder.get(n) == to], sorted(names)[0]))
+            out.append(Effect(by, to, Event(by, action, mine), goals,
+                              [n for n in sorted(names) if now.holder.get(n) == to], sorted(names)[0], credit, blame))
     return e, out
 
 
-def measure(world: Any, h: Help, now: float) -> float:
-    """帮了多少：0 = 没用，1 = 本来办不成的办成了 / 本来要失约的赶上了。几件事都帮到的，算最大的那件。要规划，别在主线程里调。"""
+def weigh(world: Any, h: Effect, now: float) -> Tuple[float, Dict[str, Any]]:
+    """(更容易了多少（> 0）/ 更难了多少（< 0），影响到的是哪件事)。1 = 本来办不成的办成了 / 本来要失约的赶上了，-1 反过来。
+    影响到几件的，算最大的那件。不算数的那一头是 0。要规划，别在主线程里调。"""
     import bearing
-    import owing
-    from conflicts import _believed, _late, _own_want, due_of, wants
+    from conflicts import _late, _own_want, before_after, due_of, wants
 
-    snap, over = _believed(world, h.to)
-    for r in world.run_query("MATCH (i:Item) WHERE i.name IN $ns RETURN i.name AS n, properties(i) AS p",
-                             ns=sorted({n for k in h.event.changes for n in k[1:] if k[0] != "prop"} |
-                                       {k[1] for k in h.event.changes if k[0] == "prop"})) or []:
-        snap.objects.setdefault(str(r["n"]), ("Item", dict(r["p"] or {})))
-    after = owing.redo(snap, h.event)
-    before = owing.undo(after, h.event)
-    best = 0.0
+    before, after, over = before_after(world, h.to, h.event)
+    best: Tuple[float, Dict[str, Any]] = (0.0, {})
     for goal in h.goals:
         want = _own_want(world, h.to, goal, h.given[0]) if h.given else wants(world, h.to, goal)
         if not want:
             continue
         was, then = bearing.plan_of(before, h.to, want, over), bearing.plan_of(after, h.to, want, over)
-        if then is None:
-            continue
-        saved = ((bearing.BLOCKED if was is None else len(was)) - len(then)) / bearing.BLOCKED
-        due, _ = due_of(world, h.to, goal)
-        sooner = 0.0 if was is None else _late(world, h.to, was, due, now) - _late(world, h.to, then, due, now)
-        best = max(best, 1.0 if was is None else saved, sooner)
-    return min(1.0, best)
+        if was is None or then is None:
+            got = float((was is None) - (then is None))
+        else:
+            due, _ = due_of(world, h.to, goal)
+            got = max((len(was) - len(then)) / bearing.BLOCKED,
+                      _late(world, h.to, was, due, now) - _late(world, h.to, then, due, now), key=abs)
+        got = max(-1.0, min(1.0, got))
+        if (h.credit if got > 0 else h.blame and got <= -LEAST) and abs(got) > abs(best[0]):
+            best = (got, goal)
+    return best
 
 
-def note(world: Any, h: Help, now: float) -> float:
-    """量一量，双方各记一笔；没帮上什么就不记。"""
+def thank(world: Any, h: Effect, amount: float, now: float) -> None:
+    """帮了：双方各记一笔。"""
     import dossier
 
-    amount = measure(world, h, now)
-    if amount <= 0:
-        return 0.0
     what = (f"gave {{}} the {h.given[0]}" if h.given else f"saw to the {h.named} for {{}}")
     dossier.record(world, h.to, h.by, "helped", "to_me", text=f"{h.by} {what.format('me')} when I needed it", amount=amount, at=now)
     dossier.record(world, h.by, h.to, "helped", "by_me", text=f"I {what.format(h.to)} when they needed it", amount=amount, at=now)
-    return amount
+
+
+def put_right(e: "Event", thing: str) -> List[Dict[str, Any]]:
+    """把 thing 改回原来的样子（条件）；是拿走了、用掉了的就是 []。"""
+    from conflicts import took
+
+    if took(e, thing):
+        return []
+    return [{"op": "prop_eq", "entity": thing, "label": "Item", "prop": k[2], "value": old}
+            for k, (old, _) in sorted(e.changes.items(), key=str) if k[0] == "prop" and k[1] == thing and isinstance(old, (bool, str))]
+
+
+def how(e: "Event", thing: str) -> str:
+    """thing 现在成了什么样，一句话："Chest is locked now"。"""
+    said = [f"is {k[2].replace('_', ' ')} now" if new is True else f"is no longer {k[2].replace('_', ' ')}" if new is False or new is None
+            else f"has {k[2].replace('_', ' ')} {new} now"
+            for k, (_, new) in sorted(e.changes.items(), key=str) if k[0] == "prop" and k[1] == thing]
+    return f"{thing} {' and '.join(said) or 'is not the way it was'}"

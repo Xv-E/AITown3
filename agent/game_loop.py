@@ -364,6 +364,7 @@ class GameLoop:
         self._conflict_lock = threading.Lock()
         # 物品最近被谁动过：item -> (agent, action, sim_time)
         self._touched: Dict[str, Tuple[str, str, float]] = {}
+        self._events: Dict[str, Tuple[Any, bool]] = {}  # 每样东西最后动它的人改了什么（owing.Event，几下合成一件）、是不是他自己的
         self._did: Dict[Any, Tuple[str, Any, Any]] = {}  # 哪个状态最后是谁改的：(谁, 旧值, 新值)（_note_help）
         self._owed_lock = threading.Lock()  # 记账、清账一笔一笔来
         self._amends: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []  # 后台想好的补救 (哪一笔, 条件)，主线程放上清单
@@ -3721,7 +3722,7 @@ class GameLoop:
             return None
 
     def _note_help(self, state: AgentState, action_name: str, items: Any, looked: Any) -> None:
-        """做完了：从改变的东西找帮到了谁，后台量一量、记进档案（helping.py）。要在 _note_items_taken 清账之前。"""
+        """做完了：从改变的东西找帮了谁、碍了谁，后台量一量、记进档案（helping.py）。要在 _note_items_taken 清账之前。"""
         if looked is None:
             return
         import helping
@@ -3745,8 +3746,38 @@ class GameLoop:
             return
         if e is not None:
             self._did.update({k: (me, old, new) for k, (old, new) in e.changes.items()})
+            self._keep_event(e, looked[1].mine)
         for h in found:
-            self._think_owed(helping.note, self.world, h, self.sim_time)
+            self._think_owed(self._weigh, h, self.sim_time)
+
+    def _keep_event(self, e: Any, mine: Any) -> None:
+        """每样东西是怎么变成现在这样的：别人后来才发现碍了事，照这个算（_record_owed）。"""
+        from owing import Event, then
+
+        parts: Dict[str, Dict[Any, Any]] = {}
+        for k, v in e.changes.items():
+            parts.setdefault(k[3] if k[0] == "edge" else k[1], {})[k] = v
+        for thing, changes in parts.items():
+            last, own = self._events.get(thing, (None, False))
+            new = Event(e.who, e.action, changes)
+            same = last is not None and last.who == e.who
+            self._events[thing] = (then(last, new), own) if same else (new, thing in mine)
+
+    def _weigh(self, h: Any, at: float) -> None:
+        """帮了多少就谢多少；碍了事的排队，当一次冲突记（_flush_conflicts）。在后台跑。"""
+        import helping
+        from conflicts import took
+
+        amount, goal = helping.weigh(self.world, h, at)
+        if amount > 0:
+            helping.thank(self.world, h, amount, at)
+        elif amount < 0:
+            things = sorted({k[1] for k in h.event.changes if k[0] != "edge"})
+            thing = next((n for n in things if took(h.event, n)), h.named)
+            with self._conflict_lock:
+                self._conflict_queue.append({
+                    "type": "set_back", "loser": h.to, "culprit": h.by, "item": thing, "goal": goal,
+                    "how": f"{h.by} took it" if took(h.event, thing) else helping.how(h.event, thing)})
 
     def _note_items_taken(self, actor: str, action_name: str, items: Any) -> None:
         """actor 刚成功动了这些物品；被拿走 / 用掉的，排队检查谁的计划因此落空。"""
@@ -3827,14 +3858,17 @@ class GameLoop:
             else:
                 state = self.get_agent_state(c["loser"])
                 if state is not None:
-                    self._record_conflict(state, c["culprit"], c["item"], c["how"])
+                    self._record_conflict(state, c["culprit"], c["item"], c["how"], goal=c.get("goal"))
 
     def _plan_mentions(self, state: AgentState, item: str) -> bool:
         steps = (state.current_plan or [])[state.plan_index:]
         return any(item in (args or []) for _, args in steps)
 
-    def _record_conflict(self, loser: AgentState, culprit: str, item: str, how: str) -> None:
-        from conflicts import CONFLICT_PRIORITY, RIVAL_PRIORITY
+    def _record_conflict(self, loser: AgentState, culprit: str, item: str, how: str, *,
+                         goal: Optional[Dict[str, Any]] = None) -> None:
+        """culprit 碍了 loser 的事：拿走了 item，或者把它弄成了别的样子（back：改回去的条件）。goal：碍的是哪件；不给就是手上这件。"""
+        import helping
+        from conflicts import CONFLICT_PRIORITY, RIVAL_PRIORITY, take_event
         from routine import format_clock
         from triggers import Trigger
 
@@ -3853,26 +3887,33 @@ class GameLoop:
             "culprit": culprit,
             "item": item,
             "how": how,
+            "place": self._taken_at.get(item) or "",
             "owed": None,  # 亏了多少，后台算好填上
         }
+        event, mine = self._events.get(item, (None, False))
+        if event is None or event.who != culprit:
+            event, mine = take_event(culprit, item, self._taken_at.get(item)), False
+        back = helping.put_right(event, item)
+        if back:
+            entry["back"] = back
         self.conflicts.append(entry)
         del self.conflicts[:-HISTORY_LIMIT]
         taker = self.get_agent_state(culprit)
-        self._think_owed(self._record_owed, entry, dict(loser.last_goal or {}), self._taken_at.get(item),
+        self._think_owed(self._record_owed, entry, dict(goal or loser.last_goal or {}), None if mine else event,
                          dict(taker.last_goal or {}) if taker is not None and not self._is_player(taker) else None)
         self._push_triggers(loser, [Trigger(
             "event", "conflict",
-            f"{culprit} took {item}, which you needed ({how}).",
+            f"{culprit} got in your way: {how}." if back else f"{culprit} took {item}, which you needed ({how}).",
             CONFLICT_PRIORITY, self.sim_time, {"with": culprit, "item": item},
         )])
-        self._log(loser, "conflict", f"Lost {item} to {culprit}", reason=how)
+        self._log(loser, "conflict", f"Held back by {culprit}" if back else f"Lost {item} to {culprit}", reason=how)
         rival = self.get_agent_state(culprit)
         if rival is not None:
             self._push_triggers(rival, [Trigger(
-                "event", "rival", f"{name} wanted {item} too and is upset with you.",
+                "event", "rival", f"{name} is upset with you: {how}." if back else f"{name} wanted {item} too and is upset with you.",
                 RIVAL_PRIORITY, self.sim_time, {"with": name, "item": item},
             )])
-            self._log(rival, "conflict", f"Took {item} that {name} wanted")
+            self._log(rival, "conflict", f"Got in {name}'s way" if back else f"Took {item} that {name} wanted")
         if self.verbose:
             print(f"[CONFLICT] {culprit} took {item} from {name}")
 
@@ -3891,38 +3932,45 @@ class GameLoop:
         else:
             run()
 
-    def _record_owed(self, c: Dict[str, Any], goal: Dict[str, Any], place: Optional[str],
+    def _record_owed(self, c: Dict[str, Any], goal: Dict[str, Any], event: Any,
                      own: Optional[Dict[str, Any]] = None) -> None:
         """谁亏谁：让他的事难了多少、误了多少期限就记多少（conflicts.harm），双方各记一笔；不碍事就不记，说不准的照记 1。
-        own：拿走的人自己在办的事（玩家是 None，补不补由玩家自己）；想得出补救的，排队放上他的清单。"""
+        event：他做的那件事（owing.Event）；None 是他用自己的东西，不亏谁。own：拿走的人自己在办的事（玩家是 None，补不补由玩家自己）；想得出补救的，排队放上他的清单。"""
         import dossier
         from conflicts import amends, due_of, harm, wants
 
         loser, culprit, item = c["loser"], c["culprit"], c["item"]
+        if event is None:  # 用的是他自己的东西
+            c["owed"] = 0.0
+            return
         got = None
         try:
             want = wants(self.world, loser, goal)
             due, promise = due_of(self.world, loser, goal)
-            got = harm(self.world, loser, culprit, item, want, place, due=due, now=c["t"])
+            got = harm(self.world, loser, event, want, due=due, now=c["t"])
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] how much {culprit} set {loser} back: {e}")
         if got is not None:
             c.update(want=want, was=got.was, due=due, late_was=got.late_was)
             if got.late > 0:
-                c["held"] = (loser, promise, {"by": culprit, "item": item, "place": place, "t": self._touched[item][2]
-                                              if item in self._touched else c["t"], "late": got.late, "late_was": got.late_was})
+                c["held"] = (loser, promise, {"by": culprit, "item": item, "place": c.get("place") or "", "t": self._touched[item][2]
+                                              if item in self._touched else c["t"], "late": got.late, "late_was": got.late_was,
+                                              **({"how": c["how"]} if c.get("back") else {})})
                 with self._conflict_lock:
                     self._held_up.append(c["held"])
         amount = c["owed"] = 1.0 if got is None else got.amount
         if amount <= 0:
             return
         late = got is not None and got.late > 0  # 步数没多多少，是误了时候
-        dossier.record(self.world, loser, culprit, "took_needed", "to_me",
-                       text=f"{culprit} took the {item} I needed" + (", and it made me late" if late else ""), amount=amount, at=c["t"])
-        dossier.record(self.world, culprit, loser, "took_needed", "by_me",
-                       text=f"I took the {item} {loser} needed" + (", and it made them late" if late else ""), amount=amount, at=c["t"])
-        cond = [] if own is None else amends(self.world, culprit, loser, item, c.get("want") or [], amount, own)
+        kind = "set_back" if c.get("back") else "took_needed"
+        did, i_did = (f"{culprit} got in my way: {c['how']}", f"I got in {loser}'s way: {c['how']}") if c.get("back") else (
+            f"{culprit} took the {item} I needed", f"I took the {item} {loser} needed")
+        dossier.record(self.world, loser, culprit, kind, "to_me",
+                       text=did + (", and it made me late" if late else ""), amount=amount, at=c["t"])
+        dossier.record(self.world, culprit, loser, kind, "by_me",
+                       text=i_did + (", and it made them late" if late else ""), amount=amount, at=c["t"])
+        cond = [] if own is None else amends(self.world, culprit, loser, item, c.get("want") or [], amount, own, back=c.get("back"))
         if cond:
             with self._conflict_lock:
                 self._amends.append((c, cond))
@@ -3949,11 +3997,12 @@ class GameLoop:
                 todos.close(self.world, who, c.pop("amends", ""), status="done")
             elif c.get("owed"):
                 c["amends"] = intents.ensure(self.world, who, {
-                    "goal": "Achieve", "conditions": cond, "reason": f"I took the {c['item']} {c['loser']} needed",
+                    "goal": "Achieve", "conditions": cond, "reason": f"I got in {c['loser']}'s way: {c['how']}" if c.get("back")
+                    else f"I took the {c['item']} {c['loser']} needed",
                 }, now=self.sim_time, when_free=True)
                 state = self.get_agent_state(who)
                 if c["amends"] and state is not None:
-                    self._log(state, "intent", f"Wants to make it up to {c['loser']}", reason=f"took {c['item']}")
+                    self._log(state, "intent", f"Wants to make it up to {c['loser']}", reason=c["how"] if c.get("back") else f"took {c['item']}")
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] amends {who}: {e}")
@@ -3969,7 +4018,7 @@ class GameLoop:
             return
         if "want" in c:
             left, late = still_harder(self.world, c["loser"], c["item"], c["want"], c["was"],
-                                      due=c.get("due"), now=at, late_was=c.get("late_was") or 0.0)
+                                      due=c.get("due"), now=at, late_was=c.get("late_was") or 0.0, state=bool(c.get("back")))
             left = min(owed, left)
             if c.get("held"):  # 还了：来得及就不能拿它当理由；晚了的，误了多少按现在的算
                 name, promise, held = c["held"]
@@ -3981,7 +4030,7 @@ class GameLoop:
         if left >= owed:
             return
         for a, b, role in ((c["loser"], c["culprit"], "to_me"), (c["culprit"], c["loser"], "by_me")):
-            dossier.settle(self.world, a, b, "took_needed", role, owed - left, since=c["t"], at=at)
+            dossier.settle(self.world, a, b, "set_back" if c.get("back") else "took_needed", role, owed - left, since=c["t"], at=at)
         c["owed"] = left
         if not left and c.get("amends"):
             with self._conflict_lock:

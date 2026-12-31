@@ -935,6 +935,8 @@ def line_of(m: Msg, now: float) -> str:
         return "All right, I can wait."
     if act == "insist":
         return "No, I need it when you said."
+    if act == "excuse" and m.get("how"):
+        return f"{'You' if m['who'] == m['to'] else m['who']} got in my way: {m['how']}."
     if act == "excuse":
         return f"{'You' if m['who'] == m['to'] else m['who']} took the {about} I needed for it."
     if act == "accept":

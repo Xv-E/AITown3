@@ -1,5 +1,6 @@
 """
-计划冲突 — 谁抢走了我要的东西。谁亏谁多少（harm）记进双方的关系档案（agent/dossier.py 的 took_needed）。
+计划冲突 — 谁碍了我的事：拿走我要的东西，或者把门锁上、机器关了。谁亏谁多少（harm）记进双方的关系档案
+（agent/dossier.py 的 took_needed / set_back）。跟帮忙（helping.py）是同一笔账的两头：一件事改了什么，让他要办的事更难还是更容易。
 
 只看图状态：物品现在在谁手里 / 是否已被用掉；不含具体玩法。
 """
@@ -81,13 +82,14 @@ def _own_want(world: "Neo4jWorld", who: str, goal: Dict[str, Any], item: str) ->
 
 
 def amends(world: "Neo4jWorld", culprit: str, loser: str, item: str, want: List[Dict[str, Any]], owed: float,
-           goal: Dict[str, Any]) -> List[Dict[str, Any]]:
+           goal: Dict[str, Any], *, back: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """亏了 loser 的 culprit 能替他办成什么（条件），把账还上：还原物、赔一件、替他把事办了，哪样省事用哪样；
-    只按 culprit 知道的算，不耽误他自己的事（goal），费的事不比亏的多。没办法、不值得是 []。want 为空（当时说不准）只有还原物一条路。"""
+    只按 culprit 知道的算，不耽误他自己的事（goal），费的事不比亏的多。没办法、不值得是 []。want 为空（当时说不准）只有还原物一条路。
+    back：改了状态的（锁上了），还原是改回去。"""
     import bearing
 
     snap, over = _believed(world, culprit)
-    back = [{"op": "has_item", "person": loser, "item": item}]
+    back = back or [{"op": "has_item", "person": loser, "item": item}]
     got = bearing.mend(snap, culprit, loser, want or back, 0, 0, own=_own_want(world, culprit, goal, item),
                        owe=owed * bearing.BLOCKED, also=[back], overrides=over)
     return got.cond if got else []
@@ -149,49 +151,74 @@ def _late(world: "Neo4jWorld", who: str, plan: Optional[List[Any]], due: Optiona
         return 0.0
 
 
-def harm(world: "Neo4jWorld", loser: str, culprit: str, item: str, want: List[Dict[str, Any]],
-         place: Optional[str], *, due: Optional[float] = None, now: float = 0.0) -> Optional[Harm]:
-    """culprit 从 place 拿走 item，让 loser 想要的（want，见 wants）难了多少、误了多少：0 = 不碍事，1 = 本来办得成、现在办不成了。
-    due：这件事的期限（due_of），now：拿走的时候。步数一样，可来得及变成来不及，也算亏了他。
-    拿东西没被拿走的样子和现在比，规划器各排一次；只按 loser 知道的算。说不准（目标写不成条件、东西已经用掉了、
-    本来就办不成）是 None。要规划，别在主线程里调。"""
-    import copy
+def take_event(culprit: str, item: str, place: Optional[str]) -> Any:
+    """只知道 culprit 从 place 拿走了 item 时，这件事改了什么。"""
+    from owing import Event
 
+    return Event(culprit, "take", {("at", item): (place, None), ("held", item): (None, culprit)})
+
+
+def took(event: Any, item: str) -> bool:
+    """这件事是不是把 item 拿走、用掉了（不是只改了它的样子）。"""
+    return any(k[0] in ("held", "node") and k[1] == item for k in event.changes)
+
+
+def before_after(world: "Neo4jWorld", who: str, event: Any) -> Tuple[Any, Any, Any]:
+    """(没有这件事的样子, 有了这件事的样子, 规划时的覆盖)：别的都按 who 知道的。帮忙和碍事都从这两个样子比出来。"""
+    import owing
+
+    snap, over = _believed(world, who)
+    names = {n for k in event.changes for n in (k[2:] if k[0] == "edge" else k[1:2])}
+    moved = {k[3] if k[0] == "edge" else k[1] for k in event.changes if k[0] in ("at", "held", "edge")}
+    for r in world.run_query("MATCH (i:Item) WHERE i.name IN $ns RETURN i.name AS n, properties(i) AS p", ns=sorted(names)) or []:
+        snap.objects.setdefault(str(r["n"]), ("Item", dict(r["p"] or {})))
+    for n in moved:  # 他印象里它在哪可能是旧的：按这件事说的
+        snap.location.pop(n, None)
+        snap.holder.pop(n, None)
+        snap.edges["CONTAINS"] = {(a, b) for a, b in snap.edges.get("CONTAINS", ()) if b != n}
+    after = owing.redo(snap, event)
+    before = owing.undo(after, event)
+    for s in (before, after):  # 在他不知道的人手上、不知道的地方：对他来说就是没了
+        for n in moved:
+            if s.holder.get(n, who) not in s.objects or (n in s.location and s.location[n] not in s.objects):
+                for d in (s.objects, s.location, s.holder):
+                    d.pop(n, None)
+    return before, after, over
+
+
+def harm(world: "Neo4jWorld", loser: str, event: Any, want: List[Dict[str, Any]], *,
+         due: Optional[float] = None, now: float = 0.0) -> Optional[Harm]:
+    """这件事（owing.Event）让 loser 想要的（want，见 wants）难了多少、误了多少：0 = 不碍事，1 = 本来办得成、现在办不成了。
+    due：这件事的期限（due_of），now：什么时候发生的。步数一样，可来得及变成来不及，也算亏了他。
+    没有这件事的样子和现在比，规划器各排一次；只按 loser 知道的算。说不准（目标写不成条件、本来就办不成）是 None。
+    要规划，别在主线程里调。"""
     import bearing
 
-    rows = world.run_query("MATCH (i:Item {name: $i}) RETURN properties(i) AS p", i=item) or []
-    if not want or not rows or not place:
+    if not want or not event.changes:
         return None
-    snap, over = _believed(world, loser)
-    if place not in snap.objects:
-        return None
-    before, after = copy.deepcopy(snap), copy.deepcopy(snap)
-    for s in (before, after):
-        s.location.pop(item, None)
-        s.holder.pop(item, None)
-        s.objects.pop(item, None)
-    before.objects[item] = ("Item", dict(rows[0]["p"]))
-    before.location[item] = place
-    if culprit in after.objects:
-        after.objects[item] = before.objects[item]
-        after.holder[item] = culprit
+    before, after, over = before_after(world, loser, event)
     was = bearing.plan_of(before, loser, want, over)
     if was is None:
         return None
     then = bearing.plan_of(after, loser, want, over)
-    late_was = _late(world, loser, was, due, now, near=[item])
+    late_was = _late(world, loser, was, due, now, near=sorted({str(k[1]) for k in event.changes if k[0] != "edge"}))
     late = max(0.0, (1.0 if then is None and due is not None else _late(world, loser, then, due, now)) - late_was)
     return Harm(max(_harder(then, len(was)), late), len(was), late, late_was)
 
 
 def still_harder(world: "Neo4jWorld", loser: str, item: str, want: List[Dict[str, Any]], was: int, *,
-                 due: Optional[float] = None, now: float = 0.0, late_was: float = 0.0) -> Tuple[float, float]:
+                 due: Optional[float] = None, now: float = 0.0, late_was: float = 0.0,
+                 state: bool = False) -> Tuple[float, float]:
     """那件事现在还比本来难多少（尺度同 harm）：东西还回来了、赔了一件同样能用的，又还来得及，就是 0；还晚了、误了期限的那部分还在。
     返回 (还亏多少, 其中误了期限的)。
-    item 被拿走他是知道的：还在别人手上，就别当它还在原来的地方（他的印象可能没更新）。"""
+    item 被拿走他是知道的：还在别人手上，就别当它还在原来的地方（他的印象可能没更新）。
+    state：碍事的是它的状态（锁上了）：按它现在的样子算。"""
     import bearing
 
     snap, over = _believed(world, loser)
+    if state and item in snap.objects:
+        rows = world.run_query("MATCH (i:Item {name: $i}) RETURN properties(i) AS p", i=item) or []
+        snap.objects[item] = ("Item", dict(rows[0]["p"] if rows else {}))
     holder = item_holder(world, item)
     if holder and holder != loser:
         snap.location.pop(item, None)
