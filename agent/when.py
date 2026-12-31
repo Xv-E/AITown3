@@ -20,7 +20,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from dayparts import PARTS
-from routine import (DAY_LENGTH_SECONDS, cn_numbers, day_index, hour_of_day, parse_when, read_when, repeats, sim_time_of,
+from routine import (DAY_LENGTH_SECONDS, clock_digits, day_index, hour_of_day, parse_when, read_when, repeats, sim_time_of,
                      stamp, until_text)
 
 Tag = Dict[str, Any]
@@ -288,7 +288,7 @@ def parse(text: Any, now: float, *, shifts: Shifts, by: str = "", to: str = "") 
     s = str(text or "").strip().lower()
     if not s or repeats(s):
         return None
-    s = re.sub(r"\bend\s+of\s+the\s+day\b", "end of today", cn_numbers(s))
+    s = re.sub(r"\bend\s+of\s+the\s+day\b", "end of today", clock_digits(s))
     after = AFTER_HOURS * HOUR
     got = read_when(s, now)
     if got is None or (got.hour is None and got.ahead is None):  # 说了钟点的按钟点：「after work, at 8」

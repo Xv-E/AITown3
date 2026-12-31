@@ -262,3 +262,67 @@ def test_a_meeting_with_a_person_for_a_place_takes_the_place_they_named():
     meet = {"kind": "do", "by": "Oskar", "for": "Lin", "step": 1, "do": {"do": "meet", "what": "Lin", "at": "tomorrow at 9"}}
     talk = _talk(("Lin", "Meet me at the market tomorrow at 9?"), ("Oskar", "I'll be there."))
     assert agreements.right_places(Town(), [meet], talk, ("Lin", "Oskar"))[0]["do"]["what"] == "Market"
+
+
+# ---------- 还价 ----------
+
+def _left(monkeypatch, at, *said, more=(), hour=10.0):
+    import combat
+    from routine import sim_time_of
+
+    monkeypatch.setattr(combat, "now", lambda _w: sim_time_of(1, hour))
+    talk = _talk(*said[-1:])
+    talk["_history"] = [{"speaker": w, "text": s} for w, s in said[:-1]]
+    return agreements.without_counter_offers(_World(), [_gives(at), *more], talk)
+
+
+ASK = ("Traveller", "今晚八点给我留一碗炖菜，我来取，行吗？")
+COUNTER = ("Ren", "八点我正忙，没法留。要不你七点半来？那时候我刚开完锅。")
+
+
+def test_another_time_is_not_agreed_until_the_other_says_yes(monkeypatch):
+    for at in ("seven thirty", "七点半", "7:30pm"):
+        assert _left(monkeypatch, at, ASK, COUNTER) == [], at
+    en = [("Traveller", "Meet me tomorrow at 9?"), ("Ren", "Can't at 9. How about half past ten tomorrow?")]
+    assert _left(monkeypatch, "half past ten tomorrow", *en) == []
+    # 又坚持了一遍原来的时间：还是没谈拢
+    assert _left(monkeypatch, "七点半", ASK, COUNTER, ("Traveller", "不行，就今晚八点。"), ("Ren", "只能七点半。")) == []
+
+
+def test_a_yes_to_the_other_time_is_a_deal(monkeypatch):
+    for yes in ("好", "行，那就七点半", "好，我八点前走"):
+        assert len(_left(monkeypatch, "七点半", ASK, COUNTER, ("Traveller", yes), ("Ren", "那七点半见。"))) == 1, yes
+
+
+def test_saying_when_more_exactly_is_not_a_counter_offer(monkeypatch):
+    for at, *said in (
+            ("tomorrow around 8:00", ("Traveller", "明天上午帮我打点水来？"), ("Ren", "行，明早八点左右。")),
+            ("天黑前", ("Traveller", "帮我打点水来？"), ("Ren", "行，天黑前给你。")),
+            ("今晚八点", ASK, ("Ren", "八点我正忙，不过可以给你留一碗。")),
+            ("今晚八点", ASK, ("Ren", "行。我七点半就开锅了。")),
+            ("9pm", ("Traveller", "今晚八点或者九点来取？"), ("Ren", "九点吧。"))):
+        assert len(_left(monkeypatch, at, *said)) == 1, at
+
+
+def test_only_the_part_still_open_is_left_out(monkeypatch):
+    water = _gives("明天上午")
+    said = (("Traveller", "明天上午打点水来，今晚八点留碗菜，行吗？"), ("Ren", "水行，明天上午。菜要不七点半？"))
+    assert _left(monkeypatch, "七点半", *said, more=[water]) == [water]
+
+
+def test_the_time_agreed_keeps_the_evening_they_were_talking_about(monkeypatch):
+    import combat
+    from routine import parse_when, sim_time_of, stamp
+
+    now = sim_time_of(1, 10)
+    monkeypatch.setattr(combat, "now", lambda _w: now)
+    for asked, other, at, want in (
+            ("今晚八点给我留一碗炖菜，行吗？", "要不你七点半来？", "7:30", "Day 1 19:30"),
+            ("明天晚上八点给我留一碗，行吗？", "要不你七点半来？", "7:30", "Day 2 19:30"),
+            ("Stew for me at 8 tonight?", "How about half past seven?", "half past seven", "Day 1 19:30"),
+            ("明天早上九点见？", "十点吧？", "10:00", "Day 2 10:00"),
+            ("给我留一碗，行吗？", "你七点半来。", "7:30", "Day 1 19:30"),
+            ("给我留一碗，行吗？", "你早上七点半来。", "7:30", "Day 2 07:30")):
+        talk = _talk(("Traveller", asked), ("Ren", other), ("Traveller", "好。"), ("Ren", "行，等你。"))
+        [t] = agreements.right_times(None, [_gives(at)], talk)
+        assert stamp(parse_when(t["at"], now)) == want, (asked, other)

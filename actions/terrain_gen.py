@@ -44,6 +44,8 @@ DEFAULT_SIZE = (20, 12)
 # 室内房间按地点格子尺寸缩小，再夹在这个范围里
 ROOM_MIN = (5, 4)
 ROOM_MAX = (12, 9)
+# 室外地给里面的房子多留的面积（房子占地的倍数）：先用第一个，有房子放不下再依次加大
+HOUSE_SPARE = (2.0, 3.0, 4.0, 6.0, 9.0)
 
 _DIRS4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
 _DIRS8 = _DIRS4 + ((1, 1), (1, -1), (-1, 1), (-1, -1))
@@ -306,7 +308,24 @@ def generate(
     """整张地图。links：相邻的一对地点 → "open"（敞开）/ "door"（隔着一扇门）；没列出的就是不通。
 
     door_side：隔着门的一对里，门洞（和门）算在哪一边（通常是门这个物品所在的地点）。
+    有房子放不下，就给房子所在的室外地多留些地方重来；一直放不下就报错，不悄悄漏掉地点。
     """
+    homeless: List[str] = []
+    for spare in HOUSE_SPARE:
+        terrain, homeless = _generate(places, links, door_side, salt, spare)
+        if not homeless:
+            return terrain
+    raise ValueError(f"no room on the map for: {', '.join(sorted(homeless))}")
+
+
+def _generate(
+    places: List[Place],
+    links: Dict[Pair, str],
+    door_side: Optional[Dict[Pair, str]],
+    salt: str,
+    spare: float,
+) -> Tuple[Terrain, List[str]]:
+    """按 spare（见 HOUSE_SPARE）生成一次。返回地图和没放下的室内地点。"""
     door_side = dict(door_side or {})
     names = sorted({p.name for p in places})
     by_name = {p.name: p for p in places}
@@ -330,7 +349,7 @@ def generate(
         for members, _, plan in plans:
             _stamp_building(canvas, plan, (x, 2))
             x += plan.w + 2
-        return canvas.terrain(set(indoor), parents)
+        return canvas.terrain(set(indoor), parents), []
 
     # 室外地：面积 = 自己的 + 嵌在里面的房子
     area = {n: _area_of(by_name[n]) for n in outdoor}
@@ -338,7 +357,7 @@ def generate(
     via_house: Dict[Pair, str] = {}
     for members, parent, plan in plans:
         if parent:
-            area[parent] += int(plan.w * plan.h * 2.0) + 3 * (plan.w + plan.h)
+            area[parent] += int(plan.w * plan.h * spare) + 3 * (plan.w + plan.h)
             for m in members:
                 for o in outdoor:
                     if o != parent and frozenset((m, o)) in links and frozenset((parent, o)) not in links:
@@ -365,6 +384,7 @@ def generate(
     _keep_largest_parts(canvas, [canvas.index[n] for n in outdoor])
     _connect_linked(canvas, outdoor, layout_links)
 
+    homeless: List[str] = []
     open_anyway: Set[Pair] = set()
     fence_side: Dict[Pair, str] = {}
     # 要开后门的房子先挑地方（挨着两块地的位置少）
@@ -377,6 +397,7 @@ def generate(
         needs = {o: [m for m in members if frozenset((m, o)) in links] for o in linked_out}
         spot = _site_building(canvas, plan, parent, [o for o in linked_out if o != parent], needs)
         if spot is None:
+            homeless += members
             continue
         _stamp_building(canvas, plan, spot)
         missing = _open_entrances(canvas, plan, spot, members, outdoor, links, door_side, parent)
@@ -390,7 +411,7 @@ def generate(
     fence_links = {**{p: "open" for p in open_anyway}, **links}
     _fence_borders(canvas, outdoor, fence_links, door_side, area, fence_side)
     _repair_links(canvas, links, door_side, set(indoor))
-    return _crop(canvas, set(indoor), parents, 0)[0]
+    return _crop(canvas, set(indoor), parents, 0)[0], homeless
 
 
 # ---------------------------------------------------------------------

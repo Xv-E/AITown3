@@ -377,6 +377,50 @@ def test_a_bare_number_next_to_the_day_is_the_hour(said, day, hour):
     assert parse_when(said, sim_time_of(1, 10)) == pytest.approx(sim_time_of(day, hour))
 
 
+@pytest.mark.parametrize("said, day, hour", [
+    ("seven thirty", 1, 19.5), ("Seven-thirty tomorrow", 2, 7.5), ("half past seven", 1, 19.5), ("half past 7 tonight", 1, 19.5),
+    ("a quarter to eight tonight", 1, 19.75), ("quarter past three", 1, 15.25), ("twenty past six in the evening", 1, 18 + 1 / 3),
+    ("ten to eight tonight", 1, 19 + 50 / 60), ("seven forty-five pm", 1, 19.75), ("seven oh five a.m. tomorrow", 2, 7 + 5 / 60),
+    ("eight", 1, 20), ("eight o'clock tonight", 1, 20), ("eight o’clock tonight", 1, 20), ("at eight tonight", 1, 20),
+    ("tomorrow at nine", 2, 9), ("nine tomorrow morning", 2, 9), ("two bowls at eight tonight", 1, 20),
+    ("How about seven thirty? I'll have two bowls ready.", 1, 19.5), ("twelve thirty tonight", 2, 0.5), ("at three", 1, 15)])
+def test_a_clock_time_in_english_words(said, day, hour):
+    assert parse_when(said, sim_time_of(1, 10)) == pytest.approx(sim_time_of(day, hour))
+
+
+@pytest.mark.parametrize("said", ["bring me two bowls", "at one point", "one by one", "after one more try", "thirty notes",
+                                  "I need one or two", "seven thirty-cash orders" , "for two hours", "you and I at one table"])
+def test_a_number_that_is_not_a_clock_time(said):
+    assert parse_when(said, sim_time_of(1, 10)) is None
+
+
+@pytest.mark.parametrize("said, now, at", [
+    ("七点半", (1, 10), "Day 1 19:30"), ("8点", (1, 10), "Day 1 20:00"), ("at 8", (1, 7), "Day 1 08:00"),
+    ("seven thirty", (1, 21), "Day 2 07:30"), ("07:30", (1, 10), "Day 2 07:30"), ("7:30am", (1, 10), "Day 2 07:30"),
+    ("明天七点半", (1, 10), "Day 2 07:30")])
+def test_an_hour_with_no_am_or_pm_is_the_next_one_to_come(said, now, at):
+    assert stamp(parse_when(said, sim_time_of(*now))) == at
+
+
+def test_a_count_next_to_the_day_is_not_the_hour():
+    from routine import read_when
+
+    for said in ("bring me one tomorrow", "I'll take two tomorrow"):
+        got = read_when(said, sim_time_of(1, 10))
+        assert (got.day, got.hour) == (2, None), said
+
+
+def test_spans_and_deadlines_in_english_words():
+    import when
+
+    now = sim_time_of(1, 10)
+    sh = lambda _w, _d: None
+    for said, digits in (("before eight tonight", "before 8 tonight"), ("by half past seven", "by 7:30pm"),
+                         ("between two and four", "between 2 and 4"), ("after seven thirty", "after 7:30pm")):
+        a, b = (when.parse(x, now, shifts=sh) for x in (said, digits))
+        assert a and when.span(a, sh) == pytest.approx(when.span(b, sh)), said
+
+
 def test_the_day_is_said_as_today_or_tomorrow():
     import when
 
