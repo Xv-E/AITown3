@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from neo4j_world import Neo4jWorld
@@ -110,9 +110,48 @@ def _harder(plan: Optional[List[Any]], was: int) -> float:
     return 1.0 if plan is None else min(1.0, max(0, len(plan) - was) / bearing.BLOCKED)
 
 
+class Harm(NamedTuple):
+    amount: float  # 亏了多少：难了多少（steps）和误了多少（late）里大的那个；0 = 不碍事，1 = 办不成了 / 迟到算失约的地步
+    was: int       # 本来要几步
+    late: float    # 其中因为误了期限的
+    late_was: float  # 就算没被拿走也要迟的那部分：不怪他
+
+
+def due_of(world: "Neo4jWorld", who: str, goal: Dict[str, Any]) -> Optional[float]:
+    """who 正在办的这件事最晚什么时候要办完；自己没约时间、是替别的事补的一步，就看那件事的。没有期限是 None。"""
+    import todos
+    import when
+
+    items = {todos.key(t): t for t in todos.load(world, who)}
+    k, seen = str(goal.get("todo_key") or ""), set()
+    while k in items and k not in seen:
+        seen.add(k)
+        win = when.window(items[k])
+        if win:
+            return win[1]
+        k = str(items[k].get("parent_todo") or "")
+    return None
+
+
+def _late(world: "Neo4jWorld", who: str, plan: Optional[List[Any]], due: Optional[float], now: float,
+          near: Iterable[str] = ()) -> float:
+    """现在（now）照这份计划办，误期误到什么地步（规则 lateness）。没有期限、已经办成了、估不出要多久都是 0。"""
+    from action_timing import plan_seconds
+    from rulebook import ask
+
+    if due is None or not plan:
+        return 0.0
+    try:
+        got = ask(world, "H", f"once(lateness({float(due)}, {now + plan_seconds(world, who, plan, near=near)}, H))", at=now)
+        return float(got[0]) if got else 0.0
+    except Exception:  # noqa: BLE001  估不出就只比步数
+        return 0.0
+
+
 def harm(world: "Neo4jWorld", loser: str, culprit: str, item: str, want: List[Dict[str, Any]],
-         place: Optional[str]) -> Optional[Tuple[float, int]]:
-    """culprit 从 place 拿走 item，让 loser 想要的（want，见 wants）难了多少，和本来要几步：0 = 不碍事，1 = 本来办得成、现在办不成了。
+         place: Optional[str], *, due: Optional[float] = None, now: float = 0.0) -> Optional[Harm]:
+    """culprit 从 place 拿走 item，让 loser 想要的（want，见 wants）难了多少、误了多少：0 = 不碍事，1 = 本来办得成、现在办不成了。
+    due：这件事的期限（due_of），now：拿走的时候。步数一样，可来得及变成来不及，也算亏了他。
     拿东西没被拿走的样子和现在比，规划器各排一次；只按 loser 知道的算。说不准（目标写不成条件、东西已经用掉了、
     本来就办不成）是 None。要规划，别在主线程里调。"""
     import copy
@@ -122,10 +161,10 @@ def harm(world: "Neo4jWorld", loser: str, culprit: str, item: str, want: List[Di
     rows = world.run_query("MATCH (i:Item {name: $i}) RETURN properties(i) AS p", i=item) or []
     if not want or not rows or not place:
         return None
-    now, over = _believed(world, loser)
-    if place not in now.objects:
+    snap, over = _believed(world, loser)
+    if place not in snap.objects:
         return None
-    before, after = copy.deepcopy(now), copy.deepcopy(now)
+    before, after = copy.deepcopy(snap), copy.deepcopy(snap)
     for s in (before, after):
         s.location.pop(item, None)
         s.holder.pop(item, None)
@@ -138,21 +177,26 @@ def harm(world: "Neo4jWorld", loser: str, culprit: str, item: str, want: List[Di
     was = bearing.plan_of(before, loser, want, over)
     if was is None:
         return None
-    return _harder(bearing.plan_of(after, loser, want, over), len(was)), len(was)
+    then = bearing.plan_of(after, loser, want, over)
+    late_was = _late(world, loser, was, due, now, near=[item])
+    late = max(0.0, _late(world, loser, then, due, now) - late_was)
+    return Harm(max(_harder(then, len(was)), late), len(was), late, late_was)
 
 
-def still_harder(world: "Neo4jWorld", loser: str, item: str, want: List[Dict[str, Any]], was: int) -> float:
-    """那件事现在还比本来难多少（尺度同 harm）：东西还回来了、赔了一件同样能用的，就是 0。
+def still_harder(world: "Neo4jWorld", loser: str, item: str, want: List[Dict[str, Any]], was: int, *,
+                 due: Optional[float] = None, now: float = 0.0, late_was: float = 0.0) -> float:
+    """那件事现在还比本来难多少（尺度同 harm）：东西还回来了、赔了一件同样能用的，又还来得及，就是 0；还晚了、误了期限的那部分还在。
     item 被拿走他是知道的：还在别人手上，就别当它还在原来的地方（他的印象可能没更新）。"""
     import bearing
 
-    now, over = _believed(world, loser)
+    snap, over = _believed(world, loser)
     holder = item_holder(world, item)
     if holder and holder != loser:
-        now.location.pop(item, None)
-        now.holder.pop(item, None)
-        if holder in now.objects and item in now.objects:
-            now.holder[item] = holder
+        snap.location.pop(item, None)
+        snap.holder.pop(item, None)
+        if holder in snap.objects and item in snap.objects:
+            snap.holder[item] = holder
         else:
-            now.objects.pop(item, None)
-    return _harder(bearing.plan_of(now, loser, want, over), was)
+            snap.objects.pop(item, None)
+    plan = bearing.plan_of(snap, loser, want, over)
+    return max(_harder(plan, was), _late(world, loser, plan, due, now) - late_was)

@@ -316,3 +316,80 @@ def test_the_player_is_left_to_decide(loop):  # noqa: F811
     _take(loop, "Lantern1")
     loop._flush_conflicts()
     assert _wishes(loop) == []
+
+
+# ---------- 误了期限也是亏 ----------
+
+def _promised(lp, due):
+    """Nora 说好 due 之前弄到一盏灯；她在办的就是这件。返回清单上的 key。"""
+    import todos
+    import when
+
+    t = todos.add_self_task(lp.world, "Nora", dict(LAMP), now=lp.sim_time, extra=dict(when.by_time(due, lp.sim_time), own=True))
+    k = todos.key(t)
+    lp.get_agent_state("Nora").last_goal = dict(LAMP, todo_key=k)
+    return k
+
+
+def _slow(monkeypatch, there):
+    """拿别处的那盏要 there 这么久，本来那盏 1。"""
+    import action_timing
+
+    monkeypatch.setattr(action_timing, "plan_seconds",
+                        lambda w, who, plan, outline=None, near=(): 1.0 if any("Lantern1" in a for _, a in plan) else there)
+
+
+def _other_one(lp, here):
+    _put(lp.world, "Lantern2", lp.world.run_query(
+        "MATCH (:Location {name: $l})-[:ADJACENT_TO]->(x) RETURN x.name AS x ORDER BY x LIMIT 1", l=here)[0]["x"])
+
+
+@pytest.mark.parametrize("due, low, high", [(100.0, 0.0, 0.2), (15.0, 0.45, 0.55), (None, 0.0, 0.2)])
+def test_being_made_late_is_owed_by_how_late(loop, monkeypatch, due, low, high):  # noqa: F811
+    """另一盏多走几步就有：来得及只亏一点，误了 25（失约的一半）就亏一半，没有期限的只看步数。"""
+    here = _scene(loop)
+    _other_one(loop, here)
+    start = loop.sim_time
+    if due is not None:
+        _promised(loop, start + due)
+    _slow(monkeypatch, 40.0)
+    _take(loop, "Lantern1")
+    mine, hers = _both(loop.world)
+    assert low < mine == hers < high
+
+
+def test_late_anyway_is_not_blamed_on_her(loop, monkeypatch):  # noqa: F811
+    here = _scene(loop)
+    _other_one(loop, here)
+    loop.sim_time += 100
+    _promised(loop, loop.sim_time - 60)
+    _slow(monkeypatch, 40.0)
+    _take(loop, "Lantern1")
+    assert 0 < _both(loop.world)[0] < 0.2
+
+
+def test_a_step_on_the_way_has_the_time_of_what_it_is_for(loop):  # noqa: F811
+    import todos
+    from conflicts import due_of
+
+    _scene(loop)
+    k = _promised(loop, 80.0)
+    step = todos.add_self_task(loop.world, "Nora", {"goal": "Go to location", "target_entity": "Attic"}, now=0.0,
+                               extra={"parent_todo": k})
+    assert due_of(loop.world, "Nora", {"todo_key": todos.key(step)}) == 80.0
+    assert due_of(loop.world, "Nora", dict(LAMP)) is None
+
+
+@pytest.mark.parametrize("back_in_time", [True, False])
+def test_given_back_too_late_does_not_make_up_for_the_time(loop, back_in_time):  # noqa: F811
+    _scene(loop)
+    _promised(loop, loop.sim_time + 40)
+    _take(loop, "Lantern1")
+    assert _both(loop.world) == (1.0, 1.0)
+    loop.sim_time += 0 if back_in_time else 50
+    here = loop.get_agent_state("Tess").agent.location
+    _give(loop, "Lantern1", action="drop")
+    loop.world.run_query("MATCH (:Person {name: 'Nora'})-[k:KNOWS]->(:Item {name: 'Lantern1'}) SET k.loc = $l, k.holder = null", l=here)
+    loop._note_items_taken("Tess", "drop", ["Lantern1"])
+    left = loop.conflicts[-1]["owed"]
+    assert left == 0 if back_in_time else 0.3 < left < 0.6

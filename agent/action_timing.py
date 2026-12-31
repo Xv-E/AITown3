@@ -6,7 +6,7 @@ travel 能力的动作：两个地点都有大地图坐标（map_x / map_y）时
 
 from __future__ import annotations
 
-from typing import Any, List, Optional
+from typing import Any, Iterable, List, Optional
 
 DEFAULT_DURATION = 1.0
 
@@ -43,16 +43,18 @@ def step_seconds(duration: float, walk: Any, travel: bool) -> float:
     return max(0.3, walk.seconds) if travel else duration + walk.seconds
 
 
-def plan_seconds(world: Any, who: str, plan: List[Any], outline: Optional[List[str]] = None) -> float:
+def plan_seconds(world: Any, who: str, plan: List[Any], outline: Optional[List[str]] = None,
+                 near: Iterable[str] = ()) -> float:
     """这份计划从现在做起，大概要多少模拟秒：各步耗时加上路上的时间，一步接一步从走到的地方算起。
-    outline：只排到远处时，到了以后大致还要做的几步，每步按一个普通动作算。吃饭睡觉、等人都没算在内，是最快的情况。"""
+    outline：只排到远处时，到了以后大致还要做的几步，每步按一个普通动作算。吃饭睡觉、等人都没算在内，是最快的情况。
+    near：假设就在手边的东西（其实已经被人拿走了），不算走过去的路。"""
     from registry import get_registry
     from spatial import plan_walk
 
     total, at = 0.0, None
     for name, args in plan or []:
         args = list(args)
-        walk = plan_walk(world, who, name, args, start=at)
+        walk = None if set(map(str, args)) & set(near) else plan_walk(world, who, name, args, start=at)
         travel = getattr(get_registry().get(name), "capability", None) == "travel"
         total += step_seconds(get_action_duration(name, args=args, world=world), walk, travel)
         at = walk.dest if walk is not None else at

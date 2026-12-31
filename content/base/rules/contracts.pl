@@ -75,6 +75,8 @@ const(lapse_after, 50.0).     % 四个游戏小时
 const(wait_for, 12.5).        % 约好见面：过了时间再等对方一个游戏小时
 
 is_late(Due, At) :- const(late_grace, G), At > Due + G.
+% 迟了多少：0 = 不算迟，1 = 迟到算失约的地步（别人害他误了期限，按这个记账：agent/conflicts.py）
+lateness(Due, At, H) :- ( is_late(Due, At) -> const(lapse_after, L), H is min(1.0, (At - Due) / L) ; H = 0.0 ).
 is_lapsed(Due) :- now(N), const(lapse_after, L), N > Due + L.
 
 timed(R, P, O, Due) :-

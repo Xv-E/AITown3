@@ -3817,28 +3817,30 @@ class GameLoop:
 
     def _record_owed(self, c: Dict[str, Any], goal: Dict[str, Any], place: Optional[str],
                      own: Optional[Dict[str, Any]] = None) -> None:
-        """谁亏谁：让他的事难了多少就记多少（conflicts.harm），双方各记一笔；不碍事就不记，说不准的照记 1。
+        """谁亏谁：让他的事难了多少、误了多少期限就记多少（conflicts.harm），双方各记一笔；不碍事就不记，说不准的照记 1。
         own：拿走的人自己在办的事（玩家是 None，补不补由玩家自己）；想得出补救的，排队放上他的清单。"""
         import dossier
-        from conflicts import amends, harm, wants
+        from conflicts import amends, due_of, harm, wants
 
         loser, culprit, item = c["loser"], c["culprit"], c["item"]
         got = None
         try:
             want = wants(self.world, loser, goal)
-            got = harm(self.world, loser, culprit, item, want, place)
+            due = due_of(self.world, loser, goal)
+            got = harm(self.world, loser, culprit, item, want, place, due=due, now=c["t"])
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] how much {culprit} set {loser} back: {e}")
         if got is not None:
-            c.update(want=want, was=got[1])
-        amount = c["owed"] = 1.0 if got is None else got[0]
+            c.update(want=want, was=got.was, due=due, late_was=got.late_was)
+        amount = c["owed"] = 1.0 if got is None else got.amount
         if amount <= 0:
             return
+        late = got is not None and got.late > 0  # 步数没多多少，是误了时候
         dossier.record(self.world, loser, culprit, "took_needed", "to_me",
-                       text=f"{culprit} took the {item} I needed", amount=amount, at=c["t"])
+                       text=f"{culprit} took the {item} I needed" + (", and it made me late" if late else ""), amount=amount, at=c["t"])
         dossier.record(self.world, culprit, loser, "took_needed", "by_me",
-                       text=f"I took the {item} {loser} needed", amount=amount, at=c["t"])
+                       text=f"I took the {item} {loser} needed" + (", and it made them late" if late else ""), amount=amount, at=c["t"])
         cond = [] if own is None else amends(self.world, culprit, loser, item, c.get("want") or [], amount, own)
         if cond:
             with self._conflict_lock:
@@ -3865,7 +3867,7 @@ class GameLoop:
                 print(f"[WARN] amends {who}: {e}")
 
     def _settle_owed(self, c: Dict[str, Any], item: str, holder: Optional[str], at: float) -> None:
-        """拿走东西的人后来还了、赔了：那件事不比本来难了，账就清；还差一点就清一部分。
+        """拿走东西的人后来还了、赔了：那件事不比本来难、也还来得及，账就清；还差一点就清一部分。
         当时说不准亏多少的，原物回到他手上才算。"""
         import dossier
         from conflicts import still_harder
@@ -3874,7 +3876,8 @@ class GameLoop:
         if not owed:
             return
         if "want" in c:
-            left = min(owed, still_harder(self.world, c["loser"], c["item"], c["want"], c["was"]))
+            left = min(owed, still_harder(self.world, c["loser"], c["item"], c["want"], c["was"],
+                                          due=c.get("due"), now=at, late_was=c.get("late_was") or 0.0))
         else:
             left = 0.0 if item == c["item"] and holder == c["loser"] else owed
         if left >= owed:
