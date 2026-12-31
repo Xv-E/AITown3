@@ -5,7 +5,8 @@
 //! line unless you have scrolled back.
 //!
 //! Under a bubble, a small tag says what the line is about and how much of what they know went into that line: point at it
-//! for a glance, click it to unfold all of it (and again to fold it).
+//! for a glance, click it to unfold all of it (and again to fold it). A deal just made is a small
+//! card under the line, which folds the same way.
 
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
@@ -66,11 +67,18 @@ pub struct ChatInputBox;
 pub struct ChatInput;
 #[derive(Component)]
 pub struct ChatFooter;
-/// The tag under a bubble: which line it is for (see `DialogueView::unfolded`) and what the hover panel says.
+/// The tag under a bubble, or a deal's card: which line it is for (see `DialogueView::unfolded`) and what
+/// the hover panel says (nothing: no panel).
 #[derive(Component)]
 pub struct SourceTag {
     line: isize,
     glance: String,
+}
+
+impl SourceTag {
+    pub fn is_card(&self) -> bool {
+        self.glance.is_empty()
+    }
 }
 /// The panel by the mouse while it points at a [`SourceTag`].
 #[derive(Component)]
@@ -412,9 +420,8 @@ pub fn update_chat_log(
             } else if speaker == FINE_PRINT {
                 p.spawn((Text::new(line.to_string()), font(10.0), TextColor(NOTE), crate::i18n::Verbatim));
             } else if speaker == DEAL {
-                // A text of its own per line: each is translated by itself.
-                p.spawn(Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(1), ..default() })
-                    .with_children(|c| line.lines().for_each(|row| note(c, row)));
+                let at = i as isize - first;
+                deal_card(p, at, line, view.unfolded.contains(&at));
             } else if speaker == ASIDE {
                 if line == "now" {
                     divider(p, "now");
@@ -628,7 +635,50 @@ fn source_tag(p: &mut ChildSpawnerCommands, line: isize, packed: &str, open: boo
     });
 }
 
-/// Pointing at a tag shows the glance by the mouse; a click unfolds or folds its sources.
+/// The row beside a folded card's title: the first term, with "…" when there is more to unfold.
+fn deal_brief(text: &str) -> Option<(&str, bool)> {
+    let mut rows = text.lines().skip(1);
+    rows.next().map(|row| (row, rows.next().is_some()))
+}
+
+/// A deal made in this chat: its title and first term, and all the terms once unfolded. The whole card is the button.
+fn deal_card(p: &mut ChildSpawnerCommands, line: isize, text: &str, open: bool) {
+    p.spawn((
+        Node {
+            align_self: AlignSelf::Center,
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            max_width: percent(82),
+            padding: UiRect::axes(px(12), px(5)),
+            row_gap: px(3),
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(TAG),
+        Button,
+        SourceTag { line, glance: String::new() },
+    ))
+    .with_children(|card| {
+        // A text of its own per piece: each is translated by itself.
+        card.spawn(Node { column_gap: px(6), ..default() }).with_children(|r| {
+            r.spawn((Text::new(if open { "-" } else { "+" }), font(12.0), TextColor(skin::TITLE)));
+            r.spawn((Text::new(text.lines().next().unwrap_or_default()), font(12.0), TextColor(skin::TITLE)));
+            if let (false, Some((row, more))) = (open, deal_brief(text)) {
+                r.spawn((Text::new(row), font(12.0), TextColor(NOTE)));
+                if more {
+                    r.spawn((Text::new("…"), font(12.0), TextColor(NOTE)));
+                }
+            }
+        });
+        if open {
+            for row in text.lines().skip(1) {
+                card.spawn((Text::new(row), font(12.0), TextColor(NOTE), Node { margin: UiRect::left(px(14)), ..default() }));
+            }
+        }
+    });
+}
+
+/// Pointing at a tag shows the glance by the mouse; a click unfolds or folds its sources (or the deal's card).
 #[allow(clippy::type_complexity)]
 pub fn source_tags(
     windows: Query<&Window>,
@@ -642,11 +692,11 @@ pub fn source_tags(
     for (interaction, tag, mut fill) in &mut tags {
         let over = *interaction != Interaction::None;
         fill.set_if_neq(BackgroundColor(if over { TAG_LIT } else { TAG }));
-        if over {
+        if over && !tag.is_card() {
             pointed = Some(tag);
         }
         if *interaction == Interaction::Pressed && interaction.is_changed() {
-            clicked = Some(tag.line);
+            clicked = Some((tag.line, tag.is_card()));
         }
     }
     let (Ok((mut node, mut vis, size)), Ok(mut text)) = (panel.single_mut(), words.single_mut()) else { return };
@@ -665,10 +715,11 @@ pub fn source_tags(
             vis.set_if_neq(Visibility::Hidden);
         }
     }
-    if let (Some(line), Some(view)) = (clicked, ui.dialogue.as_mut()) {
+    if let (Some((line, card)), Some(view)) = (clicked, ui.dialogue.as_mut()) {
         if !view.unfolded.remove(&line) {
             view.unfolded.insert(line);
-            view.hold = true;
+            // A card is short: at the bottom of the log, keep following so its terms come into view.
+            view.hold = !card;
         }
     }
 }
@@ -768,6 +819,13 @@ mod tests {
         let text = glance(&all);
         assert!(text.contains("said 3") && !text.contains("said 4") && text.contains("and 2 more"));
         assert!(!text.contains("unsaid") && text.contains("At hand, not used: 1"));
+    }
+
+    #[test]
+    fn a_folded_deal_shows_its_first_term_and_that_there_is_more() {
+        assert_eq!(deal_brief("New commission\nBo pays Ada 3 cash"), Some(("Bo pays Ada 3 cash", false)));
+        assert_eq!(deal_brief("New commission\nAda will meet Bo at Mill\nat Day 1 23:00"), Some(("Ada will meet Bo at Mill", true)));
+        assert_eq!(deal_brief("New commission"), None);
     }
 
     #[test]
