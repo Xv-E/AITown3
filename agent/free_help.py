@@ -2,7 +2,8 @@
 
   duty    分内的事（own_duty：仆人对主人、同一处干活的）
   gain    对他也有好处：他清单上的事正缺这一条，或者她要这个就是为了办答应他的事
-别的都要钱，可是看关系减免（trade.pl 的 discount/3：一家人、老交情、拿过她要用的东西）。
+  bond    看关系减免（trade.pl 的 discount/3：一家人、老交情、拿过她要用的东西），减到一分不剩
+没减完的收剩下的钱。
 当面托人（talk_tags.decide）、规划时估价（contract_types.quote）、委托板（board）共用。
 """
 
@@ -10,7 +11,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-WHY = {"duty": "it is your job to help them", "gain": "it helps you too"}
+WHY = {"duty": "it is your job to help them", "gain": "it helps you too",
+       "bond": "after all there is between you, you would not take their money"}
 
 
 def gains(world: Any, helper: str, goal: List[Dict[str, Any]], sake: str = "") -> bool:
@@ -71,10 +73,15 @@ def is_sale(world: Any, seller: str, goal: List[Dict[str, Any]], *, at: Optional
 
 def board(world: Any, me: str, req: Dict[str, Any], *, at: Optional[float] = None) -> str:
     """委托板上没有酬劳的一张（job_board._view），me 凭什么去办；没道理就是 ""。"""
+    import job_board
     from contract_types import thing_goal
 
     goal = thing_goal(req["poster"], req["kind"])
-    return why(world, me, req["poster"], goal, sale=is_sale(world, me, goal, at=at), sake=str(req.get("sake") or ""), at=at)
+    sale = is_sale(world, me, goal, at=at)
+    got = why(world, me, req["poster"], goal, sale=sale, sake=str(req.get("sake") or ""), at=at)
+    if got or sale:
+        return got
+    return "" if off_price(world, me, req["poster"], job_board.fair_reward(world, req["kind"]), at=at) > 0 else "bond"
 
 
 def unpaid_for_nothing(world: Any, me: str, poster: str, kind: str = "", *, at: Optional[float] = None) -> str:

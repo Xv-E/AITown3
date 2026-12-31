@@ -52,12 +52,12 @@ free_help(H, C, F, gain) :- \+ memberchk(sale, F), memberchk(gain, F), \+ grudge
 %   一家人                                     family_off
 %   老交情：跟他做过买卖、送过他东西、答应他的办到了   每一次（按近来的分量）custom_off，最多 custom_max
 %   他拿过她要用的东西、还没补上                    amends_off
-% 几样加起来最多 discount_max（一半：再低，转手半价卖给商人就能白赚）；有过节的一分不减
-const(family_off, 40).
-const(custom_off, 5).
-const(custom_max, 25).
-const(amends_off, 25).
-const(discount_max, 50).
+% 几样加起来，减满 100 就是白帮。在卖的货最多减 sale_max（再低，转手半价卖给商人就能白赚）；有过节的一分不减
+const(family_off, 60).
+const(custom_off, 10).
+const(custom_max, 50).
+const(amends_off, 50).
+const(sale_max, 50).
 const(amends_min, 0.2).     % 拿了她要用的东西，还剩这么多没补上（took_needed）
 const(grudge_min, 0.3).     % 打过、偷过他的，近来的分量还有这么多就算有过节
 
@@ -65,7 +65,7 @@ const(grudge_min, 0.3).     % 打过、偷过他的，近来的分量还有这�
 discount(_, _, 0) :- no_discount, !.
 discount(H, C, 0) :- grudge(H, C), !.
 discount(H, C, D) :-
-    findall(X, off(H, C, X), Xs), sum_list(Xs, D0), const(discount_max, M), D is min(M, integer(D0)).
+    findall(X, off(H, C, X), Xs), sum_list(Xs, D0), D is min(100, integer(D0)).
 
 off(H, C, X) :- once(( in_group(H, G), has(G, kin), in_group(C, G) )), const(family_off, X).
 off(H, C, X) :-
@@ -73,9 +73,10 @@ off(H, C, X) :-
     sum_list(Ws, W), const(custom_off, U), const(custom_max, M), X is min(M, U * W).
 off(H, C, X) :- heat(H, C, took_needed, by_me, W), const(amends_min, M), W >= M, const(amends_off, X).
 
-% 减完四舍五入，要钱的至少一张
-off_price(H, C, P0, P) :- P0 > 0, !, discount(H, C, D), P is max(1, round(P0 * (100 - D) / 100)).
-off_price(_, _, P, P).
+% 减完四舍五入，减到 0 就不要钱了；在卖的货至少一张
+off_price(H, C, P0, P) :- discount(H, C, D), P is round(P0 * (100 - D) / 100).
+sale_price(S, C, P0, P) :-
+    discount(S, C, D0), const(sale_max, M), D is min(M, D0), P is max(1, round(P0 * (100 - D) / 100)).
 
 grudge(H, C) :- member(K, [assault, theft]), heat(H, C, K, to_me, X), const(grudge_min, M), X >= M, !.
 grudge(H, C) :- hostile(H, C, _), !.
@@ -129,10 +130,10 @@ after(_, _{op: withdraw_offer, seller: S, kind: K, why: "sold out"}) :-
 % ---- 买 ----
 deal_ok(C, S, G, P, L) :-
     one_want(G, C, kind(K), N), S \== C, offering(S, K), living(S), kind_goods(S, K, I),
-    trade_price(I, P1), P0 is P1 * N, off_price(S, C, P0, P), goods_at(S, I, L).
+    trade_price(I, P1), P0 is P1 * N, sale_price(S, C, P0, P), goods_at(S, I, L).
 deal_ok(C, S, G, P, L) :-
     one_want(G, C, item(I), 1), S \== C, \+ relies(S, I), goods(S, I), on_sale(S, I), living(S),
-    trade_price(I, P0), P0 >= 1, off_price(S, C, P0, P), goods_at(S, I, L).
+    trade_price(I, P0), P0 >= 1, sale_price(S, C, P0, P), goods_at(S, I, L).
 
 % ---- 卖给商人：她让"商人手上有那一件"成立，商人付半价 ----
 deal_ok(B, C, G, P, L) :-

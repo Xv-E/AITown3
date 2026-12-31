@@ -455,7 +455,7 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
         price, say = 0, {**say, "free": free}
     elif money.have(world, client) < price:
         return {**say, "act": "refuse", "why": f"{client} can't pay the {price} cash"}
-    if price > 0:
+    if not free:
         say = {**say, **_off(price, contract_types.errand_price(world, client, helper, goal, at=now, full=True))}
     if len(plan.plan or []) <= 1 and not contract_types.later(want, now):  # 手上就有，递过去就是了：不用约时间
         return {**say, "act": "agree", "price": price, "deal": False}
@@ -471,9 +471,11 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
     return {**say, "act": "agree", "price": price, "deal": False, "booked": booked}
 
 
-def _off(price: int, full: int) -> Dict[str, int]:
-    """看关系便宜了百分之几（trade.pl 的 discount/3，按真少收的算）；没便宜就是 {}。"""
-    return {"off": round(100 * (int(full) - price) / int(full))} if 0 < price < int(full) else {}
+def _off(price: int, full: int) -> Dict[str, Any]:
+    """看关系减了百分之几（trade.pl 的 discount/3，按真少收的算）；减到 0 是白帮（free: bond）；没减就是 {}。"""
+    if price >= int(full):
+        return {}
+    return {"off": round(100 * (int(full) - price) / int(full))} if price > 0 else {"free": "bond"}
 
 
 def _offered(world: Any, client: str, player: str, goal_json: str, *, now: float) -> Dict[str, int]:
@@ -884,7 +886,8 @@ def my_time(m: Msg) -> str:
 
 
 # 不要钱的理由（free_help.py），说给对方听的；分内的事（duty）不用说
-FREE_WORDS = {"gain": "That helps me too, so no need to pay."}
+FREE_WORDS = {"gain": "That helps me too, so no need to pay.",
+              "bond": "After all there is between us, I won't take your money."}
 
 
 def _less(m: Msg) -> str:

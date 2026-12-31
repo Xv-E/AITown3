@@ -64,60 +64,64 @@ def test_a_stranger_pays_in_full(place):
     assert _off(place) == 0
 
 
-def test_family_pays_less_but_pays(place):
+def test_what_they_have_been_through_adds_up_to_free(place):
     _kin(place, "guild")
     assert _off(place) == 0
     place.run_query("MATCH (g:Faction {name: 'House'}) SET g.kind = 'family'")
-    assert _off(place) == 40
+    assert _off(place) == 60
+    _been(place, "trade", "with", 2)
+    assert _off(place) == 80 and _ask(place).get("off")
+    _cash(place, "Lia", 0)
+    assert "can't pay" in _ask(place)["why"], "what is left has to be paid"
+    _been(place, "delivered", n=2)
+    m = _ask(place)
+    assert (m["act"], m["price"], m["free"]) == ("agree", 0, "bond")
+    assert "won't take your money" in talk_tags.line_of({**m, "about": "stone"}, NOW)
+    goal = contract_types.thing_goal("Lia", "stone")
+    assert contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 0
 
 
 def test_old_customers_pay_less_up_to_a_point(place):
     _been(place, "trade", "with", 2)
-    assert _off(place) == 10
-    _been(place, "delivered")
-    assert _off(place) == 15
+    assert _off(place) == 20
     _been(place, "trade", "with", 20)
-    assert _off(place) == 25
-    _been(place, "talk", "with", 20)
-    assert _off(place) == 25, "chatting is no reason"
-
-
-def test_taking_what_she_needed_is_a_discount_and_all_of_it_stops_at_half(place):
-    _took(place)
-    assert _off(place) == 25
-    _kin(place)
     assert _off(place) == 50
+    _been(place, "talk", "with", 20)
+    assert _off(place) == 50, "chatting is no reason"
+    _took(place)
+    assert _off(place) == 100, "and he took what she needed"
 
 
 def test_nothing_off_for_someone_who_hit_him(place):
     _kin(place)
+    _took(place)
     _hit(place)
     assert _off(place) == 0
 
 
-def test_a_price_never_rounds_down_to_nothing(place):
-    _kin(place)
-    assert [free_help.off_price(place, "Kai", "Lia", p, at=NOW) for p in (0, 1, 2, 5)] == [0, 1, 1, 3]
-
-
-def test_goods_for_sale_and_what_the_planner_expects_are_discounted_alike(place):
+def test_goods_for_sale_are_never_free(place):
     place.run_query("MATCH (p:Person {name: 'Kai'}) CREATE (p)-[:HAS_ITEM]->(:Item {name: 'Loaf', item_kind: 'loaf', "
                     "archetype: 'loaf', portable: true, price: 10, value: 10})<-[:OWNS]-(p)")
     assert sales.offer(place, "Kai", "loaf", at=NOW)
     goal = contract_types.thing_goal("Lia", "loaf")
     assert _ask(place, "loaf")["price"] == contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 10
     _kin(place)
+    _took(place)
     m = _ask(place, "loaf")
-    assert m["price"] == contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 6 and m["off"] == 40
-    assert "40% off" in talk_tags.line_of({**m, "about": "loaf"}, NOW)
+    assert m["price"] == contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 5 and m["off"] == 50
+    assert "50% off" in talk_tags.line_of({**m, "about": "loaf"}, NOW)
     before = money.have(place, "Kai")
-    assert talk_tags._strike(place, m, now=NOW) == "" and money.have(place, "Kai") == before + 6
+    assert talk_tags._strike(place, m, now=NOW) == "" and money.have(place, "Kai") == before + 5
 
 
-def test_the_poor_are_refused_even_by_family(place):
-    _cash(place, "Lia", 0)
+def test_small_state_favours_are_free_between_friends(place):
+    place.run_query("CREATE (:Item {name: 'Gate', locked: true})")
+    door = contract_types.goal_text([{"op": "prop_eq", "entity": "Gate", "label": "Item", "prop": "locked", "value": False}])
+    assert talk_tags.decide(place, "Lia", "Kai", door, now=NOW)["price"] == 2
     _kin(place)
-    assert "can't pay" in _ask(place)["why"]
+    _took(place)
+    m = talk_tags.decide(place, "Lia", "Kai", door, now=NOW)
+    assert (m["price"], m["free"]) == (0, "bond")
 
 
 def test_what_helps_him_too_is_free(place):
@@ -139,6 +143,7 @@ def test_an_unpaid_request_is_for_those_it_helps_too(place):
     _cash(place, "Lia", 0)
     assert job_board.post(place, "Lia", "stone", at=NOW)["reward"] == 0
     _took(place)
+    assert free_help.board(place, "Kai", job_board.open_request(place, "Lia", "stone")) == "", "half off is not free"
     assert "Lia needs stone" not in job_board.prompt_text(place, "Kai")
     assert "no reason to do it for nothing" in free_help.unpaid_for_nothing(place, "Kai", "Lia", "stone")
     assert not encounter._board_wants(place, "Kai")
@@ -148,6 +153,10 @@ def test_an_unpaid_request_is_for_those_it_helps_too(place):
     assert free_help.unpaid_for_nothing(place, "Kai", "Lia", "stone") == ""
     (w,) = encounter._board_wants(place, "Kai")
     assert w.goal["free"] == "gain"
+    _kin(place)
+    place.run_query("MATCH (c:Contract {status: 'open'}) DETACH DELETE c")
+    job_board.post(place, "Lia", "stone", at=NOW)
+    assert "you would not take their money" in job_board.prompt_text(place, "Kai")
 
 
 def test_the_game_stops_a_model_that_works_for_nothing(loop):  # noqa: F811
