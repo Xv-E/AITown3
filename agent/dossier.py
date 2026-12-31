@@ -540,6 +540,17 @@ def _persona(world, name: str) -> str:
     return "; ".join(x for x in (rows[0].get("p"), rows[0].get("b")) if x)[:300]
 
 
+def _strangers(world, text: str, given: str) -> List[str]:
+    """总结里点到、给它看的材料里却没有的人。"""
+    import game_lang
+    from talk_tags import mentions
+
+    gloss = game_lang.glossary()
+    rows = world.run_query("MATCH (p:Person) RETURN p.name AS n") or []
+    return [n for n in (str(r.get("n") or "") for r in rows)
+            if n and mentions(n, text, gloss) and not mentions(n, given, gloss)]
+
+
 def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
                 lines: Optional[List[Dict[str, str]]]) -> Optional[Dict[str, Any]]:
     from llm_router import invoke_primary
@@ -576,7 +587,8 @@ def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
         "Rewrite the notes from " + owner + "'s point of view, taking the new events into account. "
         "Return ONLY JSON:\n"
         '{"label":"...","summary":"...","key_events":[{"when":"day N HH:MM","what":"..."}]}\n'
-        f"- label: what {about} is to {owner} now, as a short noun phrase (2-6 words) with telling modifiers "
+        f"- label: who {about} is, seen by {owner} (never what {owner} is to {about}: if {owner} serves {about}, "
+        f"{about} is \"the master\", not \"a servant\"), as a short noun phrase (2-6 words) with telling modifiers "
         "and NO pronouns (no you / your / my / her / his), e.g. \"best friend\", \"a trusted old customer\", "
         "\"a stranger\", \"a bitter enemy\", \"the neighbour who owes money\", \"an old friend turned violent\". "
         "Change it when the new events change the relationship (betrayal, violence, a big kindness, a long "
@@ -594,6 +606,9 @@ def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
     from rule_extensions import _parse_json
 
     data = _parse_json(str(raw))
+    if data and _strangers(world, str(data.get("summary") or ""), prompt):
+        logger.info("dossier %s -> %s named someone else; notes kept", owner, about)
+        data["summary"] = d["summary"]  # 写成了别人（把主人写成托拜亚斯）：留着原来的
     if not data or not str(data.get("summary") or "").strip():
         return None
     now = _now(world)

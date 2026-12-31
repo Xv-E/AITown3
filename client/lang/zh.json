@@ -15,8 +15,8 @@
   "{}  (HP {})": "{}  （生命 {}）",
 
   "drag here to move · corner to resize": "拖这里移动 · 拖右下角调大小",
-  "{} Say something…": "{} 说点什么……",
-  "Enter  say      Esc / right-click  leave      Wheel / PgUp / PgDn  scroll": "回车  说话      Esc / 右键  离开      滚轮 / PgUp / PgDn  翻看",
+  "Say something…": "说点什么……",
+  "Send": "发送",
   "click to close": "点击关闭",
   "Type what you want to say, then press Enter.": "输入想说的话，按回车发送。",
   "{} is thinking…": "{}正在想……",

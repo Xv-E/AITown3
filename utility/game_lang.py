@@ -114,6 +114,17 @@ def id_of(said: str) -> str:
     return max(hits)[3] if hits else word
 
 
+def ids_in(said: str) -> list[str]:
+    """The world's ids whose display names a sentence mentions ("密室里有戒指吗" -> ["BlackthornRing", "Vault"]).
+    People shorten names, so the last two characters of a longer one are enough (戒指 for 黑荆戒指).
+    What NPCs remember is written with the ids, so this is how a question finds it."""
+    text = str(said or "")
+    if not _CJK.search(text):
+        return []
+    return sorted(k for k, v in glossary().items()
+                  if len(v) >= 2 and _CJK.search(v) and (v in text or (len(v) > 2 and v[-2:] in text)))
+
+
 def display_names(*ids: str) -> set[str]:
     """What people call these things in the language being played (empty in English)."""
     table = tables()

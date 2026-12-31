@@ -4,12 +4,16 @@
 //! small and grey in the middle. The log scrolls (mouse wheel, PgUp / PgDn) and follows the newest
 //! line unless you have scrolled back.
 //!
+//! The input line is a real edit box (text_edit.rs): click to put the caret anywhere, drag or
+//! double-click to select. Send and Leave are buttons too.
+//!
 //! Under a bubble, a small tag says what the line is about and how much of what they know went into that line: point at it
 //! for a glance, click it to unfold all of it (and again to fold it). A deal just made is a small
 //! card under the line, which folds the same way.
 
 use bevy::prelude::*;
-use bevy::ui::FocusPolicy;
+use bevy::text::ComputedTextBlock;
+use bevy::ui::{FocusPolicy, UiGlobalTransform};
 
 use crate::net::{read_sources, Source, WorldSnapshot};
 use crate::skin;
@@ -29,6 +33,12 @@ const NOTE: Color = Color::srgba(0.80, 0.72, 0.62, 0.85);
 /// The sources tag and its unfolded box.
 const TAG: Color = Color::srgba(0.0, 0.0, 0.0, 0.28);
 const TAG_LIT: Color = Color::srgba(0.84, 0.58, 0.31, 0.45);
+const SELECTED: Color = Color::srgba(0.84, 0.58, 0.31, 0.55);
+/// The input box grows with what is typed up to this, then scrolls.
+const INPUT_MAX: f32 = 96.0;
+const INPUT_LINES: usize = 12;
+/// Two clicks this close together (seconds) are a double click.
+const DOUBLE_CLICK: f32 = 0.35;
 const THUMB: Color = Color::srgb(0.84, 0.58, 0.31);
 
 /// Where the chat window is: its top-left corner and size in logical pixels. Kept while the
@@ -36,12 +46,14 @@ const THUMB: Color = Color::srgb(0.84, 0.58, 0.31);
 #[derive(Resource, Default)]
 pub struct ChatLayout {
     pub rect: Option<Rect>,
+    /// Bottom of the caret in the input line, in logical window pixels.
+    pub caret: Option<Vec2>,
 }
 
 impl ChatLayout {
-    /// Where the input method's candidate box goes: just under the input line.
+    /// Where the input method's candidate box goes: just under the caret.
     pub fn input_at(&self) -> Option<Vec2> {
-        self.rect.map(|r| Vec2::new(r.min.x + 30.0, r.max.y - 34.0))
+        self.caret.or(self.rect.map(|r| Vec2::new(r.min.x + 30.0, r.max.y - 34.0)))
     }
 }
 
@@ -61,10 +73,20 @@ pub struct ChatLog;
 pub struct ChatTrack;
 #[derive(Component)]
 pub struct ChatThumb;
+/// The input box with its buttons.
+#[derive(Component)]
+pub struct ChatInputRow;
 #[derive(Component)]
 pub struct ChatInputBox;
 #[derive(Component)]
 pub struct ChatInput;
+#[derive(Component)]
+pub struct ChatPlaceholder;
+#[derive(Component)]
+pub struct ChatCaret;
+/// A selected stretch of the input, one per line of it.
+#[derive(Component)]
+pub struct ChatSelection(usize);
 #[derive(Component)]
 pub struct ChatFooter;
 /// The tag under a bubble, or a deal's card: which line it is for (see `DialogueView::unfolded`) and what
@@ -204,17 +226,48 @@ pub fn setup_chat_window(mut commands: Commands) {
             });
             // What you are typing, in a recessed box.
             w.spawn((
-                Node {
-                    min_height: px(40),
-                    padding: UiRect::axes(px(14), px(9)),
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                skin.slot_node(false),
-                ChatInputBox,
+                Node { align_items: AlignItems::Center, column_gap: px(8), flex_shrink: 0.0, ..default() },
+                ChatInputRow,
             ))
-            .with_children(|i| {
-                i.spawn((Text::new(""), font(17.0), TextColor(skin::TEXT), ChatInput));
+            .with_children(|row| {
+                row.spawn((
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: px(0),
+                        min_width: px(0),
+                        min_height: px(40),
+                        max_height: px(INPUT_MAX),
+                        padding: UiRect::axes(px(14), px(9)),
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    skin.slot_node(false),
+                    ScrollPosition::default(),
+                    Interaction::default(),
+                    FocusPolicy::Block,
+                    ChatInputBox,
+                ))
+                .with_children(|i| {
+                    i.spawn(Node { width: percent(100), min_height: px(22), flex_shrink: 0.0, ..default() }).with_children(|area| {
+                        let mark = || Node { position_type: PositionType::Absolute, ..default() };
+                        for line in 0..INPUT_LINES {
+                            area.spawn((mark(), BackgroundColor(SELECTED), Visibility::Hidden, ChatSelection(line)));
+                        }
+                        // What the player types is theirs: never translated.
+                        area.spawn((
+                            Text::new(""),
+                            font(17.0),
+                            TextColor(skin::TEXT),
+                            Node { width: percent(100), ..default() },
+                            crate::i18n::Verbatim,
+                            ChatInput,
+                        ));
+                        area.spawn((Text::new("Say something…"), font(17.0), TextColor(skin::MUTED), mark(), ChatPlaceholder));
+                        area.spawn((mark(), BackgroundColor(skin::TEXT), ChatCaret));
+                    });
+                });
+                crate::ui::button(row, "Send", UiAction::SendChat, 15.0, true, false);
+                crate::ui::button(row, "Leave", UiAction::LeaveChat, 15.0, false, false);
             });
             w.spawn((
                 Text::new(""),
@@ -310,17 +363,17 @@ pub fn chat_window_drag(
 
 /// Show the window where the layout says, and fill the title, input line and footer.
 pub fn update_chat_window(
-    time: Res<Time>,
     ui: Res<UiState>,
     layout: Res<ChatLayout>,
     mut window: Query<(&mut Node, &mut Visibility), With<ChatWindow>>,
     mut texts: ParamSet<(
         Query<&mut Text, With<ChatTitle>>,
         Query<&mut Text, With<ChatSubtitle>>,
-        Query<(&mut Text, &mut TextColor), With<ChatInput>>,
+        Query<&mut Text, With<ChatInput>>,
         Query<&mut Text, With<ChatFooter>>,
     )>,
-    mut input_box: Query<&mut Node, (With<ChatInputBox>, Without<ChatWindow>)>,
+    mut input_row: Query<&mut Node, (With<ChatInputRow>, Without<ChatWindow>)>,
+    mut footer: Query<&mut Node, (With<ChatFooter>, Without<ChatInputRow>, Without<ChatWindow>)>,
 ) {
     let Ok((mut node, mut vis)) = window.single_mut() else { return };
     let Some(view) = &ui.dialogue else {
@@ -344,38 +397,183 @@ pub fn update_chat_window(
     set(&mut texts.p0(), if view.partner.is_empty() { "…".to_string() } else { view.partner.clone() });
     let subtitle = if view.chat { "drag here to move · corner to resize" } else { "" };
     set(&mut texts.p1(), subtitle.to_string());
-    if let Ok(mut input) = input_box.single_mut() {
+    if let Ok(mut input) = input_row.single_mut() {
         let display = if view.chat { Display::Flex } else { Display::None };
         if input.display != display {
             input.display = display;
         }
     }
     if view.chat {
-        let caret = if time.elapsed_secs().fract() < 0.5 { "|" } else { " " };
-        let typed = format!("{}{}", view.input, view.preedit);
-        let mut input = texts.p2();
-        if let Ok((mut text, mut color)) = input.single_mut() {
-            let (line, tint) = if typed.is_empty() {
-                (format!("{caret} Say something…"), skin::MUTED)
-            } else {
-                (format!("{typed}{caret}"), skin::TEXT)
-            };
-            if crate::i18n::differs(&text.0, &line) {
-                text.0 = line;
-            }
-            if color.0 != tint {
-                color.0 = tint;
+        let (typed, _) = view.typed();
+        if let Ok(mut text) = texts.p2().single_mut() {
+            if text.0 != typed {
+                text.0 = typed;
             }
         }
     }
-    let footer = if view.chat {
-        "Enter  say      Esc / right-click  leave      Wheel / PgUp / PgDn  scroll"
-    } else if view.waiting {
-        ""
+    // Only a text to read has a line under it; a chat has its buttons.
+    if let Ok(mut footer) = footer.single_mut() {
+        let display = if view.chat { Display::None } else { Display::Flex };
+        if footer.display != display {
+            footer.display = display;
+        }
+    }
+    set(&mut texts.p3(), if view.waiting { "" } else { "click to close" }.to_string());
+}
+
+/// Where a byte of the input stands in its laid-out text: x, top and height, in physical pixels.
+/// The end of a wrapped line is the start of the next.
+fn spot(block: &ComputedTextBlock, at: usize) -> Option<(f32, f32, f32)> {
+    let mut found = None;
+    for run in block.buffer().layout_runs() {
+        let first = run.glyphs.first().map_or(0, |g| g.start);
+        if found.is_some() && at < first {
+            break;
+        }
+        let x = match run.glyphs.iter().find(|g| at < g.end) {
+            Some(g) if at > g.start => g.x + g.w * (at - g.start) as f32 / (g.end - g.start) as f32,
+            Some(g) => g.x,
+            None => run.glyphs.last().map_or(0.0, |g| g.x + g.w),
+        };
+        found = Some((x, run.line_top, run.line_height));
+    }
+    found
+}
+
+/// The byte `lines` lines above (negative) or below the one at `at`, about as far along.
+pub fn line_away(block: &ComputedTextBlock, at: usize, lines: f32) -> Option<usize> {
+    let (x, top, height) = spot(block, at)?;
+    let bottom = block.buffer().layout_runs().last().map_or(0.0, |r| r.line_top + r.line_height);
+    let y = top + height * (lines + 0.5);
+    if y < 0.0 {
+        return Some(0);
+    }
+    if y > bottom {
+        return Some(usize::MAX);
+    }
+    block.buffer().hit(x, y).map(|c| c.index)
+}
+
+/// The mouse in the input line: a click puts the caret there, dragging selects, a double click takes the word.
+pub fn chat_input_mouse(
+    time: Res<Time>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    boxes: Query<&Interaction, With<ChatInputBox>>,
+    line: Query<(&ComputedTextBlock, &ComputedNode, &UiGlobalTransform), With<ChatInput>>,
+    mut ui: ResMut<UiState>,
+    mut dragging: Local<bool>,
+    mut last_click: Local<Option<(f32, usize)>>,
+) {
+    if !mouse.pressed(MouseButton::Left) {
+        *dragging = false;
+        return;
+    }
+    let first = mouse.just_pressed(MouseButton::Left);
+    if first {
+        *dragging = boxes.iter().any(|i| *i != Interaction::None);
+    }
+    // While the input method is composing, the caret is its own.
+    if !*dragging || !ui.dialogue.as_ref().is_some_and(|d| d.chat && d.preedit.is_empty()) {
+        return;
+    }
+    let (Ok((block, node, place)), Some(mouse_at)) = (line.single(), windows.single().ok().and_then(|w| Some(crate::ui::screen_cursor(w)? * w.scale_factor()))) else { return };
+    let at = mouse_at - (place.translation - node.size() / 2.0);
+    let Some(view) = ui.dialogue.as_mut() else { return };
+    let byte = block.buffer().hit(at.x, at.y).map_or(view.input.text().len(), |c| c.index);
+    if !first {
+        // A double click keeps its word until the mouse really moves on.
+        if last_click.is_some_and(|(_, was)| was != byte) {
+            view.input.move_to(byte, true);
+        }
+        return;
+    }
+    let now = time.elapsed_secs();
+    if last_click.is_some_and(|(t, was)| was == byte && now - t < DOUBLE_CLICK) {
+        view.input.select_word(byte);
     } else {
-        "click to close"
+        view.input.move_to(byte, false);
+    }
+    *last_click = Some((now, byte));
+}
+
+/// Draw the caret and the selection where the laid-out text has them, and keep the caret in sight.
+pub fn chat_input_marks(
+    time: Res<Time>,
+    ui: Res<UiState>,
+    mut layout: ResMut<ChatLayout>,
+    line: Query<(&ComputedTextBlock, &ComputedNode, &UiGlobalTransform), With<ChatInput>>,
+    mut boxes: Query<(&mut ScrollPosition, &ComputedNode), With<ChatInputBox>>,
+    mut caret: Query<(&mut Node, &mut Visibility), (With<ChatCaret>, Without<ChatSelection>, Without<ChatPlaceholder>)>,
+    mut hint: Query<&mut Visibility, (With<ChatPlaceholder>, Without<ChatCaret>, Without<ChatSelection>)>,
+    mut marks: Query<(&mut Node, &mut Visibility, &ChatSelection), Without<ChatCaret>>,
+    mut last: Local<(usize, f32)>,
+) {
+    let Some(view) = ui.dialogue.as_ref().filter(|d| d.chat) else {
+        // Hidden with the window, whatever they said themselves.
+        for (_, mut vis, _) in &mut marks {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        layout.caret = None;
+        return;
     };
-    set(&mut texts.p3(), footer.to_string());
+    let (Ok((block, node, place)), Ok((mut caret, mut caret_vis)), Ok(mut hint)) = (line.single(), caret.single_mut(), hint.single_mut()) else {
+        return;
+    };
+    let (typed, at) = view.typed();
+    hint.set_if_neq(if typed.is_empty() { Visibility::Inherited } else { Visibility::Hidden });
+    let scale = node.inverse_scale_factor();
+    let (x, top, height) = spot(block, at).filter(|_| !typed.is_empty()).map_or((0.0, 0.0, 21.0), |(x, t, h)| (x * scale, t * scale, h * scale));
+
+    // Steady while it moves, then blinking.
+    if last.0 != at {
+        *last = (at, time.elapsed_secs());
+    }
+    let lit = (time.elapsed_secs() - last.1) % 1.0 < 0.55;
+    caret_vis.set_if_neq(if lit { Visibility::Inherited } else { Visibility::Hidden });
+    put(&mut caret, Rect::new(x, top, x + 2.0, top + height));
+
+    let corner = (place.translation - node.size() / 2.0) * scale;
+    let below = corner + Vec2::new(x, top + height);
+    if layout.caret != Some(below) {
+        layout.caret = Some(below);
+    }
+    if let Ok((mut scroll, outer)) = boxes.single_mut() {
+        let room = (outer.size().y * outer.inverse_scale_factor() - 18.0).max(height);
+        let want = scroll.y.clamp((top + height - room).max(0.0), top);
+        if scroll.y != want {
+            scroll.y = want;
+        }
+    }
+
+    let picked = if view.preedit.is_empty() { view.input.selection() } else { 0..0 };
+    let mut stretches = Vec::new();
+    if !picked.is_empty() {
+        for run in block.buffer().layout_runs() {
+            let inside = run.glyphs.iter().filter(|g| g.start < picked.end && g.end > picked.start);
+            let (from, to) = inside.fold((f32::MAX, f32::MIN), |(a, b), g| (a.min(g.x), b.max(g.x + g.w)));
+            if from < to {
+                stretches.push(Rect::new(from * scale, run.line_top * scale, to * scale, (run.line_top + run.line_height) * scale));
+            }
+        }
+    }
+    for (mut node, mut vis, mark) in &mut marks {
+        let stretch = stretches.get(mark.0);
+        vis.set_if_neq(if stretch.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        if let Some(rect) = stretch {
+            put(&mut node, *rect);
+        }
+    }
+}
+
+fn put(node: &mut Mut<Node>, rect: Rect) {
+    let (left, top, width, height) = (px(rect.min.x), px(rect.min.y), px(rect.width()), px(rect.height()));
+    if node.left != left || node.top != top || node.width != width || node.height != height {
+        node.left = left;
+        node.top = top;
+        node.width = width;
+        node.height = height;
+    }
 }
 
 fn set(query: &mut Query<&mut Text, impl bevy::ecs::query::QueryFilter>, value: String) {
@@ -739,6 +937,9 @@ pub fn screenshot_chat(ui: &mut UiState) {
     view.lines.push(("Marta".into(), "On a hook in the mill, love. Bo told me so.".into()));
     view.lines.extend(crate::net::sources_line("the iron key", &sources));
     view.lines.push((DEAL.into(), "New commission\nMarta will meet Traveller at Mill\nTraveller will meet Marta at Mill\nat Day 1 23:00".into()));
+    // A line being edited, with a word in the middle of it selected.
+    view.input.insert("Could you bring me the iron key from the mill? 我在厨房等你，记得带上密室的钥匙，别忘了。", 200);
+    view.input.select_word("Could you br".len());
     ui.dialogue = Some(view);
 }
 

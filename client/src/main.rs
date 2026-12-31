@@ -22,6 +22,7 @@ mod scene;
 mod skin;
 mod speech;
 mod terrain;
+mod text_edit;
 mod ui;
 mod world_map;
 
@@ -127,7 +128,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (chat_window::chat_window_drag, chat_window::source_tags, chat_window::update_chat_log, chat_window::scroll_chat_log)
+            (chat_window::chat_window_drag, chat_window::chat_input_mouse, chat_window::chat_input_marks, chat_window::source_tags, chat_window::update_chat_log, chat_window::scroll_chat_log)
                 .chain()
                 .after(ui::interaction_input)
                 .before(chat_window::update_chat_window),
@@ -165,7 +166,7 @@ fn main() {
                 .after(scene::player_input)
                 .after(scene::render_scene),
         )
-        .add_systems(Update, (auto_screenshot.before(chat_window::source_tags), scene::camera_zoom))
+        .add_systems(Update, (auto_screenshot.before(chat_window::chat_input_mouse), scene::camera_zoom))
         .add_systems(Update, panel_edge::drag_panel_edge.after(ui::interaction_input).before(ui::update_history_panel))
         .add_systems(Update, hover::hover_tile.after(ui::interaction_input))
         .add_systems(Update, (relation_cards::update_relations_window, circle_cards::update_circles_window, relation_cards::light_relations_tiles).after(ui::interaction_input))
@@ -194,7 +195,9 @@ fn auto_screenshot(
     mut world: ResMut<net::WorldSnapshot>,
     mut items: ResMut<container::ItemWindows>,
     mut camera: Query<&mut Projection, With<Camera2d>>,
-    mut tags: Query<(&mut Interaction, &chat_window::SourceTag)>,
+    mut tags: Query<(&mut Interaction, &chat_window::SourceTag), Without<chat_window::ChatInputBox>>,
+    mut input: Query<&mut Interaction, With<chat_window::ChatInputBox>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
 ) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
     let Ok(path) = std::env::var("AITOWN_SCREENSHOT") else { return };
@@ -205,10 +208,22 @@ fn auto_screenshot(
     }
     // AITOWN_SCREENSHOT_CHAT=1 (offline): a sample chat; "hover" points at its sources tag
     // (AITOWN_SCREENSHOT_CURSOR says where the mouse is), "click" clicks it once,
-    // "card" clicks the deal's card.
+    // "card" clicks the deal's card, "edit" clicks into the input line and types "<here>" there.
     if let (true, Ok(how)) = (t > 5.0, std::env::var("AITOWN_SCREENSHOT_CHAT")) {
         if ui.dialogue.is_none() {
             chat_window::screenshot_chat(&mut ui);
+        }
+        if how == "edit" && t > 6.0 {
+            if !*menu_opened {
+                *menu_opened = true;
+                mouse.press(MouseButton::Left);
+                input.iter_mut().for_each(|mut i| *i = Interaction::Pressed);
+            } else if mouse.pressed(MouseButton::Left) {
+                mouse.release(MouseButton::Left);
+                if let Some(view) = ui.dialogue.as_mut() {
+                    view.input.insert("<here>", 200);
+                }
+            }
         }
         for (mut tag, about) in &mut tags {
             if how == "hover" {

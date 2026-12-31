@@ -223,6 +223,18 @@ class Neo4jMemory:
         )
         return [_item(r["m"]) for r in rows]
 
+    def lately(self, npc: str, limit: int = 8) -> List[Dict[str, Any]]:
+        """最近做了、看到了什么，从旧到新；说过的话、走路和搭话那一步不算（那些别处有）。"""
+        rows = self._run(
+            """
+            MATCH (m:Memory {owner: $npc})
+            WHERE coalesce(m.type, '') <> 'dialogue' AND NOT m.text STARTS WITH 'move(' AND NOT m.text STARTS WITH 'talk('
+            RETURN m ORDER BY m.seq DESC, m.timestamp DESC LIMIT $k
+            """,
+            npc=npc, k=max(1, int(limit)),
+        )
+        return [_item(r["m"]) for r in reversed(rows)]
+
     def count(self, npc: str) -> int:
         rows = self._run("MATCH (m:Memory {owner: $npc}) RETURN count(m) AS c", npc=npc)
         return int(rows[0]["c"]) if rows else 0

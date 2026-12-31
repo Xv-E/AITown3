@@ -678,7 +678,7 @@ pub struct DialogueView {
     pub waiting: bool,
     /// A conversation the player types into (else: just text to read).
     pub chat: bool,
-    pub input: String,
+    pub input: crate::text_edit::TextEdit,
     /// Text still being composed in the input method (e.g. pinyin), not yet committed.
     pub preedit: String,
     /// What was said in earlier chats with this person (from the server), shown above `lines`.
@@ -692,6 +692,8 @@ pub struct DialogueView {
     pub hold: bool,
     /// Lines whose sources are unfolded: place in `lines` (negative: in `earlier`, from its end).
     pub unfolded: HashSet<isize>,
+    /// The Send button was pressed.
+    pub send: bool,
 }
 
 impl DialogueView {
@@ -701,14 +703,26 @@ impl DialogueView {
             lines,
             waiting: false,
             chat: false,
-            input: String::new(),
+            input: crate::text_edit::TextEdit::default(),
             preedit: String::new(),
             earlier: Vec::new(),
             scroll_request: 0.0,
             to_bottom: true,
             hold: false,
             unfolded: HashSet::new(),
+            send: false,
         }
+    }
+
+    /// The input line as it shows: what is being composed stands at the caret (in place of the
+    /// selection), and the caret after it.
+    pub fn typed(&self) -> (String, usize) {
+        if self.preedit.is_empty() {
+            return (self.input.text().to_string(), self.input.caret());
+        }
+        let (range, mut text) = (self.input.selection(), self.input.text().to_string());
+        text.replace_range(range.clone(), &self.preedit);
+        (text, range.start + self.preedit.len())
     }
 
     /// The earlier chats arrived. The server log already has whatever this chat opened with
@@ -1208,7 +1222,9 @@ pub fn interaction_input(
             .iter()
             .any(|k| keys.just_pressed(*k));
         let (waiting, chat) = ui.dialogue.as_ref().map_or((false, false), |d| (d.waiting, d.chat));
-        if keys.just_pressed(KeyCode::Escape) || right || (!chat && (key || left) && !waiting) {
+        // Esc while the input method is composing only drops what is being composed.
+        let composing = ui.dialogue.as_ref().is_some_and(|d| !d.preedit.is_empty());
+        if (keys.just_pressed(KeyCode::Escape) && !composing) || right || (!chat && (key || left) && !waiting) {
             ui.dialogue = None;
         }
         return;
@@ -2390,6 +2406,9 @@ pub enum UiAction {
     MemorySearch,
     ClearMemorySearch,
     CloseDialogue,
+    /// Say what is typed in the chat box.
+    SendChat,
+    LeaveChat,
     /// The Settings menu (game language).
     SettingsMenu,
     /// Switch the game language (the client's text and what NPCs say) to this code.
@@ -2694,6 +2713,12 @@ fn run_ui_action(action: UiAction, world: &WorldSnapshot, nearby: &NearbyInterac
                 view.mind_fetch = None;
             }
         }
+        UiAction::SendChat => {
+            if let Some(view) = ui.dialogue.as_mut() {
+                view.send = true;
+            }
+        }
+        UiAction::LeaveChat => ui.dialogue = None,
         UiAction::CloseDialogue => {
             if ui.dialogue.as_ref().is_some_and(|d| !d.waiting && !d.chat) {
                 ui.dialogue = None;
@@ -3183,7 +3208,8 @@ fn activity_page(p: &mut ChildSpawnerCommands, view: &HistoryView, entries: &[&H
     });
 }
 
-/// Typing into the chat box: letters, IME (Chinese input), Backspace, Enter to say it.
+/// Typing into the chat box: letters, IME (Chinese input), the editing keys (text_edit.rs), Enter to say it.
+#[allow(clippy::too_many_arguments)]
 pub fn chat_typing(
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     mut ime: MessageReader<bevy::window::Ime>,
@@ -3192,7 +3218,11 @@ pub fn chat_typing(
     mut ui: ResMut<UiState>,
     net: Res<NetBridge>,
     layout: Res<crate::chat_window::ChatLayout>,
+    held: Res<ButtonInput<KeyCode>>,
+    line: Query<&bevy::text::ComputedTextBlock, With<crate::chat_window::ChatInput>>,
+    mut clip: Local<crate::text_edit::Clipboard>,
 ) {
+    use crate::text_edit::Pressed;
     use bevy::input::keyboard::Key;
     use bevy::window::Ime;
 
@@ -3215,13 +3245,15 @@ pub fn chat_typing(
         return;
     }
     let Some(view) = ui.dialogue.as_mut() else { return };
-    let mut send = false;
+    let mut send = std::mem::take(&mut view.send);
+    let ctrl = held.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let shift = held.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     for event in ime.read() {
         match event {
             Ime::Preedit { value, .. } => view.preedit = value.clone(),
             Ime::Commit { value, .. } => {
                 view.preedit.clear();
-                view.input.push_str(value);
+                view.input.insert(value, CHAT_MAX_CHARS);
             }
             _ => {}
         }
@@ -3231,29 +3263,23 @@ pub fn chat_typing(
             continue;
         }
         match &event.logical_key {
-            Key::Enter => send = true,
-            Key::Backspace => {
-                view.input.pop();
-            }
             Key::Escape => {}
-            Key::PageUp => view.scroll_request += CHAT_PAGE,
-            Key::PageDown => view.scroll_request -= CHAT_PAGE,
-            _ => {
-                if let Some(text) = &event.text {
-                    if text.chars().all(|c| !c.is_control()) {
-                        view.input.push_str(text);
-                    }
+            Key::ArrowUp | Key::ArrowDown => {
+                let lines = if event.logical_key == Key::ArrowUp { -1.0 } else { 1.0 };
+                let to = line.single().ok().and_then(|b| crate::chat_window::line_away(b, view.input.caret(), lines));
+                if let Some(to) = to {
+                    view.input.move_to(to, shift);
                 }
             }
+            Key::PageUp => view.scroll_request += CHAT_PAGE,
+            Key::PageDown => view.scroll_request -= CHAT_PAGE,
+            _ => send |= view.input.key(event, ctrl, shift, CHAT_MAX_CHARS, &mut clip) == Pressed::Enter,
         }
-    }
-    if view.input.chars().count() > CHAT_MAX_CHARS {
-        view.input = view.input.chars().take(CHAT_MAX_CHARS).collect();
     }
     if !send || view.waiting {
         return;
     }
-    let message = view.input.trim().to_string();
+    let message = view.input.text().trim().to_string();
     if message.is_empty() {
         return;
     }

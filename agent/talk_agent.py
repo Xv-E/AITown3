@@ -132,11 +132,21 @@ def _prompt(world: Any, me: str, other: str, location: str, content: str, idle: 
         "Leave out nothing the notes say and keep their meaning: a no stays a no, a guess stays a guess.\n"
         + ("The time is settled too: say that same day and hour, the way people do.\n" if now is not None else "") +
         "You may add how you feel, your manner, and a detail you looked up. Promise and offer nothing beyond the notes.\n")
-    return (f"You are {me}, talking face to face with {other} at {location}.\n"
+    return (f"You are {me}, talking face to face with {other} at {location}.\n{_not_player(world, me, other)}"
             f"Who you are: {_persona(world, me) or '-'}\n{style}{past}"
             f"The conversation so far:\n{heard}\n\n{main}"
             f"One to three short spoken sentences, in {_speech_language()}. Write numbers as digits and names exactly as they are.\n"
             'Answer with JSON only: {"text": "what you say"}')
+
+
+def _not_player(world: Any, me: str, other: str) -> str:
+    """跟别的 NPC 说话时点明对方不是玩家：人设里写着怎么称呼玩家的（「叫玩家主人」），不然见谁都这么叫。"""
+    rows = world.run_query("MATCH (p:Person) WHERE coalesce(p.is_player, false) RETURN p.name AS n LIMIT 1") or []
+    player = str(rows[0].get("n") or "") if rows else ""
+    if not player or player in (me, other):
+        return ""
+    return (f"{other} is not {player}, and {player} is not part of this talk. Whatever is said below about how you treat "
+            f"or address {player} (the player) is not for {other}: speak to {other} by their own name.\n")
 
 
 def _text(raw: Any) -> str:

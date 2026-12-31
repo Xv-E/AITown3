@@ -664,6 +664,18 @@ def _shared_history(memory, me: str, other: str, top_k: int = 2) -> List[str]:
     return out
 
 
+MEM_HINTS = 5  # 双方的往来 2 条 + 跟这句话有关的 3 条：少了后面的就被挤掉
+
+
+def _memory_block(mem_hints: List[str], lately: Optional[List[str]] = None) -> str:
+    """「Memory hints:」后面那截：想起来的几条，再加最近做了、看到了什么。"""
+    out = "; ".join(mem_hints[:MEM_HINTS]) if mem_hints else "none"
+    if lately:
+        out += ("\nWhat you did and saw lately, oldest first (if they ask what you did or saw, answer from this and "
+                "from the things you know of; never make up what a place looks like or holds): " + "; ".join(lately))
+    return out
+
+
 def _build_speaker_utterance_prompt(
     *,
     speaker_a: str,
@@ -679,9 +691,10 @@ def _build_speaker_utterance_prompt(
     heart_block: str = "",
     favor_block: str = "",
     tic: str = "",
+    lately: Optional[List[str]] = None,
 ) -> str:
     retry = f"{retry_note}\n" if retry_note else ""
-    hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
+    hints = _memory_block(mem_hints, lately)
     goal = (getattr(agent_a, "goal", "") or "").strip() or "(none set)"
     heart = f"{heart_block}\n" if heart_block else ""
     favor = f"{favor_block}\n" if favor_block else ""
@@ -779,6 +792,7 @@ def _llm_speaker_utterance(
         partner_brief=partner_brief,
         facts_block=facts_block,
         mem_hints=mem_hints,
+        lately=knowledge_a.lately,
         max_chars=max_chars,
         situation=situation_a,
         heart_block=heart_block,
@@ -840,6 +854,7 @@ def _llm_speaker_utterance(
             partner_brief=partner_brief,
             facts_block=facts_block,
             mem_hints=mem_hints,
+            lately=knowledge_a.lately,
             situation=situation_a,
             max_chars=max_chars,
             retry_note=(
@@ -893,7 +908,7 @@ def _llm_speaker_utterance(
 
         line: Dict[str, Any] = {"speaker": speaker_a, "text": text}
         sources.attach_free(world, speaker_a, line, knowledge=knowledge_a, shown=facts_block,
-                            memories=mem_hints[:3], calls=meta.get("tools"), topic=meta.pop("topic", ""))
+                            memories=mem_hints[:MEM_HINTS], calls=meta.get("tools"), topic=meta.pop("topic", ""))
         meta["line"] = line
         return text, meta
 
@@ -1549,6 +1564,31 @@ def _read_things(world, name: str, topic: str = "") -> List[str]:
     return out
 
 
+FAR_LIMIT = 16  # 台词上下文里最多提几样不在身边、但她知道在哪的东西
+
+
+def _known_far(world, name: str, topic: str, near: set) -> str:
+    """不在身边、但她见过或听说过在哪的东西，按地方归好：问起别处有什么时照这个答。
+    多了先留跟话题有关的，再留最近知道的。"""
+    try:
+        from knowledge import seen_things
+
+        import recall
+
+        far = [s for s in seen_things(world, name) if s["loc"] not in near]
+        scores = recall.score(topic, [f"{s['loc']} {recall.item_text(s['name'], s.get('props'))}" for s in far])
+    except Exception:  # noqa: BLE001
+        logger.warning("known things lookup failed for %s", name, exc_info=True)
+        return ""
+    # 家具这类搬不动的，没说到就不提
+    picked = [(x, s) for x, s in zip(scores, far) if x > 0 or (s.get("props") or {}).get("portable", True)]
+    picked.sort(key=lambda p: -p[0])
+    by_place: Dict[str, List[str]] = {}
+    for _, s in picked[:FAR_LIMIT]:
+        by_place.setdefault(str(s["loc"]), []).append(f"{s['name']} ({str(s['kind']).replace('_', ' ')})")
+    return "; ".join(f"{place}: {', '.join(things)}" for place, things in by_place.items())
+
+
 def surroundings_brief(world, name: str, topic: str = "") -> str:
     """说话的人身边真有的东西：手上拿着什么、这里和隔壁有什么、按世界里的设施能做什么。
     台词只许提这些（不然模型会编出不存在的棚子、炉子、锁）。"""
@@ -1604,6 +1644,12 @@ def surroundings_brief(world, name: str, topic: str = "") -> str:
     for place, things in by_place.items():
         tag = " (here)" if place == here else ""
         lines.append(f"At {place}{tag}: " + ", ".join(things))
+    from npc_knowledge import with_ids
+
+    topic = with_ids(topic)
+    far = _known_far(world, name, topic, {here, *(str(r["l"]) for r in near)})
+    if far:
+        lines.append(f"Further off, where you last saw or heard of them: {far}")
     unknown, unread = _learning(world, name, topic)
     recipes = _known_recipes(stations, unknown)
     for thing in unread:
@@ -1615,7 +1661,7 @@ def surroundings_brief(world, name: str, topic: str = "") -> str:
         lines.append("Recipes you know (you can make these yourself: get the ingredients, go to the station): "
                      + "; ".join(recipes))
     lines.append(
-        "These are the only nearby things, places and recipes. Don't invent others (no sheds, locks, cellars "
+        "These are the only things, places and recipes you can speak of. Don't invent others (no sheds, locks, cellars "
         "or stores that aren't listed); if something isn't here, say so plainly."
     )
     lines.append(
@@ -1645,11 +1691,12 @@ def _build_dialogue_prompt(
     heart_block: str = "",
     favor_block: str = "",
     tic: str = "",
+    lately: Optional[List[str]] = None,
 ) -> str:
     """尽量短的对话 prompt，降低 DashScope 超时概率。"""
     retry = f"{retry_note}\n" if retry_note else ""
     so_far = history_block(history)
-    hints = "; ".join(mem_hints[:3]) if mem_hints else "none"
+    hints = _memory_block(mem_hints, lately)
     # 压缩 knowledge，避免长上下文拖慢
     clue = (clue_block or "").strip()
     if len(clue) > CLUE_CHARS:
@@ -1805,6 +1852,7 @@ def _llm_dialogue(
         style=style,
         clue_block=clue_block,
         mem_hints=mem_hints,
+        lately=knowledge.lately if knowledge else None,
         limits_block=limits_block,
         limits=limits,
         retry_note=retry_note,
@@ -2021,7 +2069,7 @@ def _llm_dialogue(
         import sources
 
         sources.attach_free(world, speaker_b, npc_lines[-1], knowledge=knowledge, shown=clue_block[:CLUE_CHARS],
-                            memories=mem_hints[:3], told=parsed.get("told") or (),
+                            memories=mem_hints[:MEM_HINTS], told=parsed.get("told") or (),
                             calls=tool_run.calls if tool_run is not None else None, topic=parsed.pop("topic", ""))
         parts = [f'{ln["speaker"]}: "{ln["text"]}"' for ln in parsed["lines"]]
         parsed["summary"] = f"At {location}, " + " | ".join(parts)
@@ -2062,6 +2110,7 @@ def _llm_dialogue(
         style=style,
         clue_block=clue_block,
         mem_hints=mem_hints,
+        lately=knowledge.lately if knowledge else None,
         limits_block=limits_block,
         limits=limits,
         history=history,

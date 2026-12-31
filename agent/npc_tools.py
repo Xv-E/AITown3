@@ -312,7 +312,7 @@ class NpcToolbox:
         n = {"type": "integer"}
         tools = [
             Tool("recent_history", "What you did lately and why (your own decisions and actions, newest first).",
-                 self.recent_history, {"limit": dict(n, description="how many entries, 1-12")}),
+                 self.recent_history, {"limit": dict(n, description="how many entries, 4-12")}),
             Tool("search_memory", "Search your memories by meaning (things you saw, heard, said, did).",
                  self.search_memory,
                  {"query": dict(s, description="what to look for"),
@@ -434,7 +434,7 @@ class NpcToolbox:
         return get_person_location(self.world, who or self.me) or ""
 
     def recent_history(self, limit: int = 8) -> Dict[str, Any]:
-        limit = max(1, min(12, int(limit)))
+        limit = max(4, min(12, int(limit)))  # 只看一条多半就是眼前这次说话，等于没查
         state = self._state()
         if state is not None:
             out = []
@@ -460,9 +460,10 @@ class NpcToolbox:
     def search_memory(self, query: str, top_k: int = 5) -> Dict[str, Any]:
         if self.memory is None:
             return {"memories": [], "note": "no memory store"}
+        from npc_knowledge import recall_hits
         from routine import stamp
 
-        hits = self.memory.search(self.me, query, top_k=max(1, min(8, int(top_k)))) or []
+        hits = recall_hits(self.memory, self.me, query, max(1, min(8, int(top_k))))
         if not hits:
             # 空结果别让她以为自己「不会」：会做的东西、身边有什么写在 prompt 里，不在记忆里
             return {"memories": [], "note": "nothing remembered about that; what you can make and what is around "
@@ -724,17 +725,19 @@ class NpcToolbox:
         return out
 
     def what_i_know(self, topic: str = "") -> Dict[str, Any]:
-        """知道的事和传言（agent/knowledge.py），按话题挑。"""
-        from knowledge import facts_of
+        """知道的事和传言（agent/knowledge.py）、在哪见过什么，按话题挑。话题可以是事实的名字。"""
+        from knowledge import facts_of, seen_things
+        from npc_knowledge import with_ids
+        from recall import keywords
 
-        words = set(re.findall(r"[a-z]{3,}", (topic or "").lower()))
+        words = keywords(with_ids(topic or ""))
 
         def relevant(text: str) -> bool:
-            return not words or bool(words & set(re.findall(r"[a-z]{3,}", text.lower())))
+            return not words or bool(words & keywords(text))
 
         out: List[Dict[str, Any]] = []
         for f in facts_of(self.world, self.me, limit=60):
-            if not relevant(f["text"]):
+            if not relevant(f"{f['name']} {f['text']}"):
                 continue
             out.append({"kind": f["kind"], "text": f["text"]})
             if len(out) >= 10:
@@ -745,6 +748,10 @@ class NpcToolbox:
             text = deeds.line({**d, "by": self.me})
             if len(out) < 10 and relevant(text):
                 out.append({"kind": "who did it", "text": text})
+        for s in seen_things(self.world, self.me) if words else []:
+            text = f"{s['name']} ({str(s['kind']).replace('_', ' ')}) is at {s['loc']}, last you knew"
+            if len(out) < 10 and relevant(text):
+                out.append({"kind": "where it is", "text": text})
         if not out:
             return {"known": [], "note": f"You don't know anything about {topic or 'that'}."}
         return {"known": out}

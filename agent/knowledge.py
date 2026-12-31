@@ -1190,6 +1190,19 @@ def facts_of(world: Any, me: str, *, kind: Optional[str] = None, names: Optional
     return [dict(r) for r in rows if r.get("name")]
 
 
+def seen_things(world: Any, me: str) -> List[Dict[str, Any]]:
+    """她知道在哪个地方放着的东西（不算钱、不算谁手里的）：[{name, kind, loc, t, props}]，最近知道的在前。"""
+    rows = world.run_query(
+        """
+        MATCH (:Person {name: $me})-[s:KNOWS]->(i:Item)
+        WHERE s.loc IS NOT NULL AND coalesce(s.holder, '') = '' AND coalesce(i.item_kind, '') <> 'cash'
+        RETURN i.name AS name, coalesce(i.item_kind, i.archetype, '') AS kind, s.loc AS loc,
+               coalesce(s.t, 0.0) AS t, properties(i) AS props
+        ORDER BY t DESC, name
+        """, me=me) or []
+    return [dict(r) for r in rows if r.get("name") and r.get("loc")]
+
+
 def known_about(world: Any, me: str, name: str) -> List[str]:
     """me 知道的、跟 name（人、东西、地方）有关的事、做法、配方，还有它在哪（"@place"）。"""
     import leads

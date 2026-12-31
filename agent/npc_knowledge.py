@@ -31,6 +31,7 @@ class NpcKnowledge:
     rumors: List[Clue] = field(default_factory=list)
     doubts: str = ""  # 聊起过、却没有根据的东西（claims.doubts_line）
     memory_snippets: List[str] = field(default_factory=list)
+    lately: List[str] = field(default_factory=list)  # 最近做了、看到了什么，从旧到新
 
 
 def load_npc_knowledge(
@@ -95,8 +96,43 @@ def load_npc_knowledge(
 
     if memory is not None:
         kb.memory_snippets = _search_memories(memory, name, player_message)
+        kb.lately = _lately(memory, name)
 
     return kb
+
+
+SEEN_HITS = 2  # 搜记忆时，亲眼见过的至少留几条
+
+
+def with_ids(text: str) -> str:
+    """话后面补上提到的那些东西在世界里的名字：记忆是用那些名字写的，中文问句直接搜对不上。"""
+    import game_lang
+
+    return " ".join([text, *game_lang.ids_in(text)])
+
+
+def recall_hits(memory, name: str, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
+    """按意思搜记忆。聊过的话最像问句，会把见过的东西全挤掉，所以见过的单独再搜几条，排在前面。"""
+    query = with_ids(query)
+    hits = list(memory.search(name, query, top_k=top_k) or [])
+    try:
+        seen = list(memory.search(name, query, top_k=min(SEEN_HITS, top_k), where={"type": "observation"}) or [])
+    except TypeError:  # 不支持 where 的记忆
+        seen = []
+    out: List[Dict[str, Any]] = []
+    for h in seen + hits:
+        if h.get("text") and not any(h["text"] == o["text"] for o in out):
+            out.append(h)
+    return out[:top_k]
+
+
+def _lately(memory, name: str) -> List[str]:
+    from routine import memory_line
+
+    try:
+        return [t[:160] for t in (memory_line(h) for h in memory.lately(name)) if t]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _search_memories(memory, name: str, player_message: str, top_k: int = 5) -> List[str]:
@@ -105,7 +141,7 @@ def _search_memories(memory, name: str, player_message: str, top_k: int = 5) -> 
     snippets: List[str] = []
     query = (player_message or "").strip() or "recent conversation"
     try:
-        hits = memory.search(name, query, top_k=top_k)
+        hits = recall_hits(memory, name, query, top_k)
         for h in hits:
             t = memory_line(h)
             if t:
