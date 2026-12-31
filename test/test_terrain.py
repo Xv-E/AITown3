@@ -85,10 +85,20 @@ def test_the_map_connects_exactly_what_the_graph_connects(world_id):
         parents = {p.name: p.parent for p in places if p.indoor}
         t = from_ascii(raw["rows"], raw["legend"], parents.keys(), parents, decor=raw.get("decor"))
     else:
-        t = generate(places, links, side)
+        t = generate(places, links, side, salt=",".join(sorted(p.name for p in places)))  # 和游戏里同一张图
     for p in places:
         assert t.cells_of(p.name), f"{p.name} has ground"
     assert links_present(t) == set(links), "every link is a real passage; no other place touches without a wall"
+
+
+def test_a_house_too_big_for_its_yard_gets_a_bigger_yard_or_an_error(monkeypatch):
+    import terrain_gen
+
+    places, links, side = _world_spec("estate")
+    salt = ",".join(sorted(p.name for p in places))
+    monkeypatch.setattr(terrain_gen, "HOUSE_SPARE", terrain_gen.HOUSE_SPARE[:1])
+    with pytest.raises(ValueError, match="GreatHall"):
+        generate(places, links, side, salt=salt)
 
 
 def _random_world(seed):

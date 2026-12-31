@@ -42,6 +42,15 @@ def estate(world, bp):
     return world
 
 
+def test_everyone_stands_somewhere_on_the_map(estate):
+    from spatial import person_cell, terrain_of
+
+    t = terrain_of(estate)
+    for r in estate.run_query("MATCH (p:Person)-[:LOCATED_AT]->(l:Location) RETURN p.name AS n, l.name AS l"):
+        cell = person_cell(estate, r["n"])
+        assert cell and t.owner_at(cell) == r["l"], r["n"]
+
+
 def _put(world, who, place):
     world.run_query("MATCH (p:Person {name: $w})-[r:LOCATED_AT]->() MATCH (l:Location {name: $l}) DELETE r "
                     "CREATE (p)-[:LOCATED_AT]->(l) REMOVE p.x, p.y", w=who, l=place)
