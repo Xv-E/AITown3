@@ -217,6 +217,24 @@ def record(
     return True
 
 
+def settle(world, a: str, b: str, kind: str, role: str, amount: float, *, since: float, at: float) -> None:
+    """since 那时记下的一笔里有 amount 已经还清：从近来的分量里减掉（按现在淡到多少减）。次数不动：事情发生过。"""
+    hl = _halflife_seconds(kind)
+    hk, tk = _key("h", kind, role), _key("t", kind, role)
+
+    def faded(t0: str) -> str:
+        return f"(CASE WHEN $hl <= 0 THEN 1.0 ELSE 0.5 ^ (CASE WHEN $at > {t0} THEN $at - {t0} ELSE 0 END / $hl) END)"
+
+    world.run_query(
+        f"""
+        MATCH (:Person {{name: $a}})-[r:REGARD]->(:Person {{name: $b}}) WHERE r.`{hk}` IS NOT NULL
+        WITH r, r.`{hk}` * {faded(f"coalesce(r.`{tk}`, $at)")} - $amt * {faded("$since")} AS left
+        SET r.`{hk}` = CASE WHEN left > 0.000001 THEN left ELSE 0.0 END, r.`{tk}` = $at
+        """,
+        a=a, b=b, at=float(at), since=float(since), hl=float(hl), amt=float(amount),
+    )
+
+
 def interact_op(world, spec: Dict[str, Any]) -> None:
     """规则的 interact 效果（graph_ops 转来，值已经解析好）。"""
     record(
