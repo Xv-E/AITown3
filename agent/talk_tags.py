@@ -442,7 +442,7 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
         return {**say, "act": "agree", "price": 0, "deal": False}
     import when
 
-    booked = when.offer(world, helper, now, when.window(want)[1] if want else need)
+    booked = when.offer(world, helper, now, when.window(want)[1] if want else need, _takes(world, helper, plan))
     if booked is None:
         return {**say, "act": "refuse", "why": "I can't do it in time"}
     if want:
@@ -452,11 +452,24 @@ def decide(world: Any, client: str, helper: str, goal_json: str, *, now: float, 
     return {**say, "act": "agree", "price": 0, "deal": False, "booked": booked}
 
 
+def _takes(world: Any, who: str, res: Any) -> Optional[float]:
+    """排好的这份计划（goal_feasibility 的评估）最快要多久；估不出是 None。"""
+    from action_timing import plan_seconds
+
+    if not res.ok or not res.plan:
+        return None
+    try:
+        return plan_seconds(world, who, res.plan, getattr(res, "outline", None))
+    except Exception:  # noqa: BLE001  估不出就照规则给的老时限
+        return None
+
+
 def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
     """by 答应 to 的事赶不上了：当面说一声，想拖到什么时候；to 肯不肯。东西已经在手上的不用说，递过去就是了。只读。"""
     import deals
     import todos
     import when
+    from goal_feasibility import assess_goal
     from prolog_engine import atom
     from rulebook import ask
 
@@ -471,7 +484,7 @@ def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
         kind = item.removeprefix("kind:")
         if (deals._held(world, by, kind) if item != kind else deals._holder(world, item) == by):  # noqa: SLF001
             continue
-        booked = when.offer(world, by, now)
+        booked = when.offer(world, by, now, takes=_takes(world, by, assess_goal(world, by, todos.goal_of(t))))
         if booked is None or booked["win"][1] <= win[1]:
             continue
         ok = ask(world, "yes", f"once(allows_delay({atom(to)}, {atom(by)}, {int(t.get('delays') or 0)}))", at=now)

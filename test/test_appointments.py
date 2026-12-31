@@ -127,8 +127,10 @@ def test_a_helper_says_when_and_it_is_booked(village):
     _ask_for(village)
     dlg = _talk(village, 0.0)
     assert [m["act"] for m in dlg["tags"]][:2] == ["request", "agree"], dlg
-    assert dlg["tags"][1]["booked"]["win"] == [0.0, 75.0] and "by Day 1 12:00" in dlg["lines"][1]["text"]
-    assert when.window(_kais(village)) == (0.0, 75.0)
+    start, due = dlg["tags"][1]["booked"]["win"]
+    assert start == 0.0 and 37.5 < due < 75.0, "a stone from next door: some hours, not the whole day"
+    assert f"by {when.stamp(due)}" in dlg["lines"][1]["text"]
+    assert when.window(_kais(village)) == (0.0, due)
 
 
 def test_a_helper_at_work_does_it_after_the_shift_or_says_no(village):
@@ -142,22 +144,57 @@ def test_a_helper_at_work_does_it_after_the_shift_or_says_no(village):
     assert dlg["tags"][1]["booked"]["win"] == [50.0, 80.0]
 
 
+def test_a_longer_job_is_promised_for_later_and_refused_when_it_cannot_make_it(village):
+    def due(takes, need=None):
+        got = when.offer(village, "Kai", 0.0, need, takes)
+        return got and got["win"][1]
+
+    assert due(5) < due(40) < due(100)
+    assert due(None) == 75.0
+    assert due(40, need=30.0) is None and due(5, need=30.0) == 30.0
+
+
+def test_after_the_shift_is_not_said_of_a_job_that_takes_longer(village):
+    village.run_query("MATCH (p:Person {name: 'Kai'}) SET p.routine = $r",
+                      r=json.dumps([{"start": 6, "end": 10, "location": "Village", "action": "work"}]))
+    assert when.offer(village, "Kai", 10.0, takes=5.0)["when"]["k"] == "after"
+    assert when.offer(village, "Kai", 10.0, takes=60.0)["win"] == [50.0, 50 + 2 * 60 + 37.5]
+
+
+def test_the_time_a_plan_takes_counts_every_step_and_the_way_there(village):
+    from action_timing import get_action_duration, plan_seconds
+    from contract_types import absolute, thing_goal
+    from goal_feasibility import assess_goal
+
+    _go(village, "Kai", "Village")
+    res = assess_goal(village, "Kai", {"goal": "Achieve", "conditions": absolute(village, thing_goal("Lia", "stone"))})
+    assert res.ok, res.reason
+    whole = plan_seconds(village, "Kai", res.plan)
+    assert whole > plan_seconds(village, "Kai", res.plan[:-1]) > 0
+    still = sum(get_action_duration(n, args=list(a), world=village) for n, a in res.plan if n != "move")
+    assert whole > still, (whole, res.plan)
+    assert plan_seconds(village, "Kai", res.plan, ["cook it"]) == whole + 1.0
+
+
 def test_late_is_put_off_once_by_asking(village):
     _ask_for(village)
     _talk(village, 0.0)
     assert "delay" not in [m["act"] for m in _talk(village, 30.0)["tags"]]
-    dlg = _talk(village, 70.0)
+    due = when.window(_kais(village))[1]
+    dlg = _talk(village, due - 5)
     assert [m["act"] for m in dlg["tags"]][:2] == ["delay", "allow"], dlg
-    assert when.window(_kais(village))[1] == 145.0
-    assert [m["act"] for m in _talk(village, 140.0)["tags"]][:2] == ["delay", "insist"]
+    later = when.window(_kais(village))[1]
+    assert later > due + 30
+    assert [m["act"] for m in _talk(village, later - 5)["tags"]][:2] == ["delay", "insist"]
 
 
 def test_long_past_its_time_it_is_broken(village):
     _ask_for(village)
     _talk(village, 0.0)
-    _tick(village, 118.75)
+    due = when.window(_kais(village))[1]
+    _tick(village, 6.25 * ((due + 50) // 6.25))
     assert _kais(village)
-    _tick(village, 131.25)
+    _tick(village, 6.25 * ((due + 50) // 6.25 + 1))
     assert not [t for t in todos.load(village, "Kai") if t.get("deal")]
     assert "broke_word" in _regard(village, "Lia", "Kai")
 
@@ -166,9 +203,10 @@ def test_done_late_is_late_not_broken(village):
     _ask_for(village)
     _talk(village, 0.0)
     t = _kais(village)
-    _clock(village, 80)
+    due = when.window(t)[1]
+    _clock(village, due + 5)
     assert not todos.was_late(village, t), "half an hour's grace"
-    _clock(village, 90)
+    _clock(village, due + 15)
     assert todos.was_late(village, t)
 
 

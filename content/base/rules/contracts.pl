@@ -93,12 +93,17 @@ tick(meet, _{op: extend, name: meet, contract: R, outcome: Out}) :-
     ;   const(wait_for, W), N > Due + W, Out = stood_up ).
 
 % ---------------------------------------------------------------------
-% 答应帮忙时说好什么时候办完：腾得出手（Free）之后 favour_time 之内；对方有自己的期限（Need）就赶在那之前。
-% 腾得出手时已经过了他的期限：答不出，就帮不上。
+% 答应帮忙时说好什么时候办完：腾得出手（Free）之后，照这件事最快要多久（Takes，action_timing.plan_seconds）放宽几倍，
+%   再加上吃饭、歇脚、别的事的余地；估不出要多久（none）就是 favour_time 之内。对方有自己的期限（Need）就赶在那之前。
+% 最快也过了他的期限：答不出，就帮不上。
 % ---------------------------------------------------------------------
 const(favour_time, 75.0).     % 六个游戏小时
-favour_due(Free, Need, Due) :-
-    const(favour_time, F), D0 is Free + F, ( number(Need) -> Free < Need, Due is min(D0, Need) ; Due = D0 ).
+const(favour_margin, 2.0).
+const(favour_slack, 37.5).    % 三个游戏小时
+favour_due(Free, Takes, Need, Due) :-
+    (   number(Takes) -> const(favour_margin, M), const(favour_slack, S), D0 is Free + Takes * M + S, Soonest is Free + Takes
+    ;   const(favour_time, F), D0 is Free + F, Soonest = Free ),
+    ( number(Need) -> Soonest < Need, Due is min(D0, Need) ; Due = D0 ).
 
 % 赶不上了，当面说要晚些：离最晚的时间不到一个钟头才说；一件事只准拖一回
 const(max_delays, 1).

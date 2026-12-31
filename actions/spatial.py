@@ -1102,14 +1102,15 @@ _APPROACH_ARG = {"take": 1, "give": 2, "converse": 1, "attack": 1}
 _APPROACH_BY_NAME = {"use_on": 2, "interact": 1}
 
 
-def plan_walk(world: "Neo4jWorld", actor: str, action_name: str, args: List[Any]) -> Optional[Walk]:
-    """执行这个动作之前要走的路；不用走（或这个世界没有地形）返回 None。"""
+def plan_walk(world: "Neo4jWorld", actor: str, action_name: str, args: List[Any],
+              start: Optional[Cell] = None) -> Optional[Walk]:
+    """执行这个动作之前要走的路；不用走（或这个世界没有地形）返回 None。start：从哪一格走起（默认他现在站的地方）。"""
     from content import get_content
 
     t = terrain_of(world)
     if t is None:
         return None
-    start = person_cell(world, actor)
+    start = start or person_cell(world, actor)
     if start is None:
         return None
     walkable = walkable_cells(world) | {start}

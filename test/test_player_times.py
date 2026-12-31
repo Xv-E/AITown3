@@ -90,7 +90,7 @@ def test_a_bowl_bought_for_tonight_is_handed_over_tonight(say):
 def test_every_morning_is_not_one_time(say):
     say("Oskar", "以后每天早上给我送水", {"act": "get", "about": "water", "at": "每天早上"})
     [t] = _terms(say, "Oskar")
-    assert when.window(t)[1] == sim_time_of(1, 16)  # 照旧：自己说个时间，先送一回
+    assert sim_time_of(1, 10) < when.window(t)[1] < sim_time_of(1, 24)  # 照旧：自己说个时间，先送一回
 
 
 def test_a_time_the_model_forgot_to_copy_still_counts(say):

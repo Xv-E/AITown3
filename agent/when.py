@@ -381,18 +381,21 @@ def busy_until(world: Any, who: str, now: float) -> Tuple[float, Optional[Tag]]:
     return float(now), None
 
 
-def offer(world: Any, who: str, now: float, need: Optional[float] = None) -> Optional[Dict[str, Any]]:
-    """who 答应帮忙时说得出的时间（规则 favour_due）；need：对方最晚什么时候要。赶不上返回 None。"""
+def offer(world: Any, who: str, now: float, need: Optional[float] = None,
+          takes: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """who 答应帮忙时说得出的时间（规则 favour_due）；need：对方最晚什么时候要；takes：这件事最快要多久
+    （action_timing.plan_seconds，估不出是 None）。赶不上返回 None。"""
     from rulebook import ask
 
     free, shift = busy_until(world, who, now)
-    got = ask(world, "D", f"once(favour_due({free}, {'none' if need is None else float(need)}, D))", at=now)
+    known = ["none" if x is None else float(x) for x in (takes, need)]
+    got = ask(world, "D", f"once(favour_due({free}, {known[0]}, {known[1]}, D))", at=now)
     if not got:
         return None
     due = float(got[0])
     if shift is None:
         return by_time(due, now)
     after = {"k": "after", "of": shift}
-    if due >= free + AFTER_HOURS * HOUR:
+    if due >= free + AFTER_HOURS * HOUR and (takes or 0.0) * 2 <= AFTER_HOURS * HOUR:  # 「下班后」那几个钟头里办得完才这么说
         return {"when": after, "win": [free, free + AFTER_HOURS * HOUR]}
     return between(free, due)

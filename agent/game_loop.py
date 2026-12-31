@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
-from action_timing import get_action_duration
+from action_timing import get_action_duration, step_seconds
 from agent_profile import AgentProfile
 from goal_feasibility import assess_goal, goal_key, pick_best_feasible, sanitize_goal_target
 from goal_planner import plan_for_goal, wait_plan
@@ -2655,8 +2655,7 @@ class GameLoop:
         )
         walk, travel = self._plan_walk(state.agent.name, action_name, list(args))
         if walk is not None and not instant:
-            # 赶路的动作就是走路本身；其余动作先走到目标旁边再做
-            duration = max(0.3, walk.seconds) if travel else duration + walk.seconds
+            duration = step_seconds(duration, walk, travel)
         pending = PendingAction(
             name=action_name,
             args=list(args),
