@@ -546,6 +546,206 @@
         "Mira",
         "Traveler"
       ]
+    },
+    {
+      "name": "OrenHands",
+      "depth": 1,
+      "text": "Oren learned joinery on river barges, not in a workshop.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenOwl",
+      "depth": 1,
+      "text": "An owl nests right above Oren's tent and keeps him up.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenBrother",
+      "depth": 2,
+      "text": "Oren built his last village with his brother, and they no longer write to each other.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenEyes",
+      "depth": 2,
+      "text": "Oren's eyes are getting worse, and he measures everything twice now.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "OrenRoof",
+      "depth": 3,
+      "text": "A roof Oren built fell in years ago, and a man was hurt. He never told the settlers.",
+      "known_by": [
+        "Oren"
+      ]
+    },
+    {
+      "name": "KaiRace",
+      "depth": 1,
+      "text": "Kai once won a footrace carrying a sack on each shoulder.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiFox",
+      "depth": 1,
+      "text": "Kai keeps seeing the same white fox at dawn.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiSea",
+      "depth": 2,
+      "text": "Kai wants to see the ocean before turning thirty.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiLetters",
+      "depth": 2,
+      "text": "Kai cannot read well and guesses at the plan board.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "KaiRanAway",
+      "depth": 3,
+      "text": "Kai ran away from an apprenticeship and still owes the master money.",
+      "known_by": [
+        "Kai"
+      ]
+    },
+    {
+      "name": "LiaSong",
+      "depth": 1,
+      "text": "Lia sings to the seedlings and swears it helps.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaRain",
+      "depth": 1,
+      "text": "Lia can tell a day ahead when it is going to rain.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaHunger",
+      "depth": 2,
+      "text": "Lia went hungry for a whole winter as a child.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaSister",
+      "depth": 2,
+      "text": "Lia has a sister in the city who keeps asking her to come back.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "LiaLeaving",
+      "depth": 3,
+      "text": "Lia has promised herself to leave if a second harvest fails.",
+      "known_by": [
+        "Lia"
+      ]
+    },
+    {
+      "name": "ToveEcho",
+      "depth": 1,
+      "text": "Tove found a spot in the hills where every word comes back three times.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveCarving",
+      "depth": 1,
+      "text": "Tove carves small animals in the evenings.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveCough",
+      "depth": 2,
+      "text": "Tove has had a cough since the old mines and hides it.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveHouse",
+      "depth": 2,
+      "text": "Tove wants the first house because there has never been one to call home.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "ToveBrokenSeal",
+      "depth": 3,
+      "text": "Tove broke a seal in the old mines, and people were blamed for it who had done nothing.",
+      "known_by": [
+        "Tove"
+      ]
+    },
+    {
+      "name": "MiraCoins",
+      "depth": 1,
+      "text": "Mira collects foreign coins and knows a story for each.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraDice",
+      "depth": 1,
+      "text": "Mira has never lost a game of dice to a traveller.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraBooks",
+      "depth": 2,
+      "text": "Mira's books have not balanced for a week, and she cannot find out why.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraMarriage",
+      "depth": 2,
+      "text": "Mira was engaged once and called it off the night before.",
+      "known_by": [
+        "Mira"
+      ]
+    },
+    {
+      "name": "MiraDebt",
+      "depth": 3,
+      "text": "Mira set up the store with borrowed money, and the lender wants it back by autumn.",
+      "known_by": [
+        "Mira"
+      ]
     }
   ],
   "rumors": [],

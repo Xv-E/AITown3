@@ -7,6 +7,7 @@
   tell     引用一个实体（label），带上我知道它什么（refer）：人 → 上次在哪；东西 → 在哪 / 谁拿着；固定设施 → 是什么样
            （state）；地方 → 怎么去；知识 → 就是它；配方 → 教会他；别的 → 有这么个。t：什么时候的事，src：听谁说的。
            听的人连到同一个节点（hear），所以能原样再转告别人
+           深浅（depth）、又提起（again）：闲聊时主动说的（small_talk.py）
            做法（Method，agent/methods.py）→ 靠什么、结果是什么；知识说到做法、位置的，摆的就是那些关系
   plan     正要去 node 弄 about（n 件）            yield   那点不够两个人分：让给你
   request  托你弄（goal）；要的是你自己的东西就是买（buy），当场付钱交货                          agree / refuse（why）
@@ -222,12 +223,13 @@ def _facts(world: Any, by: str, where: str, x: str) -> List[Msg]:
     rows = world.run_query(
         f"MATCH (:Person {{name: $me}})-[:KNOWS]->(f:Fact) WHERE {where} "
         "RETURN f.name AS n, coalesce(f.text, f.name) AS text, "
-        "coalesce(f.faction, '') AS faction, coalesce(f.rumor, false) AS rumor, coalesce(f.kinds, []) AS kinds, coalesce(f.mentions, []) AS m ORDER BY n", me=by, x=x) or []
+        "coalesce(f.faction, '') AS faction, coalesce(f.rumor, false) AS rumor, coalesce(f.kinds, []) AS kinds, coalesce(f.mentions, []) AS m, f.depth AS depth ORDER BY n", me=by, x=x) or []
     import methods
 
     says = methods.of_facts(world, [r["n"] for r in rows])
     return [{**says.get(r["n"], {}), "about": r["n"], "label": "Fact", "text": str(r["text"]),
-             "faction": str(r["faction"] or ""), "rumor": bool(r["rumor"]), "kinds": list(r["kinds"]), "mentions": list(r["m"])} for r in rows]
+             "faction": str(r["faction"] or ""), "rumor": bool(r["rumor"]), "kinds": list(r["kinds"]), "mentions": list(r["m"]),
+             **({"depth": int(r["depth"])} if r.get("depth") else {})} for r in rows]
 
 
 def facts_about(world: Any, by: str, subject: str) -> List[Msg]:
@@ -273,6 +275,12 @@ def answers(world: Any, by: str, to: str, subject: str) -> List[Msg]:
     for f in facts:
         if knows_fact(world, to, f["about"]):
             continue
+        if f.get("depth", 1) > 1:  # 跟自己有关的事，不熟的人问起也不说
+            import small_talk
+            from combat import now as world_now
+
+            if f["depth"] > small_talk.level(world, by, to, world_now(world)):
+                continue
         if sum(m.get("label") == "Fact" for m in out) < MAX_NEWS:
             out.append({**say, "act": "tell", **f})
     if out:
@@ -663,6 +671,10 @@ def compose(world: Any, a: str, b: str, location: str, *, now: float, plans: Opt
                 fix = _fixtures(world, [theirs["node"]])[theirs["node"]]
                 left = _num(_guess(theirs["node"], fix, kb).get(fix["stock"])) - mine["n"]
             out.append({"act": "plan" if left is None or left >= 1 else "yield", "by": b, "to": a, **theirs, "off": False})
+        if not any(m["act"] in ("request", "ask", "say") for m in out):  # 不是专为别的事来的：正事说完，顺便聊聊
+            import small_talk
+
+            out += small_talk.exchange(world, a, b, now)
     if not out:
         out = [{"act": "greet", "by": a, "to": b, "about": ""}]
         if listener_speaks:
@@ -746,7 +758,8 @@ def _tell_line(m: Msg, now: float) -> str:
         return _state_line(m, now)
     name, label = _word(m["about"]), m.get("label")
     if label == "Fact":
-        return f"They say: {m['text']}" if m.get("rumor") else m["text"]
+        text = f"They say: {m['text']}" if m.get("rumor") else m["text"]
+        return f"I still think about it: {text}" if m.get("again") else text
     if label == "Contract":
         return f"This is the deal: {m['text']}."
     if label == "Recipe":
@@ -983,6 +996,7 @@ def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, lis
 
 def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
     """标签落到世界里：听的人记住，答应的成交。"""
+    import circles
     import leads
     from knowledge import hear_plan
 
@@ -997,6 +1011,7 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
         if m["act"] == "tell":
             if hear(world, to, m, now=now):
                 notes = [_tell_line(m, now)]
+            circles.shared(world, by, to, str(m["about"]), str(m.get("label") or "Item"), t=now)  # 早知道的也算说起过
         elif m["act"] == "plan" and not m.get("off"):
             hear_plan(world, to, m["node"], m["loc"], by, m["n"], t=now)
         elif m["act"] == "answer":

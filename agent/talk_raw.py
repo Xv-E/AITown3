@@ -81,7 +81,7 @@ def _tell(m: Dict[str, Any], now: float) -> List[str]:
     if m.get("state"):
         return [_w("saw"), name, *_state(m), *_seen(m, now)]
     if label == "Fact":
-        return [_w("rumour" if m.get("rumor") else "fact"), _t(m["text"])]
+        return [_w("again" if m.get("again") else "rumour" if m.get("rumor") else "fact"), _t(m["text"])]
     if label == "Method":
         return _way(m["ways"][0], m["places"])
     if label == "Recipe":

@@ -23,6 +23,7 @@ def village(world, monkeypatch):
 
     monkeypatch.setattr(llm_router, "invoke_primary", refuse)
     build_from_blueprint(world, load_world("riverbend"), clear=True)
+    world.run_query("MATCH (f:Fact) REMOVE f.depth")  # 这里只看正事，闲聊另有 test_small_talk.py
     return world
 
 
@@ -63,6 +64,15 @@ def test_a_plan_brings_out_the_news_that_spoils_it(village):
     assert _thinks(village, "Kai") < 1
     assert talk_tags.bare_ahead(village, "Kai", [(HAUL, ["Kai", "Woodlot", "Forest"])], "Village") == ("Woodlot", "log")
     assert load_knowledge(village, "Kai").states["Woodlot"][1] == 5.0  # 记的是看到的时间，不是听说的时间
+
+
+def test_small_talk_comes_after_business(village):
+    village.run_query("MATCH (f:Fact {name: 'KaiFox'}) SET f.depth = 1")
+    for who in ("Kai", "Lia"):
+        _saw(village, who, 1, 5.0)
+    dlg = _talk(village, "Kai", "Lia", _loop(5.0, Kai=1, Lia=1))
+    assert _acts(dlg) == [("plan", "Kai"), ("yield", "Lia"), ("tell", "Kai")]
+    assert "white fox" in dlg["lines"][-1]["text"]
 
 
 def test_news_is_told_once_and_old_news_never_wins(village):

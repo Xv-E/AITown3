@@ -3015,6 +3015,7 @@ class GameLoop:
         from routine import (
             current_slot,
             load_person_routine,
+            SOCIAL_INTERRUPT_COOLDOWN,
             pick_social_target,
             routine_goal_candidate,
             should_social_interrupt,
@@ -3053,13 +3054,13 @@ class GameLoop:
         slot_changed = state.routine_slot_key is not None and state.routine_slot_key != slot.key
         state.routine_slot_key = slot.key
 
-        # 1) 同地社交机会（优先级高于「继续旧日程」）
+        # 1) 同地社交机会（优先级高于「继续旧日程」）。这会儿不是聊天的时候就不用挑人
         social_target = pick_social_target(
             self.world,
             agent.name,
             agent.location,
             recent_talk_targets=state.recent_talk_targets,
-        )
+        ) if slot.social and self.sim_time >= state.last_social_at + SOCIAL_INTERRUPT_COOLDOWN else None
         if should_social_interrupt(
             slot=slot,
             current_goal=state.last_goal,

@@ -376,7 +376,7 @@ def build_from_blueprint(
     methods.add_methods(world)  # 先于 Fact：知识建的时候就跟它说的做法连上
     for fact in bp.facts:
         add_fact(world, fact.name, fact.text, faction=getattr(fact, "faction", None), known_by=fact.known_by, tags=fact.tags,
-                 rules=fact.rules)
+                 rules=fact.rules, depth=fact.depth)
     for rumor in bp.rumors:
         add_fact(world, rumor.name, rumor.text, rumor=True, about=rumor.about, known_by=rumor.believed_by,
                  tags=rumor.tags)

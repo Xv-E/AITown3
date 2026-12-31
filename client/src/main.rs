@@ -3,6 +3,7 @@ mod art;
 mod anim;
 mod cartoon;
 mod chat_window;
+mod circle_cards;
 mod container;
 mod hud;
 mod i18n;
@@ -70,7 +71,7 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, (icons::setup_icons, mutter::setup_mood_icons, icons::use_cjk_font, scene::setup_scene, anim::setup_anim))
-        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, people_list::setup_people_list, panel_edge::setup_panel_edge, player_card::setup_player_card, chat_window::setup_chat_window, relation_cards::setup_relations_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
+        .add_systems(Startup, (skin::setup_skin, ui::setup_ui, people_list::setup_people_list, panel_edge::setup_panel_edge, player_card::setup_player_card, chat_window::setup_chat_window, relation_cards::setup_relations_window, circle_cards::setup_circles_window, hud::setup_hud, container::setup_item_windows, hover::setup_hover).chain())
         .add_systems(
             Update,
             (
@@ -167,7 +168,7 @@ fn main() {
         .add_systems(Update, (auto_screenshot.before(chat_window::source_tags), scene::camera_zoom))
         .add_systems(Update, panel_edge::drag_panel_edge.after(ui::interaction_input).before(ui::update_history_panel))
         .add_systems(Update, hover::hover_tile.after(ui::interaction_input))
-        .add_systems(Update, (relation_cards::update_relations_window, relation_cards::light_relations_tiles).after(ui::interaction_input))
+        .add_systems(Update, (relation_cards::update_relations_window, circle_cards::update_circles_window, relation_cards::light_relations_tiles).after(ui::interaction_input))
         .add_systems(
             PostUpdate,
             (iso::stand_up, iso::sort_by_depth).before(bevy::transform::TransformSystems::Propagate),
@@ -217,7 +218,7 @@ fn auto_screenshot(
             }
         }
     }
-    // AITOWN_SCREENSHOT_MENU=relations | requests | debug | settings | factions | quests | build, "/1" opens its first entry too.
+    // AITOWN_SCREENSHOT_MENU=relations | requests | debug | settings | factions | circles (or circles:Ada,Bo,Cleo) | quests | build, "/1" opens its first entry too.
     if let Ok(which) = std::env::var("AITOWN_SCREENSHOT_MENU") {
         let (name, pick) = which.split_once('/').unwrap_or((which.as_str(), ""));
         if t > 5.0 && !*menu_opened {
@@ -229,6 +230,8 @@ fn auto_screenshot(
                 "settings" => Some(ui::UiAction::SettingsMenu),
                 // No toolbar button for these three: only opened from here.
                 "factions" => Some(ui::UiAction::Factions),
+                "circles" => Some(ui::UiAction::Circles),
+                _ if name.starts_with("circles:") => Some(ui::UiAction::Circle(name[8..].split(',').map(str::to_string).collect())),
                 "quests" => Some(ui::UiAction::Quests),
                 "build" => Some(ui::UiAction::Build),
                 _ => None,
