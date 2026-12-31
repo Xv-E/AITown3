@@ -291,10 +291,11 @@ def end_leg(world: Any, who: str, todo_key: str, place: str, sign: str) -> None:
 
 def sweep(world: Any, who: str) -> Dict[str, List[Dict[str, Any]]]:
     """等的东西有了结果的：从 blocked_by 拿掉，返回 {"settled": [{todo, ref, status, text}], "dropped": [...]}；
-    她不再需要的子约定撤掉、补的那一步拿掉（"dropped" 里是撤掉的说法）。"""
+    她不再需要的子约定撤掉、补的那一步拿掉（"dropped" 里是撤掉的说法）；
+    "waiting"：答应了别人、说好了时间，还在等的那几条（ripple.py 看赶不赶得上）。"""
     import todos
 
-    out: Dict[str, List[Dict[str, Any]]] = {"settled": [], "dropped": []}
+    out: Dict[str, List[Dict[str, Any]]] = {"settled": [], "dropped": [], "waiting": []}
     items = todos.load(world, who)
     changed = False
     for t in items:
@@ -321,6 +322,8 @@ def sweep(world: Any, who: str) -> Dict[str, List[Dict[str, Any]]]:
     if changed:
         todos.save(world, who, items)
     out["dropped"] = _drop_unneeded(world, who)
+    out["waiting"] = [t for t in items if blocked(t) and t.get("win") and t.get("for") not in (None, "", who)
+                      and not t.get("done") and not t.get("aside")]
     return out
 
 

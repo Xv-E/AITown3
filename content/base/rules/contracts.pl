@@ -110,6 +110,8 @@ favour_due(Free, Takes, Need, Due) :-
 % 赶不上了，当面说要晚些：离最晚的时间不到一个钟头才说；一件事只准拖一回，是被人耽误的（Excused = yes）多准一回
 const(max_delays, 1).
 running_late(Due) :- now(N), N > Due - 12.5.
+% 等的东西要晚：还有时间换个办法吗（agent/ripple.py；Takes 照答应时的放宽倍数留余地）
+still_in_time(Now, Takes, Due) :- const(favour_margin, M), Now + Takes * M =< Due.
 const(excused_delays, 1).
 allows_delay(O, P, Times, Excused) :-
     const(max_delays, M0), ( Excused == yes -> const(excused_delays, X), M is M0 + X ; M = M0 ),

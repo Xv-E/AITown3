@@ -487,6 +487,7 @@ def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
     """by 答应 to 的事赶不上了：当面说一声，想拖到什么时候；to 肯不肯。东西已经在手上的不用说，递过去就是了。只读。"""
     import deals
     import excuses
+    import ripple
     import todos
     import when
     from goal_feasibility import assess_goal
@@ -498,20 +499,23 @@ def _delays(world: Any, by: str, to: str, *, now: float) -> List[Msg]:
         if not t.get("deal") or t.get("for") != to or win is None or t.get("done") or t.get("waiting") or t.get("meet"):
             continue
         conds = [c for c in (t.get("goal") or {}).get("conditions") or [] if c.get("op") == "has_item"]
-        if not conds or not ask(world, "yes", f"running_late({win[1]})", at=now):
+        ahead = None if t.get("told_late") else ripple.late(world, by, t, now=now)  # 等的东西来得晚：早知道早说
+        if not conds or (ahead is None and not ask(world, "yes", f"running_late({win[1]})", at=now)):
             continue
         item = str(conds[0].get("item") or "")
         kind = item.removeprefix("kind:")
         if (deals._held(world, by, kind) if item != kind else deals._holder(world, item) == by):  # noqa: SLF001
             continue
-        booked = when.offer(world, by, now, takes=_takes(world, by, assess_goal(world, by, todos.goal_of(t))))
+        booked = when.offer(world, by, now, takes=0.0, after=ahead) if ahead is not None else \
+            when.offer(world, by, now, takes=_takes(world, by, assess_goal(world, by, todos.goal_of(t))))
         if booked is None or booked["win"][1] <= win[1]:
             continue
         why = excuses.for_delay(world, by, to, t, now=now)
         excused = "yes" if why and why["believed"] else "no"
         ok = ask(world, "yes", f"once(allows_delay({atom(to)}, {atom(by)}, {int(t.get('delays') or 0)}, {excused}))", at=now)
         about = {"about": kind, "booked": booked, "deal_id": str(t["deal"])}
-        return [{"act": "delay", "by": by, "to": to, **about}, *([why] if why else []),
+        held_by = {"waiting_on": ripple.helpers(world, by, t)} if ahead is not None else {}
+        return [{"act": "delay", "by": by, "to": to, **about, **held_by}, *([why] if why else []),
                 {"act": "allow" if ok else "insist", "by": to, "to": by, **about}]
     return []
 
@@ -890,6 +894,9 @@ def line_of(m: Msg, now: float) -> str:
         if m.get("booked"):
             return f"All right, I will do it {my_time(m)}."
         return "All right, I will." if not m.get("price") else f"All right, for {m['price']} cash."
+    if act == "delay" and m.get("waiting_on"):
+        return f"The {about} will be late: I am still waiting for {' and '.join(m['waiting_on'])}. " \
+               f"Can you wait? I can do it {my_time(m)}."
     if act == "delay":
         return f"I'm late with {about}. Can you wait? I can do it {my_time(m)}."
     if act == "allow":
@@ -1084,11 +1091,13 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
             hear_plan(world, to, m["node"], m["loc"], by, m["n"], t=now)
         elif m["act"] == "answer":
             notes = leads.pass_on(world, by, to, m["tips"], t=now)
-        elif m["act"] == "allow":
+        elif m["act"] in ("allow", "insist"):
             import deals
+            import ripple
 
             deal = deals.load(world, m["deal_id"])
-            if deal:
+            ripple.told(world, to, by, m["deal_id"], allowed=m["act"] == "allow")
+            if deal and m["act"] == "allow":
                 deals.set_time(world, deal, to, m["booked"], delayed=True)
         elif m["act"] == "excuse":
             import excuses

@@ -366,6 +366,7 @@ class GameLoop:
         self._touched: Dict[str, Tuple[str, str, float]] = {}
         self._owed_lock = threading.Lock()  # 记账、清账一笔一笔来
         self._amends: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []  # 后台想好的补救 (哪一笔, 条件)，主线程放上清单
+        self._ripples: List[Tuple[str, str, bool]] = []  # 等的东西要晚了：(谁, 待办 key, 有没有别的办法)（agent/ripple.py）
         self._held_up: List[Tuple[str, str, Dict[str, Any]]] = []  # 谁答应的哪条被人耽误了 (谁, 待办 key, excuses.note 的 held)
         self._taken_at: Dict[str, Optional[str]] = {}  # 物品 -> 最后一次被人动时那人在哪（算亏了谁多少用）
         # 预生成的对话：发起人 -> {"key": converse 参数, "future", "t0": 提交时刻, "timed_out"}
@@ -3728,7 +3729,9 @@ class GameLoop:
             queue, self._conflict_queue = self._conflict_queue, []
             amends, self._amends = self._amends, []
             held_up, self._held_up = self._held_up, []
+            ripples, self._ripples = self._ripples, []
         self._note_held_up(held_up)
+        self._act_on_ripples(ripples)
         for c, cond in amends:
             self._plan_amends(c, cond)
         for c in queue:
@@ -4053,6 +4056,58 @@ class GameLoop:
             for n in d.get("notes") or []:
                 self._log(state, "todo", n)
         self._push_triggers(state, new + self._tired_of_waiting(state))
+        if got["waiting"]:
+            self._see_ripples(name, got["waiting"])
+
+    def _see_ripples(self, name: str, waiting: List[Dict[str, Any]]) -> None:
+        """她等的东西要晚了、连累她答应别人的事：后台看还有没有别的办法（agent/ripple.py）。"""
+        import ripple
+        import todos
+
+        def look(todo: Dict[str, Any], now: float) -> None:
+            try:
+                way = ripple.other_way(self.world, name, todo, now=now)
+            except Exception as e:  # noqa: BLE001  看不出来就当没有：去说一声总不会错
+                way = False
+                if self.verbose:
+                    print(f"[WARN] other way {name}: {e}")
+            with self._conflict_lock:
+                self._ripples.append((name, todos.key(todo), way))
+
+        try:
+            for t in ripple.news(self.world, name, waiting, now=self.sim_time):
+                self._think_owed(look, t, self.sim_time)
+        except Exception as e:  # noqa: BLE001
+            if self.verbose:
+                print(f"[WARN] ripple {name}: {e}")
+
+    def _act_on_ripples(self, ripples: List[Tuple[str, str, bool]]) -> None:
+        """主线程：有别的办法就不等了（撤掉那笔，_sweep_deps 叫醒她另想办法），没有就去跟等着的人说一声。"""
+        import deps
+        import ripple
+        import todos
+        from triggers import Trigger
+
+        for name, todo_key, way in ripples:
+            state = self.get_agent_state(name)
+            try:
+                t = todos.by_key(self.world, name, todo_key)
+                if state is None or t is None or not deps.blocked(t) \
+                        or ripple.late(self.world, name, t, now=self.sim_time) is None:
+                    continue  # 想的工夫里已经等到了、说过了
+                if way:
+                    notes = ripple.switch(self.world, name, t)
+                    self._log(state, "decision", f"Can't wait any longer to {todos.text(t)}: finding another way")
+                    for n in notes:
+                        self._log(state, "todo", n)
+                elif ripple.go_and_say(self.world, name, t, now=self.sim_time):
+                    said = f"You will be late to {todos.text(t)}: go and tell {t['for']} before they wait for nothing."
+                    self._log(state, "todo", said)
+                    self._push_triggers(state, [Trigger("event", "late_ahead", said, WAKE_TRIGGER_PRIORITY, self.sim_time,
+                                                        data={"todo": todo_key})])
+            except Exception as e:  # noqa: BLE001
+                if self.verbose:
+                    print(f"[WARN] act on ripple {name}: {e}")
 
     def _tired_of_waiting(self, state: AgentState) -> List[Any]:
         """清单上等别人办的约定，等了一天还没影：提醒她一句（以后每多等一天再提一次），接着等、去催还是换个办法由她定。"""
@@ -4504,7 +4559,7 @@ class GameLoop:
                 import asking
 
                 about = str(goal.get("about") or "")
-                if not about:  # 她自己决定去问的：是不是为了卡着的那件事
+                if not about and not goal.get("telling"):  # 她自己决定去问的：是不是为了卡着的那件事
                     import intents
                     import leads
 
