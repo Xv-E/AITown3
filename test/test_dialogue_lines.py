@@ -53,3 +53,12 @@ def test_verbal_tic_not_doubled_or_added_when_empty():
     assert with_tic("炖菜好了喵！", "喵") == "炖菜好了喵！"
     assert with_tic("Hello.", "") == "Hello."
     assert with_tic("", "喵") == ""
+
+
+def test_the_line_said_when_the_model_fails_has_the_tic_too():
+    from npc_knowledge import NpcKnowledge
+
+    k = NpcKnowledge.__new__(NpcKnowledge)
+    k.verbal_tic = "nya"
+    out = ds._soft_npc_fallback(speaker_a="Ada", speaker_b="Mia", location="Yard", player_message="Hi", style="", knowledge=k)
+    assert [x["text"].endswith(", nya.") for x in out["lines"]] == [False, True]

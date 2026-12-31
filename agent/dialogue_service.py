@@ -1718,7 +1718,7 @@ def _soft_npc_fallback(
     lines: List[Dict[str, str]] = []
     if msg:
         lines.append({"speaker": speaker_a, "text": msg})
-    lines.append({"speaker": speaker_b, "text": npc_text})
+    lines.append({"speaker": speaker_b, "text": with_tic(npc_text, getattr(knowledge, "verbal_tic", "") or "")})
     parts = [f'{ln["speaker"]}: "{ln["text"]}"' for ln in lines]
     return {
         "summary": f"At {location}, " + " | ".join(parts),

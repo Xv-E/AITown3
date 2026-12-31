@@ -116,3 +116,36 @@ def test_a_second_time_that_does_not_fit_is_caught():
     m = {"booked": {"when": {"k": "after", "of": {"k": "shift", "who": "Lin", "day": 1}}, "win": [sim_time_of(1, 11), sim_time_of(1, 14)]}}
     odd = talk_agent._other_time(m, sim_time_of(1, 10))
     assert odd("All right, after my shift today at 16:00.") and not odd("After my shift today at 12:00.") and not odd("After my shift.")
+
+
+def _meet(world, monkeypatch, **k):
+    """Pell（口癖 nya）跟 Nora 互相打个招呼。"""
+    import talk_tags
+
+    world.run_query("MATCH (p:Person {name: 'Pell'}) SET p.verbal_tic = 'nya'")
+    monkeypatch.setattr(talk_tags, "compose", lambda *a, **_k: [{"act": "greet", "by": "Pell", "to": "Nora"},
+                                                                {"act": "greet", "by": "Nora", "to": "Pell", "back": True}])
+    return [x["text"] for x in talk_tags.dialogue(world, "Pell", "Nora", "Quay", **k)["lines"]]
+
+
+@pytest.mark.parametrize("guided", [True, False])
+def test_a_verbal_tic_ends_the_line(star, model, monkeypatch, guided):
+    model.say = ["Cold one today!"]
+    pell, nora = _meet(star, monkeypatch, use_llm=True, guided=guided)
+    assert pell.endswith(", nya!" if guided else ", nya.") and "nya" not in nora
+    if guided:
+        assert "Verbal tic" in model.asked[0] and "Verbal tic" not in model.asked[1]
+
+
+def test_bare_tags_carry_no_verbal_tic(star, monkeypatch):
+    assert not any("nya" in t for t in _meet(star, monkeypatch, raw=True))
+
+
+def test_a_line_left_as_tags_in_another_language_carries_no_tic(star, model, monkeypatch):
+    import game_lang
+
+    monkeypatch.setattr(game_lang, "current", lambda: "zh")
+    model.say = [""]
+    assert not any("nya" in t for t in _meet(star, monkeypatch, use_llm=True, guided=True))
+    model.say = ["今天真冷！"]
+    assert _meet(star, monkeypatch, use_llm=True, guided=True)[0] == "今天真冷nya！"

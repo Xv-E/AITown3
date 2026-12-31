@@ -889,6 +889,24 @@ def render(msgs: List[Msg], now: float, *, raw: bool = False) -> List[Dict[str, 
     return out
 
 
+def tics(world: Any, who: Iterable[str]) -> Dict[str, str]:
+    """这些人里有口癖的：名字 → 每句末尾带的词。"""
+    return {r["n"]: r["t"] for r in world.run_query(
+        "MATCH (p:Person) WHERE p.name IN $who AND trim(coalesce(p.verbal_tic, '')) <> '' "
+        "RETURN p.name AS n, trim(p.verbal_tic) AS t", who=sorted(set(who))) or []}
+
+
+def _add_tics(world: Any, lines: List[Dict[str, str]], bare: Iterable[Dict[str, str]] = ()) -> List[Dict[str, str]]:
+    """每句末尾补上说话人的口癖；bare 里的是摆出来的标签，不是说的话，不补。"""
+    from dialogue_service import with_tic
+
+    skip = {id(x) for x in bare}
+    said = [ln for ln in lines if id(ln) not in skip]
+    has = tics(world, [ln["speaker"] for ln in said]) if said else {}
+    return [dict(ln, text=with_tic(ln["text"], has[ln["speaker"]])) if id(ln) not in skip and ln["speaker"] in has else ln
+            for ln in lines]
+
+
 def mentions(name: str, text: str, gloss: Dict[str, str]) -> bool:
     """这段话里提到了 name（原名或译名）。"""
     from knowledge import _mentions
@@ -961,6 +979,7 @@ def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, lis
         msgs = compose(world, a, b, location, now=now, plans=plans, listener_speaks=listener_speaks)
     spoken = [m for m in msgs if not player_message or m["by"] != a]  # 玩家的话是他自己打的，不用替他说
     lines, calls = render(spoken, now, raw=raw), []
+    bare = lines if raw else []  # 摆成标签的那几句
     if use_llm:
         import game_lang
 
@@ -974,7 +993,9 @@ def dialogue(world: Any, a: str, b: str, location: str, *, loop: Any = None, lis
             lines = translate(world, lines)
         if game_lang.current() != "en":  # 没换成的那句：固定句式只有英文，摆标签（有译文）
             raw = True
-            lines = [r if ln == p else ln for ln, p, r in zip(lines, plain, render(spoken, now, raw=True))]
+            bare = render(spoken, now, raw=True)
+            lines = [r if ln == p else ln for ln, p, r in zip(lines, plain, bare)]
+    lines = _add_tics(world, lines, bare)
     import sources
 
     sources.attach_tags(world, lines, spoken, now, calls=calls)
@@ -1028,8 +1049,8 @@ def apply(world: Any, dlg: Dict[str, Any], *, memory: Any = None) -> None:
                 dlg["no_deal"] = why
                 if m["by"] == dlg.get("player"):  # 不替玩家说话：由对方说没成
                     m = {**m, "by": m["to"], "to": m["by"]}
-                dlg["lines"] = list(dlg.get("lines") or []) + \
-                    render([{**m, "act": "refuse", "why": why}], now, raw=bool(dlg.get("raw")))
+                sorry = render([{**m, "act": "refuse", "why": why}], now, raw=bool(dlg.get("raw")))
+                dlg["lines"] = list(dlg.get("lines") or []) + _add_tics(world, sorry, sorry if dlg.get("raw") else ())
         if notes:
             learned.setdefault(to, []).extend(notes)
     if learned:

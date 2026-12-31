@@ -114,11 +114,13 @@ def _other_time(m: Dict[str, Any], now: float) -> Any:
 
 def _prompt(world: Any, me: str, other: str, location: str, content: str, idle: bool, talk: List[Line],
             past: str, now: Optional[float] = None) -> str:
-    from dialogue_service import _speech_language
+    from dialogue_service import _speech_language, tic_note
     from dossier import _persona
+    from talk_tags import tics
 
     row = (world.run_query("MATCH (p:Person {name: $n}) RETURN p.speech_style AS s, p.mood AS m", n=me) or [{}])[0]
-    style = (f"How you talk: {row['s']}\n" if row.get("s") else "") + (f"Your mood: {row['m']}\n" if row.get("m") else "")
+    style = (f"How you talk: {row['s']}\n" if row.get("s") else "") + (f"Your mood: {row['m']}\n" if row.get("m") else "") + \
+        tic_note(tics(world, [me]).get(me, ""))
     heard = "\n".join(f'{x["speaker"]}: {x["text"]}' for x in talk[-8:]) or "(nobody has spoken yet)"
     main = (
         "There is nothing in particular you have to say. Answer naturally and briefly, as yourself. Don't agree to do, give, "
