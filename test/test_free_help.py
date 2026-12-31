@@ -115,7 +115,7 @@ def test_goods_for_sale_are_never_free(place):
     assert m["price"] == contract_types.quote(place, "Lia", "Kai", goal, at=NOW) == 5 and m["off"] == 50
     assert "50% off" in talk_tags.line_of({**m, "about": "loaf"}, NOW)
     before = money.have(place, "Kai")
-    assert talk_tags._strike(place, m, now=NOW) == "" and money.have(place, "Kai") == before + 5
+    assert talk_tags._strike(place, m, now=NOW)[1] == "" and money.have(place, "Kai") == before + 5
 
 
 def test_small_state_favours_are_free_between_friends(place):

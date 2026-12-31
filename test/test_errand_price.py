@@ -28,7 +28,7 @@ def test_getting_her_a_thing_costs_what_the_board_would_pay(town):  # noqa: F811
     had = money.have(town, "Kai")
     m = talk_tags.decide(town, "Lia", "Kai", _stone(town), now=NOW)
     assert m["act"] == "agree" and m["price"] == fair > 0, m
-    assert talk_tags._strike(town, m, now=NOW) == ""
+    assert talk_tags._strike(town, m, now=NOW)[1] == ""
     assert money.have(town, "Lia") == 5 and money.have(town, "Kai") == had  # 先押着，办成了才给
     town.run_query("CREATE (i:Item {name: 'S1', item_kind: 'stone', archetype: 'stone', portable: true}) WITH i "
                    "MATCH (p:Person {name: 'Lia'}) CREATE (p)-[:HAS_ITEM]->(i)")
