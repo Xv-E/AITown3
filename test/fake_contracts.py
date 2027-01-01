@@ -31,6 +31,13 @@ def contract_query(world: Any, q: str, k: Dict[str, Any]) -> Optional[List[Dict[
     if "{from: $frm, kind: 'arrangement', status: 'open'}" in q:  # 谁给 frm 干活
         return [{"to": c["to"]} for c in rows
                 if c["from"] == k["frm"] and c["kind"] == "arrangement" and c["status"] == "open"]
+    if "{to: $to, kind: 'shift'}" in q:  # contracts.past_shifts
+        return [{"d": c["data"], "s": c["status"]} for c in reversed(rows)
+                if c["to"] == k["to"] and c["kind"] == "shift" and c["status"] != "open"]
+    if "$frm = '' OR c.from = $frm" in q:  # contracts.promised
+        return [{"d": c["data"], "s": c["status"]} for c in reversed(rows)
+                if c["to"] == k["to"] and c["kind"] in ("task", "deliver") and c["from"] != k["to"]
+                and k["frm"] in ("", c["from"])][:k["n"]]
     if "{to: $to, status: 'open'}" in q:
         return [{"d": c["data"], "s": c["status"]} for c in rows
                 if c["to"] == k["to"] and c["status"] == "open" and c["kind"] not in ("arrangement", "deal")]

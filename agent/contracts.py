@@ -34,6 +34,8 @@ KINDS = ("task", "shift", "deliver", "chore")
 ARRANGEMENT = "arrangement"  # 长期约定（不在待办清单上：清单上的是它每天生成的 shift）
 OFFER = ""  # 委托板上还没人接：to 为空
 OPEN = "open"
+OUTCOMES = {"open": "still to do", "done": "done", "dropped": "gave it up", "broken": "didn't do it",
+            "withdrawn": "called off", "cancelled": "called off"}
 SHOW_CLOSED = 4  # 别人欠我的：最近了结的列几件
 
 
@@ -102,6 +104,37 @@ def open_for(world: Any, to: str) -> List[Dict[str, Any]]:
         to=to,
     )
     return _parse(rows)
+
+
+def booked(world: Any, to: str, *, since: float) -> List[Dict[str, Any]]:
+    """她约了时间的事（班不算），带 status：还开着的都列，了结了的只列约在 since 以后的。日程页用。"""
+    rows = world.run_query(
+        "MATCH (c:Contract {to: $to}) WHERE c.kind IN ['task', 'deliver'] AND c.from_t IS NOT NULL "
+        "AND (c.status = 'open' OR c.due_t >= $since) RETURN c.data AS d, c.status AS s ORDER BY c.from_t",
+        to=to, since=float(since),
+    )
+    return _parse(rows)
+
+
+def promised(world: Any, to: str, frm: str = "", *, limit: int = 8) -> List[Dict[str, Any]]:
+    """她答应过别人（或 frm 一个人）的事，不管结局，新的在前。自己给自己的不算。"""
+    rows = world.run_query(
+        "MATCH (c:Contract {to: $to}) WHERE c.kind IN ['task', 'deliver'] AND c.from <> $to "
+        "AND ($frm = '' OR c.from = $frm) RETURN c.data AS d, c.status AS s ORDER BY c.since DESC LIMIT $n",
+        to=to, frm=frm, n=int(limit),
+    )
+    return _parse(rows)
+
+
+def past_shifts(world: Any, to: str, *, now: float, limit: int = 3) -> List[Dict[str, Any]]:
+    """她已经过去的班，带 status（去了 / 没去），新的在前。"""
+    rows = world.run_query(
+        "MATCH (c:Contract {to: $to, kind: 'shift'}) WHERE c.status <> 'open' "
+        "RETURN c.data AS d, c.status AS s ORDER BY c.since DESC LIMIT 20",
+        to=to,
+    )
+    past = [d for d in _parse(rows) if float(d.get("end_t") or 0) <= now]
+    return sorted(past, key=lambda d: -float(d.get("end_t") or 0))[:limit]
 
 
 def known_keys(world: Any, to: str, keys: List[str]) -> set:

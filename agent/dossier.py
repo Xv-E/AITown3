@@ -596,6 +596,7 @@ def _llm_result(world, owner: str, about: str, d: Dict[str, Any],
         f"- summary: at most {SUMMARY_WORDS} words, spoken TO {owner}: call {owner} \"you\" and call {about} by "
         f"name or they/them, never \"I\". Who {about} is to you and how you see them now, including what just happened. "
         "Use only what the notes, events and conversation above say: invent no other events or details. "
+        f"What {owner} said they did or didn't do is only talk, not an event: leave it out of the notes unless the events say so too. "
         "Concrete, no filler.\n"
         f"- key_events: at most {MAX_KEY} moments that still matter, oldest first, \"when\" copied from the "
         "lists above. Always keep harm, theft, violence, broken or kept promises, big gifts and turning points; "

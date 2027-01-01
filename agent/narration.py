@@ -58,6 +58,8 @@ TOOL_LINES = {
     "relationships": "Thought about how they stand with people",
     "faction_standing": "Weighed up faction ties",
     "open_favors": "Went over open favors and requests",
+    "check_schedule": "Went over their schedule and commissions",
+    "past_talks": "Thought back over earlier talks",
 }
 
 

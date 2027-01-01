@@ -244,6 +244,46 @@ def _hours(h: float) -> str:
     return f"{int(h):02d}:{int(round((h - int(h)) * 60)) % 60:02d}"
 
 
+def _booked_slots(world, name: str, now: float) -> List[Dict[str, Any]]:
+    """和人约了时间的事：今天的（办完了的也留着，写上结果）、以后的（带 day）、过了还没办的。"""
+    import contracts
+    import todos
+    import when
+    from narration import pretty
+    from routine import day_index, hour_of_day, sim_time_of, stamp
+
+    today = day_index(now)
+    out = []
+    try:
+        found = contracts.booked(world, name, since=sim_time_of(today, 0))
+    except Exception:  # noqa: BLE001  （读不出来也不挡住日程）
+        return []
+    for t in found:
+        win = when.window(t)
+        if not win:
+            continue
+        start, end = win
+        if start == end:
+            end = start + todos._hours(todos.BOOKED_HOURS)
+        day, status = day_index(start + 1e-6), str(t.get("status") or contracts.OPEN)
+        notes = [f"promised {t['for']}" if t.get("for") else ""]
+        if t.get("arrived_t") is not None:
+            notes.append(f"got there {stamp(t['arrived_t'])}")
+        if status != contracts.OPEN:
+            notes.append(contracts.OUTCOMES.get(status, status))
+        elif now >= end:
+            notes.append("overdue")
+        out.append({
+            "hours": f"{_hours(hour_of_day(start + 1e-6))}-{_hours(hour_of_day(end + 1e-6))}",
+            "where": pretty(todos._place(world, name, t)),
+            "what": str(t.get("text") or todos.text(t)),
+            "notes": ", ".join(n for n in notes if n),
+            "now": status == contracts.OPEN and start <= now < end,
+            "day": "" if day == today else f"Day {day}",
+        })
+    return out
+
+
 def routine_view(world, name: str, loop: Any = None) -> Dict[str, Any]:
     """一天的日程：每段几点到几点、去哪做什么；现在是哪一段、今天做完了没有。"""
     from narration import pretty
@@ -266,6 +306,8 @@ def routine_view(world, name: str, loop: Any = None) -> Dict[str, Any]:
             "notes": ", ".join(extra),
             "now": hour is not None and _in_slot(hour, slot.start, slot.end),
         })
+    if sim_time is not None:
+        out += _booked_slots(world, name, sim_time)
     held = getattr(state, "held_state", None) if state is not None else None
     return {"slots": out, "state": pretty(held) if held else ""}
 

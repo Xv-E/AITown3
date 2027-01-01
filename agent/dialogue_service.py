@@ -403,6 +403,184 @@ def _invoke_dialogue_primary(prompt: str) -> tuple[str, Dict[str, Any]]:
     return (raw if isinstance(raw, str) else str(raw)), info
 
 
+# 人设里写着有事要瞒（「keeps this to himself and never admits it」）：照着人设演，不逼她把做过的事照实说出来
+_HIDES_RE = re.compile(r"\bkeeps? (?:\w+ ){1,3}to (?:him|her|them|your)sel(?:f|ves)\b|\bnever (?:admit|told|tell)|\badmits? (?:\w+ )?only\b", re.I)
+
+
+def hides_something(agent) -> bool:
+    return bool(_HIDES_RE.search(str(getattr(agent, "background", "") or "")))
+
+
+RECORD_TOKENS = 600  # 照记录回话：每条一句再加台词，DIALOGUE_MAX_TOKENS 常常设得装不下
+DOINGS_TOLD = 4  # 问「最近做了什么」说几件
+ASKED_KINDS = {
+    "one": "one particular thing in the past: one meeting, promise or errand, whether it was done, were you on time, have you been to a place",
+    "doings": "what you have been doing lately, in general",
+    "orders": "the whole list of what you were asked to do or promised",
+    "plans": "what you will do from now on, or whether you are free",
+    "saw": "what you saw at some place",
+    "none": "not about you: a joke, small talk, other people, the world, a new request",
+}
+
+
+ASKED_FIELD = '"asked":"<kinds>",'  # 回话 JSON 里的一格；照抄样板等于没填
+
+
+def asked_note(other: str) -> str:
+    return (f'"asked": what {other} just asked about you, one or more of these words, comma-separated: '
+            + "; ".join(f"{k} = {v}" for k, v in ASKED_KINDS.items()) + ".\n")
+
+
+def _kinds(text: str) -> List[str]:
+    found = list(dict.fromkeys(re.findall(r"\b(?:" + "|".join(ASKED_KINDS) + r")\b", str(text or "").lower())))
+    return [k for k in found if k != "none"] or found[:1]
+
+
+def _asked_in(raw: str) -> List[str]:
+    """回话里 "asked" 填的那几类；没填、填的认不出来是 []。"""
+    for cand in reversed(_extract_json_objects(_strip_reasoning(raw or ""))):
+        try:
+            got = json.loads(cand).get("asked")
+        except (ValueError, AttributeError):
+            continue
+        if got:
+            return _kinds(" ".join(map(str, got)) if isinstance(got, list) else got)
+    return []
+
+
+def _asked_kinds(me: str, other: str, asked: str, history=None) -> List[str]:
+    """回话里没填 "asked" 时单独问一次：对方这句问的是她自己的哪几类事；听不出来就是 none。"""
+    from llm_router import invoke_primary
+
+    kinds = "\n".join(f"{k}: {v}" for k, v in ASKED_KINDS.items())
+    raw = str(invoke_primary(
+        f'{history_block(history)}{other} says to {me}: "{asked}"\n\nWhat is {other} asking {me} ("you") about?\n{kinds}\n'
+        "Answer with that word only (two words if they ask two things).",
+        max_tokens=12, timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30"))) or "")
+    return _kinds(_strip_reasoning(raw)) or ["none"]
+
+
+def must_tell(kind: str, lines: List[str]) -> List[str]:
+    """问的是这一类，记录（npc_tools.record_lines）里哪几条必须说到：由代码挑，不让模型自己省。"""
+    def those(*heads: str) -> List[str]:
+        return [x for x in lines if x.startswith(heads)]
+
+    if kind == "orders":
+        return those("you agreed to: ")
+    if kind == "plans":
+        return those("ahead: ") + [x for x in those("you agreed to: ") if x.endswith("still to do")]
+    if kind == "saw":
+        return those("you saw: ")
+    if kind == "doings":
+        did = those("you did: ")  # 新的在前；光走到一个地方的排后面，说的时候还按先后
+        picked = sorted(did, key=lambda x: "did nothing else there" in x)[:DOINGS_TOLD]
+        return [x for x in did if x in picked]
+    return []
+
+
+def _from_her_record(
+    world, tool_run, *, me: str, other: str, asked: str, agent, memory=None, tic: str = "", history=None, also: str = "",
+    max_chars: int = NPC_LINE_MAX, kinds: Optional[List[str]] = None,
+) -> str:
+    """她这一轮查过自己的记录、对方问的又正是她自己的事：问的是哪几类（kinds，回话时顺手填的；没填就单独问一次），
+    必须说到的几条由代码挑好（must_tell），再单独问一次，只给这几条，让她每条说成一句、组成台词，漏说的由代码接上（_tell_all）。旧笔记、以前编过的话混不进来。
+    问的不是这些、没查到、没说好：""，用原来的回答。also：这句里还得带到的（答应下来的、刚做的）。"""
+    from npc_tools import NpcToolbox, record_lines
+
+    calls = list(tool_run.calls) if tool_run is not None else []
+    if not asked or hides_something(agent) or not record_lines(calls):
+        return ""
+    from llm_router import invoke_primary
+
+    prompt = raw = text = ""
+    clauses: Optional[List[str]] = None
+    try:
+        kinds = kinds or _asked_kinds(me, other, asked, history)
+        if kinds == ["none"]:
+            return ""
+        if "saw" in kinds:  # 她查的时候常常没写地名：问到的那个地方见过什么，补上
+            calls.append({"tool": "what_i_know", "result": NpcToolbox(world, me, memory=memory, partner=other).saw_where(asked)})
+        lines = record_lines(calls)
+        chosen = list(dict.fromkeys(x for k in kinds for x in must_tell(k, lines)))
+        must = len(chosen)
+        lines = chosen + [x for x in lines if x not in chosen]  # 其余的也给：万一归错了类，答案在里面
+        rule = f"Pick the lines that answer {other}'s question, and only those."
+        if must:
+            rule = (f"Tell every one of R1 to R{must}." if must > 1 else "Tell R1.") + (
+                f" If {other}'s question is really about one thing in another line, tell that line instead." if "one" not in kinds
+                else f" And any other line that answers {other}'s question.")
+        record = "\n".join(f"R{i}. {x}" for i, x in enumerate(lines, 1))
+        prompt = f"""You are {me}, talking with {other}. Profile: {getattr(agent, "personality", "")}; {getattr(agent, "background", "")}
+{tic_note(tic)}{history_block(history)}{other} just said: "{asked}"
+
+Your record of what you really did, saw and agreed to. It is right even where you said otherwise before:
+{record}
+
+{rule}
+1. "from": for each, a short clause telling it: what it was and how it turned out. "LATE" means you were not on time: say how late. Keep to what the line says: going to a place is not fetching, checking or finding anything there. 
+2. "text": what you say aloud, in character: all those clauses, each said once, joined naturally, nothing added about your doings, finds or plans. Speak to {other} as "you". At most {max_chars - 40} characters. Both in the language {other} speaks: put the record's words into it.{" Also say: " + also if also else ""}
+If {other} isn't asking about {me} at all (a joke, someone else, a new request): "from":[] and "text":"".
+Return ONLY JSON: {{"from":[{{"r":"R1","say":"..."}}],"text":"..."}}"""
+        raw = str(invoke_primary(prompt, max_tokens=RECORD_TOKENS, timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30"))) or "")
+        clauses = _from_record(raw, len(lines))
+        text = next((str(json.loads(c).get("text") or "").strip() for c in reversed(_extract_json_objects(_strip_reasoning(raw)))), "")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("answer from the record failed for %s: %s", me, e)
+        clauses = None
+    out = _tell_all(clip_line(text, max_chars), clauses, max_chars) if clauses and text else ""
+    if prompt:
+        _record_dialogue_trace(prompt=prompt, raw=raw, ok=bool(out), error="" if out or clauses == [] else "unusable",
+                               meta={"speaker_b": me, "speaker_a": other, "step": "record"})
+    return out
+
+
+def _from_record(raw: str, count: int) -> Optional[List[str]]:
+    """"from" 里那几条记录各自说成的话；没写 "from"、编号对不上（一共 count 条）是 None。"""
+    for cand in reversed(_extract_json_objects(_strip_reasoning(raw or ""))):
+        try:
+            picked = json.loads(cand).get("from")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(picked, list):
+            out = []
+            for x in picked:
+                m = re.fullmatch(r"R?(\d+)", str(x.get("r") if isinstance(x, dict) else "").strip())
+                said = str(x.get("say") or "").strip() if isinstance(x, dict) else ""
+                if not m or not 1 <= int(m.group(1)) <= count or not said:
+                    return None
+                out.append(said)
+            return list(dict.fromkeys(out))
+    return None
+
+
+def _bits(text: str) -> set:
+    """两个字一组（英文按词）。"""
+    text = text.lower()
+    han = re.findall(r"[\u3040-\u30ff\u3400-\u9fff]+", text)
+    return {h[i:i + 2] for h in han for i in range(max(1, len(h) - 1))} | set(re.findall(r"[a-z0-9]+", text))
+
+
+def _told(clause: str, text: str, others: List[str]) -> bool:
+    """台词里说没说到这一句：说到了只有这一句才有的字词（「密室」「迟到」；「已办妥」哪句都有，不算）。
+    没有这样的字词就看有没有三分之一出现过。"""
+    want, said = _bits(clause), _bits(text)
+    own = want - set().union(*map(_bits, others)) if others else set()
+    return bool(own & said) if own else not want or len(want & said) * 3 >= len(want)
+
+
+def _tell_all(text: str, clauses: List[str], max_chars: int) -> str:
+    """挑了却没说出来的，接在台词后面；放不下的不接。"""
+    for clause in clauses:
+        if _told(clause, text, [c for c in clauses if c != clause]):
+            continue
+        joined = text if re.search(r"[.!?…。！？]$", text) else text + ("。" if re.search(r"[\u3040-\u9fff]", text) else ".")
+        clause = clause if re.search(r"[.!?…。！？]$", clause) else clause + ("。" if re.search(r"[\u3040-\u9fff]", clause) else ".")
+        joined += ("" if re.search(r"[。！？]$", joined) else " ") + clause
+        if len(joined) <= max_chars:
+            text = joined
+    return text
+
+
 def _tool_turn(
     world,
     me: str,
@@ -414,6 +592,7 @@ def _tool_turn(
     loop=None,
     can_act: bool = False,
     answer_to: str = "",
+    rule: str = "",
 ):
     """me 说话前先用工具查（npc_tools，开口那句 phase="open"、回话 phase="talk"）；回话时还能动手。
     me 没开工具（npc_tools.tools_wanted）、是玩家、出错：返回 None，调用方走单次调用。"""
@@ -434,7 +613,7 @@ def _tool_turn(
             max_tokens=int(os.getenv("DIALOGUE_MAX_TOKENS", "400")),
             timeout=float(os.getenv("DIALOGUE_LLM_TIMEOUT", "30")),
             final_note=(
-                f'Now answer what {other} just said to you: "{answer_to}". Use what you looked up when it helps; '
+                f'Now answer what {other} just said to you: "{answer_to}". {rule} Use what you looked up when it helps; '
                 "don't change the subject to your own needs unless they asked."
                 if answer_to else f"Now say your line to {other}, using what you looked up when it helps."
             ),
@@ -674,6 +853,27 @@ def _memory_block(mem_hints: List[str], lately: Optional[List[str]] = None) -> s
         out += ("\nWhat you did and saw lately, oldest first (if they ask what you did or saw, answer from this and "
                 "from the things you know of; never make up what a place looks like or holds): " + "; ".join(lately))
     return out
+
+
+# 以前编过的话会留在原话、关系笔记里，再问起来就照着编：说明哪个算数
+DEEDS_RULE = ("If they ask what you did, where you went, whether you did something and when, or what they have told you to do, tell it from your record (what you did "
+              "and saw lately; recent_history for your doings; check_schedule for orders, promises, meetings, being on time "
+              "and plans), naming the real places and things. The record is right where "
+              "your notes on people or your own earlier words say otherwise: then own up to it, late or undone included. "
+              "Asked what you have been doing, go over the few things that mattered most, not just the last one. "
+              "Something the record doesn't show, you didn't do: add no chores or finds of your own.")
+
+
+def _lately(loop, me: str, knowledge) -> List[str]:
+    """最近做了什么：有行为日志就归成一件件事（recap），再加见过什么；没有就照记忆里的。"""
+    remembered = list(knowledge.lately) if knowledge else []
+    try:
+        import recap
+
+        did = recap.lines(loop.get_agent_state(me).history, me, limit=6, chars=1200) if loop is not None else []
+    except Exception:  # noqa: BLE001
+        did = []
+    return [x for x in remembered if "] Saw " in x] + did[::-1] if did else remembered
 
 
 def _build_speaker_utterance_prompt(
@@ -1727,9 +1927,10 @@ Memory hints: {hints}
 {favor}{PROMISE_NOTE}
 {will_do_note()}
 {says_note}
-Return ONLY JSON: {{"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"topic":"what your reply is about, 1-4 words, same language","mood":"how you feel now, one word","says":[],"told":[],"promise":"","price":0,"will_do":[]{favor_field}}}
+{'' if hides_something(agent_b) else asked_note(speaker_a)}Return ONLY JSON: {{{'' if hides_something(agent_b) else ASKED_FIELD}"lines":[{{"speaker":"{speaker_b}","text":"..."}}],"topic":"what your reply is about, 1-4 words, same language","mood":"how you feel now, one word","says":[],"told":[],"promise":"","price":0,"will_do":[]{favor_field}}}
 1-{limits['npc_lines_max']} NPC lines, each 1-{limits['npc_text']} chars. No player echo.
 Say something new: don't reuse the wording of what you said before (memories are for facts, not lines).
+{'' if hides_something(agent_b) else DEEDS_RULE}
 Only include facts you actually say; the listener learns from your spoken words, not from unspoken knowledge.
 "told": the [names] of the known facts above whose content you really said out loud in this reply, else [].
 JSON:"""
@@ -1852,7 +2053,7 @@ def _llm_dialogue(
         style=style,
         clue_block=clue_block,
         mem_hints=mem_hints,
-        lately=knowledge.lately if knowledge else None,
+        lately=_lately(loop, speaker_b, knowledge),
         limits_block=limits_block,
         limits=limits,
         retry_note=retry_note,
@@ -1878,7 +2079,7 @@ def _llm_dialogue(
     # 工具（npc_tools）：先自己查记忆、查东西在哪，必要时把东西递过去，再说话
     tool_run = _tool_turn(
         world, speaker_b, speaker_a, prompt, phase="talk", memory=memory, loop=loop, can_act=tool_actions,
-        answer_to=safe_msg,
+        answer_to=safe_msg, rule="" if hides_something(agent_b) else DEEDS_RULE,
     )
     done_note = ""
     if tool_run is not None and tool_run.done:
@@ -2005,6 +2206,18 @@ def _llm_dialogue(
                 t = t[: limits["npc_text"]]
             npc_only.append({"speaker": speaker_b, "text": with_tic(t, knowledge.verbal_tic if knowledge else "")})
         npc_only = npc_only[: max(1, int(limits.get("npc_lines_max") or 1))]  # 多给的不要
+        if npc_only and attempt == 1:
+            also = "; ".join(x for x in (
+                f"you will bring them {parsed['promise']}" if parsed.get("promise") else "",
+                "you will " + ", then ".join(f"{d['do']} {d['what']}".strip() for d in will_do_list(parsed.get("will_do")))
+                if will_do_list(parsed.get("will_do")) else "", done_note) if x)
+            retold = _from_her_record(world, tool_run, me=speaker_b, other=speaker_a, asked=safe_msg, agent=agent_b, memory=memory, history=history,
+                                      tic=knowledge.verbal_tic if knowledge else "", also=also, max_chars=limits["npc_text"],
+                                      kinds=_asked_in(raw_text))
+            if retold:  # 问的是她自己的事：照记录说的那句顶掉原来的，连同原来那句的标注
+                npc_only = [{"speaker": speaker_b, "text": with_tic(retold, knowledge.verbal_tic if knowledge else "")}]
+                parsed.update(says=[], told=[])
+                parsed.pop("favor", None)
         if msg:
             parsed["lines"] = [{"speaker": speaker_a, "text": msg}] + npc_only
         else:
@@ -2110,7 +2323,7 @@ def _llm_dialogue(
         style=style,
         clue_block=clue_block,
         mem_hints=mem_hints,
-        lately=knowledge.lately if knowledge else None,
+        lately=_lately(loop, speaker_b, knowledge),
         limits_block=limits_block,
         limits=limits,
         history=history,

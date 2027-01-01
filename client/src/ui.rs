@@ -3883,14 +3883,16 @@ fn mind_or_wait<'a>(p: &mut ChildSpawnerCommands, view: &'a HistoryView) -> Opti
     data
 }
 
-/// Schedule tab: the day's routine (whose shift each part is, what it pays).
+/// Schedule tab: the day's routine, and what they have agreed to do at set times.
 fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView, hour: Option<f32>) {
     let Some(data) = mind_or_wait(p, view) else { return };
     section(p, "Schedule");
     if data.routine.slots.is_empty() {
         line(p, "  (no routine: they decide everything themselves)".into(), MUTED, 14.0);
     } else {
-        day_timeline(p, &data.routine.slots, hour);
+        // The bar is today; what is booked for another day only has its box below.
+        let today: Vec<_> = data.routine.slots.iter().filter(|s| s.day.is_empty()).cloned().collect();
+        day_timeline(p, &today, hour);
     }
     card_wall(p, data.routine.slots.iter().map(slot_card).collect());
     line(p, "The routine is a default: news, requests and emergencies can make them do something else.".into(), MUTED, 12.0);
@@ -3899,13 +3901,13 @@ fn schedule_page(p: &mut ChildSpawnerCommands, view: &HistoryView, hour: Option<
 /// One part of the day as a box: when, where, what; the one going on now is filled in.
 fn slot_card(s: &crate::net::RoutineSlotView) -> PlanCard {
     PlanCard {
-        tag: s.hours.clone(),
+        tag: if s.day.is_empty() { s.hours.clone() } else { format!("{} {}", s.day, s.hours) },
         state: if s.now { "now" } else { "" }.into(),
         color: if s.now { DOING } else { MUTED },
         strong: s.now,
         who: s.r#where.clone(),
         text: s.what.clone(),
-        notes: vec![s.notes.clone()],
+        notes: s.notes.split(", ").map(str::to_string).collect(),
     }
 }
 
@@ -4547,6 +4549,7 @@ mod menu_tests {
             what: "cook".into(),
             notes: "chats with people around".into(),
             now,
+            day: String::new(),
         };
         let card = slot_card(&slot(true));
         assert_eq!((card.tag.as_str(), card.who.as_str(), card.text.as_str()), ("08:00-12:00", "Diner", "cook"));
@@ -4554,6 +4557,9 @@ mod menu_tests {
         assert_eq!(card.notes, ["chats with people around"]);
         let later = slot_card(&slot(false));
         assert!(later.state.is_empty() && !later.strong && later.text_color() == TEXT);
+        let booked = slot_card(&crate::net::RoutineSlotView { day: "Day 3".into(), notes: "promised Bea, done".into(), ..slot(false) });
+        assert_eq!(booked.tag, "Day 3 08:00-12:00");
+        assert_eq!(booked.notes, ["promised Bea", "done"]);
     }
 
     #[test]

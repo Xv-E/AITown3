@@ -60,6 +60,9 @@ GIVE_CASH_MAX = 20
 # 结果太长就截断：喂回模型的每个工具结果最多这么多字
 RESULT_CHARS = 1200
 
+NOTHING_BOOKED = "nothing booked, no shifts"
+LATE_MINUTES = 10  # 比约好的晚到这么多分钟才算迟到
+
 # 内容包动作 JSON 里写 "talk": true：NPC 聊天回话时可以亲手做（工具 do_<动作名>）。
 # 这些参数来源由引擎填：self = 这个 NPC，here = 她所在的地方。其余的让模型给名字。
 AUTO_SOURCES = ("self", "here")
@@ -311,8 +314,8 @@ class NpcToolbox:
         s = {"type": "string"}
         n = {"type": "integer"}
         tools = [
-            Tool("recent_history", "What you did lately and why (your own decisions and actions, newest first).",
-                 self.recent_history, {"limit": dict(n, description="how many entries, 4-12")}),
+            Tool("recent_history", "What you did lately and why, one line per thing you set about, newest first.",
+                 self.recent_history, {"limit": dict(n, description="how many things, 4-12")}),
             Tool("search_memory", "Search your memories by meaning (things you saw, heard, said, did).",
                  self.search_memory,
                  {"query": dict(s, description="what to look for"),
@@ -327,11 +330,14 @@ class NpcToolbox:
             Tool("faction_standing", "Which groups you belong to, and how your groups incline you toward someone.",
                  self.faction_standing, {"person": dict(s, description="exact name, or omit")}),
             Tool("open_favors", "Open favors, requests and tasks that involve you.", self.open_favors),
-            Tool("check_schedule", "Your shifts and what you've agreed to do at set times (today and tomorrow, "
-                 "clashes marked). Give a time to ask whether you are free then, before you agree to it.",
+            Tool("check_schedule", "Your schedule and commissions, ahead and past: shifts, what is booked today and "
+                 "tomorrow (clashes marked), everything you agreed to do for people and how it turned out (done, late, "
+                 "given up), what others promised you. Give a time to ask whether you are free then, before you agree "
+                 "to it.",
                  self.check_schedule,
                  {"when": dict(s, description="optional: a day and time, e.g. 'day 3 09:00', 'tomorrow 9am', "
-                                              "'tonight'")}),
+                                              "'tonight'"),
+                  "person": dict(s, description="optional: only commissions with this person")}),
         ]
         tools[3:3] = [
             Tool("where_is", "Where a thing, place or person is, as far as you know (items: where you last saw "
@@ -339,8 +345,11 @@ class NpcToolbox:
                  self.where_is, {"thing": dict(s, description="item name or kind, a place, or a person")}, ["thing"]),
             Tool("check_item", "Whether a thing exists within your reach, before you mention it or ask for it.",
                  self.check_item, {"name": dict(s, description="item name or kind")}, ["name"]),
-            Tool("what_i_know", "Facts and rumours you know about a topic, and which ones to keep to yourself.",
-                 self.what_i_know, {"topic": dict(s, description="a few words, or omit for everything")}),
+            Tool("what_i_know", "Facts and rumours you know about a topic, and which ones to keep to yourself. "
+                 "For a place: also what you saw there.",
+                 self.what_i_know, {"topic": dict(s, description="a few words or a place, or omit for everything")}),
+            Tool("past_talks", "What you and someone said to each other before, word for word, latest talk first.",
+                 self.past_talks, {"person": dict(s, description="exact name; omit for who you are talking to")}),
         ]
         if self.phase == "talk":
             tools = [t for t in tools if t.name not in TALK_REDUNDANT]
@@ -437,21 +446,9 @@ class NpcToolbox:
         limit = max(4, min(12, int(limit)))  # 只看一条多半就是眼前这次说话，等于没查
         state = self._state()
         if state is not None:
-            out = []
-            for e in reversed(state.history):
-                if e.get("kind") not in ("decision", "start", "done", "failed", "replan", "tool", "news"):
-                    continue
-                if e.get("kind") == "tool" and not e.get("acted"):
-                    continue
-                item = {"when": e.get("clock"), "what": e.get("text")}
-                why = e.get("why") or e.get("reason")
-                if why:
-                    item["why"] = str(why)[:160]
-                if e.get("message") and e.get("kind") in ("done", "failed"):
-                    item["result"] = str(e["message"])[:160]
-                out.append(item)
-                if len(out) >= limit:
-                    break
+            import recap
+
+            out = recap.lines(state.history, self.me, limit=limit, chars=RESULT_CHARS - 200)
             return {"entries": out}
         rows = _rows(self.world, "MATCH (p:Person {name: $n}) RETURN coalesce(p.doing, '') AS d", n=self.me)
         doing = rows[0]["d"] if rows else ""
@@ -752,9 +749,10 @@ class NpcToolbox:
             text = f"{s['name']} ({str(s['kind']).replace('_', ' ')}) is at {s['loc']}, last you knew"
             if len(out) < 10 and relevant(text):
                 out.append({"kind": "where it is", "text": text})
-        if not out:
-            return {"known": [], "note": f"You don't know anything about {topic or 'that'}."}
-        return {"known": out}
+        saw = self.saw_where(topic)
+        if not out and not saw:
+            return {"known": [], "note": f"You don't know anything about {topic or 'that'}. Say so; don't make it up."}
+        return {"known": out, **saw}
 
     def relationships(self, person: str = "") -> Dict[str, Any]:
         """你和某人的交情（关系档案：总结、关键的事、统计）；不给人名就是最近打过交道的几个人。"""
@@ -812,8 +810,79 @@ class NpcToolbox:
                              for r in quests]
         return out
 
-    def check_schedule(self, when: str = "") -> Dict[str, Any]:
-        """日程：今天剩下的和明天（问到更远的那天就到那天）的班和约好的事；给了时间就答那时有没有空。"""
+    def _place_named(self, text: str) -> str:
+        """话里说到的地点（没有就 ""）。"""
+        from npc_knowledge import with_ids
+
+        names = {r["n"] for r in _rows(self.world, "MATCH (l:Location) RETURN l.name AS n")}
+        given = text.strip().lower().removeprefix("the ").replace(" ", "")
+        return next((n for n in names if n.lower() == given), "") or \
+            next((w for w in with_ids(text).split() if w in names), "")
+
+    def _saw_at(self, place: str) -> List[str]:
+        """在那儿亲眼见过什么（观察记忆）。"""
+        from routine import memory_line
+
+        if self.memory is None:
+            return []
+        try:
+            hits = self.memory.search(self.me, f"Saw at {place}", top_k=8, where={"type": "observation"}) or []
+        except TypeError:  # 不支持 where 的记忆
+            hits = self.memory.search(self.me, f"Saw at {place}", top_k=8) or []
+        pattern = re.compile(rf"\bat {re.escape(place)}\b")
+        return [memory_line(h)[:240] for h in hits if pattern.search(str(h.get("text") or ""))][:4]
+
+    def saw_where(self, text: str) -> Dict[str, List[str]]:
+        """话里说到的地方，在那儿见过什么：{"you_saw_at_<地点>": [...]}；没说到、没见过是 {}。"""
+        place = self._place_named(text) if text else ""
+        saw = self._saw_at(place) if place else []
+        return {f"you_saw_at_{place}": saw} if saw else {}
+
+    def _agreement_line(self, t: Dict[str, Any]) -> str:
+        """一件答应过的事：什么事、约的几点、几点到的、结局。"""
+        import contracts
+        import todos
+        import when as when_
+        from routine import stamp
+
+        status = str(t.get("status") or "")
+        win = when_.window(t)
+        out = todos.text(t)
+        if t.get("owed_by"):
+            out = f"{t['owed_by']}: {out}"
+        if todos.is_shift(t):
+            out += f", {todos.shift_when(t, None)}"
+        elif win:
+            out += f", booked {when_.say(t)}"
+        if t.get("since") is not None and not todos.is_shift(t):
+            out += f", agreed {stamp(t['since'])}"
+        out += f" — {contracts.OUTCOMES.get(status, status)}"
+        if t.get("arrived_t") is not None:
+            out += f", got there {stamp(t['arrived_t'])}"
+            late = round((float(t["arrived_t"]) - win[1]) / when_.HOUR * 60) if win else 0
+            if late >= LATE_MINUTES:  # 迟没迟到由代码算，不让模型自己比钟点
+                out += f", {late} min LATE"
+        return out
+
+    def past_talks(self, person: str = "") -> Dict[str, Any]:
+        """和一个人以前聊过的原话，最近的一段在前，放得下几段列几段。"""
+        other = person or self.partner
+        if not other or not hasattr(self.loop, "chat_log"):
+            return {"talks": [], "note": "no record of earlier talks"}
+        out: List[Dict[str, Any]] = []
+        used = 0
+        for c in reversed(self.loop.chat_log(self.me, other)):
+            said = [f"{x.get('speaker')}: {x.get('text')}" for x in c.get("lines") or []]
+            used += sum(map(len, said)) + 60
+            if out and used > RESULT_CHARS - 200:
+                break
+            out.append({"when": c.get("clock"), "at": c.get("location"), "said": said})
+        return {"talks": out} if out else {"talks": [], "note": f"you haven't talked with {other} before"}
+
+    def check_schedule(self, when: str = "", person: str = "") -> Dict[str, Any]:
+        """日程和委托，往后的、过去的都在这里：排着的班和约好的事、答应过别人的（连结局）、别人答应她的、上过的班。
+        给了时间就答那时有没有空；给了人名就只列和那个人的委托。"""
+        import contracts
         import todos
         from dialogue_service import busy_at_line
         import when as when_
@@ -825,13 +894,29 @@ class NpcToolbox:
         until = sim_time_of(day_index(now) + 2, 0)
         if asked:
             until = max(until, sim_time_of(day_index(asked[0]) + 1, 0))
-        out: Dict[str, Any] = {"now": format_clock(now),
-                               "schedule": [x[2:] for x in todos.schedule_lines(self.world, self.me, now=now, until=until)]
-                               or ["nothing booked, no shifts"]}
+        out: Dict[str, Any] = {"now": format_clock(now)}
         if asked:
             out["at_that_time"] = busy_at_line(self.world, self.me, at, now).replace("They are asking about ", "")
         elif str(when or "").strip():
             out["note"] = f"couldn't tell what time {when!r} is; try 'day 3 09:00', 'tomorrow morning' or 'after work'"
+        out["schedule"] = [x[2:] for x in todos.schedule_lines(self.world, self.me, now=now, until=until)] \
+            or [NOTHING_BOOKED]
+        owed = [t for t in contracts.owed_to(self.world, self.me) if t.get("owed_by") and person in ("", t["owed_by"])]
+        parts = [("commissions_you_took", contracts.promised(self.world, self.me, person)),
+                 ("promised_to_you", owed)]
+        if not person:
+            parts.append(("past_shifts", contracts.past_shifts(self.world, self.me, now=now)))
+        room = RESULT_CHARS - 150 - len(json.dumps(out, ensure_ascii=False))
+        for key, items in parts:
+            lines: List[str] = []
+            for t in items:
+                line = self._agreement_line(t)
+                room -= len(line) + 4
+                if room < 0 and (lines or key != "commissions_you_took"):  # 放不下：留新的
+                    break
+                lines.append(line)
+            if lines or key == "commissions_you_took":
+                out[key] = lines or ["none" + (f" for {person}" if person else "")]
         return out
 
     # ----- 做 -----
@@ -1075,6 +1160,27 @@ class ToolRun:
         return asdict(self)
 
 
+def record_lines(calls: List[Dict[str, Any]]) -> List[str]:
+    """这一轮查到的、关于她自己的记录（做过什么、日程和委托、在哪看见过什么），一条一行：回话得照着它说。
+    知道的事和传言不算：说不说由她（可能该替人守着）。"""
+    out: List[str] = []
+    for call in calls or []:
+        name, got = str(call.get("tool") or ""), call.get("result")
+        if not isinstance(got, dict) or not got.get("ok", True):
+            continue
+        if name == "recent_history":
+            out += [f"you did: {x}" for x in got.get("entries") or []]
+        elif name == "check_schedule":
+            out += ["ahead: you have no plans and no work booked" if x == NOTHING_BOOKED else f"ahead: {x}"
+                    for x in got.get("schedule") or []]
+            for key, label in (("commissions_you_took", "you agreed to"), ("promised_to_you", "promised to you"),
+                               ("past_shifts", "your past shift")):
+                out += [f"{label}: {x}" for x in got.get(key) or []]
+        elif name == "what_i_know":
+            out += [f"you saw: {x}" for k, v in got.items() if k.startswith("you_saw_at_") for x in v]
+    return list(dict.fromkeys(out))
+
+
 # 给玩家看的一句旁白：NPC 回话前查了什么、递了什么（客户端在回话上方用灰色小字显示）
 _ASIDE_LOOKUPS = {
     "recent_history": "thought back over what they did lately",
@@ -1083,6 +1189,8 @@ _ASIDE_LOOKUPS = {
     "faction_standing": "weighed up group ties",
     "open_favors": "went over open favors and requests",
     "what_i_know": "went over what they know",
+    "check_schedule": "went over their schedule and commissions",
+    "past_talks": "thought back over earlier talks",
 }
 
 
@@ -1158,7 +1266,8 @@ def tools_intro(box: NpcToolbox, max_calls: int, *, native: bool) -> str:
         + known
         + "Most of the time you need no tool at all: just answer. Call one only when your answer really depends "
         "on something not shown below (an older memory, an open favor, where something is, how you stand with "
-        f"someone). At most {max_calls}; one is usually enough.\n" + grounded + acting
+        "someone). Asked about orders, commissions, promises, a meeting, being on time or your plans, past or ahead: "
+        f"check_schedule first. At most {max_calls}; one is usually enough.\n" + grounded + acting
     )
     if native:
         return head + "Then answer exactly in the format asked below.\n\n"

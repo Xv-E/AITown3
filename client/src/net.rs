@@ -2783,6 +2783,9 @@ pub struct RoutineSlotView {
     pub notes: String,
     #[serde(default)]
     pub now: bool,
+    /// Something booked for another day ("Day 3"); empty for the daily routine and for today.
+    #[serde(default, deserialize_with = "lenient_string")]
+    pub day: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
