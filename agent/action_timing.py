@@ -51,10 +51,11 @@ def plan_seconds(world: Any, who: str, plan: List[Any], outline: Optional[List[s
     from registry import get_registry
     from spatial import plan_walk
 
-    total, at = 0.0, None
-    for name, args in plan or []:
+    total, at, steps, here = 0.0, None, list(plan or []), set(near)
+    for i, (name, args) in enumerate(steps):
         args = list(args)
-        walk = None if set(map(str, args)) & set(near) else plan_walk(world, who, name, args, start=at)
+        after = [] if here and any(set(map(str, a)) & here for _, a in steps[i + 1:]) else steps[i + 1:]
+        walk = None if set(map(str, args)) & here else plan_walk(world, who, name, args, start=at, after=after)
         travel = getattr(get_registry().get(name), "capability", None) == "travel"
         total += step_seconds(get_action_duration(name, args=args, world=world), walk, travel)
         at = walk.dest if walk is not None else at

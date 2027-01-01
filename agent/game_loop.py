@@ -2708,7 +2708,8 @@ class GameLoop:
         duration = get_action_duration(
             action_name, instant=instant, args=list(args), world=self.world
         )
-        walk, travel = self._plan_walk(state.agent.name, action_name, list(args))
+        walk, travel = self._plan_walk(state.agent.name, action_name, list(args),
+                                       after=state.current_plan[state.plan_index + 1:])
         if walk is not None and not instant:
             duration = step_seconds(duration, walk, travel)
         pending = PendingAction(
@@ -3029,14 +3030,14 @@ class GameLoop:
         self._sync_quest_ui(state)
         return False
 
-    def _plan_walk(self, actor: str, action_name: str, args: List[str]):
+    def _plan_walk(self, actor: str, action_name: str, args: List[str], after: Any = ()):
         """(Walk | None, 是否赶路动作)；没有布局 / 不用走 / 出错都当不用走。"""
         try:
             from content import get_content
             from spatial import plan_walk
 
             travel = get_content().capability_of(action_name) == "travel"
-            return plan_walk(self.world, actor, action_name, args), travel
+            return plan_walk(self.world, actor, action_name, args, after=after), travel
         except Exception as e:  # noqa: BLE001
             if self.verbose:
                 print(f"[WARN] plan_walk {actor} {action_name}: {e}")

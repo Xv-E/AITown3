@@ -212,3 +212,61 @@ def test_she_keeps_the_key_while_she_still_needs_it(estate):
     key, ring = {"do": "give", "what": "VaultKey"}, {"do": "give", "what": "BlackthornRing"}
     assert promised(key, {"do": "go", "what": "Vault"}, ring) == "blackthornring"
     assert promised(key, {"do": "give", "what": "rose"}) == "vaultkey, rose"  # 后面用不着：钥匙照给
+
+
+# ---------- 走路：一整条路顺着走，不在每个经过的地点都绕到中间 ----------
+
+def _legs(world, plan, look_ahead):
+    """照计划一步步走：[(目的地, 这一段的路)]。look_ahead=False 就是每一步只看自己。"""
+    from spatial import plan_walk
+
+    at, out = None, []
+    for i, (name, args) in enumerate(plan):
+        walk = plan_walk(world, MIA, name, args, start=at, after=plan[i + 1:] if look_ahead else ())
+        if walk is not None:
+            out.append((args[2] if name == "move" else None, walk.path))
+            at = walk.dest
+    return out
+
+
+def _moves(*places):
+    return [("move", [MIA, a, b]) for a, b in zip(places, places[1:])]
+
+
+def test_passing_through_a_room_does_not_detour_to_its_middle(estate):
+    from spatial import DOOR, path_length, terrain_of
+
+    _put(estate, MIA, "Study")
+    plan = _moves("Study", "Library", "GreatHall", "DiningRoom", "Kitchen") + [
+        ("take_out", [MIA, "Vegetable1", "Larder", "Kitchen"])]
+    legs, old = _legs(estate, plan, True), _legs(estate, plan, False)
+    t = terrain_of(estate)
+    for place, path in legs:  # 每一段还是停在它该到的地点里，不停在门洞里
+        if place:
+            assert t.owner_at(path[-1]) == place and t.kind_at(path[-1]) != DOOR
+    for (_, a), (_, b) in zip(legs, legs[1:]):
+        assert a[-1] == b[0]
+    length = lambda got: sum(path_length(p) for _, p in got)  # noqa: E731
+    print("cells", length(old), "->", length(legs))
+    assert length(legs) < length(old)
+    whole = [legs[0][1][0]] + [c for _, p in legs for c in p[1:]]
+    assert len(whole) == len(set(whole))  # 不走回头路
+
+
+def test_the_last_leg_ends_beside_what_she_came_for(estate):
+    from spatial import _octile, entity_world_cells, plan_walk
+
+    _put(estate, MIA, "DiningRoom")
+    stove = ("use_on", [MIA, "Vegetable1", "Stove", "Kitchen", "Kitchen"])
+    walk = plan_walk(estate, MIA, "move", [MIA, "DiningRoom", "Kitchen"], after=[stove])
+    assert min(_octile(walk.dest, c) for c in entity_world_cells(estate, "Stove")) <= 1.5
+    assert plan_walk(estate, MIA, *stove, start=walk.dest) is None  # 到了就能做，不用再挪
+
+
+def test_nothing_planned_after_ends_at_her_own_spot(estate):
+    from spatial import people_cells, plan_walk, resting_spot, terrain_of, walkable_cells
+
+    _put(estate, MIA, "DiningRoom")
+    walk = plan_walk(estate, MIA, "move", [MIA, "DiningRoom", "Kitchen"])
+    assert walk.dest == resting_spot(walkable_cells(estate), terrain_of(estate), "Kitchen", MIA,
+                                     avoid=people_cells(estate, besides=MIA))

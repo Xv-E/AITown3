@@ -1102,9 +1102,63 @@ _APPROACH_ARG = {"take": 1, "give": 2, "converse": 1, "attack": 1}
 _APPROACH_BY_NAME = {"use_on": 2, "interact": 1}
 
 
+def _approach_target(action_name: str, capability: Optional[str], actor: str, args: List[Any]) -> Optional[str]:
+    """这个动作要走到谁 / 什么旁边做；不用走过去的是 None。"""
+    idx = _APPROACH_BY_NAME.get(action_name, _APPROACH_ARG.get(capability or ""))
+    return None if idx is None or idx >= len(args) or str(args[idx]) == actor else str(args[idx])
+
+
+def _cells_beside(target_cells: List[Cell]) -> Set[Cell]:
+    return {(x + dx, y + dy) for x, y in target_cells for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - set(target_cells)
+
+
+def _walk_through(world: "Neo4jWorld", t: Terrain, walkable: Set[Cell], others: Set[Cell], actor: str, start: Cell,
+                  target: str, after: Iterable[Any]) -> Optional[List[Cell]]:
+    """去 target、后面还有事（after：计划里接着的几步）时走的路，不先绕到 target 的落脚点：
+      后面接着赶路 → 整条路一次找好，这一段走到顺路穿过 target 的半途为止，下一段从那里接着走；
+      到了就要用那里的什么 → 直接走到它旁边。
+    没有这样的路返回 None，照旧走到落脚点。"""
+    from content import get_content
+
+    places, beside = [target], None
+    for name, args in after or ():
+        capability = get_content().capability_of(name)
+        if capability == "travel":
+            if len(args) < 3 or str(args[2]) not in t.names:
+                break
+            places.append(str(args[2]))
+            continue
+        beside = _approach_target(name, capability, actor, list(args))
+        break
+    last = places[-1]
+    goals: Set[Cell] = set()
+    if beside is not None:
+        goals = {c for c in _cells_beside(entity_world_cells(world, beside) or [])
+                 if c in walkable and t.owner_at(c) == last and t.kind_at(c) != DOOR} - others
+    if not goals:
+        if len(places) == 1:
+            return None
+        spot = resting_spot(walkable, t, last, actor, avoid=others)
+        goals = {spot} if spot else set()
+    # 只在要经过的这几个地点里找：别抄近路绕开了 target
+    lane = {c for p in (t.owner_at(start), *places) if p for c in t.cells_of(p)} & walkable
+    path = find_path(lane | {start}, start, goals)
+    if not path or len(places) == 1:
+        return path
+    first = next((i for i, c in enumerate(path) if t.owner_at(c) == target), None)
+    if not first:  # 没经过，或者已经在那里了
+        return None
+    end = next((i for i in range(first, len(path)) if t.owner_at(path[i]) != target), len(path))
+    inside = range(first, end)
+    # 万一在这里停下（改主意了）：别停在门洞里、别停在别人身上
+    clear = [i for i in inside if t.kind_at(path[i]) != DOOR and path[i] not in others] or list(inside)
+    return path[:clear[len(clear) // 2] + 1]
+
+
 def plan_walk(world: "Neo4jWorld", actor: str, action_name: str, args: List[Any],
-              start: Optional[Cell] = None) -> Optional[Walk]:
-    """执行这个动作之前要走的路；不用走（或这个世界没有地形）返回 None。start：从哪一格走起（默认他现在站的地方）。"""
+              start: Optional[Cell] = None, after: Iterable[Any] = ()) -> Optional[Walk]:
+    """执行这个动作之前要走的路；不用走（或这个世界没有地形）返回 None。start：从哪一格走起（默认他现在站的地方）。
+    after：计划里接着的几步 [(动作, 参数)]：赶路时顺着走，不在每个经过的地点都绕到落脚点。"""
     from content import get_content
 
     t = terrain_of(world)
@@ -1119,24 +1173,19 @@ def plan_walk(world: "Neo4jWorld", actor: str, action_name: str, args: List[Any]
     others = people_cells(world, besides=actor)
     if capability == "travel":
         target = str(args[2]) if len(args) > 2 else ""
+        through = _walk_through(world, t, walkable, others, actor, start, target, after) if target in t.names else None
+        if through and len(through) >= 2:
+            return Walk(path=through, seconds=path_length(through) / WALK_CELLS_PER_SEC)
         spot = resting_spot(walkable, t, target, actor, avoid=others) if target in t.names else None
         goals = {spot} if spot else set()
     else:
-        idx = _APPROACH_BY_NAME.get(action_name, _APPROACH_ARG.get(capability or ""))
-        if idx is None or idx >= len(args) or str(args[idx]) == actor:
-            return None
-        target_cells = entity_world_cells(world, str(args[idx]))
+        target = _approach_target(action_name, capability, actor, args)
+        target_cells = entity_world_cells(world, target) if target is not None else None
         if not target_cells:
             return None
         if any(_octile(start, c) <= REACH for c in target_cells):
             return None
-        goals = {
-            (tx + dx, ty + dy)
-            for tx, ty in target_cells
-            for dx in (-1, 0, 1)
-            for dy in (-1, 0, 1)
-            if (tx + dx, ty + dy) not in target_cells
-        }
+        goals = _cells_beside(target_cells)
         goals = (goals - others) or goals  # 别站到已经有人的那一格上
     path = find_path(walkable, start, goals)
     if not path or len(path) < 2:
