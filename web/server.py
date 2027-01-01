@@ -1414,6 +1414,23 @@ def _load_now(slot: str) -> Dict[str, Any]:
     return {**(body.get("meta") or {}), **counts}
 
 
+def _warm_planner() -> None:
+    try:
+        from solver import warm_up
+
+        said = ", ".join(f"{name} {r['seconds']:.1f}s" if r["ok"] else f"{name} failed ({r['error'][:120]})"
+                         for name, r in warm_up().items())
+        print(f"[WARM] planner engines: {said}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[WARN] planner warm-up failed: {e}")
+
+
+@app.on_event("startup")
+def _warm_planner_in_background() -> None:
+    """规划引擎趁开局前加载好（solver.warm_up），免得第一个要规划的 NPC 干等；在后台跑，不拖慢启动。"""
+    threading.Thread(target=_warm_planner, name="planner-warm-up", daemon=True).start()
+
+
 @app.on_event("startup")
 def _resume_last_session() -> None:
     """重启服务器：数据库里还是上次存下的那个世界，就接着那次的进度（NPC 的计划、历史……）。"""

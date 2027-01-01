@@ -691,6 +691,42 @@ def solve_numeric_cheapest(domain_str: str, problem_str: str, *, params: str,
 
 # ---------- unified-planning ----------
 
+# ---------- 预热 ----------
+#
+# 两个引擎都是第一次用到才加载（Python 库、downward、JVM）。开机后头一回读盘很慢（量过：Fast Downward 23 秒、
+# ENHSP 8 秒；热了都是 0.1 秒左右），不预热就全落在第一个要规划的 NPC 头上。
+
+_WARM_CLASSICAL = (
+    "(define (domain warm-up) (:requirements :strips) (:predicates (ready) (done)) "
+    "(:action go :parameters () :precondition (ready) :effect (done)))",
+    "(define (problem warm-up-p) (:domain warm-up) (:init (ready)) (:goal (done)))",
+)
+_WARM_NUMERIC = (
+    "(define (domain warm-up) (:requirements :strips :numeric-fluents) (:predicates (done)) (:functions (n)) "
+    "(:action go :parameters () :precondition (>= (n) 0) :effect (and (done) (increase (n) 1))))",
+    "(define (problem warm-up-p) (:domain warm-up) (:init (= (n) 0)) (:goal (done)))",
+)
+
+
+def warm_up() -> Dict[str, Dict[str, Any]]:
+    """两个引擎各解一道一步的小题，把该加载的都加载好。哪个不行只记日志，不抛。{引擎: {ok, seconds, error}}"""
+    jobs = {"fast-downward": lambda: solve_cheapest(*_WARM_CLASSICAL)}
+    if _ENHSP_SERVICE:  # 关掉常驻的话每次都新起 JVM，没有可预热的
+        jobs["enhsp"] = lambda: _solve_numeric_service(*_WARM_NUMERIC)
+    out: Dict[str, Dict[str, Any]] = {}
+    for name, job in jobs.items():
+        t0 = time.perf_counter()
+        try:
+            res = job()
+            ok, error = bool(res.get("success")), str(res.get("error") or "")
+        except Exception as e:  # noqa: BLE001
+            ok, error = False, str(e)
+        out[name] = {"ok": ok, "seconds": time.perf_counter() - t0, "error": error}
+        if not ok:
+            logger.warning("planner warm-up: %s failed: %s", name, error[:300])
+    return out
+
+
 def _solve_with_unified_planning(
     domain_str: str, problem_str: str, timeout: Optional[float] = None, planner_name: Optional[str] = None,
     search: Optional[str] = None,
